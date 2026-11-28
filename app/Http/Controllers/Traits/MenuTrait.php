@@ -192,41 +192,6 @@ trait MenuTrait
                         'icon' => 'document',
                         'active' => request()->routeIs('nfse.central'),
                     ],
-                    [
-                        'name' => 'Acesso para emissão',
-                        'url' => route('nfse.acessos'),
-                        'icon' => 'document',
-                        'active' => request()->routeIs('nfse.acessos'),
-                        'roles' => ['admin', 'gerente'],
-                    ],
-                    [
-                        'name' => 'Processamento simulado',
-                        'url' => route('nfse.simulacoes'),
-                        'icon' => 'clock',
-                        'active' => request()->routeIs('nfse.simulacoes'),
-                        'roles' => ['admin', 'gerente'],
-                    ],
-                    [
-                        'name' => 'Homologação',
-                        'url' => route('nfse.homologacao'),
-                        'icon' => 'document',
-                        'active' => request()->routeIs('nfse.homologacao*'),
-                        'roles' => ['admin', 'gerente'],
-                    ],
-                    [
-                        'name' => 'Fila de homologação',
-                        'url' => route('nfse.fila-homologacao'),
-                        'icon' => 'clock',
-                        'active' => request()->routeIs('nfse.fila-homologacao'),
-                        'roles' => ['admin', 'gerente'],
-                    ],
-                    [
-                        'name' => 'Perfis tributários',
-                        'url' => route('nfse.perfis-tributarios'),
-                        'icon' => 'document',
-                        'active' => request()->routeIs('nfse.perfis-tributarios'),
-                        'roles' => ['admin', 'gerente'],
-                    ],
                 ],
             ],
             [
@@ -280,6 +245,18 @@ trait MenuTrait
                         'url' => route('configuracoes.automacao-fiscal'),
                         'icon' => 'cog',
                         'active' => request()->routeIs('configuracoes.automacao-fiscal*'),
+                        'roles' => ['admin', 'gerente'],
+                    ],
+                    [
+                        'name' => 'Homologação de NFS-e',
+                        'url' => route('configuracoes.nfse'),
+                        'icon' => 'document',
+                        'active' => request()->routeIs('configuracoes.nfse')
+                            || request()->routeIs('nfse.acessos')
+                            || request()->routeIs('nfse.simulacoes')
+                            || request()->routeIs('nfse.homologacao*')
+                            || request()->routeIs('nfse.fila-homologacao')
+                            || request()->routeIs('nfse.perfis-tributarios'),
                         'roles' => ['admin', 'gerente'],
                     ],
                     [

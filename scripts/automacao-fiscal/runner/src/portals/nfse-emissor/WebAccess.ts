@@ -149,12 +149,12 @@ async function assertLogin(page: Page, input: WebAccessInput): Promise<void> {
         const logout =
             (await page
                 .getByRole('link', {
-                    name: /^(sair|encerrar sessão|logout)$/i,
+                    name: /^(sair(?: com segurança)?|encerrar sessão|logout)$/i,
                     includeHidden: true,
                 })
                 .or(
                     page.getByRole('button', {
-                        name: /^(sair|encerrar sessão|logout)$/i,
+                        name: /^(sair(?: com segurança)?|encerrar sessão|logout)$/i,
                         includeHidden: true,
                     }),
                 )

@@ -7,6 +7,7 @@ use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\PerfilTributario;
 use App\Models\Nfse\Servico;
+use App\Rules\MunicipioIbge;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -15,6 +16,13 @@ use Illuminate\Validation\ValidationException;
 class PerfisTributariosNfse
 {
     public const RETENCOES = ['irrf', 'pis', 'cofins', 'csll', 'inss'];
+
+    /** Códigos oficiais de regApTribSN (TSRegimeApuracaoSimpNac). */
+    public const REGIMES_APURACAO_SN = [
+        '1' => 'Tributos federais e municipal pelo Simples Nacional',
+        '2' => 'Tributos federais pelo Simples Nacional e ISS pelo município',
+        '3' => 'Tributos federais e municipal fora do Simples Nacional',
+    ];
 
     public function __construct(private AcessoEmissaoNfse $acessos) {}
 
@@ -25,7 +33,7 @@ class PerfisTributariosNfse
             'vigencia' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D'],
             'regime' => 'required|in:mei,simples_nacional,normal',
             'regApTribSN' => 'nullable|required_if:regime,simples_nacional|prohibited_unless:regime,simples_nacional|in:1,2,3',
-            'municipio_prestacao' => ['required', 'string', 'regex:/^[1-9]\d{6}$/D'],
+            'municipio_prestacao' => ['required', 'string', new MunicipioIbge()],
             'iss' => 'required|in:tributado,imune,isento,nao_incidente,exportacao,suspenso,outro',
             'iss_retido' => 'required|in:nao,tomador,intermediario,indefinido',
             'aliquota_iss' => $this->percentual(false),

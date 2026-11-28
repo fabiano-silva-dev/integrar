@@ -66,14 +66,15 @@
                     </div>
 
                     <div class="flex flex-wrap gap-2 mb-6 border-b border-gray-200 pb-3">
-                        @foreach ([
+                        @foreach (array_filter([
                             'cadastro' => 'Dados cadastrais',
+                            'nfse' => app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar() ? 'NFS-e' : null,
                             'integracoes' => 'Integrações',
                             'certificados' => 'Certificados',
                             'agendamentos' => 'Agendamentos',
                             'historico' => 'Histórico de execuções',
                             'documentos' => 'Documentos',
-                        ] as $key => $label)
+                        ]) as $key => $label)
                             <button type="button" wire:click="setAba('{{ $key }}')"
                                     class="px-3 py-2 text-sm rounded-lg {{ $aba === $key ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200' }}">
                                 {{ $label }}
@@ -156,6 +157,29 @@
                                         Atualizar
                                     </button>
                                 </div>
+                            </form>
+                        @elseif ($aba === 'nfse')
+                            <form wire:submit.prevent="salvarNfse" class="space-y-4 max-w-xl">
+                                <label class="flex items-center gap-2 text-sm text-gray-800">
+                                    <input type="checkbox" wire:model="nfseHabilitado" class="rounded border-gray-300 text-indigo-600">
+                                    Habilitar emissão de NFS-e
+                                </label>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700">Regime tributário</label>
+                                    <select wire:model="nfseRegime" class="mt-1 w-full border-gray-300 rounded-md">
+                                        <option value="">Selecione</option>
+                                        <option value="mei">MEI</option>
+                                        <option value="simples_nacional">Simples Nacional</option>
+                                        <option value="normal">Regime normal</option>
+                                    </select>
+                                    @error('regime_tributario') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700">Série DPS</label>
+                                    <input type="text" inputmode="numeric" maxlength="5" wire:model="nfseSerie" class="mt-1 w-full border-gray-300 rounded-md">
+                                    @error('serie_dps') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
+                                </div>
+                                <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
                             </form>
                         @elseif ($aba === 'integracoes')
                             <form wire:submit.prevent="salvarIntegracoes" class="space-y-6">

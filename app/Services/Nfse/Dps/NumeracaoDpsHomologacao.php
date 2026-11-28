@@ -10,6 +10,7 @@ use App\Models\Nfse\DpsSequencia;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Rules\CnpjOuCpfValido;
+use App\Rules\MunicipioIbge;
 use App\Services\Nfse\AcessoEmissaoNfse;
 use DOMDocument;
 use DOMXPath;
@@ -177,7 +178,7 @@ class NumeracaoDpsHomologacao
     private function validarFiscal(array $fiscal): array
     {
         $v = Validator::make($fiscal, [
-            'municipio_prestacao' => 'required|digits:7', 'regApTribSN' => 'nullable|in:1,2,3',
+            'municipio_prestacao' => ['required', new MunicipioIbge()], 'regApTribSN' => 'nullable|in:1,2,3',
             'escopo_confirmado' => 'required|accepted', 'ibscbs_nao_exigido' => 'required|accepted',
             'percentuais_tributos' => 'required|array:pTotTribFed,pTotTribEst,pTotTribMun',
             'percentuais_tributos.pTotTribFed' => ['required', 'string', 'regex:/^(?:0|[1-9]\d{0,2})\.\d{2}$/D', 'numeric', 'max:100'],

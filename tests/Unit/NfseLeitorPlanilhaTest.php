@@ -119,6 +119,9 @@ class NfseLeitorPlanilhaTest extends TestCase
             $this->assertSame('Fevereiro', $r['nome_aba']);
             $this->assertSame(['Janeiro', 'Fevereiro'], $r['abas']);
             $this->assertSame('200', $r['linhas'][3][2]);
+            $automatica = $leitor->detectar($path, 'xlsx');
+            $this->assertSame(0, $automatica['aba']);
+            $this->assertSame('Janeiro', $automatica['nome_aba']);
         } finally {
             $book->disconnectWorksheets();
             unlink($path);

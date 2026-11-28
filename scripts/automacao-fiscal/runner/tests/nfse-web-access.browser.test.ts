@@ -52,6 +52,8 @@ async function fixture(input: WebAccessInput, scenario = 'ok') {
             const authenticated = req.method() === 'POST' || path.endsWith('/Certificado');
             if (authenticated) {
                 if (scenario === 'reject') html = '<p>Usuário ou senha incorretos</p>';
+                else if (scenario === 'secure_logout')
+                    html = `<header><span id="active">${initial}</span><div class="dropdown-menu" style="display:none"><a href="/EmissorNacional/Logout">Sair com segurança</a></div></header>`;
                 else
                     html = `<header><span id="active">${initial}</span><a href="/EmissorNacional/Logout">Sair</a><a href="#" onclick="document.querySelector('[role=dialog]').style.display='block';return false">Procuração/Representação</a><div class="dropdown-menu" style="display:none">Representações recentes: ${company}</div></header><p id="notice" role="alert"></p><div role="dialog" style="display:none"><input placeholder="CPF/CNPJ"><button onclick="${scenario === 'denied' ? "document.querySelector('#notice').textContent='Procuração inexistente'" : `document.querySelector('#active').textContent='Representante: ${own}; Representado: ${scenario === 'wrong_company' ? '11444777000161' : company}';document.querySelector('#notice').textContent='Atuando em nome de terceiros';this.parentNode.style.display='none'`}">Representar</button></div>`;
             }
@@ -99,6 +101,15 @@ const own: WebAccessInput = {
     loginDocument: company,
     password: 'ficticia',
 };
+test('saída rotulada como sair com segurança confirma o perfil', async () => {
+    const { result } = await fixture(own, 'secure_logout');
+    assert.deepEqual(result, {
+        code: 'ACCESS_CONFIRMED',
+        identityConfirmed: true,
+        representationConfirmed: false,
+        stage: 'concluido',
+    });
+});
 test('senha recusada não confirma o acesso', async () => {
     const { result } = await fixture(own, 'reject');
     assert.equal(result.code, 'LOGIN_REJECTED');

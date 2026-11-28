@@ -19,6 +19,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/homologacao', App\Livewire\Nfse\Homologacao::class)->name('nfse.homologacao');
     Route::get('/nfse/fila-homologacao', App\Livewire\Nfse\FilaHomologacao::class)->name('nfse.fila-homologacao');
     Route::get('/nfse/perfis-tributarios', App\Livewire\Nfse\PerfisTributarios::class)->name('nfse.perfis-tributarios');
+    Route::get('/configuracoes/nfse', App\Livewire\Nfse\OpcoesHomologacao::class)->name('configuracoes.nfse');
     Route::get('/nfse/homologacao/{empresa}/dps/{dps}', [App\Http\Controllers\Nfse\ArtefatoHomologacaoController::class, 'dps'])
         ->whereNumber(['empresa', 'dps'])->name('nfse.homologacao.dps');
     Route::get('/nfse/homologacao/{empresa}/retorno/{transmissao}/{formato}', [App\Http\Controllers\Nfse\ArtefatoHomologacaoController::class, 'nfse'])

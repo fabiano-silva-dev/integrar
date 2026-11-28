@@ -259,8 +259,15 @@ class Homologacao extends Component
                 foreach (['Prestador' => '/n:prest/*[self::n:CNPJ or self::n:CPF]', 'Tomador' => '/n:toma/*[self::n:CNPJ or self::n:CPF]',
                     'Nome do tomador' => '/n:toma/n:xNome', 'Competência' => '/n:dCompet', 'Município de prestação' => '/n:serv/n:locPrest/n:cLocPrestacao',
                     'Código do serviço' => '/n:serv/n:cServ/n:cTribNac', 'Descrição' => '/n:serv/n:cServ/n:xDescServ', 'Valor' => '/n:valores/n:vServPrest/n:vServ',
-                    'Opção Simples Nacional' => '/n:prest/n:regTrib/n:opSimpNac', 'Regime de apuração SN' => '/n:prest/n:regTrib/n:regApTribSN'] as $label => $path) {
-                    $resumo[$label] = $xp->evaluate('string('.$inf.$path.')');
+                    'Opção Simples Nacional' => '/n:prest/n:regTrib/n:opSimpNac', 'Regime de apuração no Simples Nacional' => '/n:prest/n:regTrib/n:regApTribSN'] as $label => $path) {
+                    $valor = $xp->evaluate('string('.$inf.$path.')');
+                    if ($label === 'Regime de apuração no Simples Nacional' && $valor !== '') {
+                        $valor = \App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN[$valor] ?? $valor;
+                    }
+                    if ($label === 'Município de prestação' && $valor !== '') {
+                        $valor = app(\App\Services\Nfse\MunicipiosIbge::class)->rotulo($valor) ?? $valor;
+                    }
+                    $resumo[$label] = $valor;
                 }
                 $transmissao = TransmissaoRestrita::daEmpresa($empresa)->where('dps_local_id', $dps->id)->first(['id', 'status', 'chave_acesso', 'envio_iniciado_em', 'ultima_consulta_em', 'fila_homologacao_id', 'fila_status']);
                 if ($transmissao) {

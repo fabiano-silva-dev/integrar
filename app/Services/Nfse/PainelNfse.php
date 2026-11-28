@@ -76,7 +76,9 @@ class PainelNfse
             ->selectRaw('SUM(CASE WHEN COALESCE(pausa.pausada, 0) = 0 THEN COALESCE(preco.valor, 0) ELSE 0 END) AS valor_previsto');
 
         $empresas = DB::table('empresas as e')->where('e.empresa_operadora_id', $tenant)->where('e.ativo', true)
-            ->leftJoin('nfse_configuracoes as cfg', fn (JoinClause $j) => $j->on('cfg.empresa_id', '=', 'e.id')->where('cfg.empresa_operadora_id', $tenant))
+            ->join('nfse_configuracoes as cfg', fn (JoinClause $j) => $j->on('cfg.empresa_id', '=', 'e.id')->where('cfg.empresa_operadora_id', $tenant))
+            ->where('cfg.habilitado_preparo', 1)
+            ->whereIn('cfg.regime_tributario', ['mei', 'simples_nacional', 'normal'])
             ->leftJoinSub($notas, 'n', 'n.empresa_id', '=', 'e.id')
             ->leftJoinSub($lotes, 'l', 'l.empresa_id', '=', 'e.id')
             ->leftJoinSub($importacoes, 'i', 'i.empresa_id', '=', 'e.id')

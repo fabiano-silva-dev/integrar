@@ -42,14 +42,11 @@ class Painel extends Component
 
     public function abrirEmpresa(int $id, string $aba, string $situacao = 'rascunho')
     {
-        abort_unless(in_array($aba, ['notas', 'importar', 'conferencia', 'recorrencias', 'configuracao'], true), 422);
+        abort_unless(in_array($aba, ['notas', 'importar', 'conferencia', 'recorrencias'], true), 422);
         abort_unless(in_array($situacao, ['rascunho', 'em_lote'], true), 422);
         $preparo = app(PreparacaoNfse::class);
         $empresa = $preparo->empresa($id);
         abort_unless(EmpresasOperadora::query()->whereKey(OperadoraContext::requireId())->where('ativo', true)->exists(), 403);
-        if ($aba === 'configuracao') {
-            abort_unless($preparo->podeConfigurar(), 403);
-        }
         $this->validate(['mes' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D']]);
         session(['empresa_selecionada_id' => $empresa->id]);
         return redirect()->route('nfse.central', ['mes' => $this->mes, 'aba' => $aba, 'situacao' => $situacao]);

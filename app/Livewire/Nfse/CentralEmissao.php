@@ -60,7 +60,7 @@ class CentralEmissao extends Component
         $this->competencia = is_string($mes) && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes) ? $mes : now()->format('Y-m');
         $this->novaNota();
         $aba = request()->query('aba');
-        if ($this->empresaId && is_string($aba) && in_array($aba, ['notas', 'importar', 'conferencia', 'recorrencias', 'configuracao'], true)) {
+        if ($this->empresaId && is_string($aba) && in_array($aba, ['notas', 'importar', 'conferencia', 'recorrencias'], true)) {
             $this->mudarAba($aba);
             if ($aba === 'conferencia' && request()->query('situacao') === 'em_lote') {
                 $this->situacaoInicial = 'em_lote';
@@ -76,20 +76,13 @@ class CentralEmissao extends Component
 
     public function mudarAba(string $aba): void
     {
-        $empresa = $this->empresa();
-        abort_unless(in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias', 'configuracao'], true), 404);
-        if ($aba === 'configuracao') {
-            abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
-        }
+        $this->empresa();
+        abort_unless(in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true), 404);
         $this->aba = $aba;
         $this->situacaoInicial = 'rascunho';
         $this->busca = '';
         $this->resetPage();
         $this->novoCadastro();
-        if ($aba === 'configuracao') {
-            $registro = Configuracao::daEmpresa($empresa)->first();
-            $this->form = $registro?->only($registro->getFillable()) ?? ['habilitado_preparo' => false, 'regime_tributario' => '', 'serie_dps' => ''];
-        }
     }
 
     public function updatedBusca(): void

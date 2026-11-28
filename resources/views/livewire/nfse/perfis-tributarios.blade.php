@@ -17,8 +17,8 @@
                     <label class="text-sm">Aplicação<select wire:model="servicoId" class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
                     <label class="text-sm">Vigência a partir de<input type="month" wire:model.live="vigencia" required class="block w-full rounded-md border-gray-300"></label>
                     <label class="text-sm">Regime tributário<select wire:model.live="form.regime" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="mei">MEI</option><option value="simples_nacional">Simples Nacional</option><option value="normal">Regime normal</option></select></label>
-                    @if($form['regime']==='simples_nacional')<label class="text-sm">Regime de apuração SN (código oficial)<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione conforme documentação</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>@endif
-                    <label class="text-sm">Município da prestação (IBGE)<input wire:model="form.municipio_prestacao" required maxlength="7" pattern="[0-9]{7}" class="block w-full rounded-md border-gray-300"></label>
+                    @if($form['regime']==='simples_nacional')<label class="text-sm md:col-span-3">Regime de apuração no Simples Nacional<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $rotulo }}</option>@endforeach</select></label>@endif
+                    <livewire:nfse.seletor-municipio wire:model="form.municipio_prestacao" wire:key="municipio-perfil" />
                 </div>
                 <h2 class="font-bold border-t pt-4">ISS e retenções</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -33,61 +33,74 @@
                     @endforeach
                 </div>
                 <h2 class="font-bold border-t pt-4">Reforma Tributária — IBS/CBS</h2>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <label class="text-sm">Preenchimento do grupo IBS/CBS<select wire:model.live="form.ibscbs" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="dispensado">Dispensado conforme regra aplicável</option><option value="exigido">Exigido</option><option value="indefinido">A definir</option></select></label>
-                    <label class="text-sm">CST<input wire:model.live.debounce.400ms="form.cst" maxlength="3" pattern="[0-9]{3}" @required($form['ibscbs']==='exigido') class="block w-full rounded-md border-gray-300"></label>
-                    <label class="text-sm">cClassTrib<input wire:model.live.debounce.400ms="form.cclass_trib" maxlength="6" pattern="[0-9]{6}" @required($form['ibscbs']==='exigido') class="block w-full rounded-md border-gray-300"></label>
-                    <label class="text-sm">Indicador de operação (cIndOp)<input wire:model.live.debounce.400ms="form.ind_op" maxlength="6" pattern="[0-9]{6}" class="block w-full rounded-md border-gray-300"></label>
-                </div>
-                <div class="border rounded-md p-4 space-y-3">
-                    <div class="flex flex-wrap justify-between gap-2"><h3 class="font-semibold">Consultar CST e cClassTrib</h3><a href="https://dfe-portal.svrs.rs.gov.br/DFE/ClassificacaoTributaria" target="_blank" rel="noopener noreferrer" class="text-blue-600 text-sm">Tabela no portal SVRS</a></div>
-                    @if($versaoCatalogo)
-                        <p class="text-sm text-gray-600">Versão {{ $versaoCatalogo->versao }} · {{ $versaoCatalogo->fonte }} · publicação informada {{ \Carbon\CarbonImmutable::parse($versaoCatalogo->publicada_em)->format('d/m/Y') }} · {{ $versaoCatalogo->quantidade }} registros. Origem conferida pelo administrador; não autenticada automaticamente.</p>
-                        <label class="block text-sm">Buscar código ou descrição<input type="search" wire:model.live.debounce.350ms="buscaClassificacao" maxlength="100" placeholder="CST, cClassTrib ou descrição" class="block w-full rounded-md border-gray-300"></label>
-                        <p class="text-sm text-gray-600">Até 25 resultados permitidos para NFS-e durante todo o mês selecionado. Refine a busca para localizar outros códigos.</p>
-                        @forelse($classificacoes as $c)
-                            <div wire:key="cat-class-{{ $c->id }}" class="flex flex-wrap items-start justify-between gap-2 border-b pb-2 text-sm">
-                                <div class="flex-1"><p class="font-semibold">{{ $c->cst }} / {{ $c->cclass_trib }} — {{ $c->descricao_cst }}</p><p>{{ $c->descricao }}</p><p class="text-gray-600">Vigência: {{ $c->inicio }} a {{ $c->fim ?? 'sem fim informado' }} · ind_gIBSCBS: {{ $c->ind_gibscbs === null ? 'não informado' : $c->ind_gibscbs }}</p></div>
-                                <button type="button" wire:click="selecionarClassificacao({{ $c->id }})" class="text-blue-600">Selecionar</button>
+                <label class="block text-sm max-w-xl">Preenchimento do grupo IBS/CBS<select wire:model.live="form.ibscbs" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="dispensado">Dispensado conforme regra aplicável</option><option value="exigido">Exigido</option><option value="indefinido">A definir</option></select></label>
+                <div>
+                    <p class="text-sm font-medium">Classificação tributária</p>
+                    @if($classificacaoEscolhida)
+                        <div class="mt-1 flex items-start justify-between gap-3 border border-gray-300 rounded-md p-3 bg-gray-50">
+                            <div>
+                                <p class="font-medium">{{ $classificacaoEscolhida->descricao }}</p>
+                                <p class="text-sm text-gray-600">{{ $classificacaoEscolhida->descricao_cst }}</p>
                             </div>
-                        @empty<p class="text-sm">Nenhuma classificação encontrada para a busca e competência.</p>@endforelse
-                        @if($classificacaoSelecionada)
-                            <p class="text-sm"><strong>Classificação informada:</strong> {{ $classificacaoSelecionada->descricao }}. O código consta no catálogo carregado; confirme a aplicabilidade legal.</p>
-                        @elseif(filled($form['cclass_trib']) || filled($form['cst']))
-                            <p class="text-sm text-red-700">O par informado não consta como permitido e vigente para todo o mês no catálogo carregado.</p>
-                        @endif
+                            <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm shrink-0">Trocar</button>
+                        </div>
+                    @elseif(filled($form['cclass_trib']))
+                        <div class="mt-1 flex items-start justify-between gap-3 border border-amber-300 rounded-md p-3 bg-amber-50">
+                            <p class="text-sm text-amber-900">A classificação desta versão não está disponível na competência.</p>
+                            <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm shrink-0">Trocar</button>
+                        </div>
                     @else
-                        <p class="text-sm text-amber-900">Catálogo ainda não carregado. O cadastro manual continua declaratório e não será conferido contra a tabela. Solicite a importação ao administrador do servidor.</p>
+                        <input type="search" wire:model.live.debounce.250ms="buscaClassificacao" placeholder="Busque pela situação, por exemplo imunidade ou alíquota zero" class="mt-1 block w-full rounded-md border-gray-300" aria-label="Buscar classificação tributária">
+                        <div class="mt-2 max-h-72 overflow-y-auto border border-gray-200 rounded-md divide-y">
+                            @if(mb_strlen(trim($buscaClassificacao)) >= 2)
+                                @forelse($opcoesClasse as $classe)
+                                    <button type="button" wire:key="classe-{{ $classe->cclass_trib }}" wire:click="escolherClassificacao('{{ $classe->cclass_trib }}')" class="block w-full text-left p-2 hover:bg-blue-50">
+                                        <span class="font-medium">{{ $classe->descricao }}</span>
+                                        <span class="block text-sm text-gray-600">{{ $classe->descricao_cst }}</span>
+                                    </button>
+                                @empty
+                                    <p class="p-2 text-sm text-gray-600">Nenhuma situação encontrada.</p>
+                                @endforelse
+                            @elseif(blank($form['cst']))
+                                @forelse($tipos as $tipo)
+                                    <button type="button" wire:key="tipo-{{ $tipo->cst }}" wire:click="escolherTipo('{{ $tipo->cst }}')" class="block w-full text-left p-2 hover:bg-blue-50">{{ $tipo->descricao_cst }}</button>
+                                @empty
+                                    <p class="p-2 text-sm text-gray-600">Nenhuma classificação disponível nesta competência.</p>
+                                @endforelse
+                            @else
+                                <div class="flex items-center justify-between p-2 bg-gray-50">
+                                    <span class="text-sm font-medium">{{ $opcoesClasse->first()->descricao_cst ?? '' }}</span>
+                                    <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm">Voltar</button>
+                                </div>
+                                @foreach($opcoesClasse as $classe)
+                                    <button type="button" wire:key="situacao-{{ $classe->cclass_trib }}" wire:click="escolherClassificacao('{{ $classe->cclass_trib }}')" class="block w-full text-left p-2 hover:bg-blue-50">{{ $classe->descricao }}</button>
+                                @endforeach
+                            @endif
+                        </div>
                     @endif
-                    @if(filled($form['cst']) || filled($form['cclass_trib']))<button type="button" wire:click="limparClassificacao" class="text-blue-600 text-sm">Limpar CST/cClassTrib</button>@endif
-                    <p class="text-sm text-gray-600">A seleção não determina dispensa, incidência ou enquadramento. O indicador do grupo gIBSCBS não substitui a análise do preenchimento dos demais campos RTC.</p>
                 </div>
-                <div class="border rounded-md p-4 space-y-3">
-                    <div class="flex flex-wrap justify-between gap-2"><h3 class="font-semibold">Consultar indicador da operação (cIndOp)</h3><a href="https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc" target="_blank" rel="noopener noreferrer" class="text-blue-600 text-sm">Anexo VII — Portal NFS-e</a></div>
-                    @if($indopPendente)
-                        <p class="text-sm text-amber-900">Edição {{ $indopPendente->versao }} arquivada, sem confirmação de implantação em produção restrita.</p>
-                    @endif
-                    @if($versaoIndop)
-                        <p class="text-sm text-gray-600">Edição {{ $versaoIndop->versao }} · implantação restrita informada: {{ $versaoIndop->restrita_desde }} · {{ $versaoIndop->quantidade }} indicadores. Origem e data conferidas pelo administrador.</p>
-                        <label class="block text-sm">Pesquisar código, descrição ou fundamento<input type="search" wire:model.live.debounce.350ms="buscaIndicador" maxlength="100" placeholder="Indicador da operação" class="block w-full rounded-md border-gray-300"></label>
-                        <p class="text-sm text-gray-600">Até 25 resultados. Quando a fonte informa vigência por código, considera todo o mês selecionado.</p>
-                        @forelse($indicadores as $c)
-                            <div wire:key="cat-indop-{{ $c->id }}" class="flex flex-wrap items-start justify-between gap-2 border-b pb-2 text-sm">
-                                <div class="flex-1"><p class="font-semibold">{{ $c->codigo }} — {{ $c->descricao }}</p>@if($c->fundamento)<p>{{ $c->fundamento }}</p>@endif
-                                    @if($c->inicio || $c->fim)<p class="text-gray-600">Vigência informada: {{ $c->inicio ?? '—' }} a {{ $c->fim ?? '—' }}</p>@endif</div>
-                                <button type="button" wire:click="selecionarIndicador({{ $c->id }})" class="text-blue-600">Selecionar indicador</button>
-                            </div>
-                        @empty<p class="text-sm">Nenhum indicador encontrado para a busca e competência.</p>@endforelse
-                        @if($indicadorSelecionado)
-                            <p class="text-sm"><strong>Indicador informado:</strong> {{ $indicadorSelecionado->descricao }}. Confirme a aplicabilidade ao caso.</p>
-                        @elseif(filled($form['ind_op']))
-                            <p class="text-sm text-red-700">Indicador não consta na edição aplicável ao recorte de homologação.</p>
-                        @endif
+                <div>
+                    <p class="text-sm font-medium">Indicador da operação</p>
+                    @if($indicadorEscolhido)
+                        <div class="mt-1 flex items-start justify-between gap-3 border border-gray-300 rounded-md p-3 bg-gray-50">
+                            <p class="font-medium">{{ \Illuminate\Support\Str::of($indicadorEscolhido->descricao)->before(' | ')->replace(["\r", "\n"], ' ') }}</p>
+                            <button type="button" wire:click="limparIndicador" class="text-blue-700 text-sm shrink-0">Trocar</button>
+                        </div>
+                    @elseif(filled($form['ind_op']))
+                        <div class="mt-1 flex items-start justify-between gap-3 border border-amber-300 rounded-md p-3 bg-amber-50">
+                            <p class="text-sm text-amber-900">O indicador desta versão não está disponível na competência.</p>
+                            <button type="button" wire:click="limparIndicador" class="text-blue-700 text-sm shrink-0">Trocar</button>
+                        </div>
                     @else
-                        <p class="text-sm text-amber-900">Nenhuma edição liberada para consulta de homologação. Cadastro manual declaratório, sem conferência na tabela.</p>
+                        <input type="search" wire:model.live.debounce.250ms="buscaIndicador" placeholder="Busque a operação, por exemplo local ou exportação" class="mt-1 block w-full rounded-md border-gray-300" aria-label="Buscar indicador da operação">
+                        <div class="mt-2 max-h-72 overflow-y-auto border border-gray-200 rounded-md divide-y">
+                            @forelse($indicadores as $indicador)
+                                <button type="button" wire:key="indop-{{ $indicador->codigo }}" wire:click="escolherIndicador('{{ $indicador->codigo }}')" class="block w-full text-left p-2 hover:bg-blue-50">{{ \Illuminate\Support\Str::of($indicador->descricao)->before(' | ')->replace(["\r", "\n"], ' ') }}</button>
+                            @empty
+                                <p class="p-2 text-sm text-gray-600">Nenhum indicador encontrado.</p>
+                            @endforelse
+                        </div>
                     @endif
-                    @if(filled($form['ind_op']))<button type="button" wire:click="limparIndicador" class="text-blue-600 text-sm">Limpar indicador</button>@endif
-                    <p class="text-sm text-gray-600">O indicador não determina sozinho o local de incidência nem o enquadramento de IBS/CBS. O Anexo VIII é orientação em desenvolvimento e não constitui validação automática.</p>
                 </div>
                 <h2 class="font-bold border-t pt-4">Percentuais aproximados de tributos (não são alíquotas de retenção)</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">

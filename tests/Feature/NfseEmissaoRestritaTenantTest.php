@@ -258,11 +258,11 @@ class NfseEmissaoRestritaTenantTest extends TestCase
         $svc = app(\App\Services\Nfse\PerfisTributariosNfse::class);
         $dados = $this->dadosPerfil();
         $geral = $svc->cadastrar($this->empresa->id, null, '2026-10', $dados);
-        $svc->cadastrar($this->empresa->id, null, '2026-12', array_replace($dados, ['municipio_prestacao' => '4306907']));
+        $svc->cadastrar($this->empresa->id, null, '2026-12', array_replace($dados, ['municipio_prestacao' => '4316907']));
         $this->assertSame($geral->id, $svc->vigente($this->empresa, $this->nota->refresh())->id);
-        $especifico = $svc->cadastrar($this->empresa->id, $this->nota->servico_id, '2026-11', array_replace($dados, ['municipio_prestacao' => '4306907']));
+        $especifico = $svc->cadastrar($this->empresa->id, $this->nota->servico_id, '2026-11', array_replace($dados, ['municipio_prestacao' => '4316907']));
         $this->assertSame($especifico->id, $svc->vigente($this->empresa, $this->nota)->id);
-        $this->assertSame('4306907', $svc->sugestao($especifico)['municipio_prestacao']);
+        $this->assertSame('4316907', $svc->sugestao($especifico)['municipio_prestacao']);
         $this->assertSame('4308003', $geral->refresh()->dados['municipio_prestacao']);
         $this->expectException(ValidationException::class);
         $svc->cadastrar($this->empresa->id, null, '2026-10', $dados);
@@ -361,14 +361,15 @@ class NfseEmissaoRestritaTenantTest extends TestCase
 
     public function test_busca_e_selecao_na_tela_nao_define_enquadramento(): void
     {
-        $v = $this->catalogoFicticio();
-        $item = app(\App\Services\Nfse\CatalogoTributarioNfse::class)->consulta($v->id, '2026-11')->first();
+        $v = $this->catalogoFicticio('Teste tela', now()->toDateString());
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
-            ->set('vigencia', '2026-11')->set('buscaClassificacao', 'Permitido')
-            ->assertSee('Permitido teste')->assertDontSee('Vedado teste')
-            ->call('selecionarClassificacao', $item->id)->assertSet('form.cst', '000')
-            ->assertSet('form.cclass_trib', '000001')->assertSet('form.ibscbs', '')->assertSet('confirmado', false);
+            ->set('vigencia', '2026-11')
+            ->assertSee('CST fictício')->assertDontSee('Vedado teste')
+            ->call('escolherTipo', '000')
+            ->assertSet('form.cst', '000')->assertSet('form.cclass_trib', '000001')
+            ->assertSee('Permitido teste')->assertSet('form.ibscbs', '')->assertSet('confirmado', false)
+            ->assertSet('versaoRevisada', (int) $v->id);
     }
 
 
@@ -426,14 +427,14 @@ class NfseEmissaoRestritaTenantTest extends TestCase
 
     public function test_indop_na_tela_preenche_apenas_indicador(): void
     {
-        $v = $this->indicadoresFicticios('Teste anterior', '2026-10-01');
-        $item = app(\App\Services\Nfse\CatalogoIndicadoresNfse::class)->consulta($v->id, '2026-11')->first();
+        $v = $this->indicadoresFicticios('Teste tela indop', now()->toDateString());
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
-            ->set('vigencia', '2026-11')->set('buscaIndicador', 'Artigo fictício')
+            ->set('vigencia', '2026-11')
             ->assertSee('Operação fictícia A')->assertDontSee('Operação expirada')
-            ->call('selecionarIndicador', $item->id)->assertSet('form.ind_op', '010001')
-            ->assertSet('form.cst', null)->assertSet('form.ibscbs', '')->assertSet('confirmado', false);
+            ->call('escolherIndicador', '010001')->assertSet('form.ind_op', '010001')
+            ->assertSet('form.cst', null)->assertSet('form.ibscbs', '')->assertSet('confirmado', false)
+            ->assertSet('versaoIndopRevisada', (int) $v->id);
     }
 
 }

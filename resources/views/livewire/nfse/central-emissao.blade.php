@@ -9,10 +9,8 @@
                 <strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}
             </div>
             <div class="flex flex-wrap gap-2 mt-4 border-b border-gray-200 pb-3">
-                @foreach (['notas' => 'Central de emissão', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências', 'configuracao' => 'Configurações'] as $chave => $rotulo)
-                    @if ($chave !== 'configuracao' || app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
-                        <button type="button" wire:click="mudarAba('{{ $chave }}')" class="px-4 py-2 rounded-lg {{ $aba === $chave ? 'bg-blue-600 text-white' : 'bg-gray-50 text-gray-700' }}">{{ $rotulo }}</button>
-                    @endif
+                @foreach (['notas' => 'Central de emissão', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'] as $chave => $rotulo)
+                    <button type="button" wire:click="mudarAba('{{ $chave }}')" class="px-4 py-2 rounded-lg {{ $aba === $chave ? 'bg-blue-600 text-white' : 'bg-gray-50 text-gray-700' }}">{{ $rotulo }}</button>
                 @endforeach
             </div>
             @if (session('nfse_mensagem'))
@@ -26,7 +24,7 @@
             @if ($aba === 'notas')
                 <h2 class="text-xl font-bold text-gray-800 mt-6">Nova nota avulsa</h2>
                 @unless ($configuracao?->habilitado_preparo)
-                    <p class="mt-3 text-gray-600">Solicite ao administrador ou gerente a habilitação do preparo nas configurações.</p>
+                    <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
                 @else
                     <form wire:submit="salvarNota" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                         <label class="block text-sm">Tomador
@@ -57,23 +55,14 @@
                 @if ($configuracao?->habilitado_preparo)
                     <livewire:nfse.recorrencias :empresa-id="$empresa->id" :mes-inicial="$competencia" :key="'nfse-recorrencias-'.$empresa->id" />
                 @else
-                    <p class="mt-3 text-gray-600">Habilite a preparação de NFS-e nas configurações da empresa.</p>
+                    <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
                 @endif
             @elseif ($aba === 'importar')
                 @if ($configuracao?->habilitado_preparo)
                     <livewire:nfse.importar-planilha :empresa-id="$empresa->id" :mes-inicial="$competencia" :key="'nfse-importar-'.$empresa->id" />
                 @else
-                    <p class="mt-3 text-gray-600">Habilite a preparação de NFS-e nas configurações da empresa.</p>
+                    <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
                 @endif
-            @elseif ($aba === 'configuracao')
-                <h2 class="text-xl font-bold text-gray-800 mt-6">Configurações da prestadora</h2>
-                <form wire:submit="salvarCadastro" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <label class="block text-sm md:col-span-2"><input type="checkbox" wire:model="form.habilitado_preparo"> Habilitar preparação de rascunhos (não autoriza transmissão)</label>
-                    <label class="block text-sm">Regime tributário<select wire:model="form.regime_tributario" class="w-full rounded-md border-gray-300"><option value="">Não configurado</option><option value="mei">MEI</option><option value="simples_nacional">Simples Nacional</option><option value="normal">Regime normal</option></select></label>
-                    <label class="block text-sm">Série DPS proposta (pendente de validação)<input type="text" inputmode="numeric" maxlength="5" wire:model="form.serie_dps" class="w-full rounded-md border-gray-300"></label>
-                    <p class="text-sm text-gray-600 md:col-span-2">O certificado A1 continuará sendo gerenciado em Automação Fiscal. Os parâmetros cadastrados ainda não foram homologados para transmissão.</p>
-                    <div><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar configurações</button></div>
-                </form>
             @else
                 @php
                     $campos = $aba === 'tomadores' ? ['documento'=>'CPF/CNPJ','nome'=>'Nome / Razão social','email'=>'E-mail','telefone'=>'Telefone','codigo_externo'=>'Código externo','cep'=>'CEP','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento','bairro'=>'Bairro','codigo_municipio_ibge'=>'Município (IBGE)','uf'=>'UF','inscricao_municipal'=>'Inscrição municipal'] : ['codigo'=>'Código interno','nome'=>'Nome do serviço','descricao'=>'Descrição padrão','codigo_tributacao_nacional'=>'Código tributário nacional (6 dígitos)','codigo_tributacao_municipal'=>'Código tributário municipal','nbs'=>'NBS','valor_padrao'=>'Valor padrão (R$)'];

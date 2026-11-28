@@ -35,7 +35,8 @@ class LeitorPlanilha
         if ($tipo !== 'csv' && $abaSelecionada !== null && ! array_key_exists($abaSelecionada, $abas)) {
             $this->falhar('Aba não encontrada.');
         }
-        $opcoes = $tipo === 'csv' ? array_map(fn ($d) => [0, $d], [';', ',', "\t"]) : array_map(fn ($a) => [$a, ';'], $abaSelecionada === null ? array_keys($abas) : [$abaSelecionada]);
+        // Sem aba escolhida, a leitura começa sempre na primeira. Outra aba só entra se o usuário selecionar.
+        $opcoes = $tipo === 'csv' ? array_map(fn ($d) => [0, $d], [';', ',', "\t"]) : [[$abaSelecionada ?? 0, ';']];
         foreach ($opcoes as [$aba, $delimitador]) {
             try {
                 $bruto = $this->lerBruto($path, $tipo, $delimitador, $aba);

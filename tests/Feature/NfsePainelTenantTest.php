@@ -42,7 +42,7 @@ class NfsePainelTenantTest extends TestCase
         $this->actingAs($this->admin);
         $this->preparo = app(PreparacaoNfse::class);
         $this->painel = app(PainelNfse::class);
-        $this->preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true]);
+        $this->preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'simples_nacional']);
         $t = $this->preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Tomador', 'ativo' => true]);
         $s = $this->preparo->salvarServico($this->empresa->id, null, ['codigo' => 'S1', 'nome' => 'Serviço', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
         $this->dados = ['tomador_id' => $t->id, 'servico_id' => $s->id, 'competencia' => '2026-11-01', 'valor' => '100.01', 'descricao' => 'Avulsa'];
@@ -50,11 +50,12 @@ class NfsePainelTenantTest extends TestCase
 
     public function test_consolidado_independe_do_seletor_e_isola_escritorios(): void
     {
+        $this->preparo->salvarConfiguracao($this->segunda->id, ['habilitado_preparo' => true]);
         session(['empresa_selecionada_id' => $this->segunda->id]);
         $q = $this->painel->consulta('2026-11');
-        $this->assertEqualsCanonicalizing([$this->empresa->id, $this->segunda->id], (clone $q)->pluck('id')->all());
+        $this->assertEquals([$this->empresa->id], (clone $q)->pluck('id')->all());
         $r = $this->painel->resumo($q);
-        $this->assertEquals(2, $r->empresas);
+        $this->assertEquals(1, $r->empresas);
         $this->assertEquals(1, $r->habilitadas);
         $this->assertEquals(0, $r->rascunhos);
         $this->assertEquals([$this->empresa->id], $this->painel->filtrar(clone $q, '', 'habilitadas')->pluck('id')->all());
@@ -108,6 +109,19 @@ class NfsePainelTenantTest extends TestCase
         $this->assertEquals($this->empresa->id, session('empresa_selecionada_id'));
         Livewire::withQueryParams(['mes' => '2026-10', 'aba' => 'conferencia', 'situacao' => 'em_lote'])
             ->test(CentralEmissao::class)->assertSet('competencia', '2026-10')->assertSet('aba', 'conferencia')->assertSet('situacaoInicial', 'em_lote');
+    }
+
+    public function test_cadastro_abre_e_salva_habilitacao_da_empresa(): void
+    {
+        Livewire::withQueryParams(['empresa' => $this->empresa->id, 'aba' => 'nfse'])
+            ->test(\App\Livewire\GerenciadorEmpresas::class)
+            ->assertSet('aba', 'nfse')
+            ->assertSet('nfseHabilitado', true)
+            ->assertSet('nfseRegime', 'simples_nacional')
+            ->set('nfseRegime', 'mei')
+            ->call('salvarNfse')
+            ->assertSet('aba', 'nfse');
+        $this->assertSame('mei', \App\Models\Nfse\Configuracao::daEmpresa($this->empresa)->first()->regime_tributario);
     }
 
     public function test_atalho_nao_permite_outro_escritorio(): void

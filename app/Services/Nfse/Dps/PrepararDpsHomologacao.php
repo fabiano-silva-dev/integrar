@@ -6,6 +6,7 @@ use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
+use App\Rules\MunicipioIbge;
 use App\Services\AutomacaoFiscal\CertificadoDigitalService;
 use App\Services\Nfse\AcessoEmissaoNfse;
 use DateTimeImmutable;
@@ -51,7 +52,7 @@ class PrepararDpsHomologacao
             default => throw new RuntimeException('Regime tributário não configurado.'),
         };
         $v = Validator::make($fiscal, [
-            'municipio_prestacao' => 'required|digits:7',
+            'municipio_prestacao' => ['required', new MunicipioIbge()],
             'regApTribSN' => 'nullable|in:1,2,3',
             'escopo_confirmado' => 'required|accepted',
             'ibscbs_nao_exigido' => 'required|accepted',

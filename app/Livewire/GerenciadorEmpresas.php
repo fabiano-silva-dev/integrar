@@ -12,10 +12,12 @@ use App\Rules\CnpjValido;
 use App\Models\EmpresaIntegracaoRecurso;
 use App\Models\Documentos\EmpresaPastaDrive;
 use App\Models\Documentos\GrupoWhatsapp;
+use App\Models\Nfse\Configuracao as NfseConfiguracao;
 use App\Services\AutomacaoFiscal\AutomacaoExecucaoService;
 use App\Services\AutomacaoFiscal\CadastroEmpresaPorCertificadoService;
 use App\Services\AutomacaoFiscal\EmpresaIntegracaoService;
 use App\Services\AutomacaoFiscal\FilaAutomacoesStatus;
+use App\Services\Nfse\PreparacaoNfse;
 use App\Services\OperadoraContext;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -51,6 +53,12 @@ class GerenciadorEmpresas extends Component
     public $confirmando_exclusao = false;
     public $empresa_para_excluir = null;
     public string $aba = 'cadastro';
+
+    public bool $nfseHabilitado = false;
+
+    public string $nfseRegime = '';
+
+    public string $nfseSerie = '';
 
     public bool $modalCadastroAberto = false;
     public string $modalAba = 'certificado';
@@ -97,6 +105,13 @@ class GerenciadorEmpresas extends Component
         $this->limparFormulario();
         $this->modalCadastroAberto = false;
         $this->limparCertificado();
+        $empresaId = request()->integer('empresa');
+        if ($empresaId > 0 && Empresa::query()->whereKey($empresaId)->exists()) {
+            $this->editar($empresaId);
+            if (request()->query('aba') === 'nfse' && app(PreparacaoNfse::class)->podeConfigurar()) {
+                $this->aba = 'nfse';
+            }
+        }
     }
 
     public function updatedBusca()
@@ -135,6 +150,10 @@ class GerenciadorEmpresas extends Component
     public function setAba(string $aba): void
     {
         if (!$this->modo_edicao && $aba !== 'cadastro') {
+            return;
+        }
+
+        if ($aba === 'nfse' && ! app(PreparacaoNfse::class)->podeConfigurar()) {
             return;
         }
 
@@ -382,6 +401,27 @@ class GerenciadorEmpresas extends Component
         $this->modo_edicao = true;
         $this->aba = 'cadastro';
         $this->carregarIntegracoesForm($empresa);
+        $this->carregarNfse($empresa);
+    }
+
+    public function salvarNfse(): void
+    {
+        abort_unless($this->modo_edicao && $this->empresa_id, 422);
+        app(PreparacaoNfse::class)->salvarConfiguracao((int) $this->empresa_id, [
+            'habilitado_preparo' => $this->nfseHabilitado,
+            'regime_tributario' => $this->nfseRegime !== '' ? $this->nfseRegime : null,
+            'serie_dps' => $this->nfseSerie !== '' ? $this->nfseSerie : null,
+        ]);
+        $this->aba = 'nfse';
+        session()->flash('message', 'Emissão de NFS-e atualizada.');
+    }
+
+    private function carregarNfse(Empresa $empresa): void
+    {
+        $configuracao = NfseConfiguracao::daEmpresa($empresa)->first();
+        $this->nfseHabilitado = (bool) $configuracao?->habilitado_preparo;
+        $this->nfseRegime = (string) ($configuracao?->regime_tributario ?? '');
+        $this->nfseSerie = (string) ($configuracao?->serie_dps ?? '');
     }
 
     public function cancelarEdicao()
@@ -543,6 +583,9 @@ class GerenciadorEmpresas extends Component
         $this->empresa_id = null;
         $this->modo_edicao = false;
         $this->aba = 'cadastro';
+        $this->nfseHabilitado = false;
+        $this->nfseRegime = '';
+        $this->nfseSerie = '';
         $this->integracoesForm = [];
         $this->resetValidation();
     }
