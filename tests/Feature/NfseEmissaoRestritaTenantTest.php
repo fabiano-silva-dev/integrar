@@ -364,7 +364,7 @@ class NfseEmissaoRestritaTenantTest extends TestCase
         $v = $this->catalogoFicticio('Teste tela', now()->toDateString());
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
-            ->set('vigencia', '2026-11')
+            ->call('novoPerfil')->set('vigencia', '2026-11')
             ->assertSee('CST fictício')->assertDontSee('Vedado teste')
             ->call('escolherTipo', '000')
             ->assertSet('form.cst', '000')->assertSet('form.cclass_trib', '000001')
@@ -430,11 +430,24 @@ class NfseEmissaoRestritaTenantTest extends TestCase
         $v = $this->indicadoresFicticios('Teste tela indop', now()->toDateString());
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
-            ->set('vigencia', '2026-11')
+            ->call('novoPerfil')->set('vigencia', '2026-11')
             ->assertSee('Operação fictícia A')->assertDontSee('Operação expirada')
             ->call('escolherIndicador', '010001')->assertSet('form.ind_op', '010001')
             ->assertSet('form.cst', null)->assertSet('form.ibscbs', '')->assertSet('confirmado', false)
             ->assertSet('versaoIndopRevisada', (int) $v->id);
+    }
+
+
+    public function test_perfis_abrem_na_listagem_e_cancelar_limpa_o_formulario(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
+            ->assertSee('Histórico de versões')->assertSet('formularioAberto', false)
+            ->assertDontSee('wire:submit="salvar"', false)
+            ->call('novoPerfil')->assertSet('formularioAberto', true)
+            ->set('form.fundamento', 'Alteração não salva')
+            ->call('voltarListagem')->assertSet('formularioAberto', false)
+            ->assertSet('form.fundamento', '')->assertSee('Histórico de versões');
     }
 
 }

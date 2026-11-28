@@ -12,6 +12,11 @@
             <p class="mt-4">Selecione o prestador no cabeçalho.</p>
         @else
             <p class="mt-4"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}</p>
+            @if($formularioAberto)
+            <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
+                <h2 class="font-bold text-xl">Nova versão tributária</h2>
+                <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
+            </div>
             <form wire:submit="salvar" class="mt-4 space-y-5">
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <label class="text-sm">Aplicação<select wire:model="servicoId" class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
@@ -110,9 +115,16 @@
                 </div>
                 <label class="block text-sm">Fundamento e orientações do responsável fiscal<textarea wire:model="form.fundamento" required rows="3" maxlength="2000" class="block w-full rounded-md border-gray-300" placeholder="Regra, referência normativa, aplicabilidade e ressalvas."></textarea></label>
                 <label class="block text-sm"><input type="checkbox" wire:model="confirmado" required> Confirmei os dados e a vigência. Sei que o cadastro não constitui validação fiscal e que uma nova versão não sobrescreve o histórico.</label>
-                <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">Registrar versão tributária</button>
+                <div class="flex flex-wrap gap-2">
+                    <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">Registrar versão tributária</button>
+                    <button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-md">Cancelar</button>
+                </div>
             </form>
-            <h2 class="font-bold mt-7 border-t pt-4">Histórico de versões</h2>
+            @else
+            <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
+                <h2 class="font-bold text-xl">Histórico de versões</h2>
+                <button type="button" wire:click="novoPerfil" class="bg-blue-600 text-white px-4 py-2 rounded-lg">+ Novo perfil tributário</button>
+            </div>
             <p class="text-sm text-gray-600">A última versão do serviço na competência prevalece sobre o padrão da empresa. Copie uma versão para registrar outra vigência.</p>
             @forelse($perfis as $p)
                 @php($impedimentos = app(\App\Services\Nfse\PerfisTributariosNfse::class)->impedimentos($p,$cfg))
@@ -134,6 +146,7 @@
                 </div>
             @empty<p class="mt-3 text-gray-600">Nenhum perfil cadastrado.</p>@endforelse
             {{ $perfis->links() }}
+            @endif
         @endif
     </div>
 </div>

@@ -107,4 +107,25 @@ class NfseRecorrenciasTenantTest extends TestCase
         $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
         $this->service->cadastrar($outra->id, $this->dados);
     }
+
+    public function test_recorrencias_exibem_lista_antes_do_formulario_e_retornam_apos_salvar(): void
+    {
+        $r = $this->service->cadastrar($this->empresa->id, $this->dados);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Recorrencias::class, ['empresaId' => $this->empresa->id, 'mesInicial' => '2026-11'])
+            ->assertSet('formularioAberto', false)->assertSee('Contratos cadastrados')
+            ->assertDontSee('wire:submit="cadastrar"', false)
+            ->call('novoContrato')->assertSet('formularioAberto', true)
+            ->set('form.referencia', 'Alteração cancelada')->call('voltarListagem')
+            ->assertSet('formularioAberto', false)->assertSet('form', [])
+            ->call('abrirReajuste', $r->id)->assertSet('reajustando', $r->id)
+            ->call('cancelarReajuste')->assertSet('reajustando', null)
+            ->call('novoContrato')
+            ->set('form.tomador_id', $this->dados['tomador_id'])
+            ->set('form.servico_id', $this->dados['servico_id'])
+            ->set('form.referencia', 'C2')->set('form.inicio', '2026-12')
+            ->set('form.valor', '200.00')->set('form.descricao', 'Segundo contrato')
+            ->call('cadastrar')->assertHasNoErrors()
+            ->assertSet('formularioAberto', false)->assertSee('C2');
+    }
+
 }

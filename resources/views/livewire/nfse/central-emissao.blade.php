@@ -22,10 +22,11 @@
                 </div>
             @endif
             @if ($aba === 'notas')
-                <h2 class="text-xl font-bold text-gray-800 mt-6">Nova nota avulsa</h2>
-                @unless ($configuracao?->habilitado_preparo)
-                    <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
-                @else
+                @if($formularioAberto)
+                    <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
+                        <h2 class="text-xl font-bold text-gray-800">Nova nota avulsa</h2>
+                        <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
+                    </div>
                     <form wire:submit="salvarNota" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                         <label class="block text-sm">Tomador
                             <select wire:model="nota.tomador_id" required class="w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach($tomadores as $tomador)<option value="{{ $tomador->id }}">{{ $tomador->nome }} — {{ $tomador->documento }}</option>@endforeach</select>
@@ -38,17 +39,25 @@
                         <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="nota.descricao" rows="3" required class="w-full rounded-md border-gray-300"></textarea></label>
                         <div class="flex gap-2 md:col-span-2">
                             <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar rascunho</button>
-                            <button type="button" wire:click="novaNota" class="px-4 py-2 rounded-lg bg-gray-50">Limpar</button>
+                            <button type="button" wire:click="voltarListagem" class="px-4 py-2 rounded-lg bg-gray-50">Cancelar</button>
                         </div>
                     </form>
+                @else
+                <div class="flex flex-wrap justify-between items-center mt-6 gap-4">
+                    <h2 class="text-xl font-bold text-gray-800">Notas de serviço</h2>
+                    <button type="button" wire:click="novaNota" @disabled(!$configuracao?->habilitado_preparo) class="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">+ Nova nota</button>
+                </div>
+                @unless($configuracao?->habilitado_preparo)
+                    <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
                 @endunless
-                <div class="flex flex-wrap justify-between items-center mt-6 gap-4"><h2 class="text-xl font-bold text-gray-800">Pré-conferência</h2><label class="text-sm">Competência <input type="month" wire:model.live="competencia" class="rounded-md border-gray-300"></label></div>
+                <div class="mt-3"><label class="text-sm">Competência <input type="month" wire:model.live="competencia" class="rounded-md border-gray-300"></label></div>
                 <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Tomador</th><th class="text-left p-3">Serviço</th><th class="text-left p-3">Competência</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th></tr></thead><tbody>
                     @forelse ($registros as $registro)
                         <tr wire:key="nota-{{ $registro->id }}"><td class="p-3">{{ data_get($registro->snapshot, 'tomador.nome') }}<p class="text-gray-600">{{ data_get($registro->snapshot, 'tomador.documento') }}</p></td><td class="p-3">{{ data_get($registro->snapshot, 'servico.nome') }}<p class="text-gray-600">{{ $registro->descricao }}</p></td><td class="p-3">{{ $registro->competencia->format('d/m/Y') }}</td><td class="p-3 text-right">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td><td class="p-3">{{ match($registro->status) {'rascunho'=>'Rascunho — não transmitida','em_lote'=>'Lote #'.$registro->lote_id.' preparado','descartada'=>'Descartada',default=>$registro->status} }} @if ($registro->recorrencia_id)<p class="text-gray-600">Recorrência #{{ $registro->recorrencia_id }}</p>@endif @if ($registro->importacao_id)<p class="text-gray-600">Planilha #{{ $registro->importacao_id }} · linha {{ $registro->linha_importacao }}</p>@endif</td></tr>
                     @empty <tr><td colspan="5" class="p-3 text-gray-600">Nenhum rascunho nesta competência.</td></tr> @endforelse
                 </tbody></table></div>
                 {{ $registros->links() }}
+                @endif
             @elseif ($aba === 'conferencia')
                 <livewire:nfse.conferencia :empresa-id="$empresa->id" :mes-inicial="$competencia" :situacao-inicial="$situacaoInicial" :key="'nfse-conferencia-'.$empresa->id" />
             @elseif ($aba === 'recorrencias')
@@ -68,7 +77,11 @@
                     $campos = $aba === 'tomadores' ? ['documento'=>'CPF/CNPJ','nome'=>'Nome / Razão social','email'=>'E-mail','telefone'=>'Telefone','codigo_externo'=>'Código externo','cep'=>'CEP','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento','bairro'=>'Bairro','codigo_municipio_ibge'=>'Município (IBGE)','uf'=>'UF','inscricao_municipal'=>'Inscrição municipal'] : ['codigo'=>'Código interno','nome'=>'Nome do serviço','descricao'=>'Descrição padrão','codigo_tributacao_nacional'=>'Código tributário nacional (6 dígitos)','codigo_tributacao_municipal'=>'Código tributário municipal','nbs'=>'NBS','valor_padrao'=>'Valor padrão (R$)'];
                     $obrigatorios = $aba === 'tomadores' ? ['documento','nome'] : ['codigo','nome','descricao','codigo_tributacao_nacional'];
                 @endphp
-                <h2 class="text-xl font-bold text-gray-800 mt-6">{{ $editandoId ? 'Editar' : 'Cadastrar' }} {{ $aba === 'tomadores' ? 'tomador' : 'serviço' }}</h2>
+                @if($formularioAberto)
+                <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
+                    <h2 class="text-xl font-bold text-gray-800">{{ $editandoId ? 'Editar' : 'Cadastrar' }} {{ $aba === 'tomadores' ? 'tomador' : 'serviço' }}</h2>
+                    <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
+                </div>
                 <form wire:submit="salvarCadastro" class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                     @foreach ($campos as $campo => $rotulo)
                         @if($aba === 'servicos' && in_array($campo, ['codigo_tributacao_nacional','codigo_tributacao_municipal','nbs'], true))
@@ -81,15 +94,21 @@
                         </label>
                     @endforeach
                     <label class="block text-sm"><input type="checkbox" wire:model="form.ativo"> Ativo</label>
-                    <div class="flex gap-2 md:col-span-3"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar</button><button type="button" wire:click="novoCadastro" class="bg-gray-50 px-4 py-2 rounded-lg">Novo cadastro</button></div>
+                    <div class="flex gap-2 md:col-span-3"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar</button><button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-lg">Cancelar</button></div>
                 </form>
-                <div class="mt-6"><input type="search" wire:model.live.debounce.300ms="busca" placeholder="Pesquisar por nome ou código/documento" class="w-full rounded-md border-gray-300"></div>
+                @else
+                <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
+                    <h2 class="text-xl font-bold text-gray-800">{{ $aba === 'tomadores' ? 'Tomadores cadastrados' : 'Serviços cadastrados' }}</h2>
+                    <button type="button" wire:click="novoCadastro" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $aba === 'tomadores' ? '+ Novo tomador' : '+ Novo serviço' }}</button>
+                </div>
+                <div class="mt-3"><input type="search" wire:model.live.debounce.300ms="busca" placeholder="Pesquisar por nome ou código/documento" aria-label="Pesquisar cadastros" class="w-full rounded-md border-gray-300"></div>
                 <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Nome</th><th class="text-left p-3">Documento / código</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
                     @forelse ($registros as $registro)
                         <tr wire:key="{{ $aba }}-{{ $registro->id }}"><td class="p-3">{{ $registro->nome }}</td><td class="p-3">{{ $registro->documento ?? $registro->codigo }}</td><td class="p-3">{{ $registro->ativo ? 'Ativo' : 'Inativo' }}</td><td class="p-3"><button type="button" wire:click="editar({{ $registro->id }})" class="text-blue-600">Editar</button></td></tr>
                     @empty <tr><td colspan="4" class="p-3 text-gray-600">Nenhum cadastro encontrado.</td></tr> @endforelse
                 </tbody></table></div>
                 {{ $registros->links() }}
+                @endif
             @endif
         @endif
     </div>

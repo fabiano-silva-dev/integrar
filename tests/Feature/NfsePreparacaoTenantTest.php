@@ -133,7 +133,7 @@ class NfsePreparacaoTenantTest extends TestCase
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')
-            ->call('abrirPesquisaTributaria', 'nacional')
+            ->call('novoCadastro')->call('abrirPesquisaTributaria', 'nacional')
             ->set('buscaCodigoTributario', 'advocacia')->assertSee('171401')
             ->call('selecionarCodigoTributario', 'nacional', '171401')
             ->assertSet('form.codigo_tributacao_nacional', '171401')
@@ -165,6 +165,43 @@ class NfsePreparacaoTenantTest extends TestCase
         $this->actingAs($this->operador);
         $this->expectException(HttpException::class);
         app(\App\Services\Nfse\CatalogoMunicipalNfse::class)->importar($this->empresa->id, '17.14.01.123|Complemento fictício');
+    }
+
+
+    public function test_cadastros_iniciam_na_listagem_e_voltam_apos_salvar_ou_cancelar(): void
+    {
+        $tomador = $this->tomador($this->empresa->id);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'tomadores')
+            ->assertSet('formularioAberto', false)->assertSee('Tomadores cadastrados')
+            ->assertDontSee('wire:submit="salvarCadastro"', false)
+            ->call('editar', $tomador->id)->assertSet('formularioAberto', true)
+            ->set('form.nome', 'Nome alterado')->call('voltarListagem')
+            ->assertSet('formularioAberto', false)->assertSet('form', [])
+            ->assertSee('Tomador fictício')->assertDontSee('Nome alterado')
+            ->call('novoCadastro')->assertSet('formularioAberto', true)
+            ->set('form.documento', '11144477735')->set('form.nome', 'Novo tomador')
+            ->call('salvarCadastro')->assertHasNoErrors()->assertSet('formularioAberto', false)
+            ->assertSee('Novo tomador')->call('mudarAba', 'servicos')
+            ->assertSee('Serviços cadastrados')->assertSet('formularioAberto', false)
+            ->call('novoCadastro')->assertSet('formularioAberto', true)
+            ->set('form.codigo', 'S1')->set('form.nome', 'Advocacia')
+            ->set('form.descricao', 'Serviço jurídico')->set('form.codigo_tributacao_nacional', '171401')
+            ->call('salvarCadastro')->assertHasNoErrors()->assertSet('formularioAberto', false)->assertSee('Advocacia');
+    }
+
+    public function test_nota_avulsa_inicia_na_listagem_e_fecha_apos_gravar_rascunho(): void
+    {
+        $this->habilitar();
+        $dados = $this->dadosNota();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(CentralEmissao::class)->assertSee('Notas de serviço')
+            ->assertSet('formularioAberto', false)->assertDontSee('wire:submit="salvarNota"', false)
+            ->set('competencia', '2026-11')->call('novaNota')
+            ->assertSet('formularioAberto', true)->set('nota.tomador_id', $dados['tomador_id'])
+            ->set('nota.servico_id', $dados['servico_id'])->set('nota.valor', '123.45')
+            ->set('nota.competencia', '2026-11-01')->call('salvarNota')->assertHasNoErrors()
+            ->assertSet('formularioAberto', false)->assertSee('Rascunho — não transmitida');
     }
 
 }

@@ -31,6 +31,9 @@ class CentralEmissao extends Component
     public ?int $editandoId = null;
 
     #[Locked]
+    public bool $formularioAberto = false;
+
+    #[Locked]
     public string $intencao = '';
 
     #[Locked]
@@ -58,9 +61,8 @@ class CentralEmissao extends Component
         }
         $mes = request()->query('mes');
         $this->competencia = is_string($mes) && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes) ? $mes : now()->format('Y-m');
-        $this->novaNota();
         $aba = request()->query('aba');
-        if ($this->empresaId && is_string($aba) && in_array($aba, ['notas', 'importar', 'conferencia', 'recorrencias'], true)) {
+        if ($this->empresaId && is_string($aba) && in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true)) {
             $this->mudarAba($aba);
             if ($aba === 'conferencia' && request()->query('situacao') === 'em_lote') {
                 $this->situacaoInicial = 'em_lote';
@@ -82,7 +84,7 @@ class CentralEmissao extends Component
         $this->situacaoInicial = 'rascunho';
         $this->busca = '';
         $this->resetPage();
-        $this->novoCadastro();
+        $this->voltarListagem();
     }
 
     public function updatedBusca(): void
@@ -95,12 +97,23 @@ class CentralEmissao extends Component
         $this->resetPage();
     }
 
-    public function novoCadastro(): void
+    public function voltarListagem(): void
     {
         $this->resetValidation();
+        $this->formularioAberto = false;
         $this->editandoId = null;
+        $this->form = $this->nota = [];
+        $this->intencao = '';
         $this->fecharPesquisaTributaria();
         $this->reset('tabelaMunicipal');
+    }
+
+    public function novoCadastro(): void
+    {
+        $this->empresa();
+        abort_unless(in_array($this->aba, ['tomadores', 'servicos'], true), 404);
+        $this->voltarListagem();
+        $this->formularioAberto = true;
         $this->form = match ($this->aba) {
             'tomadores' => array_fill_keys((new Tomador)->getFillable(), ''),
             'servicos' => array_fill_keys((new Servico)->getFillable(), ''),
@@ -119,6 +132,8 @@ class CentralEmissao extends Component
             'servicos' => Servico::daEmpresa($empresa)->findOrFail($id),
             default => abort(404),
         };
+        $this->voltarListagem();
+        $this->formularioAberto = true;
         $this->editandoId = $registro->id;
         $this->fecharPesquisaTributaria();
         $this->form = $registro->only($registro->getFillable());
@@ -128,7 +143,7 @@ class CentralEmissao extends Component
     public function abrirPesquisaTributaria(string $tipo): void
     {
         $this->empresa();
-        abort_unless($this->aba === 'servicos' && in_array($tipo, ['nacional', 'nbs'], true), 404);
+        abort_unless($this->formularioAberto && $this->aba === 'servicos' && in_array($tipo, ['nacional', 'nbs'], true), 404);
         $this->pesquisaTributaria = $tipo;
         $this->buscaCodigoTributario = '';
     }
@@ -142,7 +157,7 @@ class CentralEmissao extends Component
     public function selecionarCodigoTributario(string $tipo, string $codigo): void
     {
         $this->empresa();
-        abort_unless($this->aba === 'servicos' && $tipo === $this->pesquisaTributaria && in_array($tipo, ['nacional', 'nbs'], true), 404);
+        abort_unless($this->formularioAberto && $this->aba === 'servicos' && $tipo === $this->pesquisaTributaria && in_array($tipo, ['nacional', 'nbs'], true), 404);
         $descricao = app(CatalogoServicosNfse::class)->descricao($tipo, $codigo);
         abort_unless($descricao !== null, 422, 'Código inexistente no Anexo B.');
         if ($tipo === 'nacional') {
@@ -161,14 +176,14 @@ class CentralEmissao extends Component
     public function limparNbs(): void
     {
         $this->empresa();
-        abort_unless($this->aba === 'servicos', 404);
+        abort_unless($this->formularioAberto && $this->aba === 'servicos', 404);
         $this->form['nbs'] = '';
     }
 
     public function importarTabelaMunicipal(): void
     {
         $empresa = $this->empresa();
-        abort_unless($this->aba === 'servicos' && app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        abort_unless($this->formularioAberto && $this->aba === 'servicos' && app(PreparacaoNfse::class)->podeConfigurar(), 403);
         $this->validate(['tabelaMunicipal' => 'required|file|max:2048|extensions:csv,txt']);
         $csv = file_get_contents($this->tabelaMunicipal->getRealPath(), false, null, 0, 2097153);
         $quantidade = app(CatalogoMunicipalNfse::class)->importar($empresa->id, $csv === false ? '' : $csv);
@@ -179,22 +194,25 @@ class CentralEmissao extends Component
     public function salvarCadastro(): void
     {
         $empresa = $this->empresa();
+        abort_unless($this->formularioAberto && in_array($this->aba, ['tomadores', 'servicos'], true), 422);
         $service = app(PreparacaoNfse::class);
         $dados = array_map(fn ($valor) => $valor === '' ? null : $valor, $this->form);
         match ($this->aba) {
             'tomadores' => $service->salvarTomador($empresa->id, $this->editandoId, $dados),
             'servicos' => $service->salvarServico($empresa->id, $this->editandoId, $dados),
-            'configuracao' => $service->salvarConfiguracao($empresa->id, $dados),
             default => abort(404),
         };
-        if ($this->aba !== 'configuracao') {
-            $this->novoCadastro();
-        }
+        $this->voltarListagem();
+        $this->resetPage();
         session()->flash('nfse_mensagem', 'Cadastro salvo.');
     }
 
     public function novaNota(): void
     {
+        $empresa = $this->empresa();
+        abort_unless($this->aba === 'notas' && Configuracao::daEmpresa($empresa)->value('habilitado_preparo'), 422);
+        $this->voltarListagem();
+        $this->formularioAberto = true;
         $this->intencao = (string) Str::uuid();
         $data = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->competencia) && $this->competencia !== now()->format('Y-m')
             ? $this->competencia.'-01' : now()->toDateString();
@@ -204,6 +222,7 @@ class CentralEmissao extends Component
 
     public function updatedNotaServicoId($id): void
     {
+        abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         if (! $id) {
             return;
         }
@@ -214,8 +233,9 @@ class CentralEmissao extends Component
 
     public function salvarNota(): void
     {
+        abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         app(PreparacaoNfse::class)->salvarRascunho($this->empresa()->id, $this->intencao, $this->nota);
-        $this->novaNota();
+        $this->voltarListagem();
         $this->resetPage();
         session()->flash('nfse_mensagem', 'Rascunho salvo. Nenhum documento fiscal foi transmitido.');
     }
@@ -233,8 +253,10 @@ class CentralEmissao extends Component
         if ($empresa) {
             $configuracao = Configuracao::daEmpresa($empresa)->first();
             if ($this->aba === 'notas') {
-                $tomadores = Tomador::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'documento']);
-                $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']);
+                if ($this->formularioAberto) {
+                    $tomadores = Tomador::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'documento']);
+                    $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']);
+                }
                 $query = Nota::daEmpresa($empresa)->latest('id');
                 if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $this->competencia)) {
                     $inicio = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $this->competencia);
@@ -251,7 +273,7 @@ class CentralEmissao extends Component
                 })->orderBy('nome')->paginate(20);
             }
         }
-        if ($empresa && $this->aba === 'servicos') {
+        if ($empresa && $this->formularioAberto && $this->aba === 'servicos') {
             try {
                 $catalogo = app(CatalogoServicosNfse::class);
                 $descricaoNacional = $catalogo->descricao('nacional', (string) ($this->form['codigo_tributacao_nacional'] ?? ''));

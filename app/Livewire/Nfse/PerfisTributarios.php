@@ -27,6 +27,9 @@ class PerfisTributarios extends Component
     #[Locked]
     public ?int $empresaId = null;
 
+    #[Locked]
+    public bool $formularioAberto = false;
+
     public string $servicoId = '';
     public string $vigencia = '';
     public bool $confirmado = false;
@@ -57,8 +60,24 @@ class PerfisTributarios extends Component
         $this->vigencia = now()->format('Y-m');
         if ($id = session('empresa_selecionada_id')) {
             $this->empresaId = app(AcessoEmissaoNfse::class)->empresa((int) $id)->id;
-            $this->form['regime'] = Configuracao::daEmpresa($this->empresa())->value('regime_tributario') ?? '';
+
         }
+    }
+
+    public function novoPerfil(): void
+    {
+        $empresa = $this->empresa();
+        $this->voltarListagem();
+        $this->vigencia = now()->format('Y-m');
+        $this->form['regime'] = Configuracao::daEmpresa($empresa)->value('regime_tributario') ?? '';
+        $this->formularioAberto = true;
+    }
+
+    public function voltarListagem(): void
+    {
+        $this->formularioAberto = false;
+        $this->reset('form', 'servicoId', 'confirmado', 'buscaClassificacao', 'buscaIndicador', 'versaoRevisada', 'versaoIndopRevisada');
+        $this->resetValidation();
     }
 
     public function updated(string $campo): void
@@ -106,6 +125,7 @@ class PerfisTributarios extends Component
     public function escolherTipo(string $cst): void
     {
         $this->empresa();
+        abort_unless($this->formularioAberto, 422);
         $itens = $this->classificacoesVigentes()->where('cst', $cst)->values();
         abort_unless($itens->isNotEmpty(), 422, 'Selecione uma classificação da lista.');
         if ($itens->count() === 1) {
@@ -123,6 +143,7 @@ class PerfisTributarios extends Component
     public function escolherClassificacao(string $codigo): void
     {
         $this->empresa();
+        abort_unless($this->formularioAberto, 422);
         $item = $this->classificacoesVigentes()->firstWhere('cclass_trib', $codigo);
         abort_unless($item, 422, 'Selecione uma classificação da lista.');
         $this->aplicarClassificacao($item);
@@ -131,6 +152,7 @@ class PerfisTributarios extends Component
     public function limparClassificacao(): void
     {
         $this->empresa();
+        abort_unless($this->formularioAberto, 422);
         $this->form['cst'] = $this->form['cclass_trib'] = null;
         $this->buscaClassificacao = '';
         $this->versaoRevisada = null;
@@ -140,6 +162,7 @@ class PerfisTributarios extends Component
     public function escolherIndicador(string $codigo): void
     {
         $this->empresa();
+        abort_unless($this->formularioAberto, 422);
         abort_unless($this->indicadoresVigentes()->contains('codigo', $codigo), 422, 'Selecione um indicador da lista.');
         $this->form['ind_op'] = $codigo;
         $this->buscaIndicador = '';
@@ -150,6 +173,7 @@ class PerfisTributarios extends Component
     public function limparIndicador(): void
     {
         $this->empresa();
+        abort_unless($this->formularioAberto, 422);
         $this->form['ind_op'] = null;
         $this->buscaIndicador = '';
         $this->versaoIndopRevisada = null;
@@ -201,6 +225,7 @@ class PerfisTributarios extends Component
     {
         $empresa = $this->empresa();
         $perfil = PerfilTributario::daEmpresa($empresa)->findOrFail($id);
+        $this->novoPerfil();
         $this->form = array_replace($this->form, array_intersect_key($perfil->dados, $this->form));
         $this->versaoRevisada = null;
         $this->versaoIndopRevisada = null;
@@ -213,10 +238,11 @@ class PerfisTributarios extends Component
     public function salvar(): void
     {
         $empresa = $this->empresa();
+        abort_unless($this->formularioAberto, 422);
         $this->validate(['confirmado' => 'accepted', 'servicoId' => 'nullable|integer|min:1']);
         $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
         app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada);
-        $this->confirmado = false;
+        $this->voltarListagem();
         $this->resetPage();
         session()->flash('nfse_perfil_mensagem', 'Nova versão registrada. O cadastro não comprova enquadramento fiscal nem autorização de emissão.');
     }
@@ -241,22 +267,24 @@ class PerfisTributarios extends Component
             $servicos = Servico::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'codigo', 'ativo']);
             $perfis = PerfilTributario::daEmpresa($empresa)->orderByDesc('vigencia')->orderByDesc('id')->paginate(20);
             $cfg = Configuracao::daEmpresa($empresa)->first();
-            $vigentes = $this->classificacoesVigentes();
-            $tipos = $vigentes->unique('cst')->values();
-            $classificacaoEscolhida = filled($this->form['cclass_trib']) ? $vigentes->firstWhere('cclass_trib', $this->form['cclass_trib']) : null;
-            if ($classificacaoEscolhida === null) {
-                $termo = trim($this->buscaClassificacao);
-                $opcoesClasse = mb_strlen($termo) >= 2
-                    ? $vigentes->filter(fn ($item) => $this->corresponde($item->cst.' '.$item->cclass_trib.' '.$item->descricao_cst.' '.$item->descricao, $termo))->take(15)->values()
-                    : (filled($this->form['cst']) ? $vigentes->where('cst', $this->form['cst'])->values() : collect());
-            }
-            $listaIndicadores = $this->indicadoresVigentes();
-            $indicadorEscolhido = filled($this->form['ind_op']) ? $listaIndicadores->firstWhere('codigo', $this->form['ind_op']) : null;
-            if ($indicadorEscolhido === null) {
-                $termo = trim($this->buscaIndicador);
-                $indicadores = mb_strlen($termo) >= 2
-                    ? $listaIndicadores->filter(fn ($item) => $this->corresponde($item->codigo.' '.$item->descricao, $termo))->values()
-                    : $listaIndicadores;
+            if ($this->formularioAberto) {
+                $vigentes = $this->classificacoesVigentes();
+                $tipos = $vigentes->unique('cst')->values();
+                $classificacaoEscolhida = filled($this->form['cclass_trib']) ? $vigentes->firstWhere('cclass_trib', $this->form['cclass_trib']) : null;
+                if ($classificacaoEscolhida === null) {
+                    $termo = trim($this->buscaClassificacao);
+                    $opcoesClasse = mb_strlen($termo) >= 2
+                        ? $vigentes->filter(fn ($item) => $this->corresponde($item->cst.' '.$item->cclass_trib.' '.$item->descricao_cst.' '.$item->descricao, $termo))->take(15)->values()
+                        : (filled($this->form['cst']) ? $vigentes->where('cst', $this->form['cst'])->values() : collect());
+                }
+                $listaIndicadores = $this->indicadoresVigentes();
+                $indicadorEscolhido = filled($this->form['ind_op']) ? $listaIndicadores->firstWhere('codigo', $this->form['ind_op']) : null;
+                if ($indicadorEscolhido === null) {
+                    $termo = trim($this->buscaIndicador);
+                    $indicadores = mb_strlen($termo) >= 2
+                        ? $listaIndicadores->filter(fn ($item) => $this->corresponde($item->codigo.' '.$item->descricao, $termo))->values()
+                        : $listaIndicadores;
+                }
             }
             $referenciasIndop = DB::table('nfse_indop_codigos as c')->join('nfse_indop_versoes as v', 'v.id', '=', 'c.versao_id')
                 ->whereIn('c.id', $perfis->pluck('indop_catalogo_id')->filter()->all())

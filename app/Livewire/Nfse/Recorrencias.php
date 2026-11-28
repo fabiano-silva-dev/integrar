@@ -19,6 +19,9 @@ class Recorrencias extends Component
     public int $empresaId;
     public string $mes = '';
     public array $form = [];
+    public string $busca = '';
+    #[Locked]
+    public bool $formularioAberto = false;
     public array $reajuste = [];
     #[Locked]
     public ?int $reajustando = null;
@@ -29,10 +32,31 @@ class Recorrencias extends Component
     {
         $this->empresaId = app(PreparacaoNfse::class)->empresa($empresaId)->id;
         $this->mes = $mesInicial && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mesInicial) ? $mesInicial : now()->format('Y-m');
-        $this->limpar();
     }
 
-    public function limpar(): void
+    public function novoContrato(): void
+    {
+        app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $this->voltarListagem();
+        $this->limpar();
+        $this->formularioAberto = true;
+        $this->resetValidation();
+    }
+
+    public function voltarListagem(): void
+    {
+        $this->formularioAberto = false;
+        $this->form = $this->reajuste = [];
+        $this->reajustando = null;
+        $this->resetValidation();
+    }
+
+    public function updatedBusca(): void
+    {
+        $this->resetPage('paginaRecorrencias');
+    }
+
+    private function limpar(): void
     {
         $this->form = ['referencia' => '', 'tomador_id' => '', 'servico_id' => '', 'inicio' => $this->mes, 'fim' => '', 'dia' => 1, 'valor' => '', 'descricao' => ''];
     }
@@ -46,6 +70,7 @@ class Recorrencias extends Component
 
     public function updatedFormServicoId($id): void
     {
+        abort_unless($this->formularioAberto && ! $this->reajustando, 422);
         if (! $id) {
             return;
         }
@@ -57,8 +82,9 @@ class Recorrencias extends Component
 
     public function cadastrar(): void
     {
+        abort_unless($this->formularioAberto && ! $this->reajustando, 422);
         app(RecorrenciasNfse::class)->cadastrar($this->empresaId, array_map(fn ($v) => $v === '' ? null : $v, $this->form));
-        $this->limpar();
+        $this->voltarListagem();
         $this->previa = [];
         $this->resetPage('paginaRecorrencias');
         session()->flash('nfse_rec_mensagem', 'Contrato cadastrado.');
@@ -67,6 +93,7 @@ class Recorrencias extends Component
     public function abrirReajuste(int $id): void
     {
         $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $this->voltarListagem();
         $this->reajustando = Recorrencia::daEmpresa($empresa)->findOrFail($id)->id;
         $this->reajuste = ['mes' => $this->mes, 'valor' => '', 'descricao' => ''];
     }
@@ -75,14 +102,14 @@ class Recorrencias extends Component
     {
         abort_unless($this->reajustando, 422);
         app(RecorrenciasNfse::class)->reajustar($this->empresaId, $this->reajustando, (string) ($this->reajuste['mes'] ?? ''), $this->reajuste);
-        $this->reajustando = null;
+        $this->voltarListagem();
         $this->previa = [];
         session()->flash('nfse_rec_mensagem', 'Nova condição registrada. Notas existentes não foram alteradas.');
     }
 
     public function cancelarReajuste(): void
     {
-        $this->reajustando = null;
+        $this->voltarListagem();
     }
 
     public function pausar(int $id, bool $pausada): void
@@ -122,7 +149,13 @@ class Recorrencias extends Component
         $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
         $tomadores = Tomador::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'documento', 'ativo']);
         $servicos = Servico::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'ativo']);
-        $contratos = Recorrencia::daEmpresa($empresa)->latest('id')->paginate(20, ['*'], 'paginaRecorrencias');
+        $busca = trim($this->busca);
+        $contratos = Recorrencia::daEmpresa($empresa)
+            ->when($busca !== '', fn ($q) => $q->where(function ($q) use ($busca, $tomadores, $servicos) {
+                $q->where('referencia', 'like', '%'.$busca.'%')
+                    ->orWhereIn('tomador_id', $tomadores->filter(fn ($t) => mb_stripos($t->nome, $busca) !== false || str_contains((string) $t->documento, $busca))->pluck('id'))
+                    ->orWhereIn('servico_id', $servicos->filter(fn ($s) => mb_stripos($s->nome, $busca) !== false)->pluck('id'));
+            }))->latest('id')->paginate(20, ['*'], 'paginaRecorrencias');
         return view('livewire.nfse.recorrencias', compact('tomadores', 'servicos', 'contratos'));
     }
 }
