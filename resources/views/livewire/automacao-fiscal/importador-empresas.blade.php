@@ -111,6 +111,7 @@
                     <div class="text-center space-y-4 py-6">
                         <p class="text-lg font-semibold text-gray-900">Importação concluída</p>
                         <p class="text-sm text-gray-600">{{ session('message') }}</p>
+                        <p class="text-xs text-gray-500">Os dados públicos faltantes serão complementados em segundo plano, quando disponíveis.</p>
                         <a href="{{ route('empresas') }}" class="inline-flex h-14 px-6 items-center rounded-xl bg-indigo-600 text-white font-semibold">Ir para empresas</a>
                     </div>
                 @endif

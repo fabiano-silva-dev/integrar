@@ -108,6 +108,9 @@ class ConsultaCadastroEmpresa
 
     public function interpretarEstadual(string $xml, string $cnpj): array
     {
+        if (stripos($xml, '<!DOCTYPE') !== false) {
+            throw new RuntimeException('Resposta SEFAZ inválida.');
+        }
         $doc = @simplexml_load_string($xml, \SimpleXMLElement::class, LIBXML_NONET);
         if ($doc === false) {
             throw new RuntimeException('Resposta SEFAZ inválida.');

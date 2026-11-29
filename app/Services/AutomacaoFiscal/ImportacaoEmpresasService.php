@@ -3,6 +3,7 @@
 namespace App\Services\AutomacaoFiscal;
 
 use App\Models\AgendaAutomacao;
+use App\Jobs\AutomacaoFiscal\ComplementarCadastroEmpresaJob;
 use App\Models\Empresa;
 use App\Models\ImportacaoEmpresa;
 use App\Models\ImportacaoEmpresaItem;
@@ -207,6 +208,8 @@ class ImportacaoEmpresasService
                     'empresa_id' => $empresa->id,
                 ]);
                 $gravadas++;
+                ComplementarCadastroEmpresaJob::dispatch($operadoraId, (int) $empresa->id, $cnpj)
+                    ->delay(now()->addSeconds($gravadas * 3))->afterCommit();
             }
 
             $importacao->update([
@@ -216,7 +219,7 @@ class ImportacaoEmpresasService
                 'linhas_validas' => $gravadas,
                 'linhas_com_erro' => $erros,
                 'linhas_gravadas' => $gravadas,
-                'mensagem' => "{$gravadas} empresa(s) gravada(s), {$erros} com erro.",
+                'mensagem' => "{$gravadas} empresa(s) gravada(s), {$erros} com erro. O complemento dos dados públicos foi encaminhado para processamento.",
             ]);
 
             return $importacao->fresh();

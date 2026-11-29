@@ -54,7 +54,8 @@ class GerenciadorEmpresas extends Component
     public $descricao_cnae = '';
     public $enquadramento_cadastral = '';
     public string $consultaCadastroMensagem = '';
-    public string $consultaCadastroTipo = '';
+    #[\Livewire\Attributes\Locked]
+    public string $cnpjConsultado = '';
     public $codigo_sistema = '';
     public $codigo_conta_banco = '';
     public $ativo = true;
@@ -278,7 +279,14 @@ class GerenciadorEmpresas extends Component
             );
             $this->fecharModalCadastro();
             $this->editar($resultado['empresa']->id);
+            $fantasiaAnterior = $this->nome_fantasia;
+            if ($resultado['criado']) {
+                $this->nome_fantasia = '';
+            }
             $this->consultarCadastro();
+            if (blank($this->nome_fantasia)) {
+                $this->nome_fantasia = $fantasiaAnterior;
+            }
         } catch (\Throwable $e) {
             $this->certificadoSenha = '';
             $this->certificadoMensagem = $e->getMessage();
@@ -291,9 +299,26 @@ class GerenciadorEmpresas extends Component
 
     public function updatedCnpj(): void
     {
-        if (! $this->modo_edicao && $this->modalCadastroAberto && CnpjValido::isValid($this->cnpj)) {
-            $this->consultarCadastro();
+        if (! $this->modo_edicao && $this->modalCadastroAberto) {
+            $this->limparDadosDeOutroCnpj();
+            if (CnpjValido::isValid($this->cnpj)) {
+                $this->consultarCadastro();
+            }
         }
+    }
+
+    private function limparDadosDeOutroCnpj(): void
+    {
+        if ($this->cnpjConsultado === '' || $this->cnpjConsultado === CnpjValido::digits($this->cnpj)) {
+            return;
+        }
+        foreach (['nome', 'razao_social', 'nome_fantasia', 'uf', 'municipio', 'codigo_municipio_ibge',
+            'inscricao_estadual', 'inscricao_municipal', 'cep', 'logradouro', 'numero', 'complemento',
+            'bairro', 'email', 'telefone', 'situacao_cadastral', 'cnae_principal', 'descricao_cnae', 'enquadramento_cadastral'] as $campo) {
+            $this->{$campo} = '';
+        }
+        $this->cnpjConsultado = '';
+        $this->consultaCadastroMensagem = '';
     }
 
     public function consultarCadastro(): void
@@ -311,16 +336,18 @@ class GerenciadorEmpresas extends Component
             $this->addError('cnpj', 'Informe um CNPJ válido.');
             return;
         }
+        if (! $this->modo_edicao) {
+            $this->limparDadosDeOutroCnpj();
+        }
+        $this->cnpjConsultado = CnpjValido::digits($this->cnpj);
         $this->resetValidation('cnpj');
         $this->consultaCadastroMensagem = '';
-        $this->consultaCadastroTipo = 'aviso';
         $service = app(ConsultaCadastroEmpresa::class);
         $mensagens = [];
         try {
             $dados = $service->consultarPublico($this->cnpj);
             $this->aplicarDadosConsultados($dados);
             $mensagens[] = 'BrasilAPI: dados localizados.';
-            $this->consultaCadastroTipo = 'sucesso';
         } catch (\Throwable $e) {
             $mensagens[] = 'BrasilAPI: consulta indisponível. O cadastro manual continua disponível.';
         }
@@ -371,6 +398,11 @@ class GerenciadorEmpresas extends Component
             return;
         }
 
+        if (! $this->modo_edicao && $this->cnpjConsultado !== '' && $this->cnpjConsultado !== CnpjValido::digits($this->cnpj)) {
+            $this->limparDadosDeOutroCnpj();
+            $this->addError('cnpj', 'O CNPJ mudou. Consulte e confira novamente.');
+            return;
+        }
         $this->cnpj = CnpjValido::format($this->cnpj);
         $this->validate();
 
@@ -521,6 +553,7 @@ class GerenciadorEmpresas extends Component
         $this->descricao_cnae = $empresa->descricao_cnae ?? '';
         $this->enquadramento_cadastral = $empresa->enquadramento_cadastral ?? '';
         $this->consultaCadastroMensagem = '';
+        $this->cnpjConsultado = '';
         $this->codigo_sistema = $empresa->codigo_sistema;
         $this->codigo_conta_banco = $empresa->codigo_conta_banco;
         $this->ativo = (bool) $empresa->ativo;
@@ -715,7 +748,7 @@ class GerenciadorEmpresas extends Component
         $this->descricao_cnae = '';
         $this->enquadramento_cadastral = '';
         $this->consultaCadastroMensagem = '';
-        $this->consultaCadastroTipo = '';
+        $this->cnpjConsultado = '';
         $this->codigo_sistema = '';
         $this->codigo_conta_banco = '';
         $this->ativo = true;

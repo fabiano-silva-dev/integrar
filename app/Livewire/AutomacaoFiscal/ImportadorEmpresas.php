@@ -18,17 +18,25 @@ class ImportadorEmpresas extends Component
 
     protected $layout = 'components.layouts.app';
 
+    #[\Livewire\Attributes\Locked]
     public bool $embutido = false;
     public $arquivo;
     public string $delimitador = ';';
+    #[\Livewire\Attributes\Locked]
     public int $step = 1;
     public array $colunasArquivo = [];
     public array $mapeamento = [];
+    #[\Livewire\Attributes\Locked]
     public array $previewItens = [];
     public array $previewResumo = [];
+    #[\Livewire\Attributes\Locked]
     public string $arquivoDadosPath = '';
+    #[\Livewire\Attributes\Locked]
     public string $arquivoOriginalNome = '';
+    #[\Livewire\Attributes\Locked]
     public ?int $importacaoId = null;
+    #[\Livewire\Attributes\Locked]
+    public ?int $operadoraImportacaoId = null;
 
     public function mount(): void
     {
@@ -37,6 +45,7 @@ class ImportadorEmpresas extends Component
 
     public function processarArquivo(ImportacaoEmpresasService $service): void
     {
+        abort_unless($this->step === 1, 422);
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             $this->addError('arquivo', 'Selecione um escritório no menu superior.');
 
@@ -62,12 +71,16 @@ class ImportadorEmpresas extends Component
         $this->colunasArquivo = $dados['colunas'];
         $this->mapeamento = $service->detectarMapeamento($dados['colunas']);
         $this->arquivoDadosPath = $relative;
+        $this->operadoraImportacaoId = $operadoraId;
+        $this->previewItens = [];
         $this->arquivoOriginalNome = $this->arquivo->getClientOriginalName();
         $this->step = 2;
     }
 
     public function gerarPrevia(ImportacaoEmpresasService $service): void
     {
+        abort_unless($this->step === 2 && $this->arquivoDadosPath !== '', 422);
+        abort_unless($this->operadoraImportacaoId === OperadoraContext::requireId(), 403);
         $this->validate([
             'mapeamento.cnpj' => 'required|string',
         ], [], ['mapeamento.cnpj' => 'CNPJ']);
@@ -82,6 +95,8 @@ class ImportadorEmpresas extends Component
 
     public function confirmar(ImportacaoEmpresasService $service): void
     {
+        abort_unless($this->step === 3, 422);
+        abort_unless($this->operadoraImportacaoId === OperadoraContext::requireId(), 403);
         if ($this->previewItens === []) {
             $this->addError('arquivo', 'Gere a prévia antes de confirmar.');
 
