@@ -190,10 +190,16 @@
                     <p class="text-sm text-gray-600">Os valores originais são preservados. Se alterar o valor do serviço, digite no formato {{ $config['formato_valor'] === 'br' ? 'brasileiro (1.234,56)' : 'decimal (1234.56)' }}.</p>
                     <h5 class="font-medium text-sm">Endereço fiscal reconhecido</h5>
                     <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
-                        @foreach(['cep'=>'CEP','municipio'=>'Município','uf'=>'UF','codigo_municipio_ibge'=>'Código IBGE','bairro'=>'Bairro','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento'] as $campo=>$rotulo)
+                        @foreach(['cep'=>'CEP','municipio'=>'Município','uf'=>'UF','codigo_municipio_ibge'=>'Município (IBGE)','bairro'=>'Bairro','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento'] as $campo=>$rotulo)
+                            @if($campo === 'codigo_municipio_ibge')
+                                <div class="block text-sm" wire:key="import-municipio-{{ $linhaEdicao }}">
+                                    <livewire:nfse.seletor-municipio wire:model="edicaoEndereco.codigo_municipio_ibge" rotulo="Município (IBGE)" :key="'import-municipio-'.$linhaEdicao" />
+                                </div>
+                            @else
                             <label class="block text-sm">{{ $rotulo }}
-                                <input type="text" wire:model="edicaoEndereco.{{ $campo }}" maxlength="{{ $campo === 'cep' ? 9 : ($campo === 'uf' ? 2 : ($campo === 'codigo_municipio_ibge' ? 7 : 255)) }}" class="block w-full rounded-md border-gray-300 text-sm">
+                                <input type="text" wire:model="edicaoEndereco.{{ $campo }}" maxlength="{{ $campo === 'cep' ? 9 : ($campo === 'uf' ? 2 : 255) }}" class="block w-full rounded-md border-gray-300 text-sm">
                             </label>
+                            @endif
                         @endforeach
                     </div>
                     <button type="button" wire:click="consultarCepEdicao" wire:loading.attr="disabled" class="text-sm font-medium text-blue-700">Consultar CEP e preencher endereço</button>

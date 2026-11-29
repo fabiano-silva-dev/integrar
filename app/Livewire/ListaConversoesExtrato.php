@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Models\ConversaoExtrato;
 use App\Services\OperadoraStorage;
 use App\Services\ConversaoPdfOfxService;
+use Illuminate\Support\Facades\Auth;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -49,7 +50,11 @@ class ListaConversoesExtrato extends Component
             return null;
         }
 
-        $caminho = OperadoraStorage::resolveAbsolutePath('exports', $conversao->nome_arquivo_ofx);
+        $caminho = OperadoraStorage::resolveAbsolutePath(
+            'exports',
+            $conversao->nome_arquivo_ofx,
+            $conversao->empresa_operadora_id
+        );
 
         if (!$caminho || !file_exists($caminho)) {
             session()->flash('error', 'Arquivo OFX não encontrado no servidor.');
@@ -57,6 +62,59 @@ class ListaConversoesExtrato extends Component
         }
 
         return response()->download($caminho, $conversao->nome_arquivo_ofx);
+    }
+
+    public function downloadPdfErro(int $conversaoId)
+    {
+        if (!$this->podeGerenciarPdfErro()) {
+            session()->flash('error', 'Você não tem permissão para baixar este PDF.');
+            return null;
+        }
+
+        $conversao = $this->buscarConversao($conversaoId);
+
+        if (!$conversao || $conversao->status !== 'erro' || !$conversao->nome_arquivo_pdf) {
+            session()->flash('error', 'PDF de debug não disponível para esta conversão.');
+            return null;
+        }
+
+        $caminho = OperadoraStorage::resolveAbsolutePath(
+            'conversoes-erro',
+            $conversao->nome_arquivo_pdf,
+            $conversao->empresa_operadora_id
+        );
+
+        if (!$caminho || !file_exists($caminho)) {
+            session()->flash('error', 'PDF não encontrado no servidor.');
+            return null;
+        }
+
+        return response()->download($caminho, $conversao->nome_arquivo_origem);
+    }
+
+    public function limparPdfErro(int $conversaoId): void
+    {
+        if (!$this->podeGerenciarPdfErro()) {
+            session()->flash('error', 'Você não tem permissão para remover este PDF.');
+            return;
+        }
+
+        $conversao = $this->buscarConversao($conversaoId);
+
+        if (!$conversao || !$conversao->nome_arquivo_pdf) {
+            session()->flash('error', 'Não há PDF armazenado para esta conversão.');
+            return;
+        }
+
+        $this->servico->removerPdfErro($conversao);
+        session()->flash('success', 'PDF de debug removido com sucesso.');
+    }
+
+    private function podeGerenciarPdfErro(): bool
+    {
+        $user = Auth::user();
+
+        return $user && $user->podeGerenciarPdfConversaoErro();
     }
 
     private function buscarConversao(int $conversaoId): ?ConversaoExtrato
@@ -104,6 +162,7 @@ class ListaConversoesExtrato extends Component
                 ->with('user')
                 ->paginate(15),
             'layoutsDisponiveis' => $layoutsDisponiveis,
+            'podeGerenciarPdfErro' => $this->podeGerenciarPdfErro(),
         ]);
     }
 }

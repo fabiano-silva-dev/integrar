@@ -35,6 +35,11 @@ class OperadoraStorage
         return Storage::path(self::ensureDirectory('exports', $operadoraId));
     }
 
+    public static function conversoesErroDirectory(?int $operadoraId = null): string
+    {
+        return Storage::path(self::ensureDirectory('conversoes-erro', $operadoraId));
+    }
+
     public static function certificadosDirectory(?int $operadoraId = null): string
     {
         return Storage::path(self::ensureDirectory('automacao-fiscal/certificados', $operadoraId));

@@ -211,16 +211,27 @@ async function represent(page: Page, input: WebAccessInput): Promise<void> {
     }
     if (!option) throw new AccessFailure('LAYOUT_CHANGED');
     await option.click();
+    // O Emissor Nacional abre um modal Bootstrap 3 (.in) com input#Inscricao, sem placeholder.
     const dialog = page
         .locator('[role="dialog"]:visible, .modal.show:visible, .modal.in:visible')
+        .filter({
+            has: page.locator(
+                'input#Inscricao[name="Inscricao"], [placeholder*="CPF" i], [placeholder*="CNPJ" i]',
+            ),
+        })
         .first();
     await dialog.waitFor({ state: 'visible', timeout: 8000 });
     const field = dialog
-        .getByRole('textbox', { name: /CPF.*CNPJ|CNPJ.*CPF/i })
+        .locator('input#Inscricao[name="Inscricao"]')
+        .or(dialog.getByRole('textbox', { name: /CPF.*CNPJ|CNPJ.*CPF/i }))
         .or(dialog.getByPlaceholder(/CPF.*CNPJ|CNPJ.*CPF/i))
         .first();
     await field.fill(input.companyDocument);
-    await dialog.getByRole('button', { name: /^Representar$/i }).click();
+    await dialog
+        .locator('#btnRepresentar')
+        .or(dialog.getByRole('button', { name: /^Representar$/i }))
+        .first()
+        .click();
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline) {
         await manual(page);

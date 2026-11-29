@@ -16,6 +16,42 @@ class MunicipiosIbge
         return $item ? $item['nome'].'/'.$item['uf'] : null;
     }
 
+    /** Rótulo Cidade/UF a partir do cadastro do emitente (código IBGE ou nome e UF). */
+    public function rotuloCadastro(?string $codigo, ?string $nome, ?string $uf): string
+    {
+        $codigo = preg_replace('/\D/', '', (string) $codigo) ?? '';
+        $rotulo = $this->rotulo($codigo);
+        if ($rotulo !== null) {
+            return $rotulo;
+        }
+        $resolvido = $this->porNome((string) $nome, (string) $uf);
+
+        return $resolvido !== null
+            ? (string) $this->rotulo($resolvido)
+            : $this->rotuloLivre((string) $nome, (string) $uf);
+    }
+
+    public function uf(string $codigo): ?string
+    {
+        return $this->indice()[$codigo]['uf'] ?? null;
+    }
+
+    public function porNome(string $nome, string $uf): ?string
+    {
+        $nome = $this->normalizar($nome);
+        $uf = strtoupper(trim($uf));
+        if ($nome === '' || ! preg_match('/^[A-Z]{2}$/D', $uf)) {
+            return null;
+        }
+        foreach ($this->indice() as $codigo => $item) {
+            if ($item['uf'] === $uf && $this->normalizar($item['nome']) === $nome) {
+                return (string) $codigo;
+            }
+        }
+
+        return null;
+    }
+
     public function buscar(string $termo, int $limite = 15): array
     {
         $termo = $this->normalizar($termo);
@@ -53,6 +89,17 @@ class MunicipiosIbge
         }
 
         return self::$indice = $indice;
+    }
+
+    private function rotuloLivre(string $nome, string $uf): string
+    {
+        $nome = trim($nome);
+        $uf = strtoupper(trim($uf));
+        if ($nome === '') {
+            return '';
+        }
+
+        return preg_match('/^[A-Z]{2}$/D', $uf) ? $nome.'/'.$uf : $nome;
     }
 
     private function normalizar(string $texto): string

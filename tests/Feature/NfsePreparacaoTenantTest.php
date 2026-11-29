@@ -129,20 +129,77 @@ class NfsePreparacaoTenantTest extends TestCase
             ->assertSee('Tomador fictício')->assertDontSee('Tomador oculto');
     }
 
+    public function test_novo_servico_sugere_o_proximo_codigo_da_empresa(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->service->salvarServico($this->outraEmpresa->id, null, ['codigo' => '9', 'nome' => 'Outro prestador', 'descricao' => 'Outro prestador', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')->call('novoCadastro')->assertSet('form.codigo', '1');
+        $this->service->salvarServico($this->empresa->id, null, ['codigo' => '2', 'nome' => 'Serviço dois', 'descricao' => 'Serviço dois', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $this->service->salvarServico($this->empresa->id, null, ['codigo' => 'S9', 'nome' => 'Serviço legado', 'descricao' => 'Serviço legado', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $servico = $this->service->salvarServico($this->empresa->id, null, ['codigo' => '4', 'nome' => 'Serviço quatro', 'descricao' => 'Serviço quatro', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $tela->call('novoCadastro')->assertSet('form.codigo', '5')
+            ->call('editar', $servico->id)->assertSet('form.codigo', '4');
+    }
+
     public function test_cadastro_servico_pesquisa_e_seleciona_codigos_do_anexo_b(): void
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->empresa->update(['municipio' => 'FAXINAL DO SOTURNO', 'uf' => 'RS', 'codigo_municipio_ibge' => null]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')
-            ->call('novoCadastro')->call('abrirPesquisaTributaria', 'nacional')
-            ->set('buscaCodigoTributario', 'advocacia')->assertSee('171401')
-            ->call('selecionarCodigoTributario', 'nacional', '171401')
+            ->call('novoCadastro')
+            ->assertSee('Serviço prestado')
+            ->assertSee('País')
+            ->assertSee('Município')
+            ->assertSee('Código de Tributação Nacional')
+            ->assertSee('Código de Tributação Municipal')
+            ->assertSee('Item da NBS correspondente ao serviço prestado')
+            ->assertSee('Brasil')
+            ->assertSee('Faxinal do Soturno/RS')
+            ->set('buscaNacional', 'advocacia')->assertSee('17.14.01 -')
+            ->call('escolherCodigoNacional', '171401')
             ->assertSet('form.codigo_tributacao_nacional', '171401')
+            ->assertSee('17.14.01 -')
             ->assertSee('Advocacia')
-            ->call('abrirPesquisaTributaria', 'nbs')
-            ->set('buscaCodigoTributario', '1.0101.11.00')
-            ->call('selecionarCodigoTributario', 'nbs', '101011100')
-            ->assertSet('form.nbs', '101011100')
+            ->assertDontSee('101011100')
+            ->set('buscaNbs', 'criminal')->assertSee('113011000')
+            ->call('escolherNbs', '113011000')
+            ->assertSet('form.nbs', '113011000')
             ->call('limparNbs')->assertSet('form.nbs', '');
+    }
+
+    public function test_nbs_e_codigo_municipal_fora_da_relacao_sao_recusados(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')->call('novoCadastro')
+            ->call('escolherCodigoNacional', '171401')->call('escolherNbs', '101011100')
+            ->assertStatus(422)->assertSet('form.nbs', '');
+        try {
+            $this->service->salvarServico($this->empresa->id, null, [
+                'codigo' => 'S1', 'nome' => 'Advocacia', 'descricao' => 'Advocacia',
+                'codigo_tributacao_nacional' => '171401', 'nbs' => '101011100', 'ativo' => true,
+            ]);
+            $this->fail('A NBS de outro item não pode ser gravada.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('nbs', $e->errors());
+        }
+    }
+
+    public function test_tabelas_oficiais_de_faxinal_e_santa_maria_disponibilizam_o_complemento(): void
+    {
+        $svc = app(\App\Services\Nfse\CatalogoMunicipalNfse::class);
+        $this->empresa->update(['codigo_municipio_ibge' => '4308003']);
+        $faxinal = $svc->consultar($this->empresa->id, '171901');
+        $this->assertSame([['municipal' => '001', 'descricao' => 'Atividades de contabilidade']], $faxinal);
+        $this->empresa->update(['codigo_municipio_ibge' => '4316907']);
+        $santaMaria = $svc->consultar($this->empresa->id, '171901');
+        $this->assertSame([['municipal' => '001', 'descricao' => 'Contabilidade, inclusive serviços técnicos e auxiliares.']], $santaMaria);
+        $this->assertCount(448, $this->linhasMunicipais('4308003'));
+        $this->assertCount(337, $this->linhasMunicipais('4316907'));
+    }
+
+    private function linhasMunicipais(string $ibge): array
+    {
+        return array_values(array_filter(file(resource_path('nfse/municipios/'.$ibge.'.csv'), FILE_IGNORE_NEW_LINES)));
     }
 
     public function test_catalogo_municipal_isola_escritorio_e_municipio(): void
@@ -152,11 +209,11 @@ class NfsePreparacaoTenantTest extends TestCase
         $this->empresaOutroEscritorio->update(['codigo_municipio_ibge' => '4316907']);
         $svc = app(\App\Services\Nfse\CatalogoMunicipalNfse::class);
         $this->assertSame(1, $svc->importar($this->empresa->id, "17.14.01.000|Advocacia\n17.14.01.123|Complemento fictício de teste\n"));
-        $this->assertSame('123', $svc->consultar($this->empresa->id, '171401')[0]['municipal']);
+        $this->assertSame([['municipal' => '123', 'descricao' => 'Complemento fictício de teste']], array_map(fn ($r) => ['municipal' => $r['municipal'], 'descricao' => $r['descricao']], $svc->consultar($this->empresa->id, '171401')));
         $this->assertSame([], $svc->consultar($this->empresa->id, '010101'));
         $this->assertSame([], $svc->consultar($this->outraEmpresa->id, '171401'));
         $this->actingAs(User::factory()->admin()->create(['empresa_operadora_id' => $this->empresaOutroEscritorio->empresa_operadora_id, 'ativo' => true]));
-        $this->assertSame([], $svc->consultar($this->empresaOutroEscritorio->id, '171401'));
+        $this->assertSame([['municipal' => '001', 'descricao' => 'Advocacia']], $svc->consultar($this->empresaOutroEscritorio->id, '171401'));
     }
 
     public function test_operador_nao_substitui_catalogo_municipal(): void
@@ -178,7 +235,7 @@ class NfsePreparacaoTenantTest extends TestCase
             ->call('editar', $tomador->id)->assertSet('formularioAberto', true)
             ->set('form.nome', 'Nome alterado')->call('voltarListagem')
             ->assertSet('formularioAberto', false)->assertSet('form', [])
-            ->assertSee('Tomador fictício')->assertDontSee('Nome alterado')
+            ->assertSee('Tomador fictício')->assertSee('CPF/CNPJ')->assertSee('529.982.247-25')->assertDontSee('Nome alterado')
             ->call('novoCadastro')->assertSet('formularioAberto', true)
             ->set('form.documento', '11144477735')->set('form.nome', 'Novo tomador')
             ->call('salvarCadastro')->assertHasNoErrors()->assertSet('formularioAberto', false)
@@ -190,6 +247,88 @@ class NfsePreparacaoTenantTest extends TestCase
             ->call('salvarCadastro')->assertHasNoErrors()->assertSet('formularioAberto', false)->assertSee('Advocacia');
     }
 
+    public function test_tomador_formata_cep_preenche_uf_e_so_pede_inscricao_com_retencao(): void
+    {
+        \Illuminate\Support\Facades\Cache::forget('nfse:cep:form:v1:97010000');
+        \Illuminate\Support\Facades\Http::fake([
+            'viacep.com.br/*' => \Illuminate\Support\Facades\Http::response([
+                'logradouro' => 'Rua do Acampamento',
+                'bairro' => 'Centro',
+                'localidade' => 'Santa Maria',
+                'uf' => 'RS',
+                'ibge' => '4316907',
+            ]),
+        ]);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'tomadores')->call('novoCadastro')
+            ->assertSeeHtmlInOrder(['CPF/CNPJ', 'Telefone', 'Consultando CEP', 'Município', 'Retenção de ISSQN', 'Código externo'])
+            ->assertSee('x-mask:dynamic', false)
+            ->assertDontSee('wire:model.live.debounce.200ms="form.documento"', false)
+            ->assertDontSee('Inscrição municipal')
+            ->assertSee('O que é o código externo')
+            ->set('retemIssqn', true)->assertSee('Inscrição municipal')
+            ->set('form.documento', '52998224725')->assertSet('form.documento', '529.982.247-25')
+            ->set('form.telefone', '55999998888')->assertSet('form.telefone', '(55) 99999-8888')
+            ->set('form.cep', '97010000')
+            ->assertSet('form.cep', '97010-000')
+            ->assertSet('form.logradouro', 'Rua do Acampamento')
+            ->assertSet('form.bairro', 'Centro')
+            ->assertSet('form.codigo_municipio_ibge', '4316907')
+            ->assertSet('form.uf', 'RS')
+            ->assertSee('Santa Maria\\/RS', false, false)
+            ->assertDontSee('Limpar seleção')
+            ->set('form.codigo_municipio_ibge', '')->assertSet('form.uf', '')
+            ->set('form.codigo_municipio_ibge', '4316907')->assertSet('form.uf', 'RS')
+            ->set('form.email', 'fdasfdas12@f12fda3.dfa===fda--')
+            ->call('salvarCadastro')->assertHasErrors(['email']);
+
+        $tela->set('form.email', 'tomador@example.com')->set('form.nome', 'Tomador com endereço')
+            ->set('retemIssqn', false)->set('form.inscricao_municipal', '12345')
+            ->call('salvarCadastro')->assertHasNoErrors();
+
+        $tomador = Tomador::query()->where('nome', 'Tomador com endereço')->first();
+        $this->assertSame('52998224725', $tomador->documento);
+        $this->assertSame('55999998888', $tomador->telefone);
+        $this->assertSame('97010000', $tomador->cep);
+        $this->assertSame('4316907', $tomador->codigo_municipio_ibge);
+        $this->assertSame('RS', $tomador->uf);
+        $this->assertNull($tomador->inscricao_municipal);
+    }
+
+    public function test_busca_do_cnpj_preenche_o_tomador(): void
+    {
+        \Illuminate\Support\Facades\Cache::forget('nfse:doc:v1:23531703000141');
+        \Illuminate\Support\Facades\Http::fake([
+            'brasilapi.com.br/*' => \Illuminate\Support\Facades\Http::response([
+                'razao_social' => 'Tomador Consultado Ltda',
+                'email' => 'tomador@example.com',
+                'ddd_telefone_1' => '55999998888',
+                'cep' => '97010000',
+                'logradouro' => 'Rua do Acampamento',
+                'numero' => '50',
+                'bairro' => 'Centro',
+                'municipio' => 'Santa Maria',
+                'uf' => 'RS',
+                'codigo_municipio_ibge' => '4316907',
+            ]),
+        ]);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'tomadores')->call('novoCadastro')
+            ->assertSee('Buscar dados do CPF ou CNPJ')
+            ->set('form.documento', '23531703000141')
+            ->call('consultarDocumento')
+            ->assertSet('form.nome', 'Tomador Consultado Ltda')
+            ->assertSet('form.email', 'tomador@example.com')
+            ->assertSet('form.telefone', '(55) 99999-8888')
+            ->assertSet('form.cep', '97010-000')
+            ->assertSet('form.logradouro', 'Rua do Acampamento')
+            ->assertSet('form.numero', '50')
+            ->assertSet('form.codigo_municipio_ibge', '4316907')
+            ->assertSet('form.uf', 'RS')
+            ->assertSee('Santa Maria\\/RS', false, false)
+            ->assertHasNoErrors();
+    }
+
     public function test_nota_avulsa_inicia_na_listagem_e_fecha_apos_gravar_rascunho(): void
     {
         $this->habilitar();
@@ -198,7 +337,9 @@ class NfsePreparacaoTenantTest extends TestCase
         Livewire::test(CentralEmissao::class)->assertSee('Notas de serviço')
             ->assertSet('formularioAberto', false)->assertDontSee('wire:submit="salvarNota"', false)
             ->set('competencia', '2026-11')->call('novaNota')
-            ->assertSet('formularioAberto', true)->set('nota.tomador_id', $dados['tomador_id'])
+            ->assertSet('formularioAberto', true)
+            ->assertSee('inputmode="decimal"', false)
+            ->set('nota.tomador_id', $dados['tomador_id'])
             ->set('nota.servico_id', $dados['servico_id'])->set('nota.valor', '123.45')
             ->set('nota.competencia', '2026-11-01')->call('salvarNota')->assertHasNoErrors()
             ->assertSet('formularioAberto', false)->assertSee('Rascunho — não transmitida');

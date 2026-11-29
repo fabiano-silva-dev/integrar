@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
+use Illuminate\Support\Facades\Storage;
 
 class ConversaoPdfOfxService
 {
@@ -426,12 +427,49 @@ class ConversaoPdfOfxService
         ]);
     }
 
-    public function registrarErro(ConversaoExtrato $conversao, string $mensagem): void
+    public function registrarErro(ConversaoExtrato $conversao, string $mensagem, ?string $nomeArquivoPdf = null): void
     {
         $conversao->update([
             'status' => 'erro',
             'erro_mensagem' => $mensagem,
+            'nome_arquivo_pdf' => $nomeArquivoPdf,
         ]);
+    }
+
+    public function preservarPdfErro(ConversaoExtrato $conversao, string $caminhoRelativoTemp): ?string
+    {
+        if (!Storage::exists($caminhoRelativoTemp)) {
+            return null;
+        }
+
+        $nomeOriginal = basename($conversao->nome_arquivo_origem);
+        $nomeSeguro = preg_replace('/[^\w\.\-]+/u', '_', $nomeOriginal) ?: 'extrato.pdf';
+        $nomeArquivo = $conversao->id . '_' . $nomeSeguro;
+        $destinoDir = OperadoraStorage::ensureDirectory('conversoes-erro', $conversao->empresa_operadora_id);
+        $destinoRelativo = $destinoDir . '/' . basename($nomeArquivo);
+
+        Storage::move($caminhoRelativoTemp, $destinoRelativo);
+
+        return basename($nomeArquivo);
+    }
+
+    public function removerPdfErro(ConversaoExtrato $conversao): void
+    {
+        if (!$conversao->nome_arquivo_pdf) {
+            return;
+        }
+
+        $relative = OperadoraStorage::resolveRelativePath(
+            'conversoes-erro',
+            $conversao->nome_arquivo_pdf,
+            $conversao->empresa_operadora_id
+        );
+
+        if ($relative) {
+            OperadoraStorage::delete($relative);
+        }
+
+        $conversao->update(['nome_arquivo_pdf' => null]);
     }
 
     public function parsearSaida(string $saida): array

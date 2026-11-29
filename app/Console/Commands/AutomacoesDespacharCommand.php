@@ -31,6 +31,7 @@ class AutomacoesDespacharCommand extends Command
                 })
                 ->whereHas('empresaIntegracao', fn ($q) => $q->where('ativo', true))
                 ->whereHas('agenda', fn ($q) => $q->where('ativo', true)->where('frequencia', '!=', 'manual'))
+                ->whereHas('empresaOperadora', fn ($q) => $q->where('ativo', true))
                 ->limit(100)
                 ->get();
 
@@ -42,50 +43,63 @@ class AutomacoesDespacharCommand extends Command
                     continue;
                 }
 
-                [$periodoInicio, $periodoFim] = $proximas->periodoConsulta(
-                    (int) $vinculo->empresa_operadora_id,
-                    $agora
-                );
+                $parametrosBase = (array) ($vinculo->parametros ?? []);
+                $modos = $proximas->modosPeriodoDoVinculo($parametrosBase);
+                $criouAlguma = false;
 
-                $idempotency = sprintf(
-                    'agenda:%d:%s',
-                    $vinculo->id,
-                    $agora->format('YmdHi')
-                );
+                foreach ($modos as $modo) {
+                    [$periodoInicio, $periodoFim] = $proximas->periodoConsultaPorModo(
+                        (int) $vinculo->empresa_operadora_id,
+                        $agora,
+                        $modo
+                    );
 
-                $existe = AutomacaoExecucao::withoutGlobalScope('operadora')
-                    ->where('empresa_operadora_id', $vinculo->empresa_operadora_id)
-                    ->where('idempotency_key', $idempotency)
-                    ->exists();
+                    $idempotency = sprintf(
+                        'agenda:%d:%s:%s',
+                        $vinculo->id,
+                        $modo,
+                        $agora->format('YmdHi')
+                    );
 
-                if ($existe) {
-                    continue;
+                    $existe = AutomacaoExecucao::withoutGlobalScope('operadora')
+                        ->where('empresa_operadora_id', $vinculo->empresa_operadora_id)
+                        ->where('idempotency_key', $idempotency)
+                        ->exists();
+
+                    if ($existe) {
+                        continue;
+                    }
+
+                    $parametros = $parametrosBase;
+                    $parametros['periodo_modo'] = $modo;
+
+                    $execucao = AutomacaoExecucao::create([
+                        'empresa_operadora_id' => $vinculo->empresa_operadora_id,
+                        'empresa_id' => $vinculo->empresaIntegracao->empresa_id,
+                        'empresa_integracao_id' => $vinculo->empresa_integracao_id,
+                        'portal_recurso_id' => $vinculo->portal_recurso_id,
+                        'agenda_automacao_id' => $vinculo->agenda_automacao_id,
+                        'gatilho' => 'agendado',
+                        'periodo_inicio' => $periodoInicio->toDateString(),
+                        'periodo_fim' => $periodoFim->toDateString(),
+                        'status' => 'na_fila',
+                        'mensagem_usuario' => 'Execução agendada enfileirada.',
+                        'etapa_atual' => 'na_fila',
+                        'parametros' => $parametros,
+                        'idempotency_key' => $idempotency,
+                    ]);
+
+                    ExecutarAutomacaoPortalJob::dispatch($execucao->id)->onQueue('automacoes');
+                    $criouAlguma = true;
+                    $despachadas++;
                 }
 
-                $execucao = AutomacaoExecucao::create([
-                    'empresa_operadora_id' => $vinculo->empresa_operadora_id,
-                    'empresa_id' => $vinculo->empresaIntegracao->empresa_id,
-                    'empresa_integracao_id' => $vinculo->empresa_integracao_id,
-                    'portal_recurso_id' => $vinculo->portal_recurso_id,
-                    'agenda_automacao_id' => $vinculo->agenda_automacao_id,
-                    'gatilho' => 'agendado',
-                    'periodo_inicio' => $periodoInicio->toDateString(),
-                    'periodo_fim' => $periodoFim->toDateString(),
-                    'status' => 'na_fila',
-                    'mensagem_usuario' => 'Execução agendada enfileirada.',
-                    'etapa_atual' => 'na_fila',
-                    'parametros' => $vinculo->parametros ?? [],
-                    'idempotency_key' => $idempotency,
-                ]);
-
-                ExecutarAutomacaoPortalJob::dispatch($execucao->id)->onQueue('automacoes');
-
-                $vinculo->update([
-                    'last_run_at' => $agora,
-                    'next_run_at' => $proximas->calcular($agenda, $agora),
-                ]);
-
-                $despachadas++;
+                if ($criouAlguma) {
+                    $vinculo->update([
+                        'last_run_at' => $agora,
+                        'next_run_at' => $proximas->calcular($agenda, $agora),
+                    ]);
+                }
             }
 
             $this->info("Despachadas {$despachadas} execução(ões).");

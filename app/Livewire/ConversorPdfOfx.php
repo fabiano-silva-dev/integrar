@@ -239,6 +239,7 @@ class ConversorPdfOfx extends Component
 
         $conversao = null;
         $arquivosTemporarios = [];
+        $caminhoPdfRelativo = null;
 
         try {
             $this->status = 'processando';
@@ -255,6 +256,7 @@ class ConversorPdfOfx extends Component
             if ($ehEnriquecido) {
                 $mapeados = $this->salvarArquivosBanrisulPorTipo($arquivosTemporarios);
                 $caminhoEntrada = $mapeados['extrato'];
+                $caminhoPdfRelativo = $mapeados['extrato_relativo'];
                 $caminhoPix = $mapeados['pix'];
                 $caminhoPagamentos = $mapeados['pagamentos'];
                 $indiceExtrato = array_search('extrato', $this->tipos_arquivos_banrisul, true);
@@ -263,9 +265,9 @@ class ConversorPdfOfx extends Component
                     : 'banrisul-extrato.pdf';
             } else {
                 $nomeOriginal = basename($this->arquivo->getClientOriginalName());
-                $caminhoOriginal = $this->arquivo->store(OperadoraStorage::ensureDirectory('temp'));
-                $caminhoEntrada = Storage::path($caminhoOriginal);
-                $arquivosTemporarios[] = $caminhoOriginal;
+                $caminhoPdfRelativo = $this->arquivo->store(OperadoraStorage::ensureDirectory('temp'));
+                $caminhoEntrada = Storage::path($caminhoPdfRelativo);
+                $arquivosTemporarios[] = $caminhoPdfRelativo;
 
                 if (!file_exists($caminhoEntrada)) {
                     throw new \Exception('Arquivo não foi salvo corretamente.');
@@ -341,7 +343,17 @@ class ConversorPdfOfx extends Component
             $this->arquivo_gerado = $nomeOfx;
             $this->mensagem_status = 'Conversão concluída com sucesso!';
         } catch (\Exception $e) {
+            $nomePdfPreservado = null;
+
+            if ($conversao && $caminhoPdfRelativo) {
+                $nomePdfPreservado = $this->servico->preservarPdfErro($conversao, $caminhoPdfRelativo);
+            }
+
             foreach ($arquivosTemporarios as $arquivoTemp) {
+                if ($arquivoTemp === $caminhoPdfRelativo && $nomePdfPreservado) {
+                    continue;
+                }
+
                 Storage::delete($arquivoTemp);
             }
 
@@ -349,7 +361,7 @@ class ConversorPdfOfx extends Component
             $this->mensagem_status = 'Erro: ' . $e->getMessage();
 
             if ($conversao) {
-                $this->servico->registrarErro($conversao, $e->getMessage());
+                $this->servico->registrarErro($conversao, $e->getMessage(), $nomePdfPreservado);
             }
 
             Log::error('Erro na conversão PDF->OFX', [
@@ -582,12 +594,13 @@ class ConversorPdfOfx extends Component
 
     /**
      * @param  array<int, string>  $arquivosTemporarios
-     * @return array{extrato: string, pix: ?string, pagamentos: ?string}
+     * @return array{extrato: string, extrato_relativo: string, pix: ?string, pagamentos: ?string}
      */
     private function salvarArquivosBanrisulPorTipo(array &$arquivosTemporarios): array
     {
         $mapa = [
             'extrato' => null,
+            'extrato_relativo' => null,
             'pix' => null,
             'pagamentos' => null,
         ];
@@ -601,9 +614,13 @@ class ConversorPdfOfx extends Component
             $relativo = $arquivo->store(OperadoraStorage::ensureDirectory('temp'));
             $arquivosTemporarios[] = $relativo;
             $mapa[$tipo] = Storage::path($relativo);
+
+            if ($tipo === 'extrato') {
+                $mapa['extrato_relativo'] = $relativo;
+            }
         }
 
-        if (empty($mapa['extrato'])) {
+        if (empty($mapa['extrato']) || empty($mapa['extrato_relativo'])) {
             throw new \RuntimeException('É necessário o PDF do extrato.');
         }
 

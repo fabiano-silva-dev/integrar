@@ -186,18 +186,30 @@ class NfseNacionalPortal implements PortalAutomacao
 
         $usarPeriodoExecucao = $execucao->gatilho === 'agendado';
 
+        $periodoInicial = $usarPeriodoExecucao
+            ? optional($execucao->periodo_inicio)->format('Y-m-d')
+            : ($p['periodo_inicial']
+                ?? $p['periodo_inicio']
+                ?? optional($execucao->periodo_inicio)->format('Y-m-d'));
+        $periodoFinal = $usarPeriodoExecucao
+            ? optional($execucao->periodo_fim)->format('Y-m-d')
+            : ($p['periodo_final']
+                ?? $p['periodo_fim']
+                ?? optional($execucao->periodo_fim)->format('Y-m-d'));
+
+        // Portal Nacional: períodos superiores a 30 dias são rejeitados.
+        if ($periodoInicial && $periodoFinal) {
+            $inicio = \Carbon\Carbon::parse($periodoInicial)->startOfDay();
+            $fim = \Carbon\Carbon::parse($periodoFinal)->startOfDay();
+            if ($inicio->diffInDays($fim) > 30) {
+                $periodoInicial = $fim->copy()->subDays(30)->toDateString();
+            }
+        }
+
         return [
             'tipo' => $p['tipo'] ?? $tipo,
-            'periodoInicial' => $usarPeriodoExecucao
-                ? optional($execucao->periodo_inicio)->format('Y-m-d')
-                : ($p['periodo_inicial']
-                    ?? $p['periodo_inicio']
-                    ?? optional($execucao->periodo_inicio)->format('Y-m-d')),
-            'periodoFinal' => $usarPeriodoExecucao
-                ? optional($execucao->periodo_fim)->format('Y-m-d')
-                : ($p['periodo_final']
-                    ?? $p['periodo_fim']
-                    ?? optional($execucao->periodo_fim)->format('Y-m-d')),
+            'periodoInicial' => $periodoInicial,
+            'periodoFinal' => $periodoFinal,
             'busca' => trim((string) ($p['busca'] ?? '')),
         ];
     }

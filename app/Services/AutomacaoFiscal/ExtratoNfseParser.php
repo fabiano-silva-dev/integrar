@@ -249,7 +249,9 @@ class ExtratoNfseParser
             'valor_bc_icms_st' => 0.0,
             'valor_icms_st' => 0.0,
             'cfop' => null,
-            'situacao' => trim((string) ($mapa['Sit'] ?? '')) ?: null,
+            'situacao' => (($sit = trim((string) ($mapa['Sit'] ?? ''))) !== ''
+                ? mb_substr($sit, 0, 64)
+                : null),
             'entrada_saida' => $entradaSaida,
             'origem' => 'nfse_nacional_extrato_txt',
             'dados_complementares' => [

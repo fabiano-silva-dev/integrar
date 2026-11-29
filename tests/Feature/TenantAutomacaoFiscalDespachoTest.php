@@ -48,7 +48,7 @@ class TenantAutomacaoFiscalDespachoTest extends TestCase
         AutomacaoConfiguracao::query()->create([
             'empresa_operadora_id' => $this->operadora->id,
             'timezone' => 'America/Sao_Paulo',
-            'periodo_padrao_dias' => 30,
+            'periodo_padrao_dias' => 31,
             'max_execucoes_simultaneas' => 1,
             'politica_tentativas' => 3,
             'retencao_logs_dias' => 90,
@@ -82,7 +82,8 @@ class TenantAutomacaoFiscalDespachoTest extends TestCase
         $this->assertSame($agenda->id, $execucao->agenda_automacao_id);
         $this->assertNotNull($execucao->periodo_inicio);
         $this->assertNotNull($execucao->periodo_fim);
-        $this->assertEquals(30, (int) $execucao->periodo_inicio->diffInDays($execucao->periodo_fim));
+        $this->assertSame($execucao->periodo_inicio->month, $execucao->periodo_fim->month);
+        $this->assertLessThanOrEqual(31, (int) $execucao->periodo_inicio->diffInDays($execucao->periodo_fim));
 
         $vinculo->refresh();
         $this->assertNotNull($vinculo->last_run_at);
@@ -109,7 +110,71 @@ class TenantAutomacaoFiscalDespachoTest extends TestCase
             ->where('gatilho', 'agendado')
             ->firstOrFail();
 
-        $this->assertEquals(30, (int) $execucao->periodo_inicio->diffInDays($execucao->periodo_fim));
+        $this->assertSame($execucao->periodo_inicio->month, $execucao->periodo_fim->month);
+        $this->assertLessThanOrEqual(31, (int) $execucao->periodo_inicio->diffInDays($execucao->periodo_fim));
+    }
+
+    public function test_periodo_consulta_respeita_mes_inteiro_sefaz(): void
+    {
+        $service = app(\App\Services\AutomacaoFiscal\AgendaAutomacaoProximaExecucaoService::class);
+        [$inicio, $fim] = $service->periodoConsulta(
+            $this->operadora->id,
+            \Carbon\Carbon::parse('2026-01-31 10:00:00', 'America/Sao_Paulo')
+        );
+
+        $this->assertSame('2026-01-01', $inicio->toDateString());
+        $this->assertSame('2026-01-31', $fim->toDateString());
+        $this->assertSame($inicio->month, $fim->month);
+    }
+
+    public function test_despachar_enfileira_mes_atual_e_anterior_quando_configurado(): void
+    {
+        Queue::fake();
+
+        [, $vinculo] = $this->criarVinculoComAgenda('ecac_rs', 'nfe_emitidas', [
+            'modelo' => 'nfe',
+            'operacao' => 'saida-consulente',
+            'periodo_modos' => ['mes_atual', 'mes_anterior'],
+        ]);
+
+        Artisan::call('automacoes:despachar');
+
+        $execucoes = AutomacaoExecucao::withoutGlobalScope('operadora')
+            ->where('empresa_operadora_id', $this->operadora->id)
+            ->where('portal_recurso_id', $vinculo->portal_recurso_id)
+            ->where('gatilho', 'agendado')
+            ->orderBy('id')
+            ->get();
+
+        $this->assertCount(2, $execucoes);
+        $modos = $execucoes->map(fn ($e) => $e->parametros['periodo_modo'] ?? null)->all();
+        $this->assertSame(['mes_atual', 'mes_anterior'], $modos);
+        $this->assertSame(
+            now('America/Sao_Paulo')->month,
+            $execucoes[0]->periodo_inicio->month
+        );
+        $this->assertSame(
+            now('America/Sao_Paulo')->subMonthNoOverflow()->month,
+            $execucoes[1]->periodo_inicio->month
+        );
+    }
+
+    public function test_despachar_ignora_escritorio_desativado(): void
+    {
+        Queue::fake();
+
+        $this->criarVinculoComAgenda('ecac_rs', 'nfe_emitidas', [
+            'modelo' => 'nfe',
+            'operacao' => 'saida-consulente',
+        ]);
+
+        $this->operadora->update(['ativo' => false]);
+
+        Artisan::call('automacoes:despachar');
+
+        $this->assertSame(0, AutomacaoExecucao::withoutGlobalScope('operadora')
+            ->where('empresa_operadora_id', $this->operadora->id)
+            ->count());
     }
 
     public function test_montar_params_agendado_ignora_datas_fixas_do_vinculo_ecac(): void

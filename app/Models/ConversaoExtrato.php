@@ -20,6 +20,7 @@ class ConversaoExtrato extends Model
         'layout',
         'nome_arquivo_origem',
         'nome_arquivo_ofx',
+        'nome_arquivo_pdf',
         'status',
         'erro_mensagem',
         'total_lancamentos',

@@ -5,6 +5,7 @@ namespace App\Livewire\Nfse;
 use App\Models\Nfse\Recorrencia;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
+use App\Services\Nfse\ComboboxNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\RecorrenciasNfse;
 use Livewire\Attributes\Locked;
@@ -20,6 +21,8 @@ class Recorrencias extends Component
     public string $mes = '';
     public array $form = [];
     public string $busca = '';
+    public string $buscaTomador = '';
+    public string $buscaServico = '';
     #[Locked]
     public bool $formularioAberto = false;
     public array $reajuste = [];
@@ -47,6 +50,7 @@ class Recorrencias extends Component
     {
         $this->formularioAberto = false;
         $this->form = $this->reajuste = [];
+        $this->buscaTomador = $this->buscaServico = '';
         $this->reajustando = null;
         $this->resetValidation();
     }
@@ -70,12 +74,47 @@ class Recorrencias extends Component
 
     public function updatedFormServicoId($id): void
     {
+        $this->aplicarServico($id);
+    }
+
+    public function escolherTomador(string $id): void
+    {
+        abort_unless($this->formularioAberto && ! $this->reajustando, 422);
+        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail((int) $id);
+        $this->form['tomador_id'] = $tomador->id;
+        $this->buscaTomador = '';
+    }
+
+    public function limparTomador(): void
+    {
+        abort_unless($this->formularioAberto && ! $this->reajustando, 422);
+        $this->form['tomador_id'] = '';
+        $this->buscaTomador = '';
+    }
+
+    public function escolherServico(string $id): void
+    {
+        $this->aplicarServico($id);
+        $this->buscaServico = '';
+    }
+
+    public function limparServico(): void
+    {
+        abort_unless($this->formularioAberto && ! $this->reajustando, 422);
+        $this->form['servico_id'] = '';
+        $this->buscaServico = '';
+    }
+
+    private function aplicarServico($id): void
+    {
         abort_unless($this->formularioAberto && ! $this->reajustando, 422);
         if (! $id) {
             return;
         }
         $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
         $servico = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($id);
+        $this->form['servico_id'] = $servico->id;
         $this->form['descricao'] = $servico->descricao;
         $this->form['valor'] = $servico->valor_padrao ?? '';
     }
@@ -156,6 +195,9 @@ class Recorrencias extends Component
                     ->orWhereIn('tomador_id', $tomadores->filter(fn ($t) => mb_stripos($t->nome, $busca) !== false || str_contains((string) $t->documento, $busca))->pluck('id'))
                     ->orWhereIn('servico_id', $servicos->filter(fn ($s) => mb_stripos($s->nome, $busca) !== false)->pluck('id'));
             }))->latest('id')->paginate(20, ['*'], 'paginaRecorrencias');
-        return view('livewire.nfse.recorrencias', compact('tomadores', 'servicos', 'contratos'));
+        $opcoesTomador = $this->formularioAberto ? ComboboxNfse::filtrar($tomadores->where('ativo', true), $this->buscaTomador, fn ($t) => $t->id, fn ($t) => $t->nome, fn ($t) => $t->documento) : [];
+        $opcoesServico = $this->formularioAberto ? ComboboxNfse::filtrar($servicos->where('ativo', true), $this->buscaServico, fn ($s) => $s->id, fn ($s) => $s->nome) : [];
+
+        return view('livewire.nfse.recorrencias', compact('tomadores', 'servicos', 'contratos', 'opcoesTomador', 'opcoesServico'));
     }
 }

@@ -30,17 +30,70 @@ class AgendaAutomacaoProximaExecucaoService
      */
     public function periodoConsulta(int $operadoraId, Carbon $referencia): array
     {
+        return $this->periodoConsultaPorModo($operadoraId, $referencia, 'mes_atual');
+    }
+
+    /**
+     * Resolve o intervalo de consulta conforme o modo (SEFAZ: um mês por execução).
+     *
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    public function periodoConsultaPorModo(int $operadoraId, Carbon $referencia, string $modo): array
+    {
         $config = AutomacaoConfiguracao::withoutGlobalScope('operadora')
             ->where('empresa_operadora_id', $operadoraId)
             ->first();
 
-        // NFS-e rejeita > 30 dias; e-CAC aceita até 31 — 30 atende ambos.
-        $dias = min(30, max(1, (int) ($config?->periodo_padrao_dias ?? 30)));
         $tz = $config?->timezone ?: 'America/Sao_Paulo';
-        $fim = $referencia->copy()->timezone($tz)->startOfDay();
+        $agora = $referencia->copy()->timezone($tz)->startOfDay();
+
+        if ($modo === 'mes_anterior') {
+            $ref = $agora->copy()->subMonthNoOverflow();
+
+            return [$ref->copy()->startOfMonth(), $ref->copy()->endOfMonth()];
+        }
+
+        // e-CAC/SEFAZ: até 31 dias e, na prática, período dentro do mesmo mês.
+        $dias = min(31, max(1, (int) ($config?->periodo_padrao_dias ?? 31)));
+        $fim = $agora->copy();
         $inicio = $fim->copy()->subDays($dias);
+        $inicioMes = $fim->copy()->startOfMonth();
+
+        // Não cruza o mês: SEFAZ aceita o mês inteiro (ex.: 01–31), mesmo com 31 dias.
+        if ($inicio->lt($inicioMes)) {
+            $inicio = $inicioMes;
+        }
 
         return [$inicio, $fim];
+    }
+
+    /**
+     * Modos de período a despachar a partir dos parâmetros do vínculo.
+     *
+     * @param  array<string, mixed>|null  $parametros
+     * @return list<string>
+     */
+    public function modosPeriodoDoVinculo(?array $parametros): array
+    {
+        $modos = $parametros['periodo_modos'] ?? null;
+        if (is_array($modos) && $modos !== []) {
+            $saida = [];
+            foreach ($modos as $modo) {
+                $modo = (string) $modo;
+                if (in_array($modo, ['mes_atual', 'mes_anterior'], true)) {
+                    $saida[] = $modo;
+                }
+            }
+
+            return $saida !== [] ? array_values(array_unique($saida)) : ['mes_atual'];
+        }
+
+        $modo = (string) ($parametros['periodo_modo'] ?? '');
+        if (in_array($modo, ['mes_atual', 'mes_anterior'], true)) {
+            return [$modo];
+        }
+
+        return ['mes_atual'];
     }
 
     /**

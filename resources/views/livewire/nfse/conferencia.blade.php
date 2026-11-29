@@ -36,10 +36,18 @@
                 @if(isset($versaoEdicao[$nota->id]))
                     <tr wire:key="conf-editar-{{ $nota->id }}"><td colspan="8" class="p-3 bg-gray-50">
                         <form wire:submit="salvarEdicao" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <label class="block text-sm">Tomador<select wire:model="edicao.tomador_id" @disabled($nota->recorrencia_id) required class="w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach($tomadores as $tomador)<option value="{{ $tomador->id }}">{{ $tomador->nome }} — {{ $tomador->documento }}</option>@endforeach</select></label>
+                            <div class="block text-sm">Tomador
+                                @php $tomadorEdicao = $tomadores->firstWhere('id', (int) ($edicao['tomador_id'] ?? 0)); @endphp
+                                <x-nfse.combobox :bloqueado="(bool) $nota->recorrencia_id" :selecionado="filled($edicao['tomador_id'] ?? null)" :rotulo="$tomadorEdicao ? $tomadorEdicao->nome.' — '.$tomadorEdicao->documento : ''" busca-model="buscaTomadorEdicao" :busca-valor="$buscaTomadorEdicao" :resultados="$opcoesTomadorEdicao" selecionar-method="escolherTomadorEdicao" limpar-method="limparTomadorEdicao" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($edicao['tomador_id'] ?? null) && $opcoesTomadorEdicao === []" />
+                            </div>
                             <label class="block text-sm">Competência<input type="date" wire:model="edicao.competencia" required class="w-full rounded-md border-gray-300"></label>
-                            <label class="block text-sm">Serviço<select wire:model="edicao.servico_id" @disabled($nota->recorrencia_id) required class="w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach($servicos as $servico)<option value="{{ $servico->id }}">{{ $servico->nome }}</option>@endforeach</select></label>
-                            <label class="block text-sm">Valor<input type="number" min="0.01" step="0.01" wire:model="edicao.valor" required class="w-full rounded-md border-gray-300"></label>
+                            <div class="block text-sm">Serviço
+                                @php $servicoEdicao = $servicos->firstWhere('id', (int) ($edicao['servico_id'] ?? 0)); @endphp
+                                <x-nfse.combobox :bloqueado="(bool) $nota->recorrencia_id" :selecionado="filled($edicao['servico_id'] ?? null)" :rotulo="$servicoEdicao->nome ?? ''" busca-model="buscaServicoEdicao" :busca-valor="$buscaServicoEdicao" :resultados="$opcoesServicoEdicao" selecionar-method="escolherServicoEdicao" limpar-method="limparServicoEdicao" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($edicao['servico_id'] ?? null) && $opcoesServicoEdicao === []" />
+                            </div>
+                            <label class="block text-sm">Valor
+                                <x-nfse.input-moeda wire:model="edicao.valor" required class="w-full rounded-md border-gray-300" />
+                            </label>
                             <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="edicao.descricao" required rows="3" class="w-full rounded-md border-gray-300"></textarea></label>
                             <div class="flex gap-2 md:col-span-2"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar revisão</button><button type="button" wire:click="cancelarEdicao" class="bg-white px-4 py-2 rounded-lg">Cancelar</button></div>
                         </form>
@@ -56,8 +64,13 @@
             <h3 class="font-bold text-gray-800">Alterar selecionadas</h3>
             <p class="text-sm text-gray-600">Somente os campos preenchidos serão alterados; a descrição não muda automaticamente ao trocar o serviço.</p>
             <form wire:submit="alterarMassa" class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
-                <label class="block text-sm">Serviço<select wire:model="massa.servico_id" class="w-full rounded-md border-gray-300"><option value="">Manter atual</option>@foreach($servicos as $servico)<option value="{{ $servico->id }}">{{ $servico->nome }}</option>@endforeach</select></label>
-                <label class="block text-sm">Valor<input type="number" min="0.01" step="0.01" wire:model="massa.valor" placeholder="Manter atual" class="w-full rounded-md border-gray-300"></label>
+                <div class="block text-sm">Serviço
+                    @php $servicoMassa = $servicos->firstWhere('id', (int) ($massa['servico_id'] ?? 0)); @endphp
+                    <x-nfse.combobox :selecionado="filled($massa['servico_id'] ?? null)" :rotulo="$servicoMassa->nome ?? ''" busca-model="buscaServicoMassa" :busca-valor="$buscaServicoMassa" :resultados="$opcoesServicoMassa" selecionar-method="escolherServicoMassa" limpar-method="limparServicoMassa" placeholder="Manter atual — busque para trocar" vazio="Nenhum serviço encontrado." :sem-resultados="blank($massa['servico_id'] ?? null) && $opcoesServicoMassa === [] && $buscaServicoMassa !== ''" />
+                </div>
+                <label class="block text-sm">Valor
+                    <x-nfse.input-moeda wire:model="massa.valor" placeholder="Manter atual" class="w-full rounded-md border-gray-300" />
+                </label>
                 <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="massa.descricao" rows="2" placeholder="Manter atual" class="w-full rounded-md border-gray-300"></textarea></label>
                 <div><button type="submit" wire:confirm="Aplicar os campos preenchidos a todas as notas selecionadas?" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Aplicar alterações</button></div>
             </form>

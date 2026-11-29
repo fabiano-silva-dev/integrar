@@ -48,7 +48,8 @@ export const extractNfeNfceParamsSchema = z
       return;
     }
     const days = Math.round((end.getTime() - start.getTime()) / 86_400_000);
-    if (days > 30) {
+    // SEFAZ: "Máx. 31 dias" — aceita o mês inteiro (ex.: 01/01–31/01).
+    if (days > 31) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Período máximo de 31 dias',

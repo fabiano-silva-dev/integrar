@@ -9,12 +9,15 @@ use Livewire\Component;
 class SeletorMunicipio extends Component
 {
     #[Modelable]
-    public string $codigo = '';
+    public $codigo = '';
+
+    public string $rotulo = 'Município da prestação';
 
     public string $busca = '';
 
     public function mount(MunicipiosIbge $municipios): void
     {
+        $this->codigo = (string) $this->codigo;
         $this->busca = $municipios->rotulo($this->codigo) ?? '';
     }
 
@@ -27,6 +30,7 @@ class SeletorMunicipio extends Component
 
     public function updatedCodigo(MunicipiosIbge $municipios): void
     {
+        $this->codigo = (string) $this->codigo;
         $rotulo = $municipios->rotulo($this->codigo) ?? '';
         if ($rotulo !== '') {
             $this->busca = $rotulo;
@@ -41,13 +45,28 @@ class SeletorMunicipio extends Component
         $this->busca = $rotulo;
     }
 
+    public function limpar(): void
+    {
+        $this->codigo = '';
+        $this->busca = '';
+    }
+
     public function render()
     {
         $municipios = app(MunicipiosIbge::class);
-        $rotulo = $municipios->rotulo($this->codigo);
+        $this->codigo = (string) $this->codigo;
+        $rotuloAtual = $municipios->rotulo($this->codigo) ?? '';
+        if ($rotuloAtual !== '' && $this->busca !== $rotuloAtual) {
+            $this->busca = $rotuloAtual;
+        }
         $termo = trim($this->busca);
-        $resultados = $termo !== '' && $termo !== $rotulo ? $municipios->buscar($termo) : [];
+        $resultados = $termo !== '' && $termo !== $rotuloAtual ? $municipios->buscar($termo) : [];
+        $opcoes = array_map(fn (array $municipio) => [
+            'valor' => $municipio['codigo'],
+            'titulo' => $municipio['nome'].'/'.$municipio['uf'],
+            'detalhe' => '',
+        ], $resultados);
 
-        return view('livewire.nfse.seletor-municipio', compact('resultados'));
+        return view('livewire.nfse.seletor-municipio', compact('rotuloAtual', 'opcoes'));
     }
 }

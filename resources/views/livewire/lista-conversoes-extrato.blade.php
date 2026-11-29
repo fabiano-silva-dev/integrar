@@ -146,16 +146,32 @@
                                 @endif
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                                @if($conversao->status === 'concluida' && $conversao->nome_arquivo_ofx)
-                                    <button
-                                        wire:click="downloadOfx({{ $conversao->id }})"
-                                        class="text-indigo-600 hover:text-indigo-900"
-                                    >
-                                        Baixar OFX
-                                    </button>
-                                @else
-                                    <span class="text-gray-400">—</span>
-                                @endif
+                                <div class="flex flex-col gap-1">
+                                    @if($conversao->status === 'concluida' && $conversao->nome_arquivo_ofx)
+                                        <button
+                                            wire:click="downloadOfx({{ $conversao->id }})"
+                                            class="text-indigo-600 hover:text-indigo-900 text-left"
+                                        >
+                                            Baixar OFX
+                                        </button>
+                                    @elseif($conversao->status === 'erro' && $conversao->nome_arquivo_pdf && $podeGerenciarPdfErro)
+                                        <button
+                                            wire:click="downloadPdfErro({{ $conversao->id }})"
+                                            class="text-indigo-600 hover:text-indigo-900 text-left"
+                                        >
+                                            Baixar PDF
+                                        </button>
+                                        <button
+                                            wire:click="limparPdfErro({{ $conversao->id }})"
+                                            wire:confirm="Remover o PDF armazenado para debug desta conversão?"
+                                            class="text-red-600 hover:text-red-900 text-left"
+                                        >
+                                            Limpar PDF
+                                        </button>
+                                    @else
+                                        <span class="text-gray-400">—</span>
+                                    @endif
+                                </div>
                             </td>
                         </tr>
                     @empty

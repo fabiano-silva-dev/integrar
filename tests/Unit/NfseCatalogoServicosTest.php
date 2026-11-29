@@ -29,4 +29,17 @@ class NfseCatalogoServicosTest extends TestCase
         $this->assertSame('101011100', $catalogo->buscar('nbs', '1.0101.11.00')[0]['codigo']);
         $this->assertLessThanOrEqual(30, count($catalogo->buscar('nbs', '')));
     }
+
+    public function test_nbs_e_complemento_municipal_acompanham_o_codigo_nacional(): void
+    {
+        $catalogo = app(CatalogoServicosNfse::class);
+        $this->assertSame(['113022100', '113022200', '113022300'], $catalogo->nbsDoNacional('171901'));
+        $this->assertTrue($catalogo->nbsCorresponde('171901', '113022100'));
+        $this->assertFalse($catalogo->nbsCorresponde('171901', '101011100'));
+        $this->assertSame('113011000', $catalogo->buscarNbsDoNacional('171401', 'criminal')[0]['codigo']);
+        $this->assertSame([], $catalogo->buscarNbsDoNacional('171401', '1.0101.11.00'));
+        $this->assertSame([], $catalogo->nbsDoNacional('990101'));
+        $this->assertSame('17.19.01', CatalogoServicosNfse::pontuarNacional('171901'));
+        $this->assertSame('17.19.01.001', CatalogoServicosNfse::pontuarMunicipal('171901', '001'));
+    }
 }

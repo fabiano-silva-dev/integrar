@@ -5,6 +5,7 @@ namespace App\Livewire\Nfse;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
+use App\Services\Nfse\ComboboxNfse;
 use App\Services\Nfse\ConferenciaNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Database\Eloquent\Builder;
@@ -32,6 +33,9 @@ class Conferencia extends Component
 
     public array $edicao = [];
     public array $massa = ['servico_id' => '', 'valor' => '', 'descricao' => ''];
+    public string $buscaTomadorEdicao = '';
+    public string $buscaServicoEdicao = '';
+    public string $buscaServicoMassa = '';
 
     public function mount(int $empresaId, ?string $mesInicial = null, string $situacaoInicial = 'rascunho'): void
     {
@@ -111,6 +115,7 @@ class Conferencia extends Component
     {
         $this->versaoEdicao = [];
         $this->edicao = [];
+        $this->buscaTomadorEdicao = $this->buscaServicoEdicao = '';
     }
 
     public function salvarEdicao(): void
@@ -135,6 +140,49 @@ class Conferencia extends Component
         app(ConferenciaNfse::class)->descartar($this->empresaId, $this->mes, $this->selecionadas);
         $this->limparSelecao();
         session()->flash('nfse_conferencia_mensagem', 'Rascunhos descartados; histórico preservado.');
+    }
+
+    public function escolherTomadorEdicao(string $id): void
+    {
+        abort_unless($this->versaoEdicao !== [], 422);
+        $tomador = Tomador::daEmpresa(app(PreparacaoNfse::class)->empresa($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
+        $this->edicao['tomador_id'] = $tomador->id;
+        $this->buscaTomadorEdicao = '';
+    }
+
+    public function limparTomadorEdicao(): void
+    {
+        abort_unless($this->versaoEdicao !== [], 422);
+        $this->edicao['tomador_id'] = '';
+        $this->buscaTomadorEdicao = '';
+    }
+
+    public function escolherServicoEdicao(string $id): void
+    {
+        abort_unless($this->versaoEdicao !== [], 422);
+        $servico = Servico::daEmpresa(app(PreparacaoNfse::class)->empresa($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
+        $this->edicao['servico_id'] = $servico->id;
+        $this->buscaServicoEdicao = '';
+    }
+
+    public function limparServicoEdicao(): void
+    {
+        abort_unless($this->versaoEdicao !== [], 422);
+        $this->edicao['servico_id'] = '';
+        $this->buscaServicoEdicao = '';
+    }
+
+    public function escolherServicoMassa(string $id): void
+    {
+        $servico = Servico::daEmpresa(app(PreparacaoNfse::class)->empresa($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
+        $this->massa['servico_id'] = $servico->id;
+        $this->buscaServicoMassa = '';
+    }
+
+    public function limparServicoMassa(): void
+    {
+        $this->massa['servico_id'] = '';
+        $this->buscaServicoMassa = '';
     }
 
     public function prepararLote(): void
@@ -172,6 +220,9 @@ class Conferencia extends Component
         $total = ConferenciaNfse::total($selecionadas);
         $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']);
         $tomadores = $this->versaoEdicao === [] ? collect() : Tomador::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'documento']);
+        $opcoesTomadorEdicao = ComboboxNfse::filtrar($tomadores, $this->buscaTomadorEdicao, fn ($t) => $t->id, fn ($t) => $t->nome, fn ($t) => $t->documento);
+        $opcoesServicoEdicao = ComboboxNfse::filtrar($servicos, $this->buscaServicoEdicao, fn ($s) => $s->id, fn ($s) => $s->nome);
+        $opcoesServicoMassa = ComboboxNfse::filtrar($servicos, $this->buscaServicoMassa, fn ($s) => $s->id, fn ($s) => $s->nome);
         $alertasSelecionados = [];
         foreach ($selecionadas as $nota) {
             $alertas = $detalhes[$nota->id]['alertas'] ?? $service->alertas($empresa, $nota);
@@ -186,6 +237,6 @@ class Conferencia extends Component
             $lotesQuery->whereRaw('1 = 0');
         }
         $lotes = $lotesQuery->latest('id')->paginate(10, ['*'], 'paginaLotes');
-        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'servicos', 'tomadores', 'alertasSelecionados', 'lotes'));
+        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes'));
     }
 }

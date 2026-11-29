@@ -86,59 +86,54 @@
                         @if ($aba === 'cadastro')
                             <form wire:submit.prevent="salvar" class="space-y-4">
                                 @include('livewire.partials.empresa-consulta-cnpj')
-                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div>
+                                @php
+                                    $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
+                                @endphp
+                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-x-4 gap-y-4">
+                                    <div class="sm:col-span-2 lg:col-span-6">
                                         <label class="block text-sm font-medium text-gray-700">Razão social</label>
-                                        <input type="text" wire:model="razao_social"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="razao_social" class="{{ $campo }}">
                                         @error('razao_social') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
                                     </div>
-                                    <div>
+                                    <div class="sm:col-span-2 lg:col-span-6">
                                         <label class="block text-sm font-medium text-gray-700">Nome fantasia</label>
-                                        <input type="text" wire:model="nome_fantasia" autofocus
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="nome_fantasia" autofocus class="{{ $campo }}">
                                         @error('nome_fantasia') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
                                         @error('nome') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
                                     </div>
-                                    
-                                    <div>
+                                    <div class="lg:col-span-3">
                                         <label class="block text-sm font-medium text-gray-700">Inscrição estadual</label>
-                                        <input type="text" wire:model="inscricao_estadual"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="inscricao_estadual" class="{{ $campo }}">
                                     </div>
-                                    <div>
+                                    <div class="lg:col-span-3">
                                         <label class="block text-sm font-medium text-gray-700">Inscrição municipal</label>
-                                        <input type="text" wire:model="inscricao_municipal"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="inscricao_municipal" class="{{ $campo }}">
                                     </div>
-                                    <div>
-                                        <label class="block text-sm font-medium text-gray-700">UF</label>
-                                        <input type="text" wire:model="uf" maxlength="2"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500 uppercase">
-                                    </div>
-                                    <div>
+                                    <div class="lg:col-span-4">
                                         <label class="block text-sm font-medium text-gray-700">Município</label>
-                                        <input type="text" wire:model="municipio"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="municipio" class="{{ $campo }}">
                                     </div>
-                                    <div>
+                                    <div class="lg:col-span-2">
+                                        <label class="block text-sm font-medium text-gray-700">UF</label>
+                                        <input type="text" wire:model="uf" maxlength="2" class="{{ $campo }} uppercase">
+                                    </div>
+                                    <div class="lg:col-span-2">
                                         <label class="block text-sm font-medium text-gray-700">Código IBGE</label>
-                                        <input type="text" wire:model="codigo_municipio_ibge"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="codigo_municipio_ibge" class="{{ $campo }}">
                                     </div>
-                                    <div>
+                                    <div class="lg:col-span-3">
                                         <label class="block text-sm font-medium text-gray-700">Código do sistema contábil</label>
-                                        <input type="text" wire:model="codigo_sistema"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="codigo_sistema" class="{{ $campo }}">
                                     </div>
-                                    <div>
+                                    <div class="lg:col-span-5">
                                         <label class="block text-sm font-medium text-gray-700">Conta contábil do banco <span class="text-gray-500 font-normal">(opcional)</span></label>
-                                        <input type="text" wire:model="codigo_conta_banco"
-                                               class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                        <input type="text" wire:model="codigo_conta_banco" class="{{ $campo }}">
                                     </div>
-                                    <div class="flex items-center gap-2 pt-6">
-                                        <input id="ativo" type="checkbox" wire:model="ativo" class="rounded border-gray-300 text-indigo-600">
-                                        <label for="ativo" class="text-sm font-medium text-gray-700">Empresa ativa</label>
+                                    <div class="lg:col-span-2 flex items-end">
+                                        <label for="ativo" class="inline-flex items-center gap-2 h-10 text-sm font-medium text-gray-700">
+                                            <input id="ativo" type="checkbox" wire:model="ativo" class="rounded border-gray-300 text-indigo-600">
+                                            Empresa ativa
+                                        </label>
                                     </div>
                                 </div>
 
@@ -156,45 +151,58 @@
                             </form>
                         @elseif ($aba === 'nfse')
                             <form wire:submit.prevent="salvarNfse" class="space-y-4">
-                                <div class="border border-gray-200 rounded-lg p-4 space-y-3">
-                                    <h3 class="font-semibold text-gray-900">Identificação do prestador</h3>
-                                    <dl class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-                                        <div><dt class="text-gray-500">CNPJ</dt><dd class="font-medium text-gray-900">{{ $cnpj ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Razão social</dt><dd class="font-medium text-gray-900">{{ $razao_social ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Inscrição municipal</dt><dd class="font-medium text-gray-900">{{ $inscricao_municipal ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Município</dt><dd class="font-medium text-gray-900">{{ $municipio ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">UF</dt><dd class="font-medium text-gray-900">{{ $uf ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Código IBGE</dt><dd class="font-medium text-gray-900">{{ $codigo_municipio_ibge ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">CEP</dt><dd class="font-medium text-gray-900">{{ $cep ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Logradouro</dt><dd class="font-medium text-gray-900">{{ $logradouro ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Número</dt><dd class="font-medium text-gray-900">{{ $numero ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Complemento</dt><dd class="font-medium text-gray-900">{{ $complemento ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Bairro</dt><dd class="font-medium text-gray-900">{{ $bairro ?: 'Não informado' }}</dd></div>
-                                        <div><dt class="text-gray-500">Enquadramento cadastral</dt><dd class="font-medium text-gray-900">{{ $enquadramento_cadastral ?: 'Não informado' }}</dd></div>
-                                    </dl>
-                                    <button type="button" wire:click="setAba('cadastro')" class="text-sm text-indigo-600 hover:underline">Editar dados cadastrais</button>
+                                @php
+                                    $linhaEndereco = collect([
+                                        trim(implode(', ', array_filter([$logradouro, $numero]))),
+                                        $complemento,
+                                        $bairro,
+                                        $cep ? 'CEP '.$cep : null,
+                                    ])->filter(fn ($parte) => filled($parte))->implode(' — ');
+                                    $localidade = collect([
+                                        trim(implode('/', array_filter([$municipio, $uf]))),
+                                        $codigo_municipio_ibge ? 'IBGE '.$codigo_municipio_ibge : null,
+                                    ])->filter(fn ($parte) => filled($parte))->implode(' · ');
+                                @endphp
+                                <div class="border border-gray-200 rounded-lg p-4">
+                                    <div class="flex flex-wrap items-start justify-between gap-3">
+                                        <div class="min-w-0">
+                                            <h3 class="font-semibold text-gray-900">Identificação do prestador</h3>
+                                            <p class="mt-1 text-base font-medium text-gray-900 truncate">{{ $razao_social ?: 'Não informado' }}</p>
+                                            <p class="text-sm text-gray-600">
+                                                {{ $cnpj ?: 'CNPJ não informado' }}
+                                                <span class="text-gray-300">·</span>
+                                                {{ $enquadramento_cadastral ?: 'Enquadramento não informado' }}
+                                                <span class="text-gray-300">·</span>
+                                                IM {{ $inscricao_municipal ?: 'não informada' }}
+                                            </p>
+                                        </div>
+                                        <button type="button" wire:click="setAba('cadastro')" class="shrink-0 text-sm text-indigo-600 hover:underline">Editar dados cadastrais</button>
+                                    </div>
+                                    <p class="mt-3 text-sm text-gray-900">{{ $linhaEndereco !== '' ? $linhaEndereco : 'Endereço não informado' }}</p>
+                                    @if($localidade !== '')
+                                        <p class="text-sm text-gray-600">{{ $localidade }}</p>
+                                    @endif
                                 </div>
-                                <h3 class="font-semibold text-gray-900">Configurações de emissão</h3>
-                                <label class="flex items-center gap-2 text-sm text-gray-800">
-                                    <input type="checkbox" wire:model="nfseHabilitado" class="rounded border-gray-300 text-indigo-600">
-                                    Habilitar emissão de NFS-e
-                                </label>
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700">Regime tributário</label>
-                                    <select wire:model="nfseRegime" class="mt-1 w-full border-gray-300 rounded-md">
-                                        <option value="">Selecione</option>
-                                        <option value="mei">MEI</option>
-                                        <option value="simples_nacional">Simples Nacional</option>
-                                        <option value="normal">Regime normal</option>
-                                    </select>
-                                    @error('regime_tributario') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
+                                <div class="border border-gray-200 rounded-lg p-4">
+                                    <h3 class="font-semibold text-gray-900">Configurações de emissão</h3>
+                                    <div class="mt-3 flex flex-wrap items-end gap-4">
+                                        <label class="flex items-center gap-2 pb-2 text-sm text-gray-800">
+                                            <input type="checkbox" wire:model="nfseHabilitado" class="rounded border-gray-300 text-indigo-600">
+                                            Habilitar emissão de NFS-e
+                                        </label>
+                                        <div class="w-full max-w-xs">
+                                            <label class="block text-sm font-medium text-gray-700">Regime tributário</label>
+                                            <select wire:model="nfseRegime" class="mt-1 w-full border-gray-300 rounded-md">
+                                                <option value="">Selecione</option>
+                                                <option value="mei">MEI</option>
+                                                <option value="simples_nacional">Simples Nacional</option>
+                                                <option value="normal">Regime normal</option>
+                                            </select>
+                                            @error('regime_tributario') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
                                 </div>
-                                <div>
-                                    <label class="block text-sm font-medium text-gray-700">Série DPS</label>
-                                    <input type="text" inputmode="numeric" maxlength="5" wire:model="nfseSerie" class="mt-1 w-full border-gray-300 rounded-md">
-                                    @error('serie_dps') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
-                                </div>
-                                <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
                                 <div class="border-t border-gray-200 pt-4 space-y-2">
                                     <h3 class="font-semibold text-gray-900">Acesso ao portal e tributação</h3>
                                     <p class="text-sm text-gray-500">Configure certificado próprio, certificado do escritório por procuração ou usuário e senha nas rotinas de emissão.</p>
@@ -587,7 +595,7 @@
     @if($modalCadastroAberto)
         <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
              wire:click.self="fecharModalCadastro">
-            <div class="bg-white rounded-lg p-6 w-full {{ $modalAba === 'dados' ? 'max-w-4xl' : 'max-w-2xl' }} max-h-[90vh] overflow-y-auto">
+            <div class="bg-white rounded-lg p-6 w-full {{ $modalAba === 'dados' ? 'max-w-7xl' : 'max-w-2xl' }} max-h-[90vh] overflow-y-auto">
                 <div class="flex items-start justify-between gap-3 mb-4">
                     <h3 class="text-lg font-semibold text-gray-900">Cadastrar empresa</h3>
                     <button type="button" wire:click="fecharModalCadastro" class="text-gray-400 hover:text-gray-600" aria-label="Fechar">
@@ -613,32 +621,45 @@
                 @if($modalAba === 'dados')
                     <form wire:submit.prevent="salvar" class="space-y-4">
                         @include('livewire.partials.empresa-consulta-cnpj')
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            <div>
+                        @php
+                                    $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
+                                @endphp
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-x-4 gap-y-4">
+                            <div class="sm:col-span-2 lg:col-span-6">
                                 <label class="block text-sm font-medium text-gray-700">Razão social</label>
-                                <input type="text" wire:model="razao_social"
-                                       class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                <input type="text" wire:model="razao_social" class="{{ $campo }}">
                                 @error('razao_social') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
                             </div>
-                            <div>
+                            <div class="sm:col-span-2 lg:col-span-6">
                                 <label class="block text-sm font-medium text-gray-700">Nome fantasia</label>
-                                <input type="text" wire:model="nome_fantasia"
-                                       class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">
+                                <input type="text" wire:model="nome_fantasia" class="{{ $campo }}">
                                 @error('nome_fantasia') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
                                 @error('nome') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
                             </div>
-                            
-                            <div>
-                                <label class="block text-sm font-medium text-gray-700">UF</label>
-                                <input type="text" wire:model="uf" maxlength="2"
-                                       class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500 uppercase">
+                            <div class="lg:col-span-3">
+                                <label class="block text-sm font-medium text-gray-700">Inscrição estadual</label>
+                                <input type="text" wire:model="inscricao_estadual" class="{{ $campo }}">
+                                @error('inscricao_estadual') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
                             </div>
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-<div><label class="block text-sm font-medium text-gray-700">Inscrição estadual</label><input type="text" wire:model="inscricao_estadual" class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">@error('inscricao_estadual') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror</div>
-<div><label class="block text-sm font-medium text-gray-700">Inscrição municipal</label><input type="text" wire:model="inscricao_municipal" class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">@error('inscricao_municipal') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror</div>
-<div><label class="block text-sm font-medium text-gray-700">Município</label><input type="text" wire:model="municipio" class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">@error('municipio') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror</div>
-<div><label class="block text-sm font-medium text-gray-700">Código IBGE</label><input type="text" wire:model="codigo_municipio_ibge" class="mt-1 block w-full border border-gray-400 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-blue-400 focus:border-blue-500">@error('codigo_municipio_ibge') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror</div>
+                            <div class="lg:col-span-3">
+                                <label class="block text-sm font-medium text-gray-700">Inscrição municipal</label>
+                                <input type="text" wire:model="inscricao_municipal" class="{{ $campo }}">
+                                @error('inscricao_municipal') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
+                            </div>
+                            <div class="lg:col-span-4">
+                                <label class="block text-sm font-medium text-gray-700">Município</label>
+                                <input type="text" wire:model="municipio" class="{{ $campo }}">
+                                @error('municipio') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
+                            </div>
+                            <div class="lg:col-span-2">
+                                <label class="block text-sm font-medium text-gray-700">UF</label>
+                                <input type="text" wire:model="uf" maxlength="2" class="{{ $campo }} uppercase">
+                            </div>
+                            <div class="lg:col-span-2">
+                                <label class="block text-sm font-medium text-gray-700">Código IBGE</label>
+                                <input type="text" wire:model="codigo_municipio_ibge" class="{{ $campo }}">
+                                @error('codigo_municipio_ibge') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
+                            </div>
                         </div>
                         @include('livewire.partials.empresa-dados-complementares')
                         <div class="flex justify-end gap-3">

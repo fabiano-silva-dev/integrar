@@ -54,19 +54,27 @@ class PreparacaoNfse
         $dados['documento'] = preg_replace('/[.\/\-\s]/', '', (string) ($dados['documento'] ?? ''));
         $codigoExterno = trim((string) ($dados['codigo_externo'] ?? ''));
         $dados['codigo_externo'] = $codigoExterno === '' ? null : $codigoExterno;
-        $dados['cep'] = preg_replace('/[-\s]/', '', (string) ($dados['cep'] ?? '')) ?: null;
+        $dados['telefone'] = preg_replace('/\D/', '', (string) ($dados['telefone'] ?? '')) ?: null;
+        $dados['cep'] = preg_replace('/\D/', '', (string) ($dados['cep'] ?? '')) ?: null;
         $dados['uf'] = strtoupper(trim((string) ($dados['uf'] ?? ''))) ?: null;
         return DB::transaction(function () use ($empresa, $id, $dados) {
             $this->bloquearEmpresa($empresa);
             $registro = $id ? Tomador::daEmpresa($empresa)->findOrFail($id) : new Tomador;
             $validos = Validator::make($dados, [
                 'documento' => ['required', 'regex:/^(\d{11}|\d{14})$/', new CnpjOuCpfValido(), $this->unico('nfse_tomadores', 'documento', $empresa, $id)],
-                'nome' => 'required|string|max:255', 'email' => 'nullable|email|max:255', 'telefone' => 'nullable|string|max:30',
+                'nome' => 'required|string|max:255', 'email' => 'nullable|email|max:255', 'telefone' => ['nullable', 'regex:/^\d{10,11}$/'],
                 'codigo_externo' => ['nullable', 'string', 'max:100', $this->unico('nfse_tomadores', 'codigo_externo', $empresa, $id)],
                 'cep' => 'nullable|digits:8', 'logradouro' => 'nullable|string|max:255', 'numero' => 'nullable|string|max:30',
                 'complemento' => 'nullable|string|max:255', 'bairro' => 'nullable|string|max:255',
                 'codigo_municipio_ibge' => 'nullable|digits:7', 'uf' => 'nullable|in:AC,AL,AP,AM,BA,CE,DF,ES,GO,MA,MT,MS,MG,PA,PB,PR,PE,PI,RJ,RN,RS,RO,RR,SC,SP,SE,TO',
                 'inscricao_municipal' => 'nullable|string|max:50', 'ativo' => 'required|boolean',
+            ], [
+                'documento.required' => 'Informe o CPF ou CNPJ.',
+                'documento.regex' => 'Informe um CPF ou CNPJ válido.',
+                'nome.required' => 'Informe o nome ou a razão social.',
+                'email.email' => 'Informe um e-mail válido.',
+                'telefone.regex' => 'Informe o telefone com DDD.',
+                'cep.digits' => 'Informe o CEP com 8 dígitos.',
             ])->validate();
             return $this->persistir($registro, $empresa, $validos);
         });
@@ -85,6 +93,16 @@ class PreparacaoNfse
                 'codigo_tributacao_nacional' => 'required|digits:6', 'codigo_tributacao_municipal' => 'nullable|string|max:30',
                 'nbs' => 'nullable|digits:9', 'valor_padrao' => ['nullable', 'regex:/^\d{1,13}(\.\d{1,2})?$/'], 'ativo' => 'required|boolean',
             ])->validate();
+            $catalogo = app(CatalogoServicosNfse::class);
+            if (filled($validos['nbs'] ?? null) && ! $catalogo->nbsCorresponde($validos['codigo_tributacao_nacional'], $validos['nbs'])) {
+                throw ValidationException::withMessages(['nbs' => 'A NBS não corresponde ao código de tributação nacional.']);
+            }
+            if (filled($validos['codigo_tributacao_municipal'] ?? null)) {
+                $lista = app(CatalogoMunicipalNfse::class)->consultar($empresa->id, $validos['codigo_tributacao_nacional']);
+                if (! collect($lista)->contains('municipal', $validos['codigo_tributacao_municipal'])) {
+                    throw ValidationException::withMessages(['codigo_tributacao_municipal' => 'O código municipal não corresponde ao código nacional neste município.']);
+                }
+            }
             return $this->persistir($registro, $empresa, $validos);
         });
     }

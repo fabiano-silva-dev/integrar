@@ -39,72 +39,48 @@
                 </div>
                 <h2 class="font-bold border-t pt-4">Reforma Tributária — IBS/CBS</h2>
                 <label class="block text-sm max-w-xl">Preenchimento do grupo IBS/CBS<select wire:model.live="form.ibscbs" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="dispensado">Dispensado conforme regra aplicável</option><option value="exigido">Exigido</option><option value="indefinido">A definir</option></select></label>
+                @php
+                    $opcoesComboClassificacao = [];
+                    $metodoClassificacao = 'escolherClassificacao';
+                    $fecharClassificacao = true;
+                    if (! $classificacaoEscolhida && blank($form['cclass_trib'] ?? null)) {
+                        if (mb_strlen(trim($buscaClassificacao)) >= 2 || filled($form['cst'] ?? null)) {
+                            $opcoesComboClassificacao = $opcoesClasse->map(fn ($classe) => ['valor' => $classe->cclass_trib, 'titulo' => $classe->descricao, 'detalhe' => $classe->descricao_cst])->all();
+                        } else {
+                            $opcoesComboClassificacao = $tipos->map(fn ($tipo) => ['valor' => $tipo->cst, 'titulo' => $tipo->descricao_cst, 'detalhe' => ''])->all();
+                            $metodoClassificacao = 'escolherTipo';
+                            $fecharClassificacao = false;
+                        }
+                    }
+                    $opcoesComboIndicador = $indicadores->map(fn ($indicador) => ['valor' => $indicador->codigo, 'titulo' => (string) \Illuminate\Support\Str::of($indicador->descricao)->before(' | ')->replace(["\r", "\n"], ' '), 'detalhe' => ''])->all();
+                    $rotuloIndicador = $indicadorEscolhido ? (string) \Illuminate\Support\Str::of($indicadorEscolhido->descricao)->before(' | ')->replace(["\r", "\n"], ' ') : '';
+                @endphp
                 <div>
                     <p class="text-sm font-medium">Classificação tributária</p>
-                    @if($classificacaoEscolhida)
-                        <div class="mt-1 flex items-start justify-between gap-3 border border-gray-300 rounded-md p-3 bg-gray-50">
-                            <div>
-                                <p class="font-medium">{{ $classificacaoEscolhida->descricao }}</p>
-                                <p class="text-sm text-gray-600">{{ $classificacaoEscolhida->descricao_cst }}</p>
-                            </div>
-                            <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm shrink-0">Trocar</button>
-                        </div>
-                    @elseif(filled($form['cclass_trib']))
+                    @if(filled($form['cclass_trib'] ?? null) && ! $classificacaoEscolhida)
                         <div class="mt-1 flex items-start justify-between gap-3 border border-amber-300 rounded-md p-3 bg-amber-50">
                             <p class="text-sm text-amber-900">A classificação desta versão não está disponível na competência.</p>
                             <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm shrink-0">Trocar</button>
                         </div>
                     @else
-                        <input type="search" wire:model.live.debounce.250ms="buscaClassificacao" placeholder="Busque pela situação, por exemplo imunidade ou alíquota zero" class="mt-1 block w-full rounded-md border-gray-300" aria-label="Buscar classificação tributária">
-                        <div class="mt-2 max-h-72 overflow-y-auto border border-gray-200 rounded-md divide-y">
-                            @if(mb_strlen(trim($buscaClassificacao)) >= 2)
-                                @forelse($opcoesClasse as $classe)
-                                    <button type="button" wire:key="classe-{{ $classe->cclass_trib }}" wire:click="escolherClassificacao('{{ $classe->cclass_trib }}')" class="block w-full text-left p-2 hover:bg-blue-50">
-                                        <span class="font-medium">{{ $classe->descricao }}</span>
-                                        <span class="block text-sm text-gray-600">{{ $classe->descricao_cst }}</span>
-                                    </button>
-                                @empty
-                                    <p class="p-2 text-sm text-gray-600">Nenhuma situação encontrada.</p>
-                                @endforelse
-                            @elseif(blank($form['cst']))
-                                @forelse($tipos as $tipo)
-                                    <button type="button" wire:key="tipo-{{ $tipo->cst }}" wire:click="escolherTipo('{{ $tipo->cst }}')" class="block w-full text-left p-2 hover:bg-blue-50">{{ $tipo->descricao_cst }}</button>
-                                @empty
-                                    <p class="p-2 text-sm text-gray-600">Nenhuma classificação disponível nesta competência.</p>
-                                @endforelse
-                            @else
-                                <div class="flex items-center justify-between p-2 bg-gray-50">
-                                    <span class="text-sm font-medium">{{ $opcoesClasse->first()->descricao_cst ?? '' }}</span>
-                                    <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm">Voltar</button>
-                                </div>
-                                @foreach($opcoesClasse as $classe)
-                                    <button type="button" wire:key="situacao-{{ $classe->cclass_trib }}" wire:click="escolherClassificacao('{{ $classe->cclass_trib }}')" class="block w-full text-left p-2 hover:bg-blue-50">{{ $classe->descricao }}</button>
-                                @endforeach
-                            @endif
-                        </div>
+                        @if(filled($form['cst'] ?? null) && ! $classificacaoEscolhida)
+                            <div class="mt-1 flex items-center justify-between">
+                                <span class="text-sm text-gray-600">{{ $opcoesClasse->first()->descricao_cst ?? '' }}</span>
+                                <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm">Voltar</button>
+                            </div>
+                        @endif
+                        <x-nfse.combobox :selecionado="(bool) $classificacaoEscolhida" :rotulo="$classificacaoEscolhida->descricao ?? ''" busca-model="buscaClassificacao" :busca-valor="$buscaClassificacao" :resultados="$opcoesComboClassificacao" :selecionar-method="$metodoClassificacao" limpar-method="limparClassificacao" :fechar="$fecharClassificacao" placeholder="Busque pela situação, por exemplo imunidade" vazio="Nenhuma situação encontrada." :sem-resultados="! $classificacaoEscolhida && $opcoesComboClassificacao === []" />
                     @endif
                 </div>
                 <div>
                     <p class="text-sm font-medium">Indicador da operação</p>
-                    @if($indicadorEscolhido)
-                        <div class="mt-1 flex items-start justify-between gap-3 border border-gray-300 rounded-md p-3 bg-gray-50">
-                            <p class="font-medium">{{ \Illuminate\Support\Str::of($indicadorEscolhido->descricao)->before(' | ')->replace(["\r", "\n"], ' ') }}</p>
-                            <button type="button" wire:click="limparIndicador" class="text-blue-700 text-sm shrink-0">Trocar</button>
-                        </div>
-                    @elseif(filled($form['ind_op']))
+                    @if(filled($form['ind_op'] ?? null) && ! $indicadorEscolhido)
                         <div class="mt-1 flex items-start justify-between gap-3 border border-amber-300 rounded-md p-3 bg-amber-50">
                             <p class="text-sm text-amber-900">O indicador desta versão não está disponível na competência.</p>
                             <button type="button" wire:click="limparIndicador" class="text-blue-700 text-sm shrink-0">Trocar</button>
                         </div>
                     @else
-                        <input type="search" wire:model.live.debounce.250ms="buscaIndicador" placeholder="Busque a operação, por exemplo local ou exportação" class="mt-1 block w-full rounded-md border-gray-300" aria-label="Buscar indicador da operação">
-                        <div class="mt-2 max-h-72 overflow-y-auto border border-gray-200 rounded-md divide-y">
-                            @forelse($indicadores as $indicador)
-                                <button type="button" wire:key="indop-{{ $indicador->codigo }}" wire:click="escolherIndicador('{{ $indicador->codigo }}')" class="block w-full text-left p-2 hover:bg-blue-50">{{ \Illuminate\Support\Str::of($indicador->descricao)->before(' | ')->replace(["\r", "\n"], ' ') }}</button>
-                            @empty
-                                <p class="p-2 text-sm text-gray-600">Nenhum indicador encontrado.</p>
-                            @endforelse
-                        </div>
+                        <x-nfse.combobox :selecionado="(bool) $indicadorEscolhido" :rotulo="$rotuloIndicador" busca-model="buscaIndicador" :busca-valor="$buscaIndicador" :resultados="$opcoesComboIndicador" selecionar-method="escolherIndicador" limpar-method="limparIndicador" placeholder="Busque a operação, por exemplo local ou exportação" vazio="Nenhum indicador encontrado." :sem-resultados="! $indicadorEscolhido && $opcoesComboIndicador === []" />
                     @endif
                 </div>
                 <h2 class="font-bold border-t pt-4">Percentuais aproximados de tributos (não são alíquotas de retenção)</h2>

@@ -1,14 +1,15 @@
-<div>
-    <label class="text-sm">Município da prestação
-        <input type="search" wire:model.live.debounce.300ms="busca" autocomplete="off" placeholder="Nome do município" class="block w-full rounded-md border-gray-300">
-    </label>
-    @if($resultados)
-        <div class="mt-1 max-h-72 overflow-y-auto rounded-md border border-gray-200 bg-white">
-            @foreach($resultados as $municipio)
-                <button type="button" wire:key="municipio-{{ $municipio['codigo'] }}" wire:click="escolher('{{ $municipio['codigo'] }}')" class="block w-full px-3 py-2 text-left text-sm hover:bg-gray-50">{{ $municipio['nome'] }}/{{ $municipio['uf'] }}</button>
+<div class="relative" x-data="{ aberto: false }" @click.outside="aberto = false">
+    <p class="text-sm">{{ $rotulo }}</p>
+    <input type="search" wire:model.live.debounce.300ms="busca" @focus="aberto = true" @input="aberto = true" placeholder="Nome do município" autocomplete="off" role="combobox" aria-label="{{ $rotulo }}" class="w-full rounded-md border-gray-300 shadow-sm">
+    @if($opcoes !== [])
+        <ul x-show="aberto" x-cloak class="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+            @foreach($opcoes as $municipio)
+                <li wire:key="municipio-{{ $municipio['valor'] }}">
+                    <button type="button" wire:click="escolher('{{ $municipio['valor'] }}')" @click="aberto = false" class="flex w-full px-3 py-2 text-left text-sm text-gray-900 hover:bg-indigo-50">{{ $municipio['titulo'] }}</button>
+                </li>
             @endforeach
-        </div>
-    @elseif(mb_strlen(trim($busca)) >= 2 && $codigo === '')
-        <p class="mt-1 text-sm text-gray-600">Nenhum município encontrado.</p>
+        </ul>
+    @elseif($codigo === '' && mb_strlen(trim($busca)) >= 2)
+        <p x-show="aberto" x-cloak class="absolute z-20 mt-1 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm text-gray-500 shadow-lg">Nenhum município encontrado.</p>
     @endif
 </div>

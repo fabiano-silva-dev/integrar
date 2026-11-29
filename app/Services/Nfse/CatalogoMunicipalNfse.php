@@ -9,6 +9,9 @@ use Illuminate\Validation\ValidationException;
 
 class CatalogoMunicipalNfse
 {
+    /** @var array<string, array<string, list<array{municipal: string, descricao: string}>>> */
+    private static array $oficiais = [];
+
     public function __construct(private PreparacaoNfse $preparo, private CatalogoServicosNfse $catalogo) {}
 
     public function consultar(int $empresaId, string $nacional): array
@@ -17,7 +20,12 @@ class CatalogoMunicipalNfse
         if (! preg_match('/^\d{7}$/D', (string) $empresa->codigo_municipio_ibge) || ! preg_match('/^\d{6}$/D', $nacional)) {
             return [];
         }
-        return $this->query($empresa)->where('nacional', $nacional)->orderBy('municipal')->get(['municipal', 'descricao', 'created_at'])->map(fn ($r) => (array) $r)->all();
+        $gravados = $this->query($empresa)->where('nacional', $nacional)->orderBy('municipal')->get(['municipal', 'descricao', 'created_at'])->map(fn ($r) => (array) $r)->all();
+        if ($gravados !== [] || $this->query($empresa)->exists()) {
+            return $gravados;
+        }
+
+        return $this->oficiais((string) $empresa->codigo_municipio_ibge)[$nacional] ?? [];
     }
 
     public function importar(int $empresaId, string $csv): int
@@ -73,6 +81,32 @@ class CatalogoMunicipalNfse
             }
             return count($dados);
         });
+    }
+
+    /** @return array<string, list<array{municipal: string, descricao: string}>> */
+    private function oficiais(string $ibge): array
+    {
+        if (isset(self::$oficiais[$ibge])) {
+            return self::$oficiais[$ibge];
+        }
+        $path = resource_path('nfse/municipios/'.$ibge.'.csv');
+        if (! preg_match('/^\d{7}$/D', $ibge) || ! is_file($path)) {
+            return self::$oficiais[$ibge] = [];
+        }
+        $lista = $this->catalogo->catalogos()['nacional'];
+        $mapa = [];
+        foreach (preg_split('/\r\n|\n|\r/', (string) file_get_contents($path)) as $linha) {
+            if (trim($linha) === '' || ! preg_match('/^(\d{2})\.(\d{2})\.(\d{2})\.(\d{3})\|(.+)$/D', $linha, $m)) {
+                continue;
+            }
+            $nacional = $m[1].$m[2].$m[3];
+            if ($m[4] === '000' || ! isset($lista[$nacional])) {
+                continue;
+            }
+            $mapa[$nacional][] = ['municipal' => $m[4], 'descricao' => trim($m[5])];
+        }
+
+        return self::$oficiais[$ibge] = $mapa;
     }
 
     private function query(Empresa $empresa)

@@ -9,6 +9,7 @@ use App\Models\Nfse\Tomador;
 use App\Services\Nfse\EnderecoImportacaoNfse;
 use App\Services\Nfse\ImportacaoPlanilha;
 use App\Services\Nfse\LeitorPlanilha;
+use App\Services\Nfse\MunicipiosIbge;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
@@ -92,6 +93,9 @@ class ImportarPlanilha extends Component
 
     public function updated(string $nome): void
     {
+        if ($nome === 'edicaoEndereco.codigo_municipio_ibge') {
+            $this->aplicarMunicipioEdicao();
+        }
         if (in_array($nome, ['nomeLayout', 'edicao', 'edicaoEndereco', 'confirmarEndereco'], true) || str_starts_with($nome, 'edicao.') || str_starts_with($nome, 'edicaoEndereco.')) {
             return;
         }
@@ -328,6 +332,21 @@ class ImportarPlanilha extends Component
         $r = $svc->ler($this->empresaId, $this->arquivo, $config);
         abort_unless($r['colunas'] === $this->colunas, 422, 'A estrutura da planilha mudou. Leia novamente.');
         return $r;
+    }
+
+    private function aplicarMunicipioEdicao(): void
+    {
+        $rotulo = app(MunicipiosIbge::class)->rotulo((string) ($this->edicaoEndereco['codigo_municipio_ibge'] ?? ''));
+        if (! $rotulo || ! str_contains($rotulo, '/')) {
+            return;
+        }
+        [$cidade, $uf] = explode('/', $rotulo, 2);
+        if (($this->edicaoEndereco['municipio'] ?? '') !== $cidade) {
+            $this->edicaoEndereco['municipio'] = $cidade;
+        }
+        if (($this->edicaoEndereco['uf'] ?? '') !== $uf) {
+            $this->edicaoEndereco['uf'] = $uf;
+        }
     }
 
     public function editarLinha(int $linha): void

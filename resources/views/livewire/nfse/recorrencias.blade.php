@@ -10,12 +10,20 @@
     </div>
     <form wire:submit="cadastrar" class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-4">
         <label class="block text-sm">Referência<input wire:model="form.referencia" required maxlength="100" class="w-full rounded-md border-gray-300"></label>
-        <label class="block text-sm">Tomador<select wire:model="form.tomador_id" required class="w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach($tomadores->where('ativo', true) as $t)<option value="{{ $t->id }}">{{ $t->nome }} — {{ $t->documento }}</option>@endforeach</select></label>
-        <label class="block text-sm">Serviço<select wire:model.live="form.servico_id" required class="w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach($servicos->where('ativo', true) as $s)<option value="{{ $s->id }}">{{ $s->nome }}</option>@endforeach</select></label>
+        <div class="block text-sm">Tomador
+            @php $tomadorContrato = $tomadores->firstWhere('id', (int) ($form['tomador_id'] ?? 0)); @endphp
+            <x-nfse.combobox :selecionado="filled($form['tomador_id'] ?? null)" :rotulo="$tomadorContrato ? $tomadorContrato->nome.' — '.$tomadorContrato->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomador" limpar-method="limparTomador" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($form['tomador_id'] ?? null) && $opcoesTomador === []" />
+        </div>
+        <div class="block text-sm">Serviço
+            @php $servicoContrato = $servicos->firstWhere('id', (int) ($form['servico_id'] ?? 0)); @endphp
+            <x-nfse.combobox :selecionado="filled($form['servico_id'] ?? null)" :rotulo="$servicoContrato->nome ?? ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServico" limpar-method="limparServico" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($form['servico_id'] ?? null) && $opcoesServico === []" />
+        </div>
         <label class="block text-sm">Início (mês)<input type="month" wire:model="form.inicio" required class="w-full rounded-md border-gray-300"></label>
         <label class="block text-sm">Fim (opcional, inclusive)<input type="month" wire:model="form.fim" class="w-full rounded-md border-gray-300"></label>
         <label class="block text-sm">Dia previsto (1–31)<input type="number" wire:model="form.dia" min="1" max="31" required class="w-full rounded-md border-gray-300"></label>
-        <label class="block text-sm">Valor mensal (R$)<input type="number" wire:model="form.valor" min="0.01" step="0.01" required class="w-full rounded-md border-gray-300"></label>
+        <label class="block text-sm">Valor mensal (R$)
+            <x-nfse.input-moeda wire:model="form.valor" required class="w-full rounded-md border-gray-300" />
+        </label>
         <label class="block text-sm md:col-span-2">Descrição (use {mes} e {ano})<textarea wire:model="form.descricao" rows="2" maxlength="2000" required class="w-full rounded-md border-gray-300"></textarea></label>
         <div class="flex gap-2 md:col-span-3"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Cadastrar contrato</button><button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-lg">Cancelar</button></div>
     </form>
@@ -23,7 +31,9 @@
         <form wire:submit="salvarReajuste" class="mt-4 border border-gray-200 rounded-md p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
             <h3 class="font-bold md:col-span-2">Nova condição do contrato #{{ $reajustando }}</h3>
             <label class="block text-sm">Vigência<input type="month" wire:model="reajuste.mes" required class="w-full rounded-md border-gray-300"></label>
-            <label class="block text-sm">Novo valor<input type="number" wire:model="reajuste.valor" min="0.01" step="0.01" required class="w-full rounded-md border-gray-300"></label>
+            <label class="block text-sm">Novo valor
+                <x-nfse.input-moeda wire:model="reajuste.valor" required class="w-full rounded-md border-gray-300" />
+            </label>
             <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="reajuste.descricao" required maxlength="2000" class="w-full rounded-md border-gray-300"></textarea></label>
             <div class="flex gap-2"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar nova condição</button><button type="button" wire:click="cancelarReajuste" class="bg-gray-50 px-4 py-2 rounded-lg">Cancelar</button></div>
         </form>

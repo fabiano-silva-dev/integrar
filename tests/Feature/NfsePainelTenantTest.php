@@ -120,8 +120,17 @@ class NfsePainelTenantTest extends TestCase
             ->assertSet('nfseRegime', 'simples_nacional')
             ->set('nfseRegime', 'mei')
             ->call('salvarNfse')
-            ->assertSet('aba', 'nfse');
-        $this->assertSame('mei', \App\Models\Nfse\Configuracao::daEmpresa($this->empresa)->first()->regime_tributario);
+            ->assertSet('aba', 'nfse')
+            ->assertDontSee('Série DPS');
+        $configuracao = \App\Models\Nfse\Configuracao::daEmpresa($this->empresa)->first();
+        $this->assertSame('mei', $configuracao->regime_tributario);
+        $this->assertSame('1', $configuracao->serie_dps);
+
+        $this->preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'mei', 'serie_dps' => '00001']);
+        Livewire::withQueryParams(['empresa' => $this->empresa->id, 'aba' => 'nfse'])
+            ->test(\App\Livewire\GerenciadorEmpresas::class)
+            ->call('salvarNfse');
+        $this->assertSame('00001', \App\Models\Nfse\Configuracao::daEmpresa($this->empresa)->first()->serie_dps);
     }
 
     public function test_atalho_nao_permite_outro_escritorio(): void

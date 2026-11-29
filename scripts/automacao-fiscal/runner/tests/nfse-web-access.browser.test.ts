@@ -54,8 +54,17 @@ async function fixture(input: WebAccessInput, scenario = 'ok') {
                 if (scenario === 'reject') html = '<p>Usuário ou senha incorretos</p>';
                 else if (scenario === 'secure_logout')
                     html = `<header><span id="active">${initial}</span><div class="dropdown-menu" style="display:none"><a href="/EmissorNacional/Logout">Sair com segurança</a></div></header>`;
-                else
-                    html = `<header><span id="active">${initial}</span><a href="/EmissorNacional/Logout">Sair</a><a href="#" onclick="document.querySelector('[role=dialog]').style.display='block';return false">Procuração/Representação</a><div class="dropdown-menu" style="display:none">Representações recentes: ${company}</div></header><p id="notice" role="alert"></p><div role="dialog" style="display:none"><input placeholder="CPF/CNPJ"><button onclick="${scenario === 'denied' ? "document.querySelector('#notice').textContent='Procuração inexistente'" : `document.querySelector('#active').textContent='Representante: ${own}; Representado: ${scenario === 'wrong_company' ? '11444777000161' : company}';document.querySelector('#notice').textContent='Atuando em nome de terceiros';this.parentNode.style.display='none'`}">Representar</button></div>`;
+                else {
+                    const field =
+                        scenario === 'inscricao'
+                            ? '<input id="Inscricao" name="Inscricao" type="text">'
+                            : '<input placeholder="CPF/CNPJ">';
+                    const button =
+                        scenario === 'inscricao'
+                            ? `<button id="btnRepresentar" type="button" onclick="document.querySelector('#active').textContent='Representante: ${own}; Representado: ${company}';document.querySelector('#notice').textContent='Atuando em nome de terceiros';this.parentNode.style.display='none'">Representar</button>`
+                            : `<button onclick="${scenario === 'denied' ? "document.querySelector('#notice').textContent='Procuração inexistente'" : `document.querySelector('#active').textContent='Representante: ${own}; Representado: ${scenario === 'wrong_company' ? '11444777000161' : company}';document.querySelector('#notice').textContent='Atuando em nome de terceiros';this.parentNode.style.display='none'`}">Representar</button>`;
+                    html = `<header><span id="active">${initial}</span><a href="/EmissorNacional/Logout">Sair</a><a href="#" onclick="document.querySelector('[role=dialog]').style.display='block';return false">Procuração/Representação</a><div class="dropdown-menu" style="display:none">Representações recentes: ${company}</div></header><p id="notice" role="alert"></p><div role="dialog" style="display:none">${field}${button}</div>`;
+                }
             }
             if (scenario === 'hostile_action' && !authenticated)
                 html = html.replace(
@@ -127,6 +136,20 @@ test('formulário de outro domínio não recebe credenciais', async () => {
     const { result, posts } = await fixture(own, 'hostile_action');
     assert.equal(result.code, 'LAYOUT_CHANGED');
     assert.equal(posts.length, 0);
+});
+test('modal do portal com campo Inscricao confirma representação', async () => {
+    const input: WebAccessInput = {
+        ...own,
+        mode: 'senha_representante',
+        loginDocument: representative,
+    };
+    const { result } = await fixture(input, 'inscricao');
+    assert.deepEqual(result, {
+        code: 'ACCESS_CONFIRMED',
+        identityConfirmed: true,
+        representationConfirmed: true,
+        stage: 'concluido',
+    });
 });
 test('procuração recusada não confirma representação', async () => {
     const input: WebAccessInput = {
