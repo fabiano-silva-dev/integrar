@@ -120,7 +120,7 @@ class PreparacaoNfse
     public function snapshot(Empresa $empresa, Tomador $tomador, Servico $servico): array
     {
         return [
-            'prestador' => $empresa->only(['id', 'cnpj', 'razao_social', 'nome', 'inscricao_municipal', 'codigo_municipio_ibge']),
+            'prestador' => $empresa->only(['id', 'cnpj', 'razao_social', 'nome', 'inscricao_municipal', 'codigo_municipio_ibge', 'municipio', 'uf', 'cep', 'logradouro', 'numero', 'complemento', 'bairro']),
             'tomador' => $tomador->only($tomador->getFillable()),
             'servico' => $servico->only($servico->getFillable()),
         ];

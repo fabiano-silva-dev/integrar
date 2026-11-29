@@ -1,0 +1,34 @@
+---
+description: Padrão obrigatório de seleção e upload de arquivos no IntegraExpert.
+alwaysApply: true
+---
+
+# UX — Upload de arquivos
+
+Todo upload de arquivos no IntegraExpert deve utilizar uma zona de seleção com suporte a arrastar e soltar (drag and drop), além da seleção pelo explorador de arquivos ao clicar na área.
+
+## Componente oficial
+
+Reutilizar `<x-zona-upload>`, implementado em `resources/views/components/zona-upload.blade.php`, nos formulários Blade/Livewire. Não criar variantes locais nem exibir o input nativo de arquivo como controle principal. Se uma necessidade não for atendida, evoluir o componente compartilhado, preservando compatibilidade. Em interfaces fora de Blade, reproduzir o mesmo comportamento visual e funcional.
+
+## Comportamento obrigatório
+
+- Exibir área clicável com borda tracejada, ícone e o texto “Clique aqui ou arraste o arquivo”.
+- Informar os formatos aceitos e, quando pertinente, os limites de tamanho e quantidade.
+- Destacar a área em índigo enquanto um arquivo estiver sendo arrastado sobre ela.
+- Permitir seleção por clique, teclado e arrastar/soltar, com as mesmas validações.
+- Após selecionar, mostrar nome do arquivo (ou lista para seleção múltipla), estado visual de seleção e opção de trocar/remover. Seleção não significa processamento ou validação concluída.
+- Exibir estados de carregamento, erros e progresso quando aplicável; não liberar a próxima etapa antes de o arquivo ser validado.
+- Configurar `input-id` único, `accept`, `formato`, `nome-arquivo`, `multiple` e `bloqueado` de acordo com a rotina.
+- Validar extensão, conteúdo, tamanho, quantidade, autorização e contexto da operadora no backend; `accept` não substitui validação. Usar `WithFileUploads` nos componentes Livewire.
+- Para certificados digitais, solicitar a senha somente após a seleção do arquivo; não registrar nem expor credenciais.
+
+## Abrangência
+
+Aplica-se a toda seleção de arquivos feita pelo usuário: certificados PFX/P12, planilhas XLS/XLSX/CSV, extratos PDF/OFX/TXT, XML, documentos, imagens e anexos, inclusive em modais e formulários de configurações.
+
+Ao criar ou alterar uma tela que contém upload, verificar a reutilização do componente. Adequar controles legados quando a tela for revisada. Não reescrever módulos não relacionados sem autorização.
+
+## Critérios de aceitação
+
+Testar seleção por clique e teclado, arrastar/soltar, substituição, formato inválido, múltiplos arquivos quando permitido, bloqueio sem contexto autorizado, estados de processamento e erros. Preservar isolamento por escritório e cliente. Ver também `frontend-vite-livewire.mdc` e `ux-fluxos-guiados.mdc`.

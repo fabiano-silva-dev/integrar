@@ -33,7 +33,9 @@
                 Array.from(files).forEach(f => dt.items.add(f));
                 input.files = dt.files;
             } else {
-                input.files = files;
+                const dt = new DataTransfer();
+                dt.items.add(files[0]);
+                input.files = dt.files;
             }
             input.dispatchEvent(new Event('change', { bubbles: true }));
         }
@@ -64,6 +66,9 @@
     @else
         <label
             for="{{ $inputId }}"
+            tabindex="0"
+            @keydown.enter.prevent="$refs.fileInput.click()"
+            @keydown.space.prevent="$refs.fileInput.click()"
             @class([
                 'flex flex-col items-center justify-center w-full min-h-[10rem] px-6 py-8 border-2 border-dashed rounded-lg cursor-pointer transition-colors select-none',
                 'border-green-300 bg-green-50 hover:bg-green-100/70' => $nomeArquivo,

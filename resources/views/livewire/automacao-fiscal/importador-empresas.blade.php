@@ -1,10 +1,10 @@
-<div class="p-6">
+<div class="{{ $embutido ? '' : 'p-6' }}">
     <div class="max-w-2xl mx-auto">
-        <div class="bg-white shadow-xl rounded-xl overflow-hidden">
+        <div class="{{ $embutido ? 'bg-white' : 'bg-white shadow-xl rounded-xl overflow-hidden' }}">
             <div class="p-6 border-b border-gray-200">
                 <div class="flex items-center justify-between gap-3">
                     <h1 class="text-2xl font-bold text-gray-900">Importar empresas</h1>
-                    <a href="{{ route('empresas') }}" class="text-sm text-indigo-600 hover:underline">Voltar ao cadastro</a>
+                    @unless($embutido)<a href="{{ route('empresas') }}" class="text-sm text-indigo-600 hover:underline">Voltar ao cadastro</a>@endunless
                 </div>
                 <div class="mt-4 flex gap-2 text-xs">
                     @foreach ([1 => 'Arquivo', 2 => 'Mapeamento', 3 => 'Prévia', 4 => 'Concluído'] as $n => $label)
@@ -27,6 +27,7 @@
                 @elseif ($step === 1)
                     <form wire:submit.prevent="processarArquivo" class="space-y-4">
                         <x-zona-upload
+                            input-id="importador-empresas-arquivo"
                             wire:model="arquivo"
                             accept=".csv,.xls,.xlsx"
                             formato="CSV, XLS ou XLSX"
@@ -34,7 +35,7 @@
                         />
                         @error('arquivo') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
 
-                        @if ($arquivo)
+                        @if ($arquivo && strtolower($arquivo->getClientOriginalExtension()) === 'csv')
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">Delimitador (CSV)</label>
                                 <select wire:model="delimitador" class="mt-1 border-gray-300 rounded-md">

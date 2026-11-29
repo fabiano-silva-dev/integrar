@@ -15,6 +15,7 @@ use App\Models\Documentos\GrupoWhatsapp;
 use App\Models\Nfse\Configuracao as NfseConfiguracao;
 use App\Services\AutomacaoFiscal\AutomacaoExecucaoService;
 use App\Services\AutomacaoFiscal\CadastroEmpresaPorCertificadoService;
+use App\Services\AutomacaoFiscal\ConsultaCadastroEmpresa;
 use App\Services\AutomacaoFiscal\EmpresaIntegracaoService;
 use App\Services\AutomacaoFiscal\FilaAutomacoesStatus;
 use App\Services\Nfse\PreparacaoNfse;
@@ -41,6 +42,19 @@ class GerenciadorEmpresas extends Component
     public $uf = '';
     public $codigo_municipio_ibge = '';
     public $municipio = '';
+    public $cep = '';
+    public $logradouro = '';
+    public $numero = '';
+    public $complemento = '';
+    public $bairro = '';
+    public $email = '';
+    public $telefone = '';
+    public $situacao_cadastral = '';
+    public $cnae_principal = '';
+    public $descricao_cnae = '';
+    public $enquadramento_cadastral = '';
+    public string $consultaCadastroMensagem = '';
+    public string $consultaCadastroTipo = '';
     public $codigo_sistema = '';
     public $codigo_conta_banco = '';
     public $ativo = true;
@@ -94,6 +108,17 @@ class GerenciadorEmpresas extends Component
             'uf' => 'nullable|size:2',
             'codigo_municipio_ibge' => 'nullable|max:10',
             'municipio' => 'nullable|max:255',
+            'cep' => 'nullable|string|max:9',
+            'logradouro' => 'nullable|string|max:255',
+            'numero' => 'nullable|string|max:30',
+            'complemento' => 'nullable|string|max:255',
+            'bairro' => 'nullable|string|max:255',
+            'email' => 'nullable|string|max:255|email',
+            'telefone' => 'nullable|string|max:40',
+            'situacao_cadastral' => 'nullable|string|max:80',
+            'cnae_principal' => 'nullable|string|max:12',
+            'descricao_cnae' => 'nullable|string|max:255',
+            'enquadramento_cadastral' => 'nullable|string|max:40',
             'codigo_sistema' => 'nullable|max:50',
             'codigo_conta_banco' => 'nullable|max:50',
             'ativo' => 'boolean',
@@ -172,6 +197,7 @@ class GerenciadorEmpresas extends Component
             $aba = 'certificado';
         }
 
+        $this->limparFormulario();
         $this->limparCertificado();
         $this->modalAba = $aba;
         $this->modalCadastroAberto = true;
@@ -251,6 +277,8 @@ class GerenciadorEmpresas extends Component
                 $resultado['mensagem'] . ' CNPJ ' . $resultado['empresa']->cnpj . '.'
             );
             $this->fecharModalCadastro();
+            $this->editar($resultado['empresa']->id);
+            $this->consultarCadastro();
         } catch (\Throwable $e) {
             $this->certificadoSenha = '';
             $this->certificadoMensagem = $e->getMessage();
@@ -261,6 +289,80 @@ class GerenciadorEmpresas extends Component
         }
     }
 
+    public function updatedCnpj(): void
+    {
+        if (! $this->modo_edicao && $this->modalCadastroAberto && CnpjValido::isValid($this->cnpj)) {
+            $this->consultarCadastro();
+        }
+    }
+
+    public function consultarCadastro(): void
+    {
+        abort_unless(auth()->user()?->podeAcessarSistema(), 403);
+        $operadora = OperadoraContext::requireId();
+        if ($this->modo_edicao) {
+            $empresa = Empresa::query()->where('empresa_operadora_id', $operadora)->findOrFail($this->empresa_id);
+            if (CnpjValido::digits($empresa->cnpj) !== CnpjValido::digits($this->cnpj)) {
+                $this->addError('cnpj', 'Salve ou restaure o CNPJ antes de consultar.');
+                return;
+            }
+        }
+        if (! CnpjValido::isValid($this->cnpj)) {
+            $this->addError('cnpj', 'Informe um CNPJ válido.');
+            return;
+        }
+        $this->resetValidation('cnpj');
+        $this->consultaCadastroMensagem = '';
+        $this->consultaCadastroTipo = 'aviso';
+        $service = app(ConsultaCadastroEmpresa::class);
+        $mensagens = [];
+        try {
+            $dados = $service->consultarPublico($this->cnpj);
+            $this->aplicarDadosConsultados($dados);
+            $mensagens[] = 'BrasilAPI: dados localizados.';
+            $this->consultaCadastroTipo = 'sucesso';
+        } catch (\Throwable $e) {
+            $mensagens[] = 'BrasilAPI: consulta indisponível. O cadastro manual continua disponível.';
+        }
+        if (strtoupper((string) $this->uf) === 'RS') {
+            try {
+                $proprio = null;
+                if ($this->modo_edicao) {
+                    $proprio = CertificadoDigital::query()->where('empresa_operadora_id', $operadora)
+                        ->where('empresa_id', $this->empresa_id)->where('ativo', true)
+                        ->where('tipo', 'A1')->where('valido_ate', '>=', now())->latest('id')->first();
+                }
+                $this->aplicarDadosConsultados($service->consultarEstadual($this->cnpj, 'RS', $proprio));
+                $mensagens[] = 'SEFAZ-RS: inscrição estadual localizada.';
+            } catch (\Throwable $e) {
+                $mensagens[] = 'SEFAZ-RS: não foi possível confirmar a inscrição estadual.';
+            }
+        } else {
+            $mensagens[] = 'Consulta estadual automática disponível inicialmente no RS.';
+        }
+        $mensagens[] = 'Inscrição municipal: confira no cadastro ou no portal municipal.';
+        $this->consultaCadastroMensagem = implode(' ', $mensagens);
+    }
+
+    private function aplicarDadosConsultados(array $dados): void
+    {
+        $permitidos = ['razao_social', 'nome_fantasia', 'uf', 'municipio', 'codigo_municipio_ibge', 'inscricao_estadual', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'email', 'telefone', 'situacao_cadastral', 'cnae_principal', 'descricao_cnae', 'enquadramento_cadastral'];
+        foreach ($permitidos as $campo) {
+            if (isset($dados[$campo]) && blank($this->{$campo})) {
+                $this->{$campo} = (string) $dados[$campo];
+            }
+        }
+    }
+
+    public function abrirConfiguracaoNfse(string $destino)
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        $empresa = app(PreparacaoNfse::class)->empresa((int) $this->empresa_id);
+        abort_unless(in_array($destino, ['nfse.acessos', 'nfse.perfis-tributarios'], true), 422);
+        session(['empresa_selecionada_id' => $empresa->id]);
+        return $this->redirectRoute($destino);
+    }
+
     public function salvar()
     {
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
@@ -269,6 +371,7 @@ class GerenciadorEmpresas extends Component
             return;
         }
 
+        $this->cnpj = CnpjValido::format($this->cnpj);
         $this->validate();
 
         $nome = trim((string) ($this->nome_fantasia ?: $this->razao_social ?: $this->nome));
@@ -289,6 +392,17 @@ class GerenciadorEmpresas extends Component
             'uf' => $this->uf ? strtoupper($this->uf) : null,
             'codigo_municipio_ibge' => $this->codigo_municipio_ibge ?: null,
             'municipio' => $this->municipio ?: null,
+            'cep' => $this->cep ?: null,
+            'logradouro' => $this->logradouro ?: null,
+            'numero' => $this->numero ?: null,
+            'complemento' => $this->complemento ?: null,
+            'bairro' => $this->bairro ?: null,
+            'email' => $this->email ?: null,
+            'telefone' => $this->telefone ?: null,
+            'situacao_cadastral' => $this->situacao_cadastral ?: null,
+            'cnae_principal' => $this->cnae_principal ?: null,
+            'descricao_cnae' => $this->descricao_cnae ?: null,
+            'enquadramento_cadastral' => $this->enquadramento_cadastral ?: null,
             'codigo_sistema' => $this->codigo_sistema,
             'codigo_conta_banco' => $this->codigo_conta_banco,
             'ativo' => (bool) $this->ativo,
@@ -299,9 +413,9 @@ class GerenciadorEmpresas extends Component
             $empresa->update($payload);
             session()->flash('message', 'Empresa atualizada com sucesso!');
         } else {
-            Empresa::create($payload);
+            $empresa = Empresa::create($payload);
             session()->flash('message', 'Empresa criada com sucesso!');
-            $this->limparFormulario();
+            $this->editar($empresa->id);
         }
 
         if ($this->modalCadastroAberto) {
@@ -395,6 +509,18 @@ class GerenciadorEmpresas extends Component
         $this->uf = $empresa->uf ?? '';
         $this->codigo_municipio_ibge = $empresa->codigo_municipio_ibge ?? '';
         $this->municipio = $empresa->municipio ?? '';
+        $this->cep = $empresa->cep ?? '';
+        $this->logradouro = $empresa->logradouro ?? '';
+        $this->numero = $empresa->numero ?? '';
+        $this->complemento = $empresa->complemento ?? '';
+        $this->bairro = $empresa->bairro ?? '';
+        $this->email = $empresa->email ?? '';
+        $this->telefone = $empresa->telefone ?? '';
+        $this->situacao_cadastral = $empresa->situacao_cadastral ?? '';
+        $this->cnae_principal = $empresa->cnae_principal ?? '';
+        $this->descricao_cnae = $empresa->descricao_cnae ?? '';
+        $this->enquadramento_cadastral = $empresa->enquadramento_cadastral ?? '';
+        $this->consultaCadastroMensagem = '';
         $this->codigo_sistema = $empresa->codigo_sistema;
         $this->codigo_conta_banco = $empresa->codigo_conta_banco;
         $this->ativo = (bool) $empresa->ativo;
@@ -577,6 +703,19 @@ class GerenciadorEmpresas extends Component
         $this->uf = '';
         $this->codigo_municipio_ibge = '';
         $this->municipio = '';
+        $this->cep = '';
+        $this->logradouro = '';
+        $this->numero = '';
+        $this->complemento = '';
+        $this->bairro = '';
+        $this->email = '';
+        $this->telefone = '';
+        $this->situacao_cadastral = '';
+        $this->cnae_principal = '';
+        $this->descricao_cnae = '';
+        $this->enquadramento_cadastral = '';
+        $this->consultaCadastroMensagem = '';
+        $this->consultaCadastroTipo = '';
         $this->codigo_sistema = '';
         $this->codigo_conta_banco = '';
         $this->ativo = true;

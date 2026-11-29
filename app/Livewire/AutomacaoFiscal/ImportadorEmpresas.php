@@ -18,6 +18,7 @@ class ImportadorEmpresas extends Component
 
     protected $layout = 'components.layouts.app';
 
+    public bool $embutido = false;
     public $arquivo;
     public string $delimitador = ';';
     public int $step = 1;
