@@ -90,10 +90,11 @@ class Acessos extends Component
         abort_unless((int) session('empresa_selecionada_id') === $this->empresaId, 403);
         $empresa = app(AcessoEmissaoNfse::class)->empresa($this->empresaId);
         $registro = match ($tipo) {
-            'portal' => ValidacaoPortal::daEmpresa($empresa)->findOrFail($id),
-            'api' => DiagnosticoAcesso::daEmpresa($empresa)->findOrFail($id),
+            'portal' => ValidacaoPortal::daEmpresa($empresa)->find($id),
+            'api' => DiagnosticoAcesso::daEmpresa($empresa)->find($id),
             default => abort(404),
         };
+        abort_if($registro === null, 404);
         $conteudo = json_encode(LogTesteAcessoNfse::relatorio($registro), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         return response()->streamDownload(static function () use ($conteudo) {
             echo $conteudo."\n";
