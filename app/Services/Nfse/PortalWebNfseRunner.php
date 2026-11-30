@@ -69,11 +69,21 @@ class PortalWebNfseRunner
 
     public function consultar(#[\SensitiveParameter] array $entrada): array
     {
+        return $this->executarLeitura($entrada, 'nfse-query-cli.js');
+    }
+
+    public function baixarXml(#[\SensitiveParameter] array $entrada): array
+    {
+        return $this->executarLeitura($entrada, 'nfse-xml-cli.js');
+    }
+
+    private function executarLeitura(#[\SensitiveParameter] array $entrada, string $arquivo): array
+    {
         $runner = base_path('scripts/automacao-fiscal/runner');
-        if (! is_file($runner.'/dist/nfse-query-cli.js')) {
+        if (! is_file($runner.'/dist/'.$arquivo)) {
             return ['code' => 'UNAVAILABLE'];
         }
-        $process = new Process(['node', $runner.'/dist/nfse-query-cli.js'], $runner, [
+        $process = new Process(['node', $runner.'/dist/'.$arquivo], $runner, [
             'PLAYWRIGHT_BROWSERS_PATH' => config('automacao_fiscal.playwright_browsers_path', '/var/cache/integrar-playwright'),
             'DEBUG' => false, 'PWDEBUG' => false, 'NODE_OPTIONS' => false,
         ]);

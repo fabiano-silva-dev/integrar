@@ -340,6 +340,8 @@ export async function testWebAccess(
                 /^\/EmissorNacional\/(?:Login(?:\/|$)|[^/]*(?:Represent|Procurac|Perfil)[^/]*(?:\/|$))/i.test(
                     url.pathname,
                 );
+            const xmlDownload = readOnly && !mutation && req.method() === 'GET' && url.origin === ORIGIN &&
+                /^\/EmissorNacional\/Notas\/Download\/NFSe\/\d{50}$/i.test(url.pathname) && !url.search;
             const noteOperation =
                 operation && !readOnly &&
                 url.origin === ORIGIN &&
@@ -350,7 +352,7 @@ export async function testWebAccess(
                 (!mutation || issueAllowed || !/emitir/i.test(url.pathname));
             if (
                 !approvedUrl(req.url()) ||
-                (fiscal && !noteOperation) ||
+                (fiscal && !noteOperation && !xmlDownload) ||
                 (readOnly && /\/EmissorNacional\/(?:DPS|ByPass|Emitir|Emissao|Cancelar|Substituir)(?:\/|$)/i.test(url.pathname)) ||
                 (mutation && !authMutation && !noteOperation)
             )

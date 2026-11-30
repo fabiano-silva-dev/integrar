@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { testWebAccess, type WebAccessInput } from '../src/portals/nfse-emissor/WebAccess.js';
 import { consultarPortal } from '../src/portals/nfse-emissor/ConsultaPortal.js';
 import type { BrowserContext } from 'playwright';
+import { baixarXmlPortal } from '../src/portals/nfse-emissor/XmlPortal.js';
 
 const company = '11222333000181';
 const representative = '52998224725';
@@ -40,8 +41,10 @@ after(() => {
     if (work) rmSync(work, { recursive: true, force: true });
 });
 
-async function fixture(input: WebAccessInput, scenario = 'ok', query = false, tipo: 'emitidas' | 'recebidas' = 'emitidas') {
+async function fixture(input: WebAccessInput, scenario = 'ok', query = false, tipo: 'emitidas' | 'recebidas' = 'emitidas', download = false) {
     const posts: string[] = [];
+    const downloads: string[] = [];
+    const chave = '1'.repeat(50);
     const setup = async (context: BrowserContext) => {
         await context.route('**/*', async (route) => {
             const req = route.request();
@@ -68,7 +71,12 @@ async function fixture(input: WebAccessInput, scenario = 'ok', query = false, ti
                     html = `<header><span id="active">${initial}</span><a href="/EmissorNacional/Logout">Sair</a><a href="#" onclick="document.querySelector('[role=dialog]').style.display='block';return false">Procuração/Representação</a><div class="dropdown-menu" style="display:none">Representações recentes: ${company}</div></header><p id="notice" role="alert"></p><div role="dialog" style="display:none">${field}${button}</div>`;
                 }
             }
-            if (path === '/EmissorNacional/Notas/Emitidas' || path === '/EmissorNacional/Notas/Recebidas') {
+            if (path === '/EmissorNacional/Notas/Download/NFSe/' + chave) {
+                downloads.push(path);
+                await route.fulfill({ status: 200, contentType: scenario === 'html_xml' ? 'text/html' : 'application/xml', body: scenario === 'html_xml' ? '<html>Login</html>' : '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS' + chave + '"/></NFSe>' });
+                return;
+            }
+            if (path === '/EmissorNacional/Notas/Emitidas' || path === '/EmissorNacional/Notas/Recebidas' || path === '/EmissorNacional/Notas/Visualizar/Index/' + chave) {
                 const represented = input.mode.endsWith('_representante');
                 const active = !represented || scenario === 'lost_representation' ? own : `Representante: ${own}; Representado: ${company}`;
                 const alert = represented ? '<p role="alert">Atuando em nome de terceiros</p>' : '';
@@ -82,13 +90,13 @@ async function fixture(input: WebAccessInput, scenario = 'ok', query = false, ti
             await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
         });
     };
-    const result = query ? await consultarPortal(input, { tipo, periodoInicial: '2026-10-01', periodoFinal: '2026-10-31', busca: '' }, setup) : await testWebAccess(input, setup);
+    const result = download ? await baixarXmlPortal(input, chave, setup) : query ? await consultarPortal(input, { tipo, periodoInicial: '2026-10-01', periodoFinal: '2026-10-31', busca: '' }, setup) : await testWebAccess(input, setup);
     assert.ok(
         posts.every((path) => path === '/EmissorNacional/Login'),
         'nenhuma transmissão fiscal',
     );
     assert.equal(JSON.stringify(result).includes('ficticia'), false);
-    return { result, posts };
+    return { result, posts, downloads };
 }
 
 for (const mode of [
@@ -207,4 +215,25 @@ test('consulta que perde a representação ao navegar não retorna extrato', asy
     const { result } = await fixture(input, 'lost_representation', true);
     assert.equal(result.code, 'IDENTITY_MISMATCH');
     assert.ok(!('extrato' in result));
+});
+
+test('download XML pelo certificado do procurador após representar a empresa', async () => {
+    const input: WebAccessInput = { mode: 'certificado_representante', companyDocument: company, loginDocument: representative, certificate };
+    const { result, downloads } = await fixture(input, 'ok', false, 'emitidas', true);
+    assert.equal(result.code, 'ACCESS_CONFIRMED');
+    assert.equal(result.representationConfirmed, true);
+    assert.equal(downloads.length, 1);
+    assert.ok('xmlBase64' in result && typeof result.xmlBase64 === 'string');
+});
+test('download não é executado se o perfil representado for perdido', async () => {
+    const input: WebAccessInput = { mode: 'certificado_representante', companyDocument: company, loginDocument: representative, certificate };
+    const { result, downloads } = await fixture(input, 'lost_representation', false, 'emitidas', true);
+    assert.equal(result.code, 'IDENTITY_MISMATCH');
+    assert.equal(downloads.length, 0);
+    assert.ok(!('xmlBase64' in result));
+});
+test('download rejeita resposta HTML em vez de XML', async () => {
+    const { result } = await fixture(own, 'html_xml', false, 'emitidas', true);
+    assert.equal(result.code, 'LAYOUT_CHANGED');
+    assert.ok(!('xmlBase64' in result));
 });

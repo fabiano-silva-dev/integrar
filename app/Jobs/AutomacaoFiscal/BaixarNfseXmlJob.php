@@ -18,7 +18,7 @@ class BaixarNfseXmlJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $timeout = 60;
+    public int $timeout = 210;
 
     public int $tries = 1;
 
@@ -27,6 +27,7 @@ class BaixarNfseXmlJob implements ShouldQueue
         public readonly ?int $operadoraId,
         public readonly ?string $token = null,
         public readonly bool $forcar = false,
+        public readonly ?int $usuarioId = null,
     ) {
         $this->onQueue('automacoes');
     }
@@ -67,7 +68,7 @@ class BaixarNfseXmlJob implements ShouldQueue
                 return;
             }
 
-            $this->logProgresso('RUN_STARTED', 'Iniciando download do XML na Sefin Nacional…');
+            $this->logProgresso('RUN_STARTED', 'Iniciando download do XML da NFS-e…');
 
             $resultado = $service->baixar(
                 $documento,
@@ -77,6 +78,7 @@ class BaixarNfseXmlJob implements ShouldQueue
                     }
                 },
                 $this->forcar,
+                $this->usuarioId ?? null,
             );
 
             if ($this->token) {

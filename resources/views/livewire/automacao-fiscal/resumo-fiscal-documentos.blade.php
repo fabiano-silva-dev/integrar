@@ -368,7 +368,7 @@
                         </div>
                         @if ($analiseEhNfse)
                             <div class="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                                <p class="text-sm text-gray-600">XML e DANFSe (PDF) da competência. O download automático usa a Sefin Nacional.</p>
+                                <p class="text-sm text-gray-600">XML e DANFSe (PDF) da competência. O download utiliza o acesso de emissão no Portal Nacional ou a Sefin.</p>
                                 <button type="button"
                                         wire:click="baixarXmlsDoPeriodo"
                                         wire:loading.attr="disabled"
@@ -455,7 +455,7 @@
                                                                 wire:loading.attr="disabled"
                                                                 wire:target="baixarXml({{ $doc->id }})"
                                                                 class="inline-flex items-center rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
-                                                                title="{{ $doc->xml_erro ? $doc->xml_erro : 'Baixar XML na Sefin e gerar o DANFSe' }}">
+                                                                title="{{ $doc->xml_erro ? $doc->xml_erro : 'Baixar XML no Portal Nacional e gerar o DANFSe' }}">
                                                             <span wire:loading.remove wire:target="baixarXml({{ $doc->id }})">{{ $doc->xml_erro ? 'Tentar de novo' : 'XML/PDF' }}</span>
                                                             <span wire:loading wire:target="baixarXml({{ $doc->id }})">…</span>
                                                         </button>

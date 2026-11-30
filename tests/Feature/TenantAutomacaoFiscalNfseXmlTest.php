@@ -222,6 +222,65 @@ class TenantAutomacaoFiscalNfseXmlTest extends TestCase
         $this->assertTrue(ConsultaAvulsaCatalogo::rolePodeAcessar('xml_nfse_por_chave', 'super_admin'));
     }
 
+    public function test_download_portal_com_senha_persiste_xml_da_chave_solicitada(): void
+    {
+        config(['automacao_fiscal.fake_mode' => false]);
+        $doc = $this->documentoComAcessoPortal();
+        $chave = $doc->chave_acesso;
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$chave.'"/></NFSe>';
+
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class, function ($mock) use ($chave, $xml) {
+            $mock->shouldReceive('baixarXml')->once()->withArgs(fn ($entrada) =>
+                $entrada['chave'] === $chave
+                && $entrada['access']['mode'] === 'senha_propria'
+                && $entrada['access']['companyDocument'] === '16679526000180'
+            )->andReturn(['code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true,
+                'representationConfirmed' => false, 'xmlBase64' => base64_encode($xml)]);
+        });
+
+        $resultado = app(NfseXmlDownloadService::class)->baixar($doc);
+        $this->assertSame(NfseXmlDownloadService::FONTE_PORTAL, $resultado['fonte']);
+        $this->assertSame($xml, Storage::get($doc->fresh()->xml_storage_path));
+    }
+
+    public function test_download_portal_rejeita_xml_de_outra_chave(): void
+    {
+        config(['automacao_fiscal.fake_mode' => false]);
+        $doc = $this->documentoComAcessoPortal();
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.str_repeat('1', 50).'"/></NFSe>';
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class, function ($mock) use ($xml) {
+            $mock->shouldReceive('baixarXml')->once()->andReturn(['code' => 'ACCESS_CONFIRMED',
+                'identityConfirmed' => true, 'representationConfirmed' => false,
+                'xmlBase64' => base64_encode($xml)]);
+        });
+
+        try {
+            app(NfseXmlDownloadService::class)->baixar($doc);
+            $this->fail('XML de outra chave foi aceito.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('chave de acesso solicitada', $e->getMessage());
+            $this->assertFalse($doc->fresh()->temXmlPersistido());
+        }
+    }
+
+    private function documentoComAcessoPortal(): DocumentoFiscal
+    {
+        $acesso = new \App\Models\Nfse\AcessoEmissao([
+            'modo' => 'senha_propria', 'canal' => 'portal', 'documento_prestador' => '16679526000180',
+            'usuario_criptografado' => '16679526000180', 'senha_criptografada' => 'senha-fixture',
+            'usuario_id' => $this->user->id, 'status_validacao' => 'pendente',
+        ]);
+        $acesso->empresa_operadora_id = $this->operadora->id;
+        $acesso->empresa_id = $this->empresa->id;
+        $acesso->save();
+        return DocumentoFiscal::create([
+            'empresa_operadora_id' => $this->operadora->id, 'empresa_id' => $this->empresa->id,
+            'portal_integracao_id' => $this->portal->id, 'tipo_documento' => 'nfse',
+            'chave_acesso' => '43080031216679526000180000000000001726066074736113',
+            'competencia' => '2026-06', 'valor_total' => 1, 'origem' => 'nfse_nacional_extrato_txt',
+        ]);
+    }
+
     private function criarIntegracaoComCertificado(): CertificadoDigital
     {
         $path = OperadoraStorage::put(

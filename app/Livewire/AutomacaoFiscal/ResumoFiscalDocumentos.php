@@ -396,11 +396,11 @@ class ResumoFiscalDocumentos extends Component
         $this->xmlToken = $token;
         $this->xmlChave = $chave;
         $this->xmlDocumentoId = $documento->id;
-        $this->xmlContextoLabel = 'NFS-e · Sefin Nacional';
+        $this->xmlContextoLabel = 'NFS-e · Portal Nacional';
         $this->aplicarProgressoXml(NfeXmlDownloadProgresso::obter($token) ?? []);
         $this->xmlStatus = 'running';
 
-        BaixarNfseXmlJob::dispatch($documento->id, $operadoraId, $token, false);
+        BaixarNfseXmlJob::dispatch($documento->id, $operadoraId, $token, false, auth()->id());
     }
 
     public function atualizarProgressoXml(): void
