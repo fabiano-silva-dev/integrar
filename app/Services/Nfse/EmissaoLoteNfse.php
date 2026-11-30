@@ -196,6 +196,14 @@ class EmissaoLoteNfse
         } catch (ValidationException $e) {
             $resultado['erros'] = collect($e->errors())->flatten()->map(fn ($mensagem) => mb_substr((string) $mensagem, 0, 1000))->values()->all();
             $resultado['mensagem'] = $resultado['erros'][0] ?? 'Confira os dados fiscais.';
+            $resultado['etapa'] = 'conferir_nota';
+            if (isset($empresa, $nota)) {
+                DiagnosticoEmissaoNfse::registrar($empresa, $nota, (string) Str::uuid(), 'salvar', 'resultado', [
+                    'estado' => 'erro', 'codigo' => 'VALIDACAO_LOCAL', 'etapa' => 'conferir_nota',
+                    'mensagem' => mb_substr(implode(' ', $resultado['erros']), 0, 2500),
+                    'tentativa_emissao' => false,
+                ]);
+            }
         } catch (\Throwable) {
             // Não registrar exceções que possam incluir credenciais.
         } finally {

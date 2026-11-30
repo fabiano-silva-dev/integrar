@@ -38,7 +38,9 @@
                 <p class="text-sm text-gray-600">Nenhuma tentativa registrada.</p>
             @endif
         @endforelse
-        @if(($portalHistorico['estado'] ?? '') === 'incerta')
+        @if(($portalHistorico['estado'] ?? '') === 'incerta' && ($portalHistorico['dados_envio']['acao'] ?? null) === 'salvar' && ($portalHistorico['tentativa_emissao'] ?? null) === false && ($portalHistorico['codigo'] ?? '') === 'PORTAL_REJECTED')
+            <p class="text-sm">A falha anterior ocorreu ao salvar o rascunho. Se estiver em um lote concluído com pendências, use Liberar para correção.</p>
+        @elseif(($portalHistorico['estado'] ?? '') === 'incerta')
             <p class="text-sm">Consulte o Portal Nacional antes de qualquer nova emissão. O sistema não repete automaticamente transmissões sem confirmação.</p>
         @elseif(($portalHistorico['estado'] ?? '') === 'erro')
             <p class="text-sm">Confira a pendência, corrija os dados e realize uma nova tentativa.</p>

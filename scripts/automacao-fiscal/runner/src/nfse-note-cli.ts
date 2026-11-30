@@ -67,6 +67,7 @@ try {
                 } else {
                     if (!input.draftId || !input.expectedHash)
                         throw new NoteFailure('INVALID_INPUT');
+                    stage = 'resumo';
                     const key = await issuePortalNote(
                         page,
                         input.access,

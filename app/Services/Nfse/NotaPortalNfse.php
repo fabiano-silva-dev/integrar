@@ -171,7 +171,7 @@ class NotaPortalNfse
                 'nota' => ['competencia' => $n->competencia->toDateString(), 'descricao' => $n->descricao, 'valor' => $n->valor,
                     'snapshot' => $n->snapshot, 'tributacao' => $tributacao]];
             $p['acesso_hash'] = $acessoHash;
-            $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'progresso' => 'acessar_portal', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir'];
+            $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'progresso' => 'acessar_portal', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir', 'comando_emissao_registrado' => false];
             $n->save();
 
             return $n;
@@ -202,6 +202,7 @@ class NotaPortalNfse
                     $p['idr'] = $evento['id'];
                 } elseif ($evento['event'] === 'issuing') {
                     $p['tentativa_emissao'] = true;
+                    $p['comando_emissao_registrado'] = true;
                 }
                 if ($etapa !== null) {
                     $p['progresso'] = $etapa;
@@ -227,7 +228,7 @@ class NotaPortalNfse
             $ok = ($resultado['ok'] ?? false) === true;
             $p = $n->portal;
             if ($acao === 'emitir') {
-                $p['tentativa_emissao'] = ($resultado['attempted'] ?? true) !== false;
+                $p['tentativa_emissao'] = ! empty($p['comando_emissao_registrado']) || ($resultado['attempted'] ?? true) !== false;
             }
             $p['estado'] = $ok ? ($acao === 'emitir' ? 'emitida' : 'salva') : (! empty($p['tentativa_emissao']) ? 'incerta' : 'erro');
             $etapa = (string) ($resultado['stage'] ?? $p['progresso'] ?? '');

@@ -451,7 +451,8 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         session(['empresa_selecionada_id'=>$this->empresa->id]);
         $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id,'2026-11',[$this->nota->id=>$this->nota->versao],'');
         $nota = $this->nota->fresh();
-        $nota->update(['portal'=>['estado'=>'incerta','codigo'=>'PORTAL_REJECTED','tentativa_emissao'=>false,'dados_envio'=>['acao'=>'salvar']]]);
+        $nota->portal = ['estado'=>'incerta','codigo'=>'PORTAL_REJECTED','tentativa_emissao'=>false,'dados_envio'=>['acao'=>'salvar']];
+        $nota->save();
         $lote->update(['status'=>'com_pendencias','emissao'=>['itens'=>[$nota->id=>['status'=>'incerta']]]]);
         app(\App\Services\Nfse\EmissaoLoteNfse::class)->liberarParaCorrecao($this->empresa->id,$lote->id,$nota->id);
         $this->assertSame('rascunho',$nota->fresh()->status);
@@ -463,9 +464,30 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         session(['empresa_selecionada_id'=>$this->empresa->id]);
         $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id,'2026-11',[$this->nota->id=>$this->nota->versao],'');
         $nota = $this->nota->fresh();
-        $nota->update(['portal'=>['estado'=>'incerta','codigo'=>'PORTAL_REJECTED','tentativa_emissao'=>true,'dados_envio'=>['acao'=>'emitir']]]);
+        $nota->portal = ['estado'=>'incerta','codigo'=>'PORTAL_REJECTED','tentativa_emissao'=>true,'dados_envio'=>['acao'=>'emitir']];
+        $nota->save();
         $lote->update(['status'=>'com_pendencias','emissao'=>['itens'=>[$nota->id=>['status'=>'incerta']]]]);
         $this->expectException(ValidationException::class);
         app(\App\Services\Nfse\EmissaoLoteNfse::class)->liberarParaCorrecao($this->empresa->id,$lote->id,$nota->id);
+    }
+
+    public function test_captura_de_falha_e_privada_e_restrita_a_empresa(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $bytes = "\xff\xd8\xff"."fixture";
+        $op = (string) Str::uuid();
+        $svc = \App\Services\Nfse\DiagnosticoEmissaoNfse::class;
+        $this->assertTrue($svc::guardarCaptura($this->empresa,$this->nota,$op,base64_encode($bytes)));
+        $svc::registrar($this->empresa,$this->nota,$op,'salvar','resultado',['captura'=>true,'estado'=>'erro']);
+        $ev = $svc::historico($this->empresa->id,$this->nota->id)->last();
+        $url = route('nfse.diagnostico.captura',['empresa'=>$this->empresa->id,'nota'=>$this->nota->id,'atividade'=>$ev->id]);
+        $this->get($url)->assertOk()->assertHeader('Content-Type','image/jpeg')->assertContent($bytes);
+        $path = \App\Services\OperadoraStorage::diskPath('nfse/diagnosticos/'.$this->empresa->id.'/'.$this->nota->id,$this->empresa->empresa_operadora_id).'/'.$op.'.enc';
+        $this->assertNotSame($bytes,\Illuminate\Support\Facades\Storage::disk('local')->get($path));
+        $outro = EmpresasOperadora::factory()->create(['ativo'=>true]);
+        $this->actingAs(User::factory()->create(['empresa_operadora_id'=>$outro->id,'role'=>'admin','ativo'=>true]));
+        session()->forget('empresa_selecionada_id');
+        $this->get($url)->assertForbidden();
     }
 }
