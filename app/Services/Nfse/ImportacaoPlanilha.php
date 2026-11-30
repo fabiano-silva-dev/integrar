@@ -65,9 +65,11 @@ class ImportacaoPlanilha
     {
         $empresa = $this->empresaHabilitada($empresaId);
         if ($layoutId !== null) {
-            return LayoutImportacao::daEmpresa($empresa)->findOrFail($layoutId)->configuracao;
+            $salva = LayoutImportacao::daEmpresa($empresa)->findOrFail($layoutId)->configuracao;
+            $salva['cadastrar_tomadores'] = $salva['identificacao'] === 'documento';
+            return $salva;
         }
-        return Validator::make($config, [
+        $validos = Validator::make($config, [
             'cabecalho' => 'required|integer|min:1|max:20', 'aba' => 'required|integer|min:0|max:19',
             'delimitador' => 'required|in:ponto_virgula,virgula,tab',
             'identificacao' => 'required|in:documento,codigo_externo',
@@ -78,6 +80,8 @@ class ImportacaoPlanilha
             'cadastrar_tomadores' => 'sometimes|boolean',
             ...array_fill_keys(array_keys(self::CAMPOS_OPCIONAIS), 'nullable|integer|min:0|max:39'),
         ])->validate();
+        $validos['cadastrar_tomadores'] = $validos['identificacao'] === 'documento';
+        return $validos;
     }
 
     public function previa(int $empresaId, UploadedFile $arquivo, string $competencia, ?int $layoutId, array $config, array $ajustes = [], array $enderecos = []): array
@@ -98,8 +102,8 @@ class ImportacaoPlanilha
             }
         }
         $usadas = array_values(array_filter(array_map(fn ($campo) => $config[$campo] ?? null, $campos), fn ($v) => $v !== null));
-        if (count($usadas) !== count(array_unique($usadas)) || (isset($config['coluna_servico']) === filled($config['servico_fixo'] ?? null))) {
-            $this->falhar('Mapeie colunas distintas e escolha uma coluna de serviço ou um serviço fixo, não ambos.');
+        if (count($usadas) !== count(array_unique($usadas)) || (isset($config['coluna_servico']) && filled($config['servico_fixo'] ?? null))) {
+            $this->falhar('Mapeie colunas distintas e não selecione simultaneamente uma coluna de serviço e um serviço fixo.');
         }
         $alteracoes = $this->aplicarAjustes($planilha, $ajustes);
         $enderecos = $this->validarEnderecos($planilha, $enderecos);
@@ -112,6 +116,8 @@ class ImportacaoPlanilha
         $linhas = [];
         $vistos = [];
         $novosTomadores = [];
+        $conflitos = [];
+        $colunasCadastro = array_values(array_filter(array_map(fn ($campo) => $config[$campo] ?? null, ['coluna_tomador', ...array_keys(self::CAMPOS_OPCIONAIS)]), fn ($v) => $v !== null));
         foreach ($planilha['linhas'] as $numero => $celulas) {
             $linha = ['linha' => $numero, 'tomador' => $celulas[$config['coluna_tomador']], 'servico' => '', 'valor' => $celulas[$config['coluna_valor']], 'descricao' => '', 'dados' => null, 'erro' => null];
             $linha['ajustes'] = $alteracoes[$numero] ?? [];
@@ -129,37 +135,47 @@ class ImportacaoPlanilha
             if (array_intersect_key($planilha['invalidas'][$numero] ?? [], array_flip($usadas))) {
                 $linha['erro'] = 'Célula mapeada com erro ou fórmula sem valor salvo. Recalcule e salve essa célula no Excel.';
             }
+            $erroCadastro = array_intersect_key($planilha['invalidas'][$numero] ?? [], array_flip($colunasCadastro))
+                ? 'Célula cadastral com erro ou fórmula sem valor salvo.' : null;
             $ident = $linha['tomador'];
             if ($config['identificacao'] === 'documento') {
                 $ident = preg_replace('/[.\/\-\s]/', '', $ident);
                 if (Validator::make(['documento' => $ident], ['documento' => ['required', 'regex:/^(\d{11}|\d{14})$/', new CnpjOuCpfValido]])->fails()) {
-                    $linha['erro'] = 'CPF/CNPJ inválido. Não são completados zeros automaticamente.';
+                    $erroCadastro = 'CPF/CNPJ inválido. Não são completados zeros automaticamente.';
                 }
             }
-            $tomador = $ident !== '' && ! $linha['erro'] ? Tomador::daEmpresa($empresa)->where($config['identificacao'], $ident)->first() : null;
+            $tomador = $ident !== '' && ! $erroCadastro ? Tomador::daEmpresa($empresa)->where($config['identificacao'], $ident)->first() : null;
             $novo = null;
             $linha['cadastro_efetivo'] = $tomador
                 ? $tomador->only(['nome', 'documento', 'email', 'telefone', ...array_diff(EnderecoImportacaoNfse::CAMPOS, ['municipio'])])
                 : $linha['cadastro'] + ['documento' => $ident];
             $linha['tomador_existente'] = $tomador !== null;
+            $linha['chave_tomador'] = $ident !== '' ? $config['identificacao'].':'.$ident : 'linha:'.$numero;
             if ($tomador && ! $tomador->ativo) {
-                $linha['erro'] ??= 'Tomador cadastrado está inativo. Revise o cadastro.';
+                $erroCadastro ??= 'Tomador cadastrado está inativo. Revise o cadastro.';
             }
-            if (! $tomador && ! $linha['erro'] && ($config['cadastrar_tomadores'] ?? false) && $config['identificacao'] === 'documento') {
+            if (! $tomador && ! $erroCadastro && $config['identificacao'] === 'documento') {
                 $endereco = $enderecos[$numero] ?? null;
                 if ($endereco && (filled($linha['cadastro']['endereco_integral'] ?? null) || filled($endereco['cep'] ?? null))
                     && (filled($endereco['aviso'] ?? null) || array_filter(EnderecoImportacaoNfse::OBRIGATORIOS, fn ($campo) => blank($endereco[$campo] ?? null)))) {
-                    $linha['erro'] = 'Revise o endereço: CEP, município/IBGE, UF, bairro, logradouro e número são necessários.';
+                    $erroCadastro = 'Revise o endereço: CEP, município/IBGE, UF, bairro, logradouro e número são necessários.';
                 }
-                $novo = $linha['erro'] ? null : $this->novoTomador($ident, $linha['cadastro']);
+                $novo = $erroCadastro ? null : $this->novoTomador($ident, $linha['cadastro']);
                 if ($novo === null) {
-                    $linha['erro'] ??= 'Dados insuficientes ou inválidos para cadastrar tomador. Confira nome e campos de endereço separados.';
+                    $erroCadastro ??= 'Dados insuficientes ou inválidos para cadastrar tomador. Confira nome e campos de endereço separados.';
                 } elseif (isset($novosTomadores[$ident]) && $novosTomadores[$ident] !== $novo) {
-                    $linha['erro'] = 'Há dados cadastrais diferentes para o mesmo documento nesta planilha.';
+                    $conflitos[$linha['chave_tomador']] = true;
+                } else {
+                    $novosTomadores[$ident] = $novo;
                 }
             }
+            if (! $tomador && ! $novo) {
+                $erroCadastro ??= 'Tomador não encontrado. Informe CPF/CNPJ e nome válidos.';
+            }
+            $linha['erro_tomador'] = $erroCadastro;
+            $linha['erro'] ??= $erroCadastro;
             $linha['novo_tomador'] = $novo;
-            $codigoServico = isset($config['coluna_servico']) ? $celulas[$config['coluna_servico']] : $config['servico_fixo'];
+            $codigoServico = isset($config['coluna_servico']) ? $celulas[$config['coluna_servico']] : ($config['servico_fixo'] ?? '');
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->where('codigo', $codigoServico)->first();
             $valor = $this->normalizarValor($linha['valor'], isset($planilha['numericas'][$numero][$config['coluna_valor']]) ? 'decimal' : $config['formato_valor']);
             $descricao = isset($config['coluna_descricao']) ? $celulas[$config['coluna_descricao']] : '';
@@ -170,7 +186,7 @@ class ImportacaoPlanilha
             $linha['valor'] = $valor ?? $linha['valor'];
             $linha['valor_formatado'] = $valor === null ? null : self::formatarValorBr($valor);
             $linha['erro'] ??= match (true) {
-                ! $tomador && ! $novo => 'Tomador ativo não encontrado. Mapeie o nome e habilite o cadastro ou corrija o identificador.',
+                ! $tomador && ! $novo => 'Tomador ativo não encontrado. Confira CPF/CNPJ e nome.',
                 ! $servico => 'Serviço ativo não encontrado pelo código interno.',
                 $valor === null => 'Valor inválido para o formato escolhido.',
                 $descricao === '' || mb_strlen($descricao) > 2000 => 'Descrição ausente ou acima de 2.000 caracteres.',
@@ -184,13 +200,26 @@ class ImportacaoPlanilha
                 } else {
                     $vistos[$chave] = true;
                     $linha['dados'] = $dados;
-                    if ($novo) {
-                        $novosTomadores[$ident] = $novo;
-                    }
                 }
             }
             $linhas[] = $linha;
         }
+        $situacoesTomadores = [];
+        foreach ($linhas as &$linha) {
+            $chave = $linha['chave_tomador'];
+            if (isset($conflitos[$chave])) {
+                $linha['erro_tomador'] = 'Há dados cadastrais diferentes para o mesmo documento nesta planilha.';
+                $linha['erro'] = $linha['erro_tomador'];
+                $linha['novo_tomador'] = $linha['dados'] = null;
+            }
+            $linha['situacao_tomador'] = $linha['erro_tomador'] ? 'pendente' : ($linha['tomador_existente'] ? 'existente' : 'novo');
+            // Um documento com uma linha válida e outra incompleta é contado uma única vez.
+            if (! isset($situacoesTomadores[$chave]) || $situacoesTomadores[$chave] === 'pendente') {
+                $situacoesTomadores[$chave] = $linha['situacao_tomador'];
+            }
+        }
+        unset($linha);
+        $contagemTomadores = array_count_values($situacoesTomadores);
         $aptas = count(array_filter($linhas, fn ($l) => $l['dados'] !== null));
         $totalCentavos = 0;
         foreach ($linhas as $linha) {
@@ -199,9 +228,34 @@ class ImportacaoPlanilha
             }
         }
         $total = intdiv($totalCentavos, 100).'.'.str_pad((string) ($totalCentavos % 100), 2, '0', STR_PAD_LEFT);
-        $resultado = ['competencia' => $competencia, 'hash' => $hash, 'assinatura' => $planilha['assinatura'], 'config' => $config, 'linhas' => $linhas, 'aptas' => $aptas, 'pendentes' => count($linhas) - $aptas, 'total' => $total, 'ignoradas' => $planilha['ignoradas'], 'novos_tomadores' => count($novosTomadores)];
+        $resultado = ['competencia' => $competencia, 'hash' => $hash, 'assinatura' => $planilha['assinatura'], 'config' => $config, 'linhas' => $linhas, 'aptas' => $aptas, 'pendentes' => count($linhas) - $aptas, 'total' => $total, 'ignoradas' => $planilha['ignoradas'], 'novos_tomadores' => $contagemTomadores['novo'] ?? 0, 'tomadores_existentes' => $contagemTomadores['existente'] ?? 0, 'tomadores_pendentes' => $contagemTomadores['pendente'] ?? 0, 'total_tomadores' => count($situacoesTomadores)];
         $resultado['conferencia'] = hash('sha256', json_encode($resultado, JSON_THROW_ON_ERROR));
         return $resultado;
+    }
+
+    public function cadastrarTomadores(int $empresaId, UploadedFile $arquivo, string $competencia, ?int $layoutId, array $config, string $conferencia, array $ajustes = [], array $enderecos = []): int
+    {
+        $empresa = $this->empresaHabilitada($empresaId);
+        return DB::transaction(function () use ($empresa, $arquivo, $competencia, $layoutId, $config, $conferencia, $ajustes, $enderecos) {
+            Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $previa = $this->previa($empresa->id, $arquivo, $competencia, $layoutId, $config, $ajustes, $enderecos);
+            if (! hash_equals($previa['conferencia'], $conferencia)) {
+                $this->falhar('A conferência mudou. Confira os dados novamente antes de cadastrar.');
+            }
+            return count($this->persistirTomadores($empresa, $previa['linhas']));
+        });
+    }
+
+    private function persistirTomadores(Empresa $empresa, array $linhas): array
+    {
+        $criados = [];
+        foreach ($linhas as $linha) {
+            if ($linha['novo_tomador'] && ! $linha['erro_tomador']) {
+                $novo = $linha['novo_tomador'];
+                $criados[$novo['documento']] ??= $this->preparo->salvarTomador($empresa->id, null, $novo)->id;
+            }
+        }
+        return $criados;
     }
 
     public function importar(int $empresaId, UploadedFile $arquivo, string $competencia, ?int $layoutId, array $config, string $nome, string $conferencia, array $ajustes = [], array $enderecos = []): Importacao
@@ -212,8 +266,8 @@ class ImportacaoPlanilha
             return DB::transaction(function () use ($empresa, $arquivo, $competencia, $layoutId, $config, $nome, $conferencia, $ajustes, $enderecos, &$path) {
                 Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
                 $previa = $this->previa($empresa->id, $arquivo, $competencia, $layoutId, $config, $ajustes, $enderecos);
-                if (! hash_equals($previa['conferencia'], $conferencia) || $previa['aptas'] === 0) {
-                    $this->falhar('A conferência mudou ou não há linhas aptas. Revise novamente antes de confirmar.');
+                if (! hash_equals($previa['conferencia'], $conferencia) || ($previa['aptas'] === 0 && $previa['novos_tomadores'] === 0)) {
+                    $this->falhar('A conferência mudou ou não há notas aptas nem novos tomadores válidos. Revise antes de confirmar.');
                 }
                 if ($layoutId) {
                     $layout = LayoutImportacao::daEmpresa($empresa)->findOrFail($layoutId);
@@ -239,7 +293,7 @@ class ImportacaoPlanilha
                 $importacao->empresa_id = $empresa->id;
                 $importacao->empresa_operadora_id = $empresa->empresa_operadora_id;
                 $importacao->save();
-                $criados = [];
+                $criados = $this->persistirTomadores($empresa, $previa['linhas']);
                 foreach ($previa['linhas'] as $linha) {
                     if (! $linha['dados']) {
                         continue;
@@ -247,7 +301,6 @@ class ImportacaoPlanilha
                     $dados = $linha['dados'];
                     if ($linha['novo_tomador']) {
                         $novo = $linha['novo_tomador'];
-                        $criados[$novo['documento']] ??= $this->preparo->salvarTomador($empresa->id, null, $novo)->id;
                         $dados['tomador_id'] = $criados[$novo['documento']];
                     }
                     $nota = $this->preparo->salvarRascunho($empresa->id, (string) Str::uuid(), $dados);
@@ -341,8 +394,11 @@ class ImportacaoPlanilha
         if ($endereco && count(array_intersect_key($endereco, array_flip(['cep', 'logradouro', 'numero', 'bairro', 'codigo_municipio_ibge']))) !== 5) {
             return null;
         }
+        if (isset($cadastro['telefone'])) {
+            $cadastro['telefone'] = preg_replace('/\D/', '', $cadastro['telefone']) ?: null;
+        }
         $v = Validator::make($cadastro, [
-            'nome' => 'required|string|max:150', 'email' => 'nullable|email|max:255', 'telefone' => 'nullable|string|max:30',
+            'nome' => 'required|string|max:150', 'email' => 'nullable|email|max:255', 'telefone' => ['nullable', 'regex:/^\d{10,11}$/'],
             'cep' => 'nullable|digits:8', 'logradouro' => 'nullable|string|max:255', 'numero' => 'nullable|string|max:30',
             'bairro' => 'nullable|string|max:60', 'complemento' => 'nullable|string|max:156', 'codigo_municipio_ibge' => 'nullable|regex:/^[1-9]\d{6}$/D',
             'uf' => 'nullable|in:AC,AL,AP,AM,BA,CE,DF,ES,GO,MA,MT,MS,MG,PA,PB,PR,PE,PI,RJ,RN,RS,RO,RR,SC,SP,SE,TO',

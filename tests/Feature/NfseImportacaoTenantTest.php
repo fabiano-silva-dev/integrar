@@ -291,4 +291,46 @@ class NfseImportacaoTenantTest extends TestCase
         }
     }
 
+    public function test_cadastra_tomadores_validos_mesmo_com_notas_pendentes(): void
+    {
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Nome\n111.444.777-35;inválido;S1;Novo cliente\n11144477735;30,00;S1;Novo cliente\n11222333000181;20,00;inexistente;Outra empresa\n52998224725;40,00;S1;Nome divergente\n00000000000;10,00;S1;Inválido\n");
+        $config = array_replace($this->config, ['coluna_nome' => 3, 'cadastrar_tomadores' => false]);
+        $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $this->assertSame(2, $p['novos_tomadores']);
+        $this->assertSame(1, $p['tomadores_existentes']);
+        $this->assertSame(1, $p['tomadores_pendentes']);
+        $this->assertSame(2, $p['aptas']);
+        $r = $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $config, 'Cliente', $p['conferencia']);
+        $this->assertSame(2, $r->quantidade_gerada);
+        $this->assertSame(3, \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->count());
+        $this->assertSame(1, \App\Models\Nfse\Tomador::daEmpresa($this->outra)->count());
+        $this->assertSame('Tomador fictício', \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '52998224725')->value('nome'));
+    }
+
+    public function test_cadastro_antecipado_nao_gera_notas_e_atualiza_previa(): void
+    {
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Nome\n11144477735;inválido;S1;Novo cliente\n");
+        $config = array_replace($this->config, ['coluna_nome' => 3]);
+        $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $this->assertSame(0, $p['aptas']);
+        $this->assertSame(1, $p['novos_tomadores']);
+        $this->assertSame(1, $this->service->cadastrarTomadores($this->empresa->id, $arquivo, '2026-11-01', null, $config, $p['conferencia']));
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
+        $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $this->assertSame(0, $p['novos_tomadores']);
+        $this->assertSame(1, $p['tomadores_existentes']);
+        $this->assertSame(0, $this->service->cadastrarTomadores($this->empresa->id, $arquivo, '2026-11-01', null, $config, $p['conferencia']));
+    }
+
+    public function test_documento_com_cadastros_conflitantes_nao_e_cadastrado(): void
+    {
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Nome\n11144477735;20,00;S1;Nome A\n111.444.777-35;30,00;S1;Nome B\n");
+        $config = array_replace($this->config, ['coluna_nome' => 3]);
+        $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $this->assertSame(0, $p['novos_tomadores']);
+        $this->assertSame(1, $p['tomadores_pendentes']);
+        $this->assertSame(0, $p['aptas']);
+        $this->assertSame(0, $this->service->cadastrarTomadores($this->empresa->id, $arquivo, '2026-11-01', null, $config, $p['conferencia']));
+    }
+
 }

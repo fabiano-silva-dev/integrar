@@ -31,7 +31,7 @@ class ImportarPlanilha extends Component
         'cabecalho' => 1, 'aba' => 0, 'delimitador' => 'ponto_virgula', 'identificacao' => 'documento',
         'formato_valor' => 'br', 'coluna_tomador' => null, 'coluna_valor' => null,
         'coluna_servico' => null, 'coluna_descricao' => null, 'servico_fixo' => null,
-        'cadastrar_tomadores' => false, 'coluna_nome' => null, 'coluna_endereco' => null,
+        'cadastrar_tomadores' => true, 'coluna_nome' => null, 'coluna_endereco' => null,
         'coluna_cep' => null, 'coluna_logradouro' => null, 'coluna_numero' => null, 'coluna_bairro' => null,
         'coluna_complemento' => null, 'coluna_municipio' => null, 'coluna_cidade' => null, 'coluna_uf' => null, 'coluna_email' => null, 'coluna_telefone' => null,
     ];
@@ -155,6 +155,7 @@ class ImportarPlanilha extends Component
         $layout = LayoutImportacao::daEmpresa($empresa)->findOrFail($this->layoutId);
         $this->reset('config');
         $this->config = array_replace($this->config, $layout->configuracao);
+        $this->config['cadastrar_tomadores'] = $this->config['identificacao'] === 'documento';
         $r = $svc->ler($this->empresaId, $this->arquivo, $this->configNormalizada());
         if ($layout->assinatura !== $r['assinatura'] || ($this->config['tipo'] ?? '') !== $this->tipoArquivo) {
             $this->addError('arquivo', 'O arquivo não corresponde ao layout salvo. Escolha Novo layout para configurar.');
@@ -228,7 +229,7 @@ class ImportarPlanilha extends Component
         if (isset($this->config['coluna_tomador'])) {
             $this->config['identificacao'] = 'documento';
         }
-        $this->config['cadastrar_tomadores'] = false;
+        $this->config['cadastrar_tomadores'] = true;
         if (! isset($this->config['coluna_servico'])) {
             $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
             $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->limit(2)->pluck('codigo');
@@ -492,34 +493,49 @@ class ImportarPlanilha extends Component
         }
         $this->previa = [];
         $resultado = app(ImportacaoPlanilha::class)->previa($this->empresaId, $this->arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->ajustes, $this->enderecos);
-        $this->previa = array_intersect_key($resultado, array_flip(['conferencia', 'aptas', 'pendentes', 'total', 'ignoradas', 'novos_tomadores']));
+        $this->previa = array_intersect_key($resultado, array_flip(['conferencia', 'aptas', 'pendentes', 'total', 'ignoradas', 'novos_tomadores', 'tomadores_existentes', 'tomadores_pendentes', 'total_tomadores']));
         $this->previa['linhas'] = array_map(function ($linha) {
-            $visivel = array_intersect_key($linha, array_flip(['linha', 'tomador', 'servico', 'valor', 'valor_formatado', 'descricao', 'erro', 'formulas']));
+            $visivel = array_intersect_key($linha, array_flip(['linha', 'tomador', 'servico', 'valor', 'valor_formatado', 'descricao', 'erro', 'formulas', 'erro_tomador', 'situacao_tomador']));
             foreach (['tomador', 'servico', 'valor', 'descricao'] as $campo) {
                 $visivel[$campo] = \Illuminate\Support\Str::limit($visivel[$campo], $campo === 'descricao' ? 4000 : 300);
             }
             $visivel['ajustada'] = ! empty($linha['ajustes']) || ($linha['endereco_revisao']['origem'] ?? '') === 'ajuste manual';
             $visivel['cadastro_efetivo'] = $linha['cadastro_efetivo'];
-            $visivel['novo_tomador'] = $linha['novo_tomador'] !== null && $linha['dados'] !== null;
+            $visivel['novo_tomador'] = $linha['novo_tomador'] !== null && ! $linha['erro_tomador'];
             $visivel['endereco_integral'] = \Illuminate\Support\Str::limit($linha['cadastro']['endereco_integral'] ?? '', 500);
             return $visivel;
         }, $resultado['linhas']);
     }
 
+    public function cadastrarTomadores(): void
+    {
+        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
+        if ($this->linhaEdicao !== null || ! isset($this->previa['conferencia'])) {
+            $this->addError('arquivo', 'Faça a pré-conferência primeiro.');
+            return;
+        }
+        $quantidade = app(ImportacaoPlanilha::class)->cadastrarTomadores($this->empresaId, $this->arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->previa['conferencia'], $this->ajustes, $this->enderecos);
+        $this->conferir();
+        session()->flash('nfse_importacao_mensagem', "{$quantidade} novos tomadores cadastrados. Nenhuma nota foi gerada.");
+    }
+
     public function importar(): void
     {
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
         $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
         if ($this->linhaEdicao !== null || ! isset($this->previa['conferencia'])) {
             $this->addError('arquivo', 'Faça a pré-conferência primeiro.');
             return;
         }
+        $novos = $this->previa['novos_tomadores'];
         $registro = app(ImportacaoPlanilha::class)->importar($this->empresaId, $this->arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->nomeLayout, $this->previa['conferencia'], $this->ajustes, $this->enderecos);
         $this->reset('arquivo', 'nomeLayout');
         $this->limparLeitura();
         $this->uploadVersao++;
         $this->layoutId = $registro->layout_id;
         $this->historicoId = $registro->id;
-        session()->flash('nfse_importacao_mensagem', "{$registro->quantidade_gerada} rascunhos gerados. Nenhuma nota transmitida.");
+        session()->flash('nfse_importacao_mensagem', "{$novos} novos tomadores cadastrados. {$registro->quantidade_gerada} rascunhos gerados. Nenhuma nota transmitida.");
     }
 
     public function abrirHistorico(int $id): void

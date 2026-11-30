@@ -105,8 +105,7 @@
                         </select>
                     </label>
                 @endif
-                <label class="flex items-center gap-2 mt-4 text-sm"><input type="checkbox" wire:model.live="config.cadastrar_tomadores" class="rounded border-gray-300"> Cadastrar tomadores inexistentes ao confirmar a importação</label>
-                <p class="text-xs text-gray-600 mt-1">Os cadastros existentes não são sobrescritos.</p>
+                <p class="text-sm text-gray-600 mt-3">Novos tomadores com CPF/CNPJ válido serão cadastrados ao confirmar. Os cadastros existentes não são sobrescritos.</p>
                 <details class="mt-3 border rounded-lg p-3">
                     <summary class="cursor-pointer font-medium text-sm">Outros campos e opções do mapeamento</summary>
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
@@ -237,17 +236,27 @@
                     <div class="bg-gray-50 p-3 rounded-md">Pendentes: <strong>{{ $previa['pendentes'] }}</strong></div>
                     <div class="bg-gray-50 p-3 rounded-md">Total apto: <strong>R$ {{ \App\Services\Nfse\ImportacaoPlanilha::formatarValorBr($previa['total']) }}</strong></div>
                 </div>
-                @if($previa['novos_tomadores'])<p class="mt-3 text-sm">Serão cadastrados {{ $previa['novos_tomadores'] }} novos tomadores ao confirmar.</p>@endif
+                <div class="border border-gray-200 rounded-lg p-4 mt-3">
+                    <h3 class="font-bold text-gray-800">Conferência dos tomadores</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
+                        <div class="bg-gray-50 p-3 rounded-md">Tomadores distintos: <strong>{{ $previa['total_tomadores'] }}</strong></div>
+                        <div class="bg-gray-50 p-3 rounded-md">Já cadastrados: <strong>{{ $previa['tomadores_existentes'] }}</strong></div>
+                        <div class="bg-gray-50 p-3 rounded-md">Novos: <strong>{{ $previa['novos_tomadores'] }}</strong></div>
+                        <div class="bg-gray-50 p-3 rounded-md">Com pendências: <strong>{{ $previa['tomadores_pendentes'] }}</strong></div>
+                    </div>
+                    <p class="mt-3 text-sm">Os novos tomadores válidos serão cadastrados mesmo que suas notas tenham pendências.</p>
+                    <button type="button" wire:click="cadastrarTomadores" wire:confirm="Cadastrar os novos tomadores válidos? Nenhuma nota será gerada." wire:loading.attr="disabled" @disabled(!$previa['novos_tomadores'] || $linhaEdicao !== null) class="mt-3 px-4 py-2 rounded-md bg-blue-600 text-white disabled:opacity-50">Cadastrar todos os tomadores válidos ({{ $previa['novos_tomadores'] }})</button>
+                </div>
                 @if(collect($previa['linhas'])->sum('formulas'))<p class="mt-2 text-sm text-amber-900">Há fórmulas em campos mapeados. Foram utilizados os valores salvos, sem executar fórmulas.</p>@endif
                 <div class="overflow-auto max-h-[32rem] mt-3">
                     <table class="min-w-full divide-y divide-gray-200 text-sm"><thead class="sticky top-0 bg-gray-100"><tr><th class="text-left p-2">Linha</th><th class="text-left p-2">Tomador</th><th class="text-left p-2">Serviço / descrição</th><th class="text-right p-2">Valor</th><th class="text-left p-2">Situação</th><th></th></tr></thead><tbody>
                         @foreach($previa['linhas'] as $linha)
-                            <tr wire:key="previa-{{ $linha['linha'] }}" class="border-b"><td class="p-2">{{ $linha['linha'] }}</td><td class="p-2">{{ $linha['tomador'] }}@if($linha['novo_tomador'])<p class="text-gray-600">Novo cadastro</p>@endif @php($cad = $linha['cadastro_efetivo'] ?? [])
+                            <tr wire:key="previa-{{ $linha['linha'] }}" class="border-b"><td class="p-2">{{ $linha['linha'] }}</td><td class="p-2">{{ $linha['tomador'] }}<p class="text-gray-600">{{ match($linha['situacao_tomador']) { 'novo' => 'Novo tomador', 'existente' => 'Já cadastrado', default => 'Pendência cadastral' } }}</p>@if($linha['erro_tomador'])<p class="text-red-700">{{ $linha['erro_tomador'] }}</p>@endif @php($cad = $linha['cadastro_efetivo'] ?? [])
                             @if(filled($cad['logradouro'] ?? null))<p class="text-gray-600">{{ $cad['logradouro'] }}, {{ $cad['numero'] ?? '' }} · {{ $cad['bairro'] ?? '' }} · {{ $cad['cep'] ?? '' }} · {{ $cad['uf'] ?? '' }} (IBGE {{ $cad['codigo_municipio_ibge'] ?? '—' }})</p>@endif</td><td class="p-2">{{ $linha['servico'] }}<p class="text-gray-600">{{ $linha['descricao'] }}</p></td><td class="p-2 text-right">{{ $linha['valor_formatado'] ?? $linha['valor'] }}</td><td class="p-2 {{ $linha['erro'] ? 'text-red-700' : 'text-gray-800' }}">{{ $linha['erro'] ?? 'Apta para rascunho' }}@if($linha['ajustada'])<p class="text-blue-700">Ajustada</p>@endif</td><td class="p-2"><button type="button" wire:click="editarLinha({{ $linha['linha'] }})" class="text-blue-700">Editar</button></td></tr>
                         @endforeach
                     </tbody></table>
                 </div>
-                <p class="text-sm text-gray-600 mt-3">Corrija as pendências antes de confirmar. Se prosseguir, apenas as linhas aptas serão geradas; as demais ficam no histórico.</p>
+                <p class="text-sm text-gray-600 mt-3">Ao confirmar, os tomadores válidos serão cadastrados e apenas as notas aptas serão geradas. As pendências ficam no histórico.</p>
             </section>
         @endif
     @endif
@@ -257,7 +266,7 @@
             <button type="button" wire:click="cancelar" wire:confirm="Descartar a planilha e os ajustes desta importação?" class="border border-gray-300 rounded-md px-4 py-2">Cancelar</button>
             <button type="button" wire:click="conferir" wire:loading.attr="disabled" @disabled(!$colunas || $linhaEdicao !== null || count($enderecosProcessados)<count($enderecos)) class="px-4 py-2 rounded-md disabled:opacity-50 {{ $previa ? 'border border-gray-300 text-blue-700' : 'bg-blue-600 text-white' }}">Conferir dados</button>
             @if($previa)
-                <button type="button" wire:click="importar" wire:confirm="Confirmar os cadastros novos e gerar os rascunhos aptos? Nenhuma nota será transmitida." wire:loading.attr="disabled" @disabled(!$previa['aptas'] || $linhaEdicao !== null) class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">Gerar {{ $previa['aptas'] }} rascunhos</button>
+                <button type="button" wire:click="importar" wire:confirm="Confirmar os cadastros novos e gerar os rascunhos aptos? Nenhuma nota será transmitida." wire:loading.attr="disabled" @disabled((!$previa['aptas'] && !$previa['novos_tomadores']) || $linhaEdicao !== null) class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">Confirmar importação ({{ $previa['aptas'] }} rascunhos)</button>
             @endif
         </div>
     @endif
