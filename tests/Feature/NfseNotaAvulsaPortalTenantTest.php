@@ -268,11 +268,17 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $segunda = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), array_replace($this->dados, ['valor' => '20.00']));
         $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao, $segunda->id => $segunda->versao], '');
         $runner = $this->mock(PortalWebNfseRunner::class);
-        $runner->shouldReceive('executarNota')->twice()->withArgs(fn ($entrada, $evento) => $entrada['action'] === 'salvar')->andReturnUsing(function ($entrada, $evento) {
+        $sessoes = [];
+        $runner->shouldReceive('executarNota')->twice()->withArgs(fn ($entrada, $evento) => $entrada['action'] === 'salvar')->andReturnUsing(function ($entrada, $evento, $sessao) use (&$sessoes) {
+            $this->assertInstanceOf(\App\Services\Nfse\SessaoPortalNfse::class, $sessao);
+            $sessoes[] = $sessao;
             $evento(['event' => 'draft', 'id' => 'rascunho-fixture-123']);
             return ['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'hash' => str_repeat('a', 64), 'summary' => 'Resumo'];
         });
-        $runner->shouldReceive('executarNota')->twice()->withArgs(fn ($entrada, $evento) => $entrada['action'] === 'emitir')->andReturn(['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'key' => str_repeat('1', 50)]);
+        $runner->shouldReceive('executarNota')->twice()->withArgs(fn ($entrada, $evento) => $entrada['action'] === 'emitir')->andReturnUsing(function ($entrada, $evento, $sessao) use (&$sessoes) {
+            $sessoes[] = $sessao;
+            return ['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'key' => str_repeat('1', 50), 'sessionReused' => true];
+        });
         $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
         $svc->iniciar($this->empresa->id, $lote->id);
         $token = $lote->fresh()->emissao['token'];
@@ -282,7 +288,35 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->assertSame('concluido', $lote->fresh()->status);
         $this->assertSame('emitida', $this->nota->fresh()->status);
         $this->assertSame('emitida', $segunda->fresh()->status);
+        $this->assertSame($sessoes[0], $sessoes[1]);
+        $this->assertSame($sessoes[2], $sessoes[3]);
+        $this->assertNotSame($sessoes[0], $sessoes[2]);
+        $this->assertTrue($segunda->fresh()->portal['sessao_reutilizada']);
+        $this->assertIsInt($segunda->fresh()->portal['duracao_ms']);
+        $historico = \App\Services\Nfse\DiagnosticoEmissaoNfse::historico($this->empresa->id, $segunda->id);
+        $this->assertTrue($historico->last()->dados['sessao_reutilizada']);
+        $this->assertIsInt($historico->last()->dados['duracao_ms']);
         \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Nfse\EmitirNotaLoteJob::class, 2);
+    }
+
+    public function test_sessao_do_lote_revalida_cadastro_antes_de_autorizar_emissao(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], '');
+        $runner = $this->mock(PortalWebNfseRunner::class);
+        $runner->shouldReceive('executarNota')->once()->withArgs(fn ($entrada, $evento, $sessao) => $entrada['action'] === 'salvar' && $sessao instanceof \App\Services\Nfse\SessaoPortalNfse)
+            ->andReturnUsing(function ($entrada, $evento) {
+                $evento(['event' => 'draft', 'id' => 'rascunho-fixture-123']);
+                \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($this->nota->tomador_id)->update(['nome' => 'Cadastro alterado durante o preparo']);
+                return ['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'hash' => str_repeat('a', 64), 'summary' => 'Resumo'];
+            });
+        $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
+        $svc->iniciar($this->empresa->id, $lote->id);
+        $svc->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $this->nota->id, $lote->fresh()->emissao['token']);
+        $this->assertSame('erro', $lote->fresh()->emissao['itens'][$this->nota->id]['status']);
+        $this->assertSame('em_lote', $this->nota->fresh()->status);
+        $this->assertFalse($this->nota->refresh()->portal['tentativa_emissao']);
     }
 
     public function test_emissao_incerta_do_lote_nao_e_reenviada(): void

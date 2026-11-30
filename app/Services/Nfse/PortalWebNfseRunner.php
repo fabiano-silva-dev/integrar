@@ -10,8 +10,11 @@ class PortalWebNfseRunner
     public const CODIGOS = ['ACCESS_CONFIRMED', 'INVALID_INPUT', 'LOGIN_REJECTED', 'IDENTITY_MISMATCH',
         'REPRESENTATION_NOT_CONFIRMED', 'MANUAL_REQUIRED', 'LAYOUT_CHANGED', 'UNAVAILABLE'];
 
-    public function executarNota(#[\SensitiveParameter] array $entrada, callable $evento): array
+    public function executarNota(#[\SensitiveParameter] array $entrada, callable $evento, ?SessaoPortalNfse $sessao = null): array
     {
+        if ($sessao !== null) {
+            return $sessao->executar($entrada, $evento);
+        }
         $runner = base_path('scripts/automacao-fiscal/runner');
         if (! is_file($runner.'/dist/nfse-note-cli.js')) {
             return ['ok' => false, 'code' => 'UNAVAILABLE', 'started' => false, 'attempted' => false, 'stage' => 'entrada_runner'];

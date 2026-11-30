@@ -278,8 +278,9 @@ export async function testWebAccess(
     input: WebAccessInput,
     fixture?: (context: BrowserContext) => Promise<void>,
     operation?: (page: Page) => Promise<void>,
-    allowIssue = false,
+    allowIssue: boolean | (() => boolean) = false,
     readOnly = false,
+    operationTimeoutMs = 135_000,
 ): Promise<WebAccessResult> {
     const parsed = webAccessSchema.safeParse(input);
     if (!parsed.success)
@@ -305,7 +306,7 @@ export async function testWebAccess(
         () => {
             void browser.close();
         },
-        operation ? 135_000 : 75_000,
+        operation ? operationTimeoutMs : 75_000,
     );
     deadline.unref();
     try {
@@ -330,6 +331,7 @@ export async function testWebAccess(
             const req = route.request();
             const url = new URL(req.url());
             const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(req.method());
+            const issueAllowed = typeof allowIssue === 'function' ? allowIssue() : allowIssue;
             // Nenhuma operação fiscal é admitida, nem por navegação nem por POST incidental.
             const fiscal = /\/(?:nfse|dps|emitir|emissao|cancelar|substituir)(?:\/|$)/i.test(
                 url.pathname,
@@ -342,10 +344,10 @@ export async function testWebAccess(
                 operation && !readOnly &&
                 url.origin === ORIGIN &&
                 (/^\/EmissorNacional\/DPS\//i.test(url.pathname) ||
-                    (allowIssue && /^\/EmissorNacional\/ByPass\/NFSe\//i.test(url.pathname))) &&
+                    (issueAllowed && /^\/EmissorNacional\/ByPass\/NFSe\//i.test(url.pathname))) &&
                 !/cancel|substitu/i.test(url.pathname) &&
-                (allowIssue || !/^\/EmissorNacional\/DPS\/NFSe\//i.test(url.pathname)) &&
-                (!mutation || allowIssue || !/emitir/i.test(url.pathname));
+                (issueAllowed || !/^\/EmissorNacional\/DPS\/NFSe\//i.test(url.pathname)) &&
+                (!mutation || issueAllowed || !/emitir/i.test(url.pathname));
             if (
                 !approvedUrl(req.url()) ||
                 (fiscal && !noteOperation) ||

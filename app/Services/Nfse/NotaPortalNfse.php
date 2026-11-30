@@ -73,7 +73,7 @@ class NotaPortalNfse
         return $v;
     }
 
-    public function executar(int $empresaId, int $notaId, string $acao, int $versao, ?int $loteId = null, ?string $tokenLote = null, ?callable $progresso = null): Nota
+    public function executar(int $empresaId, int $notaId, string $acao, int $versao, ?int $loteId = null, ?string $tokenLote = null, ?callable $progresso = null, ?SessaoPortalNfse $sessao = null): Nota
     {
         abort_unless(in_array($acao, ['salvar', 'emitir'], true), 422);
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
@@ -183,6 +183,7 @@ class NotaPortalNfse
         $entrada = ['access' => $entrada, 'action' => $acao, 'draftId' => $p['idr'] ?? null, 'expectedHash' => $p['hash'] ?? null,
             'note' => $p['dados_envio']['nota']];
         $passo = 0;
+        $inicioExecucao = hrtime(true);
         $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao, $acao, $progresso, &$passo) {
             $etapa = null;
             if (($evento['event'] ?? '') === 'started') {
@@ -214,13 +215,14 @@ class NotaPortalNfse
             if ($etapa !== null && $progresso) {
                 $progresso($etapa);
             }
-        });
+        }, $sessao);
+        $duracaoMs = (int) round((hrtime(true) - $inicioExecucao) / 1000000);
         if ($progresso) {
             $progresso($acao === 'emitir' ? 'confirmar' : 'resumo');
         }
         unset($entrada);
 
-        return DB::transaction(function () use ($empresa, $notaId, $operacao, $versao, $acao, $resultado) {
+        return DB::transaction(function () use ($empresa, $notaId, $operacao, $versao, $acao, $resultado, $duracaoMs) {
             $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
             if (($n->portal['operacao'] ?? '') !== $operacao) {
                 return $n;
@@ -236,6 +238,8 @@ class NotaPortalNfse
             $p['campo'] = DiagnosticoEmissaoNfse::campo(is_string($resultado['field'] ?? null) ? $resultado['field'] : null);
             unset($p['progresso']);
             $p['versao'] = $versao;
+            $p['duracao_ms'] = $duracaoMs;
+            $p['sessao_reutilizada'] = ($resultado['sessionReused'] ?? false) === true;
             $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED', 'MUNICIPALITIES_UNAVAILABLE'], true) ? $resultado['code'] : 'UNAVAILABLE';
             $p['mensagem'] = trim(mb_substr((string) ($resultado['message'] ?? ''), 0, 1500));
             if (! $ok && $p['mensagem'] === '') {
@@ -276,6 +280,7 @@ class NotaPortalNfse
                 'estado'=>$p['estado'], 'codigo'=>$p['codigo'], 'mensagem'=>$p['mensagem'],
                 'etapa'=>$p['etapa'], 'campo'=>$p['campo'], 'captura'=>$captura, 'consultas'=>$consultas,
                 'tentativa_emissao'=>$p['tentativa_emissao'] ?? null,
+                'duracao_ms'=>$duracaoMs, 'sessao_reutilizada'=>$p['sessao_reutilizada'],
             ]);
             $p['diagnostico_registrado'] = true;
             $n->portal = $p;

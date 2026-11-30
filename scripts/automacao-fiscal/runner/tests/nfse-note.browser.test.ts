@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { chromium } from 'playwright';
+import { chromium, type BrowserContext, type Page } from 'playwright';
+import { runNoteSession } from '../src/portals/nfse-emissor/NoteSession.js';
+import { runWebNote, type NoteEvent, type NoteInput } from '../src/portals/nfse-emissor/NoteOperation.js';
 import {
     assertMunicipalitiesAvailable,
     fillReceiverAddress,
@@ -104,7 +106,9 @@ test('aguarda a consulta do CEP e completa somente o endereço que ela não reto
 });
 
 for (const completeAddress of [true, false]) {
-test(`salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem endereço completo'}, confirma troca de etapa e reabre o resumo sem emitir`, async () => {
+for (const mode of ['save', 'single_save', 'session', 'keys_reordered', 'hash_changed', 'company_changed', 'note_changed', 'cancelled', 'summary_changed', 'identity_changed'] as const) {
+if (!completeAddress && mode !== 'save' && mode !== 'session') continue;
+test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem endereço completo'}, confirma troca de etapa e reabre o resumo sem emitir`, async () => {
     const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
     const input = (id: string, value = '') => `<input id="${id}" value="${value}">`;
     const select = (id: string, value: string) =>
@@ -118,6 +122,7 @@ test(`salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem en
         descricao: 'Serviço da fixture',
         valor: '10.00',
         snapshot: {
+            tributacao: { municipio_prestacao: '4308003', ibscbs: '1' },
             prestador: { cnpj: access.companyDocument, codigo_municipio_ibge: '4308003' },
             tomador: {
                 documento: '52998224725', nome: 'Cliente fictício', cep: '84320000',
@@ -212,7 +217,12 @@ test(`salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem en
         const page = await browser.newPage();
         let issued = 0;
         let cepQueries = 0;
-        await page.route('**/*', async (route) => {
+        let logins = 0;
+        let summaries = 0;
+        let activePage: Page | undefined;
+        const fixture = async (context: BrowserContext) => {
+        context.on('page', (page) => { activePage = page; });
+        await context.route('**/*', async (route) => {
             const url = new URL(route.request().url());
             if (url.pathname.endsWith('/api/EmissaoDPS/Cep/84320000')) {
                 cepQueries++;
@@ -220,20 +230,82 @@ test(`salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem en
                 await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Logradouro: 'Rua do CEP', Bairro: '' }) });
                 return;
             }
-            if (route.request().method() === 'POST') issued++;
+            if (url.pathname.endsWith('/Login')) {
+                const authenticating = route.request().method() === 'POST';
+                if (authenticating) logins++;
+                await route.fulfill({ status: 200, contentType: 'text/html', body: authenticating
+                    ? `${header}<a href='/EmissorNacional/Logout'>Sair</a>`
+                    : '<form method="post" action="/EmissorNacional/Login"><input id="Inscricao" name="Inscricao"><input id="Senha" name="Senha" type="password"><button>Entrar</button></form>' });
+                return;
+            }
+            if (url.searchParams.has('early')) { await route.fallback(); return; }
+            if (url.pathname.endsWith('/NFSe/Index')) issued++;
+            if (url.pathname.endsWith('/NFSe/Index') || url.pathname.includes('/Notas/Visualizar/Index/')) {
+                await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: `${header}<main id="main-content">Chave de acesso: ${key}<a href="${root}/Notas/Download/NFSe/${key}">XML</a><div id="nfse">12.345.678/0001-90 100 - NFS-e Gerada</div></main>` });
+                return;
+            }
+            if (url.pathname.endsWith('/EmitirNFSe')) summaries++;
+            const tampered = mode === 'summary_changed' && summaries >= 3 ? 'Resumo alterado' : '';
+            const pageHeader = mode === 'identity_changed' && summaries >= 3 ? header.replace('12.345.678/0001-90', '98.765.432/0001-00') : header;
             const body = url.pathname.endsWith('/Pessoas')
                 ? people
                 : url.pathname.endsWith('/Servico')
                   ? service
                   : url.pathname.endsWith('/Tributacao')
                     ? tax
-                    : '<p>52998224725 29/11/2026 10,00 Serviço da fixture</p><button id="btnProsseguir" onclick="fetch(location.href,{method:\'POST\'})">Emitir NFS-e</button>';
+                    : `<p>52998224725 29/11/2026 10,00 Serviço da fixture ${tampered}</p><button id="btnProsseguir" value="DPS" onclick="location.href='${root}/DPS/NFSe/Index?idr=fixture-123'">Emitir NFS-e</button>`;
             await route.fulfill({
                 status: 200,
                 contentType: 'text/html; charset=utf-8',
-                body: `${header}<main id="main-content">${body}</main>`,
+                body: `${pageHeader}<main id="main-content">${body}</main>`,
             });
         });
+        };
+        const command: NoteInput = { access, action: 'salvar', draftId: null, expectedHash: null, note };
+        if (mode !== 'save') {
+            const events: NoteEvent[] = [];
+            const send = (event: NoteEvent) => { events.push(event); };
+            if (mode === 'single_save') await runWebNote(command, send, fixture);
+            else {
+                async function* commands() {
+                    yield command;
+                    const saved = events.find((event) => event.event === 'result');
+                    assert.equal(saved?.ok, true);
+                    if (mode === 'cancelled') return;
+                    // A sessão ainda não tem autorização para transmitir neste intervalo.
+                    const blocked = await activePage!.evaluate(async (url) => {
+                        try { await fetch(url); return false; } catch { return true; }
+                    }, root + '/DPS/NFSe/Index?early=1');
+                    assert.equal(blocked, true);
+                    assert.equal(issued, 0);
+                    yield { ...command, action: 'emitir', draftId: 'fixture-123',
+                        expectedHash: mode === 'hash_changed' ? 'a'.repeat(64) : saved!.hash,
+                        access: mode === 'company_changed' ? { ...access, companyDocument: '98765432000190', loginDocument: '98765432000190' } : access,
+                        note: mode === 'note_changed' ? { ...note, valor: '20.00' }
+                            : mode === 'keys_reordered' ? { ...note, snapshot: { ...note.snapshot, tributacao: { ibscbs: '1', municipio_prestacao: '4308003' } } } : note };
+                }
+                await runNoteSession(commands(), send, fixture);
+            }
+            const results = events.filter((event) => event.event === 'result');
+            assert.equal(logins, 1, 'uma autenticação por nota, inclusive ao preparar e emitir');
+            assert.equal(results[0]?.ok, true);
+            assert.equal(results[0]?.sessionReused, false);
+            assert.equal(typeof results[0]?.durationMs, 'number');
+            if (mode === 'single_save' || mode === 'cancelled') {
+                assert.equal(results.length, 1);
+                assert.equal(issued, 0);
+            } else {
+                assert.equal(results.length, 2);
+                assert.equal(results[1]?.sessionReused, true);
+                const shouldIssue = mode === 'session' || mode === 'keys_reordered';
+                assert.equal(results[1]?.ok, shouldIssue);
+                assert.equal(issued, shouldIssue ? 1 : 0);
+                assert.equal(results[1]?.attempted, shouldIssue);
+                if (shouldIssue) assert.equal(results[1]?.key, key);
+            }
+            return;
+        }
+        await fixture(page.context());
         const ids: string[] = [];
         const result = await savePortalNote(page, access, note, null, (id) => ids.push(id));
         assert.equal(result.id, 'fixture-123');
@@ -248,6 +320,7 @@ test(`salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem en
         await browser.close();
     }
 });
+}
 }
 
 test('emite uma única vez somente depois de conferir o resumo salvo', async () => {

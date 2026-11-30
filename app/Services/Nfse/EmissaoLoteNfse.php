@@ -172,6 +172,7 @@ class EmissaoLoteNfse
             return;
         }
 
+        $sessao = new SessaoPortalNfse;
         $guard = Auth::guard();
         $usuarioAnterior = $guard->user();
         $sessaoAnterior = session()->only(['operadora_context_id', 'empresa_selecionada_id']);
@@ -188,9 +189,9 @@ class EmissaoLoteNfse
             $nota = Nota::daEmpresa($empresa)->where('lote_id', $loteId)->findOrFail($notaId);
             $versao = (int) $execucao['itens'][$notaId]['versao'];
             $portal = app(NotaPortalNfse::class);
-            $nota = $portal->executar($empresaId, $notaId, 'salvar', $versao, $loteId, $token);
+            $nota = $portal->executar($empresaId, $notaId, 'salvar', $versao, $loteId, $token, sessao: $sessao);
             if (($nota->portal['estado'] ?? '') === 'salva') {
-                $nota = $portal->executar($empresaId, $notaId, 'emitir', $versao, $loteId, $token);
+                $nota = $portal->executar($empresaId, $notaId, 'emitir', $versao, $loteId, $token, sessao: $sessao);
             }
             $resultado = $this->resultadoNota($nota);
         } catch (ValidationException $e) {
@@ -207,6 +208,7 @@ class EmissaoLoteNfse
         } catch (\Throwable) {
             // Não registrar exceções que possam incluir credenciais.
         } finally {
+            $sessao->encerrar();
             $nota = Nota::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('empresa_id', $empresaId)->where('lote_id', $loteId)->find($notaId);
             if ($nota && ($nota->status === 'emitida' || in_array($nota->portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($nota->portal['tentativa_emissao']))) {
                 $resultado = $this->resultadoNota($nota);
