@@ -97,13 +97,28 @@ class EmissaoLoteNfse
             $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
             $e = $lote->emissao ?? [];
             $nota = Nota::daEmpresa($empresa)->where('lote_id', $loteId)->lockForUpdate()->findOrFail($notaId);
+            $recuperavel = DiagnosticoEmissaoNfse::recuperavel($nota) && ($e['itens'][$notaId]['status'] ?? '') === 'incerta';
             if (! in_array($lote->status, ['com_pendencias', 'interrompido'], true)
-                || ! in_array($e['itens'][$notaId]['status'] ?? '', ['erro', 'pendente'], true)
+                || Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists()
+                || (! $recuperavel && ! in_array($e['itens'][$notaId]['status'] ?? '', ['erro', 'pendente'], true))
                 || $nota->status !== 'em_lote' || ! empty($nota->portal['tentativa_emissao'])
-                || in_array($nota->portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)) {
+                || (! $recuperavel && in_array($nota->portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true))) {
                 $this->falhar('Não é possível liberar esta nota com segurança.');
             }
             $antes = $nota->only(['status', 'lote_id', 'versao', 'snapshot']);
+            if ($recuperavel) {
+                $p = $nota->portal;
+                DiagnosticoEmissaoNfse::registrar($empresa,$nota,(string) ($p['operacao'] ?? 'legado'),'salvar','resultado',[
+                    'estado'=>'erro', 'codigo'=>$p['codigo'], 'mensagem'=>$p['mensagem'] ?? '', 'tentativa_emissao'=>false,
+                    'data_original'=>$p['dados_envio']['data'] ?? null,
+                ]);
+                DiagnosticoEmissaoNfse::registrar($empresa,$nota,(string) ($p['operacao'] ?? 'legado'),'salvar','recuperacao',[
+                    'mensagem'=>'Bloqueio anterior corrigido: falha ao salvar, sem transmissão registrada.',
+                ]);
+                $p['estado'] = 'erro';
+                $p['diagnostico_registrado'] = true;
+                $nota->portal = $p;
+            }
             $nota->status = 'rascunho';
             $nota->lote_id = null;
             $nota->versao++;
@@ -215,10 +230,12 @@ class EmissaoLoteNfse
         if ($nota->status === 'emitida') {
             return ['status' => 'emitida'];
         }
-        if (in_array($nota->portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($nota->portal['tentativa_emissao'])) {
-            return ['status' => 'incerta', 'mensagem' => 'Resultado não confirmado. Consulte o portal antes de qualquer nova emissão.'];
+        $p = $nota->portal ?? [];
+        $diagnostico = ['etapa'=>$p['etapa'] ?? '', 'campo'=>$p['campo'] ?? '', 'codigo'=>$p['codigo'] ?? ''];
+        if (in_array($p['estado'] ?? '', ['incerta','salvando','emitindo','emitida'], true) || ! empty($p['tentativa_emissao'])) {
+            return ['status'=>'incerta','mensagem'=>'Resultado não confirmado. Consulte o portal antes de qualquer nova emissão. '.($p['mensagem'] ?? '')] + $diagnostico;
         }
-        return ['status' => 'erro', 'mensagem' => mb_substr((string) ($nota->portal['mensagem'] ?? 'Confira os dados da nota e o acesso ao portal.'), 0, 1000)];
+        return ['status'=>'erro','mensagem'=>mb_substr((string) ($p['mensagem'] ?? 'Confira os dados da nota e o acesso ao portal.'),0,1000)] + $diagnostico;
     }
 
     public function interromper(int $operadoraId, int $empresaId, int $loteId, int $notaId, string $token): void

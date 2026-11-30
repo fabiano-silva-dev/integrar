@@ -150,16 +150,19 @@
             <p class="text-sm text-gray-600 mt-2">Emissões sem confirmação exigem consulta ao Portal Nacional. Não são reenviadas automaticamente.</p>
             <div class="overflow-x-auto mt-3"><table class="min-w-full text-sm"><thead><tr><th class="text-left p-2">Tomador</th><th class="text-right p-2">Valor</th><th class="text-left p-2">Resultado</th><th class="text-left p-2">Documentos</th></tr></thead><tbody>
                 @foreach($notasLote as $n)
-                    @php($item = $loteDetalhes->emissao['itens'][$n->id] ?? [])
+                    @php
+                        $item = $loteDetalhes->emissao['itens'][$n->id] ?? [];
+                        $recuperavel = \App\Services\Nfse\DiagnosticoEmissaoNfse::recuperavel($n) && ($item['status'] ?? '') === 'incerta';
+                    @endphp
                     <tr class="border-b" wire:key="emissao-item-{{ $n->id }}">
                         <td class="p-2">{{ $n->snapshot['tomador']['nome'] ?? '' }}</td><td class="p-2 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($n->valor) }}</td>
-                        <td class="p-2">{{ match($item['status'] ?? '') {'emitida'=>'Emitida','erro'=>'Erro','incerta'=>'A confirmar no portal','processando'=>'Processando','pendente'=>'Aguardando',default=>$n->situacaoOperacional()} }}<p class="text-sm text-gray-600">{{ $item['mensagem'] ?? '' }}</p></td>
+                        <td class="p-2">{{ $recuperavel ? 'Falha antes da transmissão' : match($item['status'] ?? '') {'emitida'=>'Emitida','erro'=>'Erro','incerta'=>'A confirmar no portal','processando'=>'Processando','pendente'=>'Aguardando',default=>$n->situacaoOperacional()} }}<p class="text-sm text-gray-600">{{ $recuperavel ? 'O portal rejeitou o salvamento da nota. Libere para correção.' : ($item['mensagem'] ?? '') }}</p>@if(filled($item['etapa'] ?? null))<p class="text-sm">{{ \App\Services\Nfse\DiagnosticoEmissaoNfse::etapa($item['etapa']) }} @if(filled($item['campo'] ?? null)) · {{ $item['campo'] }}@endif</p>@endif</td>
                         <td class="p-2">
                             <button type="button" wire:click="visualizarNota({{ $n->id }}, {{ $loteDetalhes->id }})" class="text-blue-600">Visualizar nota</button>
-                            @if(in_array($loteDetalhes->status, ['com_pendencias','interrompido'], true) && in_array($item['status'] ?? '', ['erro','pendente'], true) && empty($n->portal['tentativa_emissao']) && !in_array($n->portal['estado'] ?? '', ['salvando','emitindo','emitida','incerta'], true))
+                            @if(in_array($loteDetalhes->status, ['com_pendencias','interrompido'], true) && ($recuperavel || (in_array($item['status'] ?? '', ['erro','pendente'], true) && empty($n->portal['tentativa_emissao']) && !in_array($n->portal['estado'] ?? '', ['salvando','emitindo','emitida','incerta'], true))))
                                 <button type="button" wire:click="liberarNotaLote({{ $loteDetalhes->id }}, {{ $n->id }})" wire:confirm="Liberar esta nota para correção? As demais notas permanecem no lote." class="text-blue-600">Liberar para correção</button>
                             @endif
-                            @if(($item['status'] ?? '') === 'incerta')
+                            @if(($item['status'] ?? '') === 'incerta' && !$recuperavel)
                                 <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional" class="text-blue-600">Consultar no Portal Nacional</a>
                             @endif
                             @if($n->status === 'emitida' && preg_match('/^[A-Za-z0-9]{50}$/D', $n->portal['chave'] ?? ''))

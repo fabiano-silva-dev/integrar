@@ -431,4 +431,41 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'admin', 'ativo' => true]));
         $this->getJson($url)->assertOk()->assertExactJson([]);
     }
+
+    public function test_rejeicao_ao_salvar_nao_bloqueia_como_emissao_incerta_e_preserva_diagnostico(): void
+    {
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturnUsing(function ($entrada, $evento) {
+            $evento(['event'=>'started','stage'=>'pessoas']);
+            return ['ok'=>false,'code'=>'PORTAL_REJECTED','stage'=>'pessoas','field'=>'Prestador_InscricaoMunicipal','started'=>true,'attempted'=>false];
+        });
+        $nota = app(NotaPortalNfse::class)->executar($this->empresa->id,$this->nota->id,'salvar',(int) $this->nota->versao);
+        $this->assertSame('erro',$nota->portal['estado']);
+        $this->assertSame('Inscrição municipal do prestador',$nota->portal['campo']);
+        $historico = \App\Services\Nfse\DiagnosticoEmissaoNfse::historico($this->empresa->id,$nota->id);
+        $this->assertSame(['inicio','etapa','resultado'],$historico->map(fn ($ev) => $ev->dados['tipo'])->all());
+        $this->assertFalse($historico->last()->dados['tentativa_emissao']);
+    }
+
+    public function test_libera_lote_legado_rejeitado_antes_da_transmissao(): void
+    {
+        session(['empresa_selecionada_id'=>$this->empresa->id]);
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id,'2026-11',[$this->nota->id=>$this->nota->versao],'');
+        $nota = $this->nota->fresh();
+        $nota->update(['portal'=>['estado'=>'incerta','codigo'=>'PORTAL_REJECTED','tentativa_emissao'=>false,'dados_envio'=>['acao'=>'salvar']]]);
+        $lote->update(['status'=>'com_pendencias','emissao'=>['itens'=>[$nota->id=>['status'=>'incerta']]]]);
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->liberarParaCorrecao($this->empresa->id,$lote->id,$nota->id);
+        $this->assertSame('rascunho',$nota->fresh()->status);
+        $this->assertSame('erro',$nota->fresh()->portal['estado']);
+    }
+
+    public function test_nao_libera_lote_com_transmissao_incerta(): void
+    {
+        session(['empresa_selecionada_id'=>$this->empresa->id]);
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id,'2026-11',[$this->nota->id=>$this->nota->versao],'');
+        $nota = $this->nota->fresh();
+        $nota->update(['portal'=>['estado'=>'incerta','codigo'=>'PORTAL_REJECTED','tentativa_emissao'=>true,'dados_envio'=>['acao'=>'emitir']]]);
+        $lote->update(['status'=>'com_pendencias','emissao'=>['itens'=>[$nota->id=>['status'=>'incerta']]]]);
+        $this->expectException(ValidationException::class);
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->liberarParaCorrecao($this->empresa->id,$lote->id,$nota->id);
+    }
 }

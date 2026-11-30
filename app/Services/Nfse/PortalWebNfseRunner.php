@@ -14,7 +14,7 @@ class PortalWebNfseRunner
     {
         $runner = base_path('scripts/automacao-fiscal/runner');
         if (! is_file($runner.'/dist/nfse-note-cli.js')) {
-            return ['ok' => false, 'code' => 'UNAVAILABLE', 'started' => false];
+            return ['ok' => false, 'code' => 'UNAVAILABLE', 'started' => false, 'attempted' => false, 'stage' => 'entrada_runner'];
         }
         $process = new Process(['node', $runner.'/dist/nfse-note-cli.js'], $runner, [
             'PLAYWRIGHT_BROWSERS_PATH' => config('automacao_fiscal.playwright_browsers_path', '/var/cache/integrar-playwright'),
@@ -26,7 +26,7 @@ class PortalWebNfseRunner
         $resultado = ['ok' => false, 'code' => 'UNAVAILABLE', 'started' => false];
         try {
             $process->run(function ($tipo, $saida) use (&$buffer, &$resultado, $evento) {
-                if ($tipo !== Process::OUT || strlen($buffer) > 250000) {
+                if ($tipo !== Process::OUT || strlen($buffer) > 1000000) {
                     return;
                 }
                 $buffer .= $saida;
@@ -43,12 +43,16 @@ class PortalWebNfseRunner
                         $resultado['started'] = true;
                         $evento($linha);
                     } elseif (($linha['event'] ?? '') === 'issuing') {
+                        $resultado['attempted'] = true;
                         $evento($linha);
                     } elseif (($linha['event'] ?? '') === 'result') {
                         $resultado = $linha + ['started' => $resultado['started']];
                     }
                 }
             });
+        } catch (ProcessTimedOutException) {
+            $resultado['ok'] = false;
+            $resultado['message'] = 'O Portal Nacional não respondeu dentro do tempo de espera.';
         } catch (\Throwable) {
             $resultado['ok'] = false;
         } finally {

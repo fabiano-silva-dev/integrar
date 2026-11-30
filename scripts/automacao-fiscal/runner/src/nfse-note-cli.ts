@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { testWebAccess, webAccessSchema } from './portals/nfse-emissor/WebAccess.js';
+import { assertCompanyIdentity, testWebAccess, webAccessSchema } from './portals/nfse-emissor/WebAccess.js';
 import {
     issuePortalNote,
     noteSchema,
@@ -39,6 +39,7 @@ try {
     let message = '';
     let stage = 'acesso';
     let field = '';
+    let screenshot: string | undefined;
     const access = await testWebAccess(
         input.access,
         undefined,
@@ -53,7 +54,7 @@ try {
                         (id) => send({ event: 'draft', id }),
                         (value) => {
                             stage = value;
-                            send({ event: 'started' });
+                            send({ event: 'started', stage: value });
                         },
                     );
                     result = {
@@ -73,6 +74,7 @@ try {
                         input.expectedHash,
                         () => {
                             attempted = true;
+                            stage = 'enviar';
                             send({ event: 'issuing' });
                         },
                     );
@@ -111,6 +113,20 @@ try {
                     .catch(() => []);
                 if (missing.length) field = missing.join(', ').slice(0, 250);
                 message = message.replace(/\s+/g, ' ').trim();
+                // Captura apenas telas da DPS, após confirmar a empresa, nunca login.
+                try {
+                    const url = new URL(page.url());
+                    if (url.hostname === 'www.nfse.gov.br' && /\/DPS\//i.test(url.pathname)) {
+                        await assertCompanyIdentity(page, input.access);
+                        const image = await page.screenshot({
+                            type: 'jpeg', quality: 55, timeout: 3000,
+                            mask: [page.locator('input[type="password"], input[type="hidden"], input[autocomplete="one-time-code"]')],
+                        });
+                        if (image.length <= 450000) screenshot = image.toString('base64');
+                    }
+                } catch {
+                    // Captura auxiliar; não modifica o resultado fiscal.
+                }
             }
         },
         input.action === 'emitir',
@@ -123,6 +139,7 @@ try {
             stage: failure ? stage : access.stage,
             field,
             message,
+            screenshot,
         }),
         attempted,
     });

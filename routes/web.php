@@ -18,6 +18,9 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/andamento/{empresa}/{token}', function (int $empresa, string $token) {
         return response()->json(\App\Services\Nfse\AndamentoNfse::consultar($empresa, $token))->header('Cache-Control', 'no-store');
     })->whereNumber('empresa')->where('token', '[A-Za-z0-9_-]{8,80}')->name('nfse.andamento');
+    Route::get('/nfse/diagnostico/{empresa}/{nota}/{atividade}', function (int $empresa, int $nota, int $atividade) {
+        return \App\Services\Nfse\DiagnosticoEmissaoNfse::abrirCaptura($empresa,$nota,$atividade);
+    })->whereNumber(['empresa','nota','atividade'])->name('nfse.diagnostico.captura');
     Route::get('/nfse/visao-geral', App\Livewire\Nfse\Painel::class)->name('nfse.painel');
     Route::get('/nfse/acessos', App\Livewire\Nfse\Acessos::class)->name('nfse.acessos');
     Route::get('/nfse/simulacoes', App\Livewire\Nfse\Simulacoes::class)->name('nfse.simulacoes');

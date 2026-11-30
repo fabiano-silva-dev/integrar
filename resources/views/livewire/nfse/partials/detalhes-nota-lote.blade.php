@@ -10,6 +10,7 @@
         $envio = $dadosNota['dados_envio'] ?? null;
         $camposEndereco = ['cep'=>'CEP','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento','bairro'=>'Bairro','municipio'=>'Município','uf'=>'UF','codigo_municipio_ibge'=>'IBGE'];
     @endphp
+    @include('livewire.nfse.partials.historico-processamento', ['historicoNotaId'=>$notaDetalhesId, 'historicoEmpresaId'=>$empresaId, 'portalHistorico'=>$notaDetalhes?->portal ?? [], 'historicoLoteId'=>$notaDetalhesLoteId])
     <p class="text-sm text-gray-600">Dados registrados na nota. Esta visualização não transmite nem altera documentos.</p>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div><p class="text-sm text-gray-600">Competência</p><strong>{{ substr((string)($dadosNota['competencia'] ?? ''), 0, 10) }}</strong></div>

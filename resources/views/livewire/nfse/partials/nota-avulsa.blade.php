@@ -10,6 +10,7 @@
     @endphp
     <div class="mt-4 space-y-4">
         <p role="status" class="font-semibold text-gray-700">{{ $notaSalva->situacaoOperacional() }}</p>
+        @include('livewire.nfse.partials.historico-processamento', ['historicoNotaId'=>$notaSalva->id, 'historicoEmpresaId'=>$notaSalva->empresa_id, 'portalHistorico'=>$portal, 'historicoLoteId'=>null])
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
             <h3 class="font-semibold text-gray-800">Confira os dados da nota</h3>
             <span class="text-sm text-gray-600">{{ $notaSalva->competencia->format('d/m/Y') }} · R$ {{ number_format($notaSalva->valor, 2, ',', '.') }}</span>

@@ -158,6 +158,15 @@ class NotaPortalNfse
                     'municipio_prestacao' => $tributacaoCompleta['municipio_prestacao'], 'lote_id' => $loteId,
                 ]);
             }
+            if (isset($p['codigo'], $p['dados_envio']['acao']) && empty($p['diagnostico_registrado'])) {
+                DiagnosticoEmissaoNfse::registrar($empresa,$n,(string) ($p['operacao'] ?? 'legado'),$p['dados_envio']['acao'],'resultado',[
+                    'estado'=>$p['estado'] ?? '', 'codigo'=>$p['codigo'], 'mensagem'=>$p['mensagem'] ?? '',
+                    'etapa'=>$p['etapa'] ?? '', 'campo'=>$p['campo'] ?? '', 'tentativa_emissao'=>$p['tentativa_emissao'] ?? null,
+                    'data_original'=>$p['dados_envio']['data'] ?? null,
+                ]);
+            }
+            unset($p['diagnostico_registrado'],$p['etapa'],$p['campo'],$p['codigo'],$p['mensagem']);
+            DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'inicio',['etapa'=>'acessar_portal','versao'=>$versao]);
             $p['dados_envio'] = ['acao' => $acao, 'data' => now()->toDateTimeString(), 'versao' => $versao,
                 'nota' => ['competencia' => $n->competencia->toDateString(), 'descricao' => $n->descricao, 'valor' => $n->valor,
                     'snapshot' => $n->snapshot, 'tributacao' => $tributacao]];
@@ -174,15 +183,16 @@ class NotaPortalNfse
         $entrada = ['access' => $entrada, 'action' => $acao, 'draftId' => $p['idr'] ?? null, 'expectedHash' => $p['hash'] ?? null,
             'note' => $p['dados_envio']['nota']];
         $passo = 0;
-        $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao, $progresso, &$passo) {
+        $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao, $acao, $progresso, &$passo) {
             $etapa = null;
             if (($evento['event'] ?? '') === 'started') {
                 // O emissor informa estes quatro momentos reais, nesta ordem.
-                $etapa = ['pessoas', 'servico', 'tributacao', 'resumo'][min($passo++, 3)];
+                $etapa = in_array($evento['stage'] ?? null, ['pessoas','servico','tributacao','resumo'], true)
+                    ? $evento['stage'] : ['pessoas','servico','tributacao','resumo'][min($passo++,3)];
             } elseif (($evento['event'] ?? '') === 'issuing') {
                 $etapa = 'enviar';
             }
-            DB::transaction(function () use ($empresa, $notaId, $operacao, $evento, $etapa) {
+            DB::transaction(function () use ($empresa, $notaId, $operacao, $evento, $etapa, $acao) {
                 $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
                 if (($n->portal['operacao'] ?? '') !== $operacao) {
                     return;
@@ -195,6 +205,7 @@ class NotaPortalNfse
                 }
                 if ($etapa !== null) {
                     $p['progresso'] = $etapa;
+                    DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'etapa',['etapa'=>$etapa]);
                 }
                 $n->portal = $p;
                 $n->save();
@@ -218,7 +229,10 @@ class NotaPortalNfse
             if ($acao === 'emitir') {
                 $p['tentativa_emissao'] = ($resultado['attempted'] ?? true) !== false;
             }
-            $p['estado'] = $ok ? ($acao === 'emitir' ? 'emitida' : 'salva') : (! empty($p['tentativa_emissao']) || (($resultado['started'] ?? false) && empty($p['idr'])) ? 'incerta' : 'erro');
+            $p['estado'] = $ok ? ($acao === 'emitir' ? 'emitida' : 'salva') : (! empty($p['tentativa_emissao']) ? 'incerta' : 'erro');
+            $etapa = (string) ($resultado['stage'] ?? $p['progresso'] ?? '');
+            $p['etapa'] = preg_match('/^[a-z_]{1,50}$/D',$etapa) ? $etapa : '';
+            $p['campo'] = DiagnosticoEmissaoNfse::campo(is_string($resultado['field'] ?? null) ? $resultado['field'] : null);
             unset($p['progresso']);
             $p['versao'] = $versao;
             $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED'], true) ? $resultado['code'] : 'UNAVAILABLE';
@@ -229,7 +243,10 @@ class NotaPortalNfse
                     'LOGIN_REJECTED' => 'O portal recusou o acesso salvo. Confira as credenciais da empresa.',
                     'REPRESENTATION_NOT_CONFIRMED', 'IDENTITY_MISMATCH' => 'O portal não confirmou a representação da empresa selecionada.',
                     'SUMMARY_CHANGED' => 'Os dados foram alterados no portal. Confira o resumo antes de emitir.',
-                    default => 'Confira os dados e tente salvar novamente.',
+                    'PORTAL_REJECTED' => 'O portal não aceitou '.($p['campo'] !== '' ? $p['campo'] : 'os dados desta etapa').'. Confira e corrija antes de tentar novamente.',
+                    'LAYOUT_CHANGED' => 'A tela do portal não apresentou os campos esperados. Confira o histórico de processamento.',
+                    'INVALID_INPUT' => 'As informações enviadas não foram aceitas para processamento. Confira os dados da nota.',
+                    default => 'Não foi possível concluir a operação no portal. Confira o histórico de processamento.',
                 };
             }
             if ($ok && is_string($resultado['hash'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $resultado['hash'])) {
@@ -242,6 +259,13 @@ class NotaPortalNfse
             } elseif ($ok && $acao === 'emitir') {
                 $p['estado'] = 'incerta';
             }
+            $captura = ! $ok && DiagnosticoEmissaoNfse::guardarCaptura($empresa,$n,$operacao,$resultado['screenshot'] ?? null);
+            DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'resultado',[
+                'estado'=>$p['estado'], 'codigo'=>$p['codigo'], 'mensagem'=>$p['mensagem'],
+                'etapa'=>$p['etapa'], 'campo'=>$p['campo'], 'captura'=>$captura,
+                'tentativa_emissao'=>$p['tentativa_emissao'] ?? null,
+            ]);
+            $p['diagnostico_registrado'] = true;
             $n->portal = $p;
             $n->save();
 
