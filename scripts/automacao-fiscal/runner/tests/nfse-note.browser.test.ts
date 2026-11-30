@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 import {
     assertMunicipalitiesAvailable,
+    fillReceiverAddress,
     issuePortalNote,
     NoteFailure,
     readSummary,
@@ -24,6 +25,84 @@ const header = '<header>12.345.678/0001-90</header>';
 const html = `${header}<main id="main-content"><h2>Resumo</h2><dl><dt>Valor</dt><dd>10,00</dd></dl><button id="btnProsseguir" value="DPS" onclick="location.href='${root}/DPS/NFSe/Index?idr=fixture-123'">Emitir NFS-e</button></main>`;
 const issued = `${header}<main id="main-content"><h2>Identificação da NFS-e</h2><p>Chave de acesso: ${key}</p><a href="${root}/Notas/Download/NFSe/${key}">XML</a><section id="nfse">12.345.678/0001-90 Situação da NFS-e: 100 - NFS-e Gerada</section></main>`;
 
+test('aguarda a consulta do CEP e completa somente o endereço que ela não retornou', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    const receiver = {
+        documento: '52998224725', nome: 'Cliente fictício', cep: '84320000',
+        logradouro: 'Rua do cadastro', bairro: 'Centro', numero: '1173', complemento: 'Sala 2',
+    };
+    try {
+        const page = await browser.newPage();
+        for (const scenario of [
+            { street: 'Rua retornada pelo CEP', district: '', initialCep: '', readonly: false, status: 200 },
+            { street: 'Rua retornada pelo CEP', district: 'Bairro do CEP', initialCep: '', readonly: true, status: 200 },
+            { street: '', district: '  ', initialCep: '84.320-000', readonly: false, status: 200 },
+            { street: 'Rua retornada pelo CEP', district: '', initialCep: '', readonly: true, status: 200, error: 'Bairro' },
+            { street: '', district: '', initialCep: '', readonly: false, status: 404, error: 'CEP' },
+        ]) {
+            const queries: string[] = [];
+            await page.unrouteAll();
+            await page.route('**/*', async (route) => {
+                if (route.request().url().includes('/api/EmissaoDPS/Cep/')) {
+                    queries.push(route.request().url());
+                    // Uma resposta tardia apagava o bairro que a automação já havia preenchido.
+                    await new Promise((resolve) => setTimeout(resolve, 800));
+                    await route.fulfill({
+                        status: scenario.status, contentType: 'application/json',
+                        body: JSON.stringify({ Logradouro: scenario.street, Bairro: scenario.district }),
+                    });
+                    return;
+                }
+                const input = (suffix: string, value = '', readonly = false) =>
+                    `<input id="Tomador_EnderecoNacional_${suffix}" value="${value}" ${readonly ? 'readonly' : ''}>`;
+                await route.fulfill({
+                    status: 200, contentType: 'text/html; charset=utf-8',
+                    body: `<main id="main-content">${[
+                        input('CEP', scenario.initialCep), input('Logradouro', '', scenario.readonly),
+                        input('Bairro', '', scenario.readonly), input('Numero', '99'), input('Complemento', 'Antigo'),
+                    ].join('')}</main><div id="modalLoading" style="display:none">Consultando</div><script>
+                        window.filledBeforeLookup = false;
+                        window.lookupFinished = false;
+                        for (const suffix of ['Logradouro', 'Bairro', 'Numero', 'Complemento'])
+                            document.querySelector('#Tomador_EnderecoNacional_' + suffix).addEventListener('input', () => {
+                                if (!window.lookupFinished) window.filledBeforeLookup = true;
+                            });
+                        document.querySelector('#Tomador_EnderecoNacional_CEP').addEventListener('change', async () => {
+                            document.querySelector('#modalLoading').style.display = 'block';
+                            const response = await fetch('${root}/api/EmissaoDPS/Cep/84320000');
+                            if (response.ok) {
+                                const result = await response.json();
+                                document.querySelector('#Tomador_EnderecoNacional_Logradouro').value = result.Logradouro;
+                                document.querySelector('#Tomador_EnderecoNacional_Bairro').value = result.Bairro;
+                            }
+                            window.lookupFinished = true;
+                            document.querySelector('#modalLoading').style.display = 'none';
+                        });
+                    </script>`,
+                });
+            });
+            await page.goto(root + '/DPS/Pessoas');
+            if (scenario.error) {
+                await assert.rejects(
+                    fillReceiverAddress(page, receiver),
+                    (error) => error instanceof NoteFailure && error.code === 'PORTAL_REJECTED'
+                        && error.field === 'Tomador_EnderecoNacional_' + scenario.error,
+                );
+            } else {
+                await fillReceiverAddress(page, receiver);
+                assert.equal(await page.locator('#Tomador_EnderecoNacional_Logradouro').inputValue(), scenario.street || receiver.logradouro);
+                assert.equal(await page.locator('#Tomador_EnderecoNacional_Bairro').inputValue(), scenario.district.trim() || receiver.bairro);
+                assert.equal(await page.locator('#Tomador_EnderecoNacional_Numero').inputValue(), receiver.numero);
+                assert.equal(await page.locator('#Tomador_EnderecoNacional_Complemento').inputValue(), receiver.complemento);
+                assert.equal(await page.evaluate(() => (window as unknown as { filledBeforeLookup: boolean }).filledBeforeLookup), false);
+            }
+            assert.equal(queries.length, 1, 'consultar também o CEP já preenchido no rascunho');
+        }
+    } finally {
+        await browser.close();
+    }
+});
+
 test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir', async () => {
     const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
     const input = (id: string, value = '') => `<input id="${id}" value="${value}">`;
@@ -39,7 +118,10 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         valor: '10.00',
         snapshot: {
             prestador: { cnpj: access.companyDocument, codigo_municipio_ibge: '4308003' },
-            tomador: { documento: '52998224725', nome: 'Cliente fictício' },
+            tomador: {
+                documento: '52998224725', nome: 'Cliente fictício', cep: '84320000',
+                logradouro: 'Rua do cadastro', bairro: 'Centro', numero: '1173',
+            },
             servico: {
                 codigo_tributacao_nacional: '171901',
                 codigo_tributacao_municipal: '001',
@@ -76,9 +158,24 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         input('Tomador_Email'),
         input('Tomador_InscricaoMunicipal'),
         '<input type="checkbox" id="Tomador_InformarEndereco">',
+        input('Tomador_EnderecoNacional_CEP'),
+        input('Tomador_EnderecoNacional_Logradouro'),
+        input('Tomador_EnderecoNacional_Bairro'),
+        input('Tomador_EnderecoNacional_Numero'),
+        input('Tomador_EnderecoNacional_Complemento'),
+        `<script>document.querySelector('#Tomador_EnderecoNacional_CEP').addEventListener('change', async () => {
+            const data = await (await fetch('${root}/api/EmissaoDPS/Cep/84320000')).json();
+            document.querySelector('#Tomador_EnderecoNacional_Logradouro').value = data.Logradouro;
+            document.querySelector('#Tomador_EnderecoNacional_Bairro').value = data.Bairro;
+        });</script>`,
         radio('DestinatarioEhOAdquirente', '1'),
         radio('Intermediario.LocalDomicilio', '0'),
         next('Servico'),
+        `<script>document.querySelector('button').addEventListener('click', () => {
+            sessionStorage.setItem('addressAtAdvance', JSON.stringify(
+                Array.from(document.querySelectorAll('[id^="Tomador_EnderecoNacional_"]'), field => field.value)
+            ));
+        });</script>`,
     ].join('');
     const citySearch = `<select id="LocalPrestacao_CodigoMunicipioPrestacao"><option value=""></option></select>
         <span role="combobox" aria-labelledby="select2-LocalPrestacao_CodigoMunicipioPrestacao-container" onclick="document.querySelector('#city-search').style.display='block'">Município</span>
@@ -113,6 +210,11 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         let issued = 0;
         await page.route('**/*', async (route) => {
             const url = new URL(route.request().url());
+            if (url.pathname.endsWith('/api/EmissaoDPS/Cep/84320000')) {
+                await new Promise((resolve) => setTimeout(resolve, 800));
+                await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Logradouro: 'Rua do CEP', Bairro: '' }) });
+                return;
+            }
             if (route.request().method() === 'POST') issued++;
             const body = url.pathname.endsWith('/Pessoas')
                 ? people
@@ -133,6 +235,8 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         assert.deepEqual(ids, ['fixture-123']);
         assert.equal(result.hash, summaryHash(result.summary));
         assert.equal(issued, 0);
+        assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('addressAtAdvance') ?? '[]')),
+            ['84320000', 'Rua do CEP', 'Centro', '1173', '']);
     } finally {
         await browser.close();
     }

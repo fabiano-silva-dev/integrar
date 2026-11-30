@@ -160,6 +160,56 @@ async function fill(page: Page, id: string, value: string): Promise<void> {
     await field.fill(value);
     await field.press('Tab');
 }
+
+export async function fillReceiverAddress(
+    page: Page,
+    receiver: PortalNote['snapshot']['tomador'],
+): Promise<void> {
+    const prefix = 'Tomador_EnderecoNacional_';
+    const cepId = prefix + 'CEP';
+    const cep = digits(receiver.cep ?? '');
+    const field = page.locator('#' + cepId);
+    try {
+        // O change do CEP consulta o portal e sobrescreve logradouro e bairro.
+        // Registrar a espera antes do evento e também consultar em rascunhos já preenchidos.
+        const [response] = await Promise.all([
+            page.waitForResponse(
+                (response) => new URL(response.url()).pathname.toLowerCase().endsWith('/api/emissaodps/cep/' + cep),
+                { timeout: 15000 },
+            ),
+            (async () => {
+                if (digits(await field.inputValue()) === cep)
+                    await field.dispatchEvent('change');
+                else await fill(page, cepId, receiver.cep ?? '');
+            })(),
+        ]);
+        if (!response.ok() || await response.finished())
+            throw new NoteFailure('PORTAL_REJECTED', cepId);
+        // A resposta HTTP pode chegar antes de o callback do portal atualizar o formulário.
+        await page.waitForLoadState('networkidle', { timeout: 15000 });
+        await page.locator('#modalLoading').waitFor({ state: 'hidden', timeout: 15000 });
+    } catch {
+        throw new NoteFailure('PORTAL_REJECTED', cepId);
+    }
+
+    for (const [suffix, fallback] of [
+        ['Logradouro', receiver.logradouro],
+        ['Bairro', receiver.bairro],
+    ] as const) {
+        const id = prefix + suffix;
+        // Preservar o que a consulta do CEP retornou; completar apenas os campos vazios.
+        if (!(await page.locator('#' + id).inputValue()).trim())
+            await fill(page, id, fallback?.trim() ?? '');
+        if (!(await page.locator('#' + id).inputValue()).trim())
+            throw new NoteFailure('PORTAL_REJECTED', id);
+    }
+    // Número e complemento pertencem ao endereço da nota e não são obtidos pelo CEP.
+    await fill(page, prefix + 'Numero', receiver.numero ?? '');
+    await fill(page, prefix + 'Complemento', receiver.complemento ?? '');
+    if (!(await page.locator('#' + prefix + 'Numero').inputValue()).trim())
+        throw new NoteFailure('PORTAL_REJECTED', prefix + 'Numero');
+}
+
 async function advance(page: Page, step: string): Promise<void> {
     const confirm = async (dialog: Dialog): Promise<void> => {
         if (
@@ -299,13 +349,7 @@ export async function savePortalNote(
         receiver.cep && receiver.logradouro && receiver.numero && receiver.bairro,
     );
     await checkField(page.locator('#Tomador_InformarEndereco[type="checkbox"]'), address);
-    if (address) {
-        await fill(page, 'Tomador_EnderecoNacional_CEP', receiver.cep!);
-        await fill(page, 'Tomador_EnderecoNacional_Logradouro', receiver.logradouro!);
-        await fill(page, 'Tomador_EnderecoNacional_Numero', receiver.numero!);
-        await fill(page, 'Tomador_EnderecoNacional_Bairro', receiver.bairro!);
-        await fill(page, 'Tomador_EnderecoNacional_Complemento', receiver.complemento ?? '');
-    }
+    if (address) await fillReceiverAddress(page, receiver);
     if (tax.ibscbs === '1') await radio(page, 'DestinatarioEhOAdquirente', '1');
     await radio(page, 'Intermediario.LocalDomicilio', '0');
     await assertCompanyIdentity(page, access);
