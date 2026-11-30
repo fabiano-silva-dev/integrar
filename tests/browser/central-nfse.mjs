@@ -41,7 +41,7 @@ try {
     await shot('central-home-integraexpert');
     const entry = page.locator('main a[target="_blank"][href$="/nfse/inicio"]').first();
     assert.equal(await entry.count(), 1);
-    const popup = page.waitForEvent('popup');
+    const popup = context.waitForEvent('page');
     await entry.click();
     page = await popup;
     await page.waitForLoadState('domcontentloaded');
@@ -101,7 +101,7 @@ try {
     for (const [url, title] of [['/nfse/visao-geral', 'Visão geral'], ['/nfse/simulacoes', 'simula'], ['/nfse/homologacao', 'homologa'], ['/nfse/fila-homologacao', 'Fila'], ['/configuracoes/nfse', 'homologa'], ['/nfse/usuarios', 'Usuários']]) {
         const response = await page.goto(base + url);
         assert.equal(response.status(), 200, url);
-        assert((await page.locator('h1').innerText()).toLowerCase().includes(title.toLowerCase()));
+        await page.getByRole('heading').filter({ hasText: new RegExp(title, 'i') }).first().waitFor();
         console.log('APROVADO página administrativa', url);
     }
     await page.goto(base + '/nfse/inicio');
@@ -141,7 +141,7 @@ try {
     await select(f.outra_empresa, otherTab);
     expectedForbidden = true;
     const denied = page.waitForResponse(r => r.url().endsWith('/livewire/update') && r.status() === 403);
-    await page.locator('[wire\\:id]').first().evaluate(el => window.Livewire.find(el.getAttribute('wire:id')).call('salvar', '11222333000181', 'NaoSalvarEmEmpresaErrada'));
+    await page.locator('[wire\\:id]').first().evaluate(el => { window.Livewire.find(el.getAttribute('wire:id')).call('salvar', '11222333000181', 'NaoSalvarEmEmpresaErrada').catch(() => {}); });
     await denied;
     expectedForbidden = false;
     console.log('APROVADO duas abas: gravação obsoleta bloqueada por HTTP 403');

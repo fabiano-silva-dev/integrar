@@ -81,3 +81,10 @@ O roteiro `tests/browser/nfse.mjs` foi adaptado para links laterais; `tests/brow
 - Não houve testes excluídos, transmissão externa nem produção alterada.
 - Homologação visual e screenshots deste incremento: **pendentes**, pelos impedimentos descritos acima.
 - Alterações preparadas para commit em português e push direto à `master`, sem pull request. O resultado da publicação deve ser conferido pelo hash e pelo estado remoto da branch; esta seção não declara sucesso antecipado do push ou do CI.
+
+
+## Publicação e primeira execução do CI
+
+Código publicado diretamente na `master` pelo conector autenticado do GitHub no commit `6f9d03b44d5bcd644914d501e9ab609e2e0a592a`; a árvore `b3c8f6c71e751e9a944f0dd886df6725637f0b6e` é idêntica à versão local testada. O push pelo Git CLI não tinha credencial; não houve pull request.
+
+No [CI 46404786788](https://github.com/fabiano-silva-dev/integrar/actions/runs/46404786788), PHP, frontend, runner e scripts passaram. O runner executou efetivamente **19 testes Chromium de portal simulado**, sem falhas; isso não comprova navegação na Central. No Docker/MySQL 5.7, a suíte integral chegou a **515 aprovados e 1 reprovado**: o teste de webhook esperava processamento síncrono, mas a composição mantinha `QUEUE_CONNECTION=database` no ambiente do PHPUnit. O comando de teste da homologação passa a fixar fila síncrona, cache e sessão isolados, preservando a fila da aplicação usada pelo roteiro de navegador. As validações do webhook não foram removidas nem afrouxadas. A execução Docker parou antes da navegação e não gerou screenshots nessa rodada.
