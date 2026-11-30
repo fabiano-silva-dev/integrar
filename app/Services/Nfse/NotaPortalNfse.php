@@ -4,6 +4,7 @@ namespace App\Services\Nfse;
 
 use App\Models\Empresa;
 use App\Models\Nfse\Nota;
+use App\Models\Nfse\Lote;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Rules\MunicipioIbge;
@@ -72,7 +73,7 @@ class NotaPortalNfse
         return $v;
     }
 
-    public function executar(int $empresaId, int $notaId, string $acao, int $versao): Nota
+    public function executar(int $empresaId, int $notaId, string $acao, int $versao, ?int $loteId = null, ?string $tokenLote = null): Nota
     {
         abort_unless(in_array($acao, ['salvar', 'emitir'], true), 422);
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
@@ -84,12 +85,22 @@ class NotaPortalNfse
         $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
         $acessoHash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
         $operacao = (string) Str::uuid();
-        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao, $acessoHash) {
+        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao, $acessoHash, $loteId, $tokenLote) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
                 ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            if ($loteId !== null) {
+                $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
+                $execucao = $lote->emissao ?? [];
+                abort_unless($lote->status === 'emitindo' && $tokenLote && ($execucao['token'] ?? '') === $tokenLote
+                    && (int) ($execucao['usuario_id'] ?? 0) === (int) auth()->id()
+                    && ($execucao['itens'][$notaId]['status'] ?? '') === 'processando'
+                    && hash_equals((string) ($execucao['acesso_hash'] ?? ''), $acessoHash), 422, 'A autorização ou o acesso do lote mudou.');
+            }
             $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
             $p = $n->portal ?? [];
-            if ($n->status !== 'rascunho' || $n->lote_id !== null || (int) $n->versao !== $versao
+            $situacaoValida = $loteId === null ? $n->status === 'rascunho' && $n->lote_id === null
+                : $n->status === 'em_lote' && (int) $n->lote_id === $loteId;
+            if (! $situacaoValida || (int) $n->versao !== $versao
                 || in_array($p['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)) {
                 throw ValidationException::withMessages(['nota' => 'Esta nota mudou ou já está em processamento. Abra novamente para conferir.']);
             }

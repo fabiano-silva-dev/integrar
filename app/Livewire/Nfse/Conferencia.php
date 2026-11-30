@@ -20,6 +20,9 @@ class Conferencia extends Component
     #[Locked]
     public int $empresaId;
 
+    #[Locked]
+    public ?int $loteDetalhesId = null;
+
     public string $mes = '';
     public string $busca = '';
     public string $status = 'rascunho';
@@ -51,6 +54,7 @@ class Conferencia extends Component
             $this->cancelarEdicao();
             $this->resetPage('paginaConferencia');
             $this->resetPage('paginaLotes');
+            $this->loteDetalhesId = null;
         }
     }
 
@@ -59,7 +63,7 @@ class Conferencia extends Component
         $service = app(ConferenciaNfse::class);
         $valido = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->mes);
         $query = $service->consulta($this->empresaId, $valido ? $this->mes : now()->format('Y-m'));
-        if (! $valido || ! in_array($this->status, ['', 'rascunho', 'em_lote', 'descartada'], true)) {
+        if (! $valido || ! in_array($this->status, ['', 'rascunho', 'em_lote', 'descartada', 'emitida'], true)) {
             return $query->whereRaw('1 = 0');
         }
         if ($this->status !== '') {
@@ -192,6 +196,24 @@ class Conferencia extends Component
         session()->flash('nfse_conferencia_mensagem', "Lote #{$lote->id} preparado. Nenhuma NFS-e transmitida ou aprovada.");
     }
 
+    public function emitirLote(int $id): void
+    {
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($this->empresaId, $id);
+        $this->loteDetalhesId = $id;
+        session()->flash('nfse_conferencia_mensagem', 'Emissão solicitada. Acompanhe o processamento nesta tela.');
+    }
+
+    public function visualizarLote(int $id): void
+    {
+        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $this->loteDetalhesId = Lote::daEmpresa($empresa)->findOrFail($id)->id;
+    }
+
+    public function fecharLote(): void
+    {
+        $this->loteDetalhesId = null;
+    }
+
     public function desfazerLote(int $id): void
     {
         app(ConferenciaNfse::class)->desfazerLote($this->empresaId, $id);
@@ -237,6 +259,8 @@ class Conferencia extends Component
             $lotesQuery->whereRaw('1 = 0');
         }
         $lotes = $lotesQuery->latest('id')->paginate(10, ['*'], 'paginaLotes');
-        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes'));
+        $loteDetalhes = $this->loteDetalhesId ? Lote::daEmpresa($empresa)->findOrFail($this->loteDetalhesId) : null;
+        $notasLote = $loteDetalhes ? \App\Models\Nfse\Nota::daEmpresa($empresa)->where('lote_id', $loteDetalhes->id)->orderBy('id')->get() : collect();
+        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes', 'loteDetalhes', 'notasLote'));
     }
 }

@@ -5,7 +5,7 @@
     @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
         <label class="block text-sm">Competência<input type="month" wire:model.live="mes" class="w-full rounded-md border-gray-300"></label>
-        <label class="block text-sm">Situação<select wire:model.live="status" class="w-full rounded-md border-gray-300"><option value="rascunho">Rascunhos</option><option value="em_lote">Em lote preparado</option><option value="descartada">Descartadas</option><option value="">Todas</option></select></label>
+        <label class="block text-sm">Situação<select wire:model.live="status" class="w-full rounded-md border-gray-300"><option value="rascunho">Rascunhos</option><option value="em_lote">Em lote preparado</option><option value="emitida">Emitidas</option><option value="descartada">Descartadas</option><option value="">Todas</option></select></label>
         <label class="block text-sm">Buscar<input type="search" wire:model.live.debounce.300ms="busca" placeholder="Tomador, documento ou serviço" class="w-full rounded-md border-gray-300"></label>
     </div>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
@@ -30,7 +30,7 @@
                     <td class="p-3">{{ $nota->competencia->format('d/m/Y') }}<p class="text-gray-600">Nota interna #{{ $nota->id }}</p><p class="text-gray-600">{{ $nota->recorrencia_id ? 'Recorrência #'.$nota->recorrencia_id : ($nota->importacao_id ? 'Planilha #'.$nota->importacao_id.' · linha '.$nota->linha_importacao : 'Avulsa') }}</p></td>
                     <td class="p-3 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($nota->valor) }}</td>
                     <td class="p-3 text-right">@if($detalhes[$nota->id]['anterior'] !== null)R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($detalhes[$nota->id]['anterior']) }} @if($detalhes[$nota->id]['anterior'] !== $nota->valor)<p class="text-gray-600">Valor diferente</p>@endif @else — @endif</td>
-                    <td class="p-3">{{ match($nota->status) {'rascunho'=>'Rascunho','em_lote'=>'Lote #'.$nota->lote_id.' preparado','descartada'=>'Descartada',default=>$nota->status} }}@foreach($detalhes[$nota->id]['alertas'] as $alerta)<p class="text-red-700">{{ $alerta }}</p>@endforeach</td>
+                    <td class="p-3">{{ match($nota->status) {'rascunho'=>'Rascunho','em_lote'=>$nota->situacaoOperacional(), 'emitida'=>'Emitida','descartada'=>'Descartada',default=>$nota->status} }}@foreach($detalhes[$nota->id]['alertas'] as $alerta)<p class="text-red-700">{{ $alerta }}</p>@endforeach</td>
                     <td class="p-3">@if($nota->status === 'rascunho')<button type="button" wire:click="abrirEdicao({{ $nota->id }})" class="text-blue-600">Editar</button>@endif</td>
                 </tr>
                 @if(isset($versaoEdicao[$nota->id]))
@@ -85,8 +85,46 @@
     <h3 class="text-xl font-bold text-gray-800 mt-6">Lotes da competência</h3>
     <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Lote</th><th class="text-left p-3">Preparado em</th><th class="text-right p-3">Notas</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
         @forelse($lotes as $lote)
-            <tr wire:key="conf-lote-{{ $lote->id }}"><td class="p-3">#{{ $lote->id }}</td><td class="p-3">{{ $lote->created_at->format('d/m/Y H:i') }}</td><td class="p-3 text-right">{{ $lote->quantidade }}</td><td class="p-3 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($lote->valor_total) }}</td><td class="p-3">{{ $lote->status === 'preparado' ? 'Preparado — não transmitido' : 'Desfeito' }}</td><td class="p-3">@if($lote->status === 'preparado')<button type="button" wire:click="desfazerLote({{ $lote->id }})" wire:confirm="Desfazer lote e liberar os rascunhos?" wire:loading.attr="disabled" class="text-blue-600">Desfazer lote</button>@endif</td></tr>
+            <tr wire:key="conf-lote-{{ $lote->id }}">
+                @php($contagem = collect($lote->emissao['itens'] ?? [])->countBy('status'))
+                <td class="p-3">#{{ $lote->id }}</td><td class="p-3">{{ $lote->created_at->format('d/m/Y H:i') }}</td><td class="p-3 text-right">{{ $lote->quantidade }}</td><td class="p-3 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($lote->valor_total) }}</td>
+                <td class="p-3">{{ match($lote->status) {'preparado'=>'Preparado — não transmitido','emitindo'=>'Em processamento','concluido'=>'Concluído','com_pendencias'=>'Concluído com pendências','interrompido'=>'Interrompido',default=>'Desfeito'} }}
+                    @if($lote->emissao)<p class="text-sm">{{ $contagem['emitida'] ?? 0 }} emitidas · {{ $contagem['erro'] ?? 0 }} erros · {{ $contagem['incerta'] ?? 0 }} a confirmar</p>@endif
+                </td>
+                <td class="p-3 space-y-2">
+                    @if($lote->status === 'emitindo')<span wire:poll.5s class="text-sm">Atualizando andamento...</span>@endif
+                    <button type="button" wire:click="visualizarLote({{ $lote->id }})" class="text-blue-600">Visualizar notas</button>
+                    @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir() && ($lote->status === 'preparado' || (in_array($lote->status,['com_pendencias','interrompido'],true) && (($contagem['erro'] ?? 0) + ($contagem['pendente'] ?? 0) > 0))))
+                        <button type="button" wire:click="emitirLote({{ $lote->id }})" wire:confirm="Confirma a emissão REAL das NFS-e disponíveis deste lote, em nome da empresa selecionada? Notas com resultado incerto não serão reenviadas." wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $lote->status === 'preparado' ? 'Emitir notas do lote' : 'Reprocessar pendências seguras' }}</button>
+                    @endif
+                    @if($lote->status === 'preparado')<button type="button" wire:click="desfazerLote({{ $lote->id }})" wire:confirm="Desfazer lote e liberar os rascunhos?" wire:loading.attr="disabled" class="text-blue-600">Desfazer lote</button>@endif
+                </td>
+            </tr>
         @empty <tr><td colspan="6" class="p-3 text-gray-600">Nenhum lote nesta competência.</td></tr> @endforelse
     </tbody></table></div>
     {{ $lotes->links() }}
+    @if($loteDetalhes)
+        <div class="mt-4 border border-gray-300 rounded-lg p-4">
+            <div class="flex flex-wrap justify-between gap-2"><h3 class="font-bold text-xl">Notas do lote #{{ $loteDetalhes->id }}</h3><button type="button" wire:click="fecharLote" class="text-blue-600">Fechar</button></div>
+            @php($contagemDetalhes = collect($loteDetalhes->emissao['itens'] ?? [])->countBy('status'))
+            <p class="mt-2 text-sm">{{ $contagemDetalhes['emitida'] ?? 0 }} emitidas de {{ $loteDetalhes->quantidade }} · {{ $contagemDetalhes['erro'] ?? 0 }} erros · {{ $contagemDetalhes['incerta'] ?? 0 }} a confirmar · {{ $contagemDetalhes['pendente'] ?? 0 }} aguardando</p>
+            <p class="text-sm text-gray-600 mt-2">Emissões sem confirmação exigem consulta ao Portal Nacional. Não são reenviadas automaticamente.</p>
+            <div class="overflow-x-auto mt-3"><table class="min-w-full text-sm"><thead><tr><th class="text-left p-2">Tomador</th><th class="text-right p-2">Valor</th><th class="text-left p-2">Resultado</th><th class="text-left p-2">Documentos</th></tr></thead><tbody>
+                @foreach($notasLote as $n)
+                    @php($item = $loteDetalhes->emissao['itens'][$n->id] ?? [])
+                    <tr class="border-b" wire:key="emissao-item-{{ $n->id }}">
+                        <td class="p-2">{{ $n->snapshot['tomador']['nome'] ?? '' }}</td><td class="p-2 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($n->valor) }}</td>
+                        <td class="p-2">{{ match($item['status'] ?? '') {'emitida'=>'Emitida','erro'=>'Erro','incerta'=>'A confirmar no portal','processando'=>'Processando','pendente'=>'Aguardando',default=>$n->situacaoOperacional()} }}<p class="text-sm text-gray-600">{{ $item['mensagem'] ?? '' }}</p></td>
+                        <td class="p-2">
+                            @if($n->status === 'emitida' && preg_match('/^[A-Za-z0-9]{50}$/D', $n->portal['chave'] ?? ''))
+                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $n->portal['chave'] }}" class="text-blue-600">Visualizar no portal</a>
+                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $n->portal['chave'] }}" class="text-blue-600">XML</a>
+                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/DANFSe/{{ $n->portal['chave'] }}" class="text-blue-600">PDF</a>
+                            @endif
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody></table></div>
+        </div>
+    @endif
 </div>

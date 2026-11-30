@@ -1,0 +1,186 @@
+<?php
+
+namespace App\Services\Nfse;
+
+use App\Jobs\Nfse\EmitirNotaLoteJob;
+use App\Models\Empresa;
+use App\Models\Nfse\Configuracao;
+use App\Models\Nfse\Lote;
+use App\Models\Nfse\Nota;
+use App\Models\User;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class EmissaoLoteNfse
+{
+    public function iniciar(int $empresaId, int $loteId): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
+        $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
+        $hash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
+        unset($entrada);
+        DB::transaction(function () use ($empresa, $loteId, $hash) {
+            Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
+            if (! in_array($lote->status, ['preparado', 'com_pendencias', 'interrompido'], true)
+                || Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists()
+                || ! Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists()) {
+                $this->falhar('Lote indisponível ou outra emissão em andamento nesta empresa.');
+            }
+            $itens = $lote->emissao['itens'] ?? [];
+            $notas = Nota::daEmpresa($empresa)->where('lote_id', $lote->id)->orderBy('id')->lockForUpdate()->get();
+            if ($notas->count() !== (int) $lote->quantidade) {
+                $this->falhar('Os itens do lote mudaram. Confira antes de emitir.');
+            }
+            $versoes = collect($lote->snapshot)->keyBy('id');
+            foreach ($notas as $nota) {
+                $anterior = $itens[$nota->id]['status'] ?? '';
+                $portal = $nota->portal ?? [];
+                if ($nota->status === 'emitida') {
+                    $itens[$nota->id] = ['status' => 'emitida'];
+                } elseif (in_array($anterior, ['incerta', 'processando'], true) || in_array($portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($portal['tentativa_emissao'])) {
+                    $itens[$nota->id] = ['status' => 'incerta', 'mensagem' => 'Confira a emissão diretamente no portal. Reenvio bloqueado.'];
+                } elseif ($nota->status !== 'em_lote' || ! $versoes->has($nota->id) || (int) $nota->versao !== (int) $versoes->get($nota->id)['versao'] + 1) {
+                    $itens[$nota->id] = ['status' => 'erro', 'mensagem' => 'Nota alterada após a preparação do lote.'];
+                } else {
+                    $itens[$nota->id] = ['status' => 'pendente', 'versao' => (int) $nota->versao];
+                }
+            }
+            $token = (string) Str::uuid();
+            $execucao = ['token' => $token, 'usuario_id' => (int) auth()->id(), 'acesso_hash' => $hash,
+                'inicio' => now()->toDateTimeString(), 'itens' => $itens];
+            $proxima = $this->proxima($execucao);
+            if ($proxima === null) {
+                $this->falhar('Não existem notas disponíveis para emissão segura neste lote.');
+            }
+            $lote->update(['status' => 'emitindo', 'emissao' => $execucao]);
+            $this->despachar((int) $empresa->empresa_operadora_id, $empresa->id, $lote->id, $proxima, $token);
+        });
+    }
+
+    private function despachar(int $operadoraId, int $empresaId, int $loteId, int $notaId, string $token): void
+    {
+        EmitirNotaLoteJob::dispatch($operadoraId, $empresaId, $loteId, $notaId, $token)->beforeCommit();
+    }
+
+    private function query(int $operadoraId, int $empresaId, int $loteId)
+    {
+        return Lote::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('empresa_id', $empresaId)->whereKey($loteId);
+    }
+
+    private function proxima(array $execucao): ?int
+    {
+        foreach ($execucao['itens'] as $id => $item) {
+            if ($item['status'] === 'pendente') {
+                return (int) $id;
+            }
+        }
+        return null;
+    }
+
+    public function processar(int $operadoraId, int $empresaId, int $loteId, int $notaId, string $token): void
+    {
+        $execucao = DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token) {
+            $lote = $this->query($operadoraId, $empresaId, $loteId)->lockForUpdate()->first();
+            $e = $lote?->emissao ?? [];
+            if (! $lote || $lote->status !== 'emitindo' || ($e['token'] ?? '') !== $token
+                || ($e['itens'][$notaId]['status'] ?? '') !== 'pendente' || $this->proxima($e) !== $notaId
+                || collect($e['itens'])->contains(fn ($i) => $i['status'] === 'processando')) {
+                return null;
+            }
+            $e['itens'][$notaId]['status'] = 'processando';
+            $lote->update(['emissao' => $e]);
+
+            return $e;
+        });
+        if (! $execucao) {
+            return;
+        }
+
+        $guard = Auth::guard();
+        $usuarioAnterior = $guard->user();
+        $sessaoAnterior = session()->only(['operadora_context_id', 'empresa_selecionada_id']);
+        $resultado = ['status' => 'erro', 'mensagem' => 'Não foi possível processar a nota. Confira os dados.'];
+        try {
+            $usuario = User::find($execucao['usuario_id']);
+            if (! $usuario || ! $usuario->podeAcessarSistema() || (! $usuario->isSuperAdmin() && (int) $usuario->empresa_operadora_id !== $operadoraId)) {
+                throw ValidationException::withMessages(['lote' => 'O usuário responsável não possui mais acesso à empresa.']);
+            }
+            $guard->setUser($usuario);
+            session(['operadora_context_id' => $operadoraId, 'empresa_selecionada_id' => $empresaId]);
+            $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
+            abort_unless((int) $empresa->empresa_operadora_id === $operadoraId && Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists(), 403);
+            $nota = Nota::daEmpresa($empresa)->where('lote_id', $loteId)->findOrFail($notaId);
+            $versao = (int) $execucao['itens'][$notaId]['versao'];
+            $portal = app(NotaPortalNfse::class);
+            $nota = $portal->executar($empresaId, $notaId, 'salvar', $versao, $loteId, $token);
+            if (($nota->portal['estado'] ?? '') === 'salva') {
+                $nota = $portal->executar($empresaId, $notaId, 'emitir', $versao, $loteId, $token);
+            }
+            $resultado = $this->resultadoNota($nota);
+        } catch (ValidationException $e) {
+            $resultado['mensagem'] = mb_substr(collect($e->errors())->flatten()->first() ?? 'Confira os dados fiscais.', 0, 1000);
+        } catch (\Throwable) {
+            // Não registrar exceções que possam incluir credenciais.
+        } finally {
+            $nota = Nota::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('empresa_id', $empresaId)->where('lote_id', $loteId)->find($notaId);
+            if ($nota && ($nota->status === 'emitida' || in_array($nota->portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($nota->portal['tentativa_emissao']))) {
+                $resultado = $this->resultadoNota($nota);
+            }
+            session()->forget(['operadora_context_id', 'empresa_selecionada_id']);
+            session($sessaoAnterior);
+            $usuarioAnterior ? $guard->setUser($usuarioAnterior) : $guard->forgetUser();
+        }
+        DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token, $resultado) {
+            $lote = $this->query($operadoraId, $empresaId, $loteId)->lockForUpdate()->first();
+            $e = $lote?->emissao ?? [];
+            if (! $lote || $lote->status !== 'emitindo' || ($e['token'] ?? '') !== $token || ($e['itens'][$notaId]['status'] ?? '') !== 'processando') {
+                return;
+            }
+            $e['itens'][$notaId] = $resultado + ['finalizado_em' => now()->toDateTimeString()];
+            $proxima = $this->proxima($e);
+            if ($proxima !== null) {
+                $lote->update(['emissao' => $e]);
+                $this->despachar($operadoraId, $empresaId, $loteId, $proxima, $token);
+            } else {
+                $e['fim'] = now()->toDateTimeString();
+                $lote->update(['emissao' => $e, 'status' => collect($e['itens'])->every(fn ($i) => $i['status'] === 'emitida') ? 'concluido' : 'com_pendencias']);
+            }
+        });
+    }
+
+    private function resultadoNota(Nota $nota): array
+    {
+        if ($nota->status === 'emitida') {
+            return ['status' => 'emitida'];
+        }
+        if (in_array($nota->portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($nota->portal['tentativa_emissao'])) {
+            return ['status' => 'incerta', 'mensagem' => 'Resultado não confirmado. Consulte o portal antes de qualquer nova emissão.'];
+        }
+        return ['status' => 'erro', 'mensagem' => mb_substr((string) ($nota->portal['mensagem'] ?? 'Confira os dados da nota e o acesso ao portal.'), 0, 1000)];
+    }
+
+    public function interromper(int $operadoraId, int $empresaId, int $loteId, int $notaId, string $token): void
+    {
+        DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token) {
+            $lote = $this->query($operadoraId, $empresaId, $loteId)->lockForUpdate()->first();
+            $e = $lote?->emissao ?? [];
+            if (! $lote || $lote->status !== 'emitindo' || ($e['token'] ?? '') !== $token || ! in_array($e['itens'][$notaId]['status'] ?? '', ['processando', 'pendente'], true)) {
+                return;
+            }
+            if ($e['itens'][$notaId]['status'] === 'processando') {
+                $nota = Nota::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('empresa_id', $empresaId)->where('lote_id', $loteId)->find($notaId);
+                $e['itens'][$notaId] = $nota?->status === 'emitida' ? ['status' => 'emitida'] : ['status' => 'incerta', 'mensagem' => 'Worker interrompido. Confira no portal; reenvio bloqueado.'];
+            }
+            $lote->update(['status' => 'interrompido', 'emissao' => $e]);
+        });
+    }
+
+    private function falhar(string $mensagem): never
+    {
+        throw ValidationException::withMessages(['lote' => $mensagem]);
+    }
+}
