@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class CompletarEnderecoTomadorNfse
 {
@@ -45,6 +46,7 @@ class CompletarEnderecoTomadorNfse
             })->orderByDesc('data_emissao')->orderByDesc('id')->cursor();
         $melhor = [];
         $notaMelhor = null;
+        $fonteMelhor = 'xml';
         $downloads = 0;
         $encontrou = $confirmou = $falhouDownload = $divergencia = false;
         foreach ($notas as $nota) {
@@ -52,29 +54,42 @@ class CompletarEnderecoTomadorNfse
             if (in_array(strlen($docListagem), [11, 14], true) && $docListagem !== $documento) continue;
             $encontrou = true;
             try {
+                $fonteNota = 'xml';
                 if ($nota->temXmlPersistido()) {
                     $informar('xml_local', 'Nota localizada; lendo XML já armazenado.');
                     $xml = Storage::get($nota->xml_storage_path);
+                    if (! is_string($xml)) continue;
+                    $informar('validando', 'Conferindo chave, CPF/CNPJ e endereço do tomador no XML.');
+                    $endereco = $this->extrair($xml, (string) $nota->chave_acesso, $documento, self::digitos($empresa->cnpj));
                 } else {
                     if ($downloads >= 3) {
                         $falhouDownload = true;
                         continue;
                     }
                     $downloads++;
-                    $informar('download', 'Nota localizada; solicitando download do XML (tentativa '.$downloads.' de 3).');
-                    $xml = $this->xmls->baixar($nota, static function (array $evento) use ($informar): void {
-                        $mensagem = match ($evento['eventType'] ?? '') {
-                            'AUTHENTICATION_CONFIRMED' => 'Identidade da empresa confirmada no portal.',
-                            'ROLE_SELECTION_CONFIRMED' => 'Representação da empresa confirmada.',
-                            'RUN_FINISHED' => 'XML recebido.',
-                            default => 'Consultando o serviço de download do XML.',
-                        };
-                        $informar('download', $mensagem);
-                    }, false, $usuarioId)['xml'];
+                    $portal = $this->enderecoNaVisualizacao($nota, $documento, self::digitos($empresa->cnpj), $usuarioId, $informar);
+                    if ($portal === null) {
+                        $informar('download', 'Nota localizada; solicitando download do XML (tentativa '.$downloads.' de 3).');
+                        $xml = $this->xmls->baixar($nota, static function (array $evento) use ($informar): void {
+                            $mensagem = match ($evento['eventType'] ?? '') {
+                                'AUTHENTICATION_CONFIRMED' => 'Identidade da empresa confirmada no portal.',
+                                'ROLE_SELECTION_CONFIRMED' => 'Representação da empresa confirmada.',
+                                'RUN_FINISHED' => 'XML recebido.',
+                                default => 'Consultando o serviço de download do XML.',
+                            };
+                            $informar('download', $mensagem);
+                        }, false, $usuarioId)['xml'];
+                        if (! is_string($xml)) continue;
+                        $informar('validando', 'Conferindo chave, CPF/CNPJ e endereço do tomador no XML.');
+                        $endereco = $this->extrair($xml, (string) $nota->chave_acesso, $documento, self::digitos($empresa->cnpj));
+                    } elseif ($portal['status'] === 'outro_tomador') {
+                        continue;
+                    } else {
+                        $fonteNota = 'portal';
+                        $informar('validando', 'Conferindo CPF/CNPJ e endereço do tomador na visualização da nota.');
+                        $endereco = $portal['endereco'];
+                    }
                 }
-                if (! is_string($xml)) continue;
-                $informar('validando', 'Conferindo chave, CPF/CNPJ e endereço do tomador no XML.');
-                $endereco = $this->extrair($xml, (string) $nota->chave_acesso, $documento, self::digitos($empresa->cnpj));
                 if ($endereco === null) continue;
                 $confirmou = true;
             } catch (\Throwable) {
@@ -98,6 +113,7 @@ class CompletarEnderecoTomadorNfse
             if ($quantidade > $anterior || ($melhor === [] && $faltantes !== [])) {
                 $melhor = $faltantes;
                 $notaMelhor = $nota;
+                $fonteMelhor = $fonteNota;
             }
             if ($quantidade === count(array_filter(Tomador::CAMPOS_ENDERECO, fn ($campo) => blank($tomador->{$campo})))) break;
         }
@@ -105,7 +121,7 @@ class CompletarEnderecoTomadorNfse
             return $divergencia ? 'divergencia' : ($falhouDownload ? 'download_pendente' : ($confirmou ? 'xml_sem_endereco' : ($encontrou ? 'sem_identidade' : 'sem_nota')));
         }
         $informar('atualizando', 'Preenchendo os campos faltantes e registrando o histórico.');
-        return DB::transaction(function () use ($empresa, $operadora, $empresaId, $usuarioId, $tomador, $documento, $melhor, $notaMelhor) {
+        return DB::transaction(function () use ($empresa, $operadora, $empresaId, $usuarioId, $tomador, $documento, $melhor, $notaMelhor, $fonteMelhor) {
             $usuario = User::find($usuarioId);
             if (! $usuario || ! $usuario->podeAcessarSistema() || ! in_array($usuario->role, ['operador', 'gerente', 'admin', 'super_admin'], true)
                 || (! $usuario->isSuperAdmin() && (int) $usuario->empresa_operadora_id !== $operadora)) return 'sem_permissao';
@@ -115,7 +131,7 @@ class CompletarEnderecoTomadorNfse
                 if ((string) $atual->{$campo} !== (string) $tomador->{$campo}) return 'divergencia';
             }
             $atual->fill($melhor)->save();
-            $atividade = new Atividade(['usuario_id' => $usuarioId, 'acao' => 'completar_endereco_xml', 'entidade' => 'nfse_tomadores',
+            $atividade = new Atividade(['usuario_id' => $usuarioId, 'acao' => $fonteMelhor === 'portal' ? 'completar_endereco_portal' : 'completar_endereco_xml', 'entidade' => 'nfse_tomadores',
                 'registro_id' => $atual->id, 'dados' => ['documento_fiscal_id' => $notaMelhor->id, 'chave_acesso' => $notaMelhor->chave_acesso, 'campos' => array_keys($melhor)]]);
             $atividade->empresa_operadora_id = $operadora;
             $atividade->empresa_id = $empresaId;
@@ -153,6 +169,100 @@ class CompletarEnderecoTomadorNfse
             if (mb_strlen($dados[$campo]) > $max) $dados[$campo] = '';
         }
         return $xp->query($end.'/n:endNac')->length === 1 ? $dados : [];
+    }
+
+    /**
+     * Separa a linha única da página Visualizar:
+     * logradouro , número [/ complemento] , bairro , CEP 00000000 , Município/UF.
+     *
+     * @return array{cep: string, logradouro: string, numero: string, bairro: string, complemento: string, codigo_municipio_ibge: string, uf: string}|null
+     */
+    public function interpretarEnderecoVisualizado(string $linha): ?array
+    {
+        $linha = trim(preg_replace('/\s+/', ' ', $linha) ?? '');
+        if ($linha === '' || mb_strlen($linha) > 500) {
+            return null;
+        }
+        $partes = array_values(array_filter(array_map('trim', explode(' , ', $linha)), fn ($parte) => $parte !== ''));
+        if (count($partes) < 4) {
+            return null;
+        }
+        $cidadeUf = (string) array_pop($partes);
+        if (! preg_match('/^(.+)\/([A-Za-z]{2})$/u', $cidadeUf, $municipio)) {
+            return null;
+        }
+        $cepParte = (string) array_pop($partes);
+        if (! preg_match('/^CEP\s+(\d{5})-?(\d{3})$/i', $cepParte, $cep)) {
+            return null;
+        }
+        if (count($partes) < 2) {
+            return null;
+        }
+        $logradouro = (string) array_shift($partes);
+        $numeroParte = (string) array_shift($partes);
+        $numero = $numeroParte;
+        $complemento = '';
+        if (preg_match('/^(.*?)\s+\/\s*(.+)$/u', $numeroParte, $numeroComplemento)) {
+            $numero = trim($numeroComplemento[1]);
+            $complemento = trim($numeroComplemento[2]);
+        }
+        $uf = strtoupper($municipio[2]);
+        $ibge = $this->municipios->porNome(trim($municipio[1]), $uf) ?? '';
+        $dados = [
+            'cep' => $cep[1].$cep[2],
+            'logradouro' => $logradouro,
+            'numero' => $numero,
+            'bairro' => trim(implode(', ', $partes)),
+            'complemento' => $complemento,
+            'codigo_municipio_ibge' => $ibge,
+            'uf' => $uf,
+        ];
+        foreach (['logradouro' => 255, 'numero' => 30, 'bairro' => 255, 'complemento' => 255] as $campo => $max) {
+            if (mb_strlen($dados[$campo]) > $max) {
+                $dados[$campo] = '';
+            }
+        }
+        if ($dados['logradouro'] === '' || $dados['numero'] === '') {
+            return null;
+        }
+
+        return $dados;
+    }
+
+    /**
+     * @param  callable(string, string): void  $informar
+     * @return array{status: 'lido', endereco: array<string, string>}|array{status: 'outro_tomador'}|null
+     */
+    private function enderecoNaVisualizacao(DocumentoFiscal $nota, string $documento, string $prestador, int $usuarioId, callable $informar): ?array
+    {
+        try {
+            $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta(
+                (int) $nota->empresa_operadora_id,
+                (int) $nota->empresa_id,
+                $usuarioId,
+                true,
+            );
+        } catch (ValidationException) {
+            return null;
+        }
+        $informar('download', 'Lendo o tomador na visualização da nota.');
+        $ret = app(PortalWebNfseRunner::class)->lerVisualizacao([
+            'access' => $entrada,
+            'chave' => (string) $nota->chave_acesso,
+        ]);
+        unset($entrada);
+        if (($ret['code'] ?? '') === 'UNAVAILABLE') {
+            return null;
+        }
+        if (($ret['code'] ?? '') !== 'ACCESS_CONFIRMED' || ($ret['identityConfirmed'] ?? false) !== true) {
+            throw new \RuntimeException('Não foi possível ler a nota na visualização do Emissor Nacional.');
+        }
+        if (self::digitos($ret['emitenteDocumento'] ?? '') !== $prestador || self::digitos($ret['tomadorDocumento'] ?? '') !== $documento) {
+            return ['status' => 'outro_tomador'];
+        }
+        $endereco = $this->interpretarEnderecoVisualizado((string) ($ret['endereco'] ?? ''));
+
+        return ['status' => 'lido', 'endereco' => $endereco ?? []];
     }
 
     private function compativel(Tomador $tomador, array $endereco): bool

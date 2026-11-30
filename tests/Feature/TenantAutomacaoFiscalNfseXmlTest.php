@@ -299,6 +299,37 @@ class TenantAutomacaoFiscalNfseXmlTest extends TestCase
         $this->assertSame('52998224725', preg_replace('/\D/', '', $doc->fresh()->cnpj_destinatario));
     }
 
+    public function test_completa_endereco_pela_visualizacao_quando_nao_ha_xml(): void
+    {
+        $doc = $this->documentoComAcessoPortal();
+        $doc->update(['entrada_saida' => 'S', 'cnpj_destinatario' => '52998224725']);
+        $tomador = new \App\Models\Nfse\Tomador(['documento' => '52998224725', 'nome' => 'Pessoa Teste', 'ativo' => true]);
+        $tomador->empresa_operadora_id = $this->operadora->id;
+        $tomador->empresa_id = $this->empresa->id;
+        $tomador->save();
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class, function ($mock) use ($doc) {
+            $mock->shouldReceive('lerVisualizacao')->once()->withArgs(fn ($entrada) => ($entrada['chave'] ?? '') === $doc->chave_acesso)
+                ->andReturn([
+                    'code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true, 'representationConfirmed' => false,
+                    'emitenteDocumento' => '16679526000180', 'tomadorDocumento' => '52998224725',
+                    'endereco' => 'Rua Teste , 10 /casa , Centro , CEP 97220000 , Santa Maria/RS',
+                ]);
+            $mock->shouldNotReceive('baixarXml');
+        });
+
+        $ret = app(\App\Services\Nfse\CompletarEnderecoTomadorNfse::class)->processar($this->operadora->id, $this->empresa->id, $this->user->id, $tomador->id);
+
+        $this->assertSame('completo', $ret);
+        $tomador->refresh();
+        $this->assertSame('97220000', $tomador->cep);
+        $this->assertSame('Rua Teste', $tomador->logradouro);
+        $this->assertSame('10', $tomador->numero);
+        $this->assertSame('casa', $tomador->complemento);
+        $this->assertSame('Centro', $tomador->bairro);
+        $this->assertSame('4316907', $tomador->codigo_municipio_ibge);
+        $this->assertSame('RS', $tomador->uf);
+    }
+
     public function test_endereco_xml_recusa_homonimo_e_ambiente_homologacao(): void
     {
         $chave = '43080031216679526000180000000000001726066074736113';

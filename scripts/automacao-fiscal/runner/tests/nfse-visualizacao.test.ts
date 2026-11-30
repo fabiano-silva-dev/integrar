@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { camposDaVisualizacao } from '../src/portals/nfse-emissor/parseVisualizacaoNfse.js';
+
+const chave = '1'.repeat(50);
+
+function pagina(tomador: string, emitente = '11.222.333/0001-81'): string {
+    const grupo = (rotulo: string, valor: string) =>
+        `<div class="form-group"><label class="control-label"><span>${rotulo}</span></label><span class="form-control-static texto">${valor}</span></div>`;
+    return `<div id="nfse"><h3 class="panel-title">Emitente</h3><div class="panel-body">${grupo('CNPJ', emitente)}${grupo('Endereço do Estabelecimento/Domicílio', 'Rua do Prestador , 1 , Centro , CEP 97010000 , Santa Maria/RS')}</div></div>
+<div id="pessoas"><h3 class="panel-title">Tomador</h3><div class="panel-body">${tomador}</div></div>
+<a href="/EmissorNacional/Notas/Download/NFSe/${chave}">XML</a>`;
+}
+
+test('lê documento e endereço do tomador na visualização', () => {
+    const html = pagina(
+        `<div class="form-group"><label class="control-label"><span>CPF</span></label><span class="form-control-static texto">529.982.247-25</span></div>
+<div class="form-group"><label class="control-label"><span>Endereço do Estabelecimento/Domicílio</span></label><span class="form-control-static texto">Rua Teste , 10 /casa , Centro , CEP 97220000 , Santa Maria/RS</span></div>`,
+    );
+    assert.deepEqual(camposDaVisualizacao(html, chave), {
+        emitenteDocumento: '11222333000181',
+        tomadorDocumento: '52998224725',
+        endereco: 'Rua Teste , 10 /casa , Centro , CEP 97220000 , Santa Maria/RS',
+    });
+});
+
+test('rejeita visualização sem a chave ou sem o endereço do tomador', () => {
+    const html = pagina(
+        `<div class="form-group"><label class="control-label"><span>CPF</span></label><span class="form-control-static texto">529.982.247-25</span></div>`,
+    );
+    assert.equal(camposDaVisualizacao(html, chave), null);
+    assert.equal(camposDaVisualizacao(html.replaceAll(chave, '2'.repeat(50)), chave), null);
+});

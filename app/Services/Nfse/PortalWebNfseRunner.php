@@ -77,6 +77,11 @@ class PortalWebNfseRunner
         return $this->executarLeitura($entrada, 'nfse-xml-cli.js');
     }
 
+    public function lerVisualizacao(#[\SensitiveParameter] array $entrada): array
+    {
+        return $this->executarLeitura($entrada, 'nfse-view-cli.js');
+    }
+
     private function executarLeitura(#[\SensitiveParameter] array $entrada, string $arquivo): array
     {
         $runner = base_path('scripts/automacao-fiscal/runner');

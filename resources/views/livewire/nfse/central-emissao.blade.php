@@ -44,7 +44,7 @@
                                             <div class="grid grid-cols-1 md:grid-cols-3">
                                                 <div class="p-4 border-b md:border-b-0 md:border-r border-slate-700">
                                                     <p class="text-xs text-slate-400 mb-3">ETAPAS</p>
-                                                    @foreach(['pesquisando'=>'Pesquisar notas', 'xml_local'=>'Verificar XML local', 'download'=>'Baixar XML no portal', 'validando'=>'Validar identidade e endereço', 'atualizando'=>'Atualizar cadastro'] as $codigo => $rotulo)
+                                                    @foreach(['pesquisando'=>'Pesquisar notas', 'xml_local'=>'Verificar XML local', 'download'=>'Ler nota no portal', 'validando'=>'Validar identidade e endereço', 'atualizando'=>'Atualizar cadastro'] as $codigo => $rotulo)
                                                         <p class="mb-2 text-sm {{ in_array($codigo, array_column($etapas, 'etapa'), true) ? 'text-emerald-300 font-semibold' : 'text-slate-300' }}">{{ $rotulo }}</p>
                                                     @endforeach
                                                 </div>
@@ -60,7 +60,7 @@
                                         <div class="bg-white rounded-xl border border-gray-100 p-4">
                                             <h3 class="font-semibold mb-3">Resultado do processamento</h3>
                                             <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                                                @foreach(['Completos'=>($c['completo'] ?? 0)+($c['ja_completo'] ?? 0),'Parciais'=>$c['parcial'] ?? 0,'Sem nota'=>$c['sem_nota'] ?? 0,'Sem identidade'=>$c['sem_identidade'] ?? 0,'XML sem endereço'=>$c['xml_sem_endereco'] ?? 0,'Divergências'=>$c['divergencia'] ?? 0,'Download pendente'=>$c['download_pendente'] ?? 0,'Falhas'=>$progressoEnderecos['falhas']+($c['sem_permissao'] ?? 0)] as $rotulo => $quantidade)
+                                                @foreach(['Completos'=>($c['completo'] ?? 0)+($c['ja_completo'] ?? 0),'Parciais'=>$c['parcial'] ?? 0,'Sem nota'=>$c['sem_nota'] ?? 0,'Sem identidade'=>$c['sem_identidade'] ?? 0,'Nota sem endereço'=>$c['xml_sem_endereco'] ?? 0,'Divergências'=>$c['divergencia'] ?? 0,'Leitura pendente'=>$c['download_pendente'] ?? 0,'Falhas'=>$progressoEnderecos['falhas']+($c['sem_permissao'] ?? 0)] as $rotulo => $quantidade)
                                                     <div class="border rounded-lg p-3"><p class="text-gray-500">{{ $rotulo }}</p><strong class="text-lg">{{ $quantidade }}</strong></div>
                                                 @endforeach
                                             </div>
