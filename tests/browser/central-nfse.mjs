@@ -49,6 +49,7 @@ try {
     await shot('central-selecao-empresa');
     await page.getByLabel('Pesquisar empresa', { exact: true }).fill('Prestador fictício A');
     assert(await page.locator('main').getByRole('link', { name: /Prestador fictício A/ }).isVisible());
+    await page.locator('main').getByRole('link', { name: /Prestador fictício B/ }).waitFor({ state: 'hidden' });
     assert(!await page.locator('main').getByRole('link', { name: /Prestador fictício B/ }).isVisible());
     await page.getByLabel('Pesquisar empresa', { exact: true }).fill('11222333000181');
     await page.locator('main').getByRole('link', { name: /Prestador fictício A/ }).click();
@@ -85,7 +86,7 @@ try {
     await page.locator('aside nav').getByRole('link', { name: 'Gerenciamento de perfis', exact: true }).click();
     await page.getByRole('heading', { name: 'Gerenciamento de perfis tributários', exact: true }).waitFor();
     await shot('central-gerenciamento-perfis');
-    await ui(() => field('acao').selectOption('copiar'));
+    assert.equal(await field('acao').inputValue(), 'copiar');
     await ui(() => field('origemId').selectOption(String(f.perfil)));
     await ui(() => field('destinoEmpresa').selectOption(String(f.outra_empresa)));
     await ui(() => field('vigencia').fill('2027-02'));
@@ -136,7 +137,7 @@ try {
     await select(f.empresa);
     // Two real tabs share the authenticated session; stale mutation must receive 403.
     await page.goto(base + '/nfse/acessos');
-    await ui(() => field('modo').selectOption('senha_propria'));
+    if (await field('modo').inputValue() !== 'senha_propria') await ui(() => field('modo').selectOption('senha_propria'));
     const otherTab = await context.newPage();
     await select(f.outra_empresa, otherTab);
     expectedForbidden = true;
