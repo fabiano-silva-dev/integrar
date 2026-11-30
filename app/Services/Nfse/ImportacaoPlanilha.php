@@ -231,9 +231,10 @@ class ImportacaoPlanilha
             }
             if (! $tomador && ! $erroCadastro && $config['identificacao'] === 'documento') {
                 $endereco = $enderecos[$numero] ?? null;
-                if ($endereco && (filled($linha['cadastro']['endereco_integral'] ?? null) || filled($endereco['cep'] ?? null))
-                    && (filled($endereco['aviso'] ?? null) || array_filter(EnderecoImportacaoNfse::OBRIGATORIOS, fn ($campo) => blank($endereco[$campo] ?? null)))) {
-                    $erroCadastro = 'Revise o endereço: CEP, município/IBGE, UF, bairro, logradouro e número são necessários.';
+                // Endereço incompleto não impede o cadastro; divergências em endereço completo ainda exigem revisão.
+                if ($endereco && filled($endereco['aviso'] ?? null)
+                    && ! array_filter(EnderecoImportacaoNfse::OBRIGATORIOS, fn ($campo) => blank($endereco[$campo] ?? null))) {
+                    $erroCadastro = 'Revise o endereço: os dados completos apresentam divergência.';
                 }
                 $novo = $erroCadastro ? null : $this->novoTomador($ident, $linha['cadastro']);
                 if ($novo === null) {
@@ -511,11 +512,6 @@ class ImportacaoPlanilha
         }
         if (isset($cadastro['uf'])) {
             $cadastro['uf'] = strtoupper($cadastro['uf']);
-        }
-        // O gerador exige endereço nacional completo quando qualquer campo fiscal de endereço existe.
-        $endereco = array_intersect_key($cadastro, array_flip(['cep', 'logradouro', 'numero', 'bairro', 'codigo_municipio_ibge', 'complemento']));
-        if ($endereco && count(array_intersect_key($endereco, array_flip(['cep', 'logradouro', 'numero', 'bairro', 'codigo_municipio_ibge']))) !== 5) {
-            return null;
         }
         if (isset($cadastro['telefone'])) {
             $cadastro['telefone'] = preg_replace('/\D/', '', $cadastro['telefone']) ?: null;

@@ -247,7 +247,7 @@ class NfseImportacaoTenantTest extends TestCase
         \Illuminate\Support\Facades\Cache::forget('nfse:cep:v1:97010000');
     }
 
-    public function test_endereco_incompleto_fica_pendente_e_alteracao_invalida_conferencia(): void
+    public function test_endereco_incompleto_permite_cadastro_e_alteracao_invalida_conferencia(): void
     {
         $arquivo = $this->arquivo("Nome;CPF;Endereço completo;Valor\nNovo cliente;11144477735;Rua das Flores, 120;200,00\n");
         $config = array_replace($this->config, [
@@ -257,8 +257,15 @@ class NfseImportacaoTenantTest extends TestCase
         $svc = app(\App\Services\Nfse\EnderecoImportacaoNfse::class);
         $incompleto = $svc->local('Rua das Flores, 120');
         $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config, [], [2 => $incompleto]);
-        $this->assertSame(0, $p['aptas']);
-        $this->assertStringContainsString('Revise o endereço', $p['linhas'][0]['erro']);
+        $this->assertSame(1, $p['aptas']);
+        $this->assertSame(1, $p['novos_tomadores']);
+        $this->assertNull($p['linhas'][0]['erro']);
+        $this->assertSame('120', $p['linhas'][0]['novo_tomador']['numero']);
+        $this->assertArrayNotHasKey('cep', $p['linhas'][0]['novo_tomador']);
+        $this->assertSame(1, $this->service->cadastrarTomadores($this->empresa->id, $arquivo, '2026-11-01', null, $config, $p['conferencia'], [], [2 => $incompleto]));
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->sole();
+        $this->assertSame('120', $tomador->numero);
+        $this->assertNull($tomador->cep);
         $completo = array_replace($incompleto, ['cep' => '97010000', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS', 'municipio' => 'Santa Maria', 'bairro' => 'Centro', 'origem' => 'ajuste manual']);
         $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config, [], [2 => $completo]);
         $this->assertSame(1, $p['aptas']);

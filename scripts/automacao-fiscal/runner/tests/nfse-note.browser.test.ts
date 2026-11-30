@@ -103,7 +103,8 @@ test('aguarda a consulta do CEP e completa somente o endereço que ela não reto
     }
 });
 
-test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir', async () => {
+for (const completeAddress of [true, false]) {
+test(`salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem endereço completo'}, confirma troca de etapa e reabre o resumo sem emitir`, async () => {
     const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
     const input = (id: string, value = '') => `<input id="${id}" value="${value}">`;
     const select = (id: string, value: string) =>
@@ -121,6 +122,7 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
             tomador: {
                 documento: '52998224725', nome: 'Cliente fictício', cep: '84320000',
                 logradouro: 'Rua do cadastro', bairro: 'Centro', numero: '1173',
+                codigo_municipio_ibge: completeAddress ? '4117305' : null, uf: 'PR',
             },
             servico: {
                 codigo_tributacao_nacional: '171901',
@@ -157,7 +159,7 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         input('Tomador_Telefone'),
         input('Tomador_Email'),
         input('Tomador_InscricaoMunicipal'),
-        '<input type="checkbox" id="Tomador_InformarEndereco">',
+        `<input type="checkbox" id="Tomador_InformarEndereco" ${completeAddress ? '' : 'checked'}>`,
         input('Tomador_EnderecoNacional_CEP'),
         input('Tomador_EnderecoNacional_Logradouro'),
         input('Tomador_EnderecoNacional_Bairro'),
@@ -172,6 +174,7 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         radio('Intermediario.LocalDomicilio', '0'),
         next('Servico'),
         `<script>document.querySelector('button').addEventListener('click', () => {
+            sessionStorage.setItem('addressChecked', String(document.querySelector('#Tomador_InformarEndereco').checked));
             sessionStorage.setItem('addressAtAdvance', JSON.stringify(
                 Array.from(document.querySelectorAll('[id^="Tomador_EnderecoNacional_"]'), field => field.value)
             ));
@@ -208,9 +211,11 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
     try {
         const page = await browser.newPage();
         let issued = 0;
+        let cepQueries = 0;
         await page.route('**/*', async (route) => {
             const url = new URL(route.request().url());
             if (url.pathname.endsWith('/api/EmissaoDPS/Cep/84320000')) {
+                cepQueries++;
                 await new Promise((resolve) => setTimeout(resolve, 800));
                 await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ Logradouro: 'Rua do CEP', Bairro: '' }) });
                 return;
@@ -235,12 +240,15 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         assert.deepEqual(ids, ['fixture-123']);
         assert.equal(result.hash, summaryHash(result.summary));
         assert.equal(issued, 0);
+        assert.equal(await page.evaluate(() => sessionStorage.getItem('addressChecked')), String(completeAddress));
+        assert.equal(cepQueries, completeAddress ? 1 : 0);
         assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('addressAtAdvance') ?? '[]')),
-            ['84320000', 'Rua do CEP', 'Centro', '1173', '']);
+            completeAddress ? ['84320000', 'Rua do CEP', 'Centro', '1173', ''] : ['', '', '', '', '']);
     } finally {
         await browser.close();
     }
 });
+}
 
 test('emite uma única vez somente depois de conferir o resumo salvo', async () => {
     const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });

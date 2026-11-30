@@ -30,6 +30,7 @@ export const noteSchema = z.object({
                     complemento: text,
                     bairro: text,
                     codigo_municipio_ibge: text,
+                    uf: text,
                 })
                 .passthrough(),
             servico: z
@@ -345,9 +346,10 @@ export async function savePortalNote(
     await fill(page, 'Tomador_Telefone', receiver.telefone ?? '');
     await fill(page, 'Tomador_Email', receiver.email ?? '');
     await fill(page, 'Tomador_InscricaoMunicipal', receiver.inscricao_municipal ?? '');
-    const address = Boolean(
-        receiver.cep && receiver.logradouro && receiver.numero && receiver.bairro,
-    );
+    const address =
+        /^\d{8}$/.test(digits(receiver.cep ?? '')) &&
+        /^[1-9]\d{6}$/.test(receiver.codigo_municipio_ibge?.trim() ?? '') &&
+        Boolean(receiver.uf?.trim() && receiver.logradouro?.trim() && receiver.numero?.trim() && receiver.bairro?.trim());
     await checkField(page.locator('#Tomador_InformarEndereco[type="checkbox"]'), address);
     if (address) await fillReceiverAddress(page, receiver);
     if (tax.ibscbs === '1') await radio(page, 'DestinatarioEhOAdquirente', '1');
