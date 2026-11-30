@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
 import { testWebAccess, type WebAccessInput } from '../src/portals/nfse-emissor/WebAccess.js';
+import { consultarPortal } from '../src/portals/nfse-emissor/ConsultaPortal.js';
+import type { BrowserContext } from 'playwright';
 
 const company = '11222333000181';
 const representative = '52998224725';
@@ -38,9 +40,9 @@ after(() => {
     if (work) rmSync(work, { recursive: true, force: true });
 });
 
-async function fixture(input: WebAccessInput, scenario = 'ok') {
+async function fixture(input: WebAccessInput, scenario = 'ok', query = false, tipo: 'emitidas' | 'recebidas' = 'emitidas') {
     const posts: string[] = [];
-    const result = await testWebAccess(input, async (context) => {
+    const setup = async (context: BrowserContext) => {
         await context.route('**/*', async (route) => {
             const req = route.request();
             const path = new URL(req.url()).pathname;
@@ -66,6 +68,12 @@ async function fixture(input: WebAccessInput, scenario = 'ok') {
                     html = `<header><span id="active">${initial}</span><a href="/EmissorNacional/Logout">Sair</a><a href="#" onclick="document.querySelector('[role=dialog]').style.display='block';return false">Procuração/Representação</a><div class="dropdown-menu" style="display:none">Representações recentes: ${company}</div></header><p id="notice" role="alert"></p><div role="dialog" style="display:none">${field}${button}</div>`;
                 }
             }
+            if (path === '/EmissorNacional/Notas/Emitidas' || path === '/EmissorNacional/Notas/Recebidas') {
+                const represented = input.mode.endsWith('_representante');
+                const active = !represented || scenario === 'lost_representation' ? own : `Representante: ${own}; Representado: ${company}`;
+                const alert = represented ? '<p role="alert">Atuando em nome de terceiros</p>' : '';
+                html = `<header><span>${active}</span><a href="/EmissorNacional/Logout">Sair</a></header>${alert}<p>Nenhum registro encontrado</p>`;
+            }
             if (scenario === 'hostile_action' && !authenticated)
                 html = html.replace(
                     'action="/EmissorNacional/Login"',
@@ -73,7 +81,8 @@ async function fixture(input: WebAccessInput, scenario = 'ok') {
                 );
             await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
         });
-    });
+    };
+    const result = query ? await consultarPortal(input, { tipo, periodoInicial: '2026-10-01', periodoFinal: '2026-10-31', busca: '' }, setup) : await testWebAccess(input, setup);
     assert.ok(
         posts.every((path) => path === '/EmissorNacional/Login'),
         'nenhuma transmissão fiscal',
@@ -171,4 +180,31 @@ test('troca para representado diferente não confirma representação', async ()
         (await fixture(input, 'wrong_company')).result.code,
         'REPRESENTATION_NOT_CONFIRMED',
     );
+});
+
+
+test('consulta por certificado do procurador confirma perfil antes de retornar extrato vazio', async () => {
+    const input: WebAccessInput = { mode: 'certificado_representante', companyDocument: company, loginDocument: representative, certificate };
+    const { result } = await fixture(input, 'ok', true);
+    assert.equal(result.code, 'ACCESS_CONFIRMED');
+    assert.equal(result.representationConfirmed, true);
+    assert.ok('quantidade' in result && result.quantidade === 0);
+});
+test('consulta recebidas por senha própria confirma identidade', async () => {
+    const { result } = await fixture(own, 'ok', true, 'recebidas');
+    assert.equal(result.code, 'ACCESS_CONFIRMED');
+    assert.equal(result.representationConfirmed, false);
+    assert.ok('quantidade' in result && result.quantidade === 0);
+});
+test('consulta com procuração recusada não retorna extrato', async () => {
+    const input: WebAccessInput = { mode: 'certificado_representante', companyDocument: company, loginDocument: representative, certificate };
+    const { result } = await fixture(input, 'denied', true);
+    assert.equal(result.code, 'REPRESENTATION_NOT_CONFIRMED');
+    assert.ok(!('extrato' in result));
+});
+test('consulta que perde a representação ao navegar não retorna extrato', async () => {
+    const input: WebAccessInput = { mode: 'certificado_representante', companyDocument: company, loginDocument: representative, certificate };
+    const { result } = await fixture(input, 'lost_representation', true);
+    assert.equal(result.code, 'IDENTITY_MISMATCH');
+    assert.ok(!('extrato' in result));
 });

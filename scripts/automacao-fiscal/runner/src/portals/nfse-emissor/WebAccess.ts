@@ -113,7 +113,7 @@ export async function assertCompanyIdentity(page: Page, input: WebAccessInput): 
         throw new AccessFailure('IDENTITY_MISMATCH');
 }
 
-class AccessFailure extends Error {
+export class AccessFailure extends Error {
     constructor(readonly code: WebAccessCode) {
         super(code);
     }
@@ -279,6 +279,7 @@ export async function testWebAccess(
     fixture?: (context: BrowserContext) => Promise<void>,
     operation?: (page: Page) => Promise<void>,
     allowIssue = false,
+    readOnly = false,
 ): Promise<WebAccessResult> {
     const parsed = webAccessSchema.safeParse(input);
     if (!parsed.success)
@@ -338,7 +339,7 @@ export async function testWebAccess(
                     url.pathname,
                 );
             const noteOperation =
-                operation &&
+                operation && !readOnly &&
                 url.origin === ORIGIN &&
                 (/^\/EmissorNacional\/DPS\//i.test(url.pathname) ||
                     (allowIssue && /^\/EmissorNacional\/ByPass\/NFSe\//i.test(url.pathname))) &&
@@ -348,6 +349,7 @@ export async function testWebAccess(
             if (
                 !approvedUrl(req.url()) ||
                 (fiscal && !noteOperation) ||
+                (readOnly && /\/EmissorNacional\/(?:DPS|ByPass|Emitir|Emissao|Cancelar|Substituir)(?:\/|$)/i.test(url.pathname)) ||
                 (mutation && !authMutation && !noteOperation)
             )
                 await route.abort('blockedbyclient');

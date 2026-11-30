@@ -1308,7 +1308,7 @@ class ExecutarConsultaFiscal extends Component
                         $tiposDisponiveis[] = [
                             'value' => 'validar_acesso',
                             'label' => 'Validar acesso',
-                            'hint' => 'Testa o certificado digital no portal, sem extrair documentos.',
+                            'hint' => 'Testa o acesso configurado para o portal, sem extrair documentos.',
                         ];
                     }
                 }

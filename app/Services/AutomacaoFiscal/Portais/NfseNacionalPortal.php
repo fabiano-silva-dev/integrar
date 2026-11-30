@@ -2,27 +2,21 @@
 
 namespace App\Services\AutomacaoFiscal\Portais;
 
-use App\Models\AutomacaoArtefato;
 use App\Models\AutomacaoExecucao;
 use App\Models\Empresa;
 use App\Models\EmpresaIntegracao;
-use App\Models\PortalRecurso;
 use App\Services\AutomacaoFiscal\AutomacaoArtefatoService;
-use App\Services\AutomacaoFiscal\CertificadoDigitalService;
 use App\Services\AutomacaoFiscal\Contratos\PortalAutomacao;
 use App\Services\AutomacaoFiscal\Contratos\ResultadoAutomacao;
 use App\Services\AutomacaoFiscal\Contratos\ResultadoValidacao;
 use App\Services\AutomacaoFiscal\ImportadorExtratoNfseService;
 use App\Services\AutomacaoFiscal\Logs\AutomacaoLogService;
-use App\Services\AutomacaoFiscal\Runners\NodeRunnerBridge;
 
 class NfseNacionalPortal implements PortalAutomacao
 {
     public function __construct(
-        private readonly NodeRunnerBridge $runner,
         private readonly AutomacaoLogService $logs,
-        private readonly AutomacaoArtefatoService $artefatos,
-        private readonly CertificadoDigitalService $certificados
+        private readonly AutomacaoArtefatoService $artefatos
     ) {
     }
 
@@ -33,139 +27,96 @@ class NfseNacionalPortal implements PortalAutomacao
 
     public function validarConfiguracao(EmpresaIntegracao $integracao): ResultadoValidacao
     {
-        if (!$integracao->ativo) {
+        if (! $integracao->ativo) {
             return ResultadoValidacao::falha('Integração NFS-e Nacional inativa.');
         }
-
-        $certificado = $this->certificados->resolverParaIntegracao($integracao);
-        if (! $certificado) {
-            return ResultadoValidacao::falha(
-                'Nenhum certificado digital A1 ativo e dentro da validade está disponível para o Portal Nacional.'
-            );
-        }
-
-        return ResultadoValidacao::sucesso();
+        $acesso = \App\Models\Nfse\AcessoEmissao::withoutGlobalScope('operadora')
+            ->where('empresa_operadora_id', $integracao->empresa_operadora_id)
+            ->where('empresa_id', $integracao->empresa_id)->exists();
+        return $acesso ? ResultadoValidacao::sucesso()
+            : ResultadoValidacao::falha('Configure o acesso em Emissão de NFS-e > Acesso para emissão.');
     }
 
     public function executar(AutomacaoExecucao $execucao): ResultadoAutomacao
     {
-        $execucao->loadMissing(['empresaIntegracao.certificadoDigital', 'portalRecurso', 'empresa']);
-
-        $recurso = $execucao->portalRecurso?->codigo;
-        $operation = match ($recurso) {
-            'validar_acesso' => 'validate-access',
-            'nfse_emitidas', 'nfse_recebidas' => 'extract-nfse',
-            default => 'validate-access',
-        };
-
-        $fake = (bool) config('automacao_fiscal.fake_mode', true);
-        $mode = $fake ? 'fake' : 'certificate';
-        $params = $this->montarParams($execucao, $operation, $recurso);
-
+        $execucao->loadMissing(['empresaIntegracao', 'portalRecurso']);
         $integracao = $execucao->empresaIntegracao;
-        if (! $integracao) {
-            return ResultadoAutomacao::falha('Integração NFS-e da empresa não encontrada.');
+        $recurso = $execucao->portalRecurso?->codigo;
+        if (! $integracao || ! $integracao->ativo
+            || (int) $integracao->empresa_operadora_id !== (int) $execucao->empresa_operadora_id
+            || (int) $integracao->empresa_id !== (int) $execucao->empresa_id
+            || (int) $execucao->portalRecurso?->portal_integracao_id !== (int) $integracao->portal_integracao_id
+            || ! in_array($recurso, ['validar_acesso', 'nfse_emitidas', 'nfse_recebidas'], true)) {
+            return ResultadoAutomacao::falha('Integração ou recurso NFS-e inválido para esta empresa.');
         }
-
-        $certificadoAnteriorId = $integracao->certificado_digital_id
-            ? (int) $integracao->certificado_digital_id
-            : null;
-        $certificado = $this->certificados->resolverParaIntegracao($integracao);
-
-        if (! $certificado) {
-            return ResultadoAutomacao::falha(
-                'Nenhum certificado A1 ativo e dentro da validade está disponível para consultar a NFS-e.'
-            );
+        $empresa = Empresa::withoutGlobalScope('operadora')
+            ->where('empresa_operadora_id', $execucao->empresa_operadora_id)
+            ->where('ativo', true)->find($execucao->empresa_id);
+        if (! $empresa) {
+            return ResultadoAutomacao::falha('Empresa indisponível para consulta NFS-e.');
         }
-
-        if ($certificadoAnteriorId !== (int) $certificado->id) {
-            $this->logs->registrar(
-                $execucao,
-                'warning',
-                'O certificado configurado estava inativo, vencido ou indisponível. A integração foi atualizada para o certificado A1 ativo e válido.',
-                'CERTIFICATE_REPLACED',
-                [
-                    'certificado_anterior_id' => $certificadoAnteriorId,
-                    'certificado_utilizado_id' => (int) $certificado->id,
-                ]
-            );
-        }
-
+        $operation = $recurso === 'validar_acesso' ? 'validate-access' : 'extract-nfse';
         try {
-            $saida = $this->runner->executar(
-                $execucao,
-                'nfse-emissor',
-                $operation,
-                $params,
-                $mode,
-                $certificado,
-                onEvent: function (array $event) use ($execucao): void {
-                    $etapa = (string) ($event['eventType'] ?? 'evento');
-                    $mensagem = (string) ($event['message'] ?? $etapa);
-                    $this->logs->registrar(
-                        $execucao,
-                        (string) ($event['level'] ?? 'info'),
-                        $mensagem,
-                        $etapa,
-                        is_array($event['metadata'] ?? null) ? $event['metadata'] : null
-                    );
-                    $execucao->update([
-                        'etapa_atual' => $etapa,
-                        'mensagem_usuario' => $mensagem,
-                    ]);
-                },
-                onArtifact: function (array $artifact) use ($execucao): void {
-                    $this->artefatos->persistirDoRunner($execucao, [$artifact]);
-                }
+            $access = app(\App\Services\Nfse\ValidacaoPortalNfse::class)->entradaParaConsulta(
+                (int) $execucao->empresa_operadora_id, (int) $execucao->empresa_id,
+                $execucao->solicitado_por_user_id ? (int) $execucao->solicitado_por_user_id : null,
+                $execucao->gatilho === 'agendado'
             );
-        } catch (\Throwable $e) {
-            return ResultadoAutomacao::falha($e->getMessage());
+            $representante = str_ends_with($access['mode'], '_representante');
+            $this->logs->registrar($execucao, 'info', 'Autenticando com o acesso configurado para emissão de NFS-e.', 'AUTHENTICATION_STARTED');
+            $params = $this->montarParams($execucao, $operation, $recurso);
+            $runner = app(\App\Services\Nfse\PortalWebNfseRunner::class);
+            $result = $operation === 'validate-access'
+                ? $runner->testar($access)
+                : $runner->consultar(['access' => $access, 'params' => $params]);
+            unset($access);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return ResultadoAutomacao::falha($e->errors()['acesso'][0] ?? 'Acesso para emissão de NFS-e inválido.');
+        } catch (\Throwable) {
+            return ResultadoAutomacao::falha('Não foi possível preparar ou executar o acesso à NFS-e.');
         }
-
-        $statusRunner = $saida['status'] ?? 'failed';
-        $mensagem = $saida['result']['errorMessage']
-            ?? $saida['result']['resultData']['message']
-            ?? null;
-
-        if ($statusRunner === 'succeeded') {
-            $import = $this->importarExtratoSeHouver($execucao, $saida);
-            $quantidade = $import['encontrada']
-                ?? (int) ($saida['result']['resultData']['quantidade'] ?? 0);
-
-            return new ResultadoAutomacao(
-                status: 'sucesso',
-                mensagemUsuario: $import['mensagem']
-                    ?? $mensagem
-                    ?? ($operation === 'extract-nfse'
-                        ? ($quantidade > 0
-                            ? "{$quantidade} NFS-e encontrada(s) na listagem."
-                            : 'Nenhuma NFS-e no período informado.')
-                        : 'Acesso ao Portal Nacional validado.'),
-                quantidadeEncontrada: $quantidade,
-                quantidadeImportada: $import['importada'] ?? 0,
-                quantidadeIgnorada: $import['ignorada'] ?? 0,
-                logs: [],
-                metadados: ['runner' => $saida['result'], 'params' => $params, 'importacao' => $import]
-            );
+        if (($result['code'] ?? '') !== 'ACCESS_CONFIRMED'
+            || ($result['identityConfirmed'] ?? false) !== true
+            || ($result['representationConfirmed'] ?? null) !== $representante) {
+            $mensagem = match ($result['code'] ?? '') {
+                'REPRESENTATION_NOT_CONFIRMED' => 'A representação da empresa não foi confirmada. Verifique a procuração no Portal Nacional.',
+                'IDENTITY_MISMATCH' => 'A identidade ativa no Portal Nacional não corresponde à empresa selecionada.',
+                'LOGIN_REJECTED' => 'O Portal Nacional recusou a credencial de emissão.',
+                'MANUAL_REQUIRED' => 'O Portal Nacional exige confirmação manual.',
+                'LAYOUT_CHANGED' => 'Não foi possível confirmar a listagem de NFS-e no Portal Nacional.',
+                default => 'Não foi possível confirmar a consulta ao Portal Nacional da NFS-e.',
+            };
+            return ResultadoAutomacao::falha($mensagem);
         }
-
-        if ($statusRunner === 'needs_intervention') {
-            return new ResultadoAutomacao(
-                status: 'falha',
-                mensagemUsuario: $mensagem ?: 'O portal exige intervenção manual (papel, certificado ou captcha).',
-                quantidadeErros: 1,
-                logs: [],
-                metadados: ['runner' => $saida['result'], 'params' => $params]
-            );
+        $this->logs->registrar($execucao, 'info', 'Identidade da empresa confirmada.', 'AUTHENTICATION_CONFIRMED');
+        if ($representante) {
+            $this->logs->registrar($execucao, 'info', 'Representação da empresa confirmada.', 'ROLE_SELECTION_CONFIRMED');
         }
-
-        return new ResultadoAutomacao(
-            status: 'falha',
-            mensagemUsuario: $mensagem ?: 'Falha na consulta ao Portal Nacional da NFS-e.',
-            quantidadeErros: 1,
-            logs: [],
-            metadados: ['runner' => $saida['result'], 'params' => $params]
-        );
+        if ($operation === 'validate-access') {
+            return ResultadoAutomacao::sucesso('Acesso ao Portal Nacional validado.');
+        }
+        if (! is_string($result['extrato'] ?? null) || $result['extrato'] === ''
+            || ! is_int($result['quantidade'] ?? null) || $result['quantidade'] < 0) {
+            return ResultadoAutomacao::falha('O coletor não retornou um extrato válido.');
+        }
+        try {
+            $arquivo = $this->artefatos->gravar($execucao, 'download', 'extratonfse.txt', $result['extrato'], 'text/plain');
+            $caminho = $this->artefatos->caminhoAbsoluto($arquivo);
+            if (! $caminho || ! is_readable($caminho)) {
+                return ResultadoAutomacao::falha('Não foi possível ler o extrato NFS-e coletado.');
+            }
+            $import = app(ImportadorExtratoNfseService::class)->importarArquivo($empresa, $caminho, 'extratonfse.txt', $execucao->id, $recurso);
+            $imp = $import['resumo']['importacao'] ?? [];
+            $novos = (int) ($imp['novos'] ?? 0);
+            $atualizados = (int) ($imp['atualizados'] ?? 0);
+            $ignorados = (int) ($imp['ignorados'] ?? 0);
+            $total = (int) ($import['coleta']->quantidade_documentos ?? ($novos + $atualizados + $ignorados));
+            $mensagem = "Extrato NFS-e importado: {$total} documento(s) ({$novos} novos, {$atualizados} atualizados).";
+            $this->logs->registrar($execucao, 'info', $mensagem, 'IMPORT_FINISHED');
+            return new ResultadoAutomacao('sucesso', $mensagem, $total, $novos + $atualizados, $ignorados);
+        } catch (\Throwable) {
+            return ResultadoAutomacao::falha('Consulta concluída, mas a importação do extrato NFS-e falhou.');
+        }
     }
 
     /**
@@ -207,136 +158,10 @@ class NfseNacionalPortal implements PortalAutomacao
         }
 
         return [
-            'tipo' => $p['tipo'] ?? $tipo,
+            'tipo' => $tipo,
             'periodoInicial' => $periodoInicial,
             'periodoFinal' => $periodoFinal,
             'busca' => trim((string) ($p['busca'] ?? '')),
         ];
-    }
-
-    /**
-     * @param  array{status: string, result: array<string, mixed>}  $saida
-     * @return array{mensagem?: string, encontrada?: int, importada?: int, ignorada?: int, coleta_id?: int}
-     */
-    private function importarExtratoSeHouver(AutomacaoExecucao $execucao, array $saida): array
-    {
-        try {
-            // Resolve pelo ID (não depende da relação em memória do job/worker).
-            $recurso = PortalRecurso::query()
-                ->whereKey($execucao->portal_recurso_id)
-                ->value('codigo');
-
-            if (! in_array($recurso, ['nfse_emitidas', 'nfse_recebidas'], true)) {
-                $this->logs->registrar(
-                    $execucao,
-                    'warning',
-                    'Importação NFS-e ignorada: recurso não é listagem de notas ('.($recurso ?: 'null').').',
-                    'IMPORT_SKIPPED',
-                    ['portal_recurso_id' => $execucao->portal_recurso_id, 'recurso' => $recurso]
-                );
-
-                return [];
-            }
-
-            $empresa = Empresa::withoutGlobalScope('operadora')->find($execucao->empresa_id);
-            if (! $empresa) {
-                $this->logs->registrar(
-                    $execucao,
-                    'error',
-                    'Importação NFS-e falhou: empresa da execução não encontrada.',
-                    'IMPORT_FAILED',
-                    ['empresa_id' => $execucao->empresa_id]
-                );
-
-                return [
-                    'mensagem' => 'Extrato gerado, mas a empresa da execução não foi encontrada para importar.',
-                ];
-            }
-
-            $dir = storage_path('app/automacao-fiscal-runner/'.$execucao->uuid.'/artifacts/'.$execucao->uuid);
-            if (is_dir($dir)) {
-                $this->artefatos->persistirDiretorioRunner($execucao, $dir);
-            }
-
-            $download = AutomacaoArtefato::withoutGlobalScope('operadora')
-                ->where('automacao_execucao_id', $execucao->id)
-                ->where(function ($q) {
-                    $q->where('nome_original', 'extratonfse.txt')
-                        ->orWhere('nome_original', 'like', '%extratonfse.txt')
-                        ->orWhere('nome_original', 'like', '%extrato%.txt');
-                })
-                ->latest('id')
-                ->first();
-
-            if (! $download) {
-                $this->logs->registrar(
-                    $execucao,
-                    'warning',
-                    'Listagem concluída, mas o extratonfse.txt não foi persistido.',
-                    'DOWNLOAD_MISSING',
-                );
-
-                return [
-                    'mensagem' => 'Consulta concluída, mas o extratonfse.txt não foi gravado. Execute novamente.',
-                ];
-            }
-
-            $caminho = $this->artefatos->caminhoAbsoluto($download);
-            if (! $caminho || ! is_readable($caminho)) {
-                $this->logs->registrar(
-                    $execucao,
-                    'warning',
-                    'Arquivo extratonfse.txt não legível no storage.',
-                    'DOWNLOAD_UNREADABLE',
-                    ['artefato_id' => $download->id]
-                );
-
-                return [
-                    'mensagem' => 'Consulta concluída, mas não foi possível ler o extratonfse.txt.',
-                ];
-            }
-
-            $resultado = app(ImportadorExtratoNfseService::class)->importarArquivo(
-                $empresa,
-                $caminho,
-                $download->nome_original ?: 'extratonfse.txt',
-                $execucao->id,
-                $recurso
-            );
-
-            $resumo = $resultado['resumo'] ?? [];
-            $imp = is_array($resumo['importacao'] ?? null) ? $resumo['importacao'] : [];
-            $novos = (int) ($imp['novos'] ?? 0);
-            $atualizados = (int) ($imp['atualizados'] ?? 0);
-            $ignorados = (int) ($imp['ignorados'] ?? 0);
-            $totalDocs = (int) ($resultado['coleta']->quantidade_documentos ?? ($novos + $atualizados + $ignorados));
-
-            $this->logs->registrar(
-                $execucao,
-                'info',
-                "Extrato NFS-e importado: {$novos} novos, {$atualizados} atualizados, {$ignorados} ignorados.",
-                'IMPORT_FINISHED',
-                ['coleta_id' => $resultado['coleta']->id ?? null, 'resumo' => $resumo]
-            );
-
-            return [
-                'mensagem' => "Extrato NFS-e importado: {$totalDocs} documento(s) ({$novos} novos, {$atualizados} atualizados).",
-                'encontrada' => $totalDocs,
-                'importada' => $novos + $atualizados,
-                'ignorada' => $ignorados,
-                'coleta_id' => $resultado['coleta']->id ?? null,
-            ];
-        } catch (\Throwable $e) {
-            $this->logs->registrar(
-                $execucao,
-                'error',
-                'Falha ao importar extrato NFS-e: '.$e->getMessage(),
-                'IMPORT_FAILED',
-            );
-
-            return [
-                'mensagem' => 'Extrato gerado, mas a importação para Notas fiscais falhou: '.$e->getMessage(),
-            ];
-        }
     }
 }

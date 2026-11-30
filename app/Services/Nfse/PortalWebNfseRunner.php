@@ -64,6 +64,34 @@ class PortalWebNfseRunner
         return $resultado;
     }
 
+    public function consultar(#[\SensitiveParameter] array $entrada): array
+    {
+        $runner = base_path('scripts/automacao-fiscal/runner');
+        if (! is_file($runner.'/dist/nfse-query-cli.js')) {
+            return ['code' => 'UNAVAILABLE'];
+        }
+        $process = new Process(['node', $runner.'/dist/nfse-query-cli.js'], $runner, [
+            'PLAYWRIGHT_BROWSERS_PATH' => config('automacao_fiscal.playwright_browsers_path', '/var/cache/integrar-playwright'),
+            'DEBUG' => false, 'PWDEBUG' => false, 'NODE_OPTIONS' => false,
+        ]);
+        $process->setTimeout(150);
+        $process->setInput(json_encode($entrada, JSON_THROW_ON_ERROR));
+        try {
+            $process->run();
+            $result = json_decode($process->getOutput(), true, 16);
+            if (! $process->isSuccessful() || ! is_array($result) || ! in_array($result['code'] ?? '', self::CODIGOS, true)) {
+                return ['code' => 'UNAVAILABLE'];
+            }
+            return $result;
+        } catch (\Throwable) {
+            return ['code' => 'UNAVAILABLE'];
+        } finally {
+            $process->setInput(null);
+            $process->clearOutput();
+            $process->clearErrorOutput();
+        }
+    }
+
     public function testar(#[\SensitiveParameter] array $entrada): array
     {
         // Processo separado do coletor: não gera input.json, stdout.log, trace ou screenshots.

@@ -23,6 +23,24 @@ class ValidacaoPortalNfse
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
         $empresa = $this->acessos->empresaIndividual($empresaId);
         [$a, $c] = $this->resolver($empresa, auth()->id());
+        return $this->montarEntrada($a, $c);
+    }
+
+    public function entradaParaConsulta(int $operadoraId, int $empresaId, ?int $usuarioId, bool $agendada): array
+    {
+        $empresa = $this->empresaWorker($operadoraId, $empresaId);
+        if ($agendada && $usuarioId === null) {
+            $usuarioId = AcessoEmissao::withoutGlobalScope('operadora')->daEmpresa($empresa)->value('usuario_id');
+        }
+        if (! $usuarioId) {
+            $this->falhar('Não foi possível identificar o usuário autorizado para consultar NFS-e.');
+        }
+        [$a, $c] = $this->resolver($empresa, $usuarioId, true);
+        return $this->montarEntrada($a, $c);
+    }
+
+    private function montarEntrada(AcessoEmissao $a, ?CertificadoDigital $c): array
+    {
         $entrada = ['mode' => $a->modo, 'companyDocument' => $a->documento_prestador,
             'loginDocument' => $c ? preg_replace('/\D/', '', (string) $c->documento_titular) : $a->usuario_criptografado];
         if ($c) {
@@ -158,7 +176,7 @@ class ValidacaoPortalNfse
         return $q->firstOrFail();
     }
 
-    private function resolver(Empresa $empresa, int $usuarioId): array
+    private function resolver(Empresa $empresa, int $usuarioId, bool $consulta = false): array
     {
         $u = User::find($usuarioId);
         if (! $u || ! $u->podeAcessarSistema() || ! in_array($u->role, ['operador', 'admin', 'gerente', 'super_admin'], true)
@@ -167,7 +185,8 @@ class ValidacaoPortalNfse
             $this->falhar('Permissão para testar acesso indisponível.');
         }
         $a = AcessoEmissao::withoutGlobalScope('operadora')->daEmpresa($empresa)->first();
-        if (! $a || $a->canal !== 'portal' || ! in_array($a->modo, AcessoEmissaoNfse::MODOS, true)
+        if (! $a || ($a->canal !== 'portal' && ! ($consulta && $a->canal === 'api' && str_starts_with($a->modo, 'certificado_')))
+            || ! in_array($a->modo, AcessoEmissaoNfse::MODOS, true)
             || $a->documento_prestador !== preg_replace('/\D/', '', (string) $empresa->cnpj)
             || ($a->procuracao_ate && $a->procuracao_ate->toDateString() < now()->toDateString())) {
             $this->falhar('Salve o acesso ao Emissor Web com documento e vigência compatíveis.');
