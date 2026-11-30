@@ -39,3 +39,21 @@ Transformar a emissão de NFS-e em módulo com navegação e página inicial pr�
 
 ## Validação
 Executar testes em Docker (docker compose exec app php artisan test); se houver novas classes Tailwind/JS/CSS, docker compose exec app npm run build. Homologar no navegador, inclusive mobile e múltiplas abas. Registrar resultados reais e impedimentos. Sem deploy automático de produção.
+
+## Registro de implementação — 30/11/2026
+
+Primeira etapa publicada diretamente em master (até 6df1ed2):
+- Nova página inicial em /nfse/inicio e primeiro cartão da página inicial principal, com abertura em nova aba.
+- Acesso pelo menu principal em nova aba.
+- Shell compartilhado com sidebar própria da NFS-e, seletor de empresa no início da sidebar, atalhos para as rotinas existentes e retorno ao IntegraExpert.
+- Seleção de empresa ativa do escritório, com busca por razão social/CNPJ quando não houver seleção válida.
+- Rota /nfse/empresas reutiliza GerenciadorEmpresas; atalho abre formulário sem empresa previamente selecionada e utiliza o rótulo Cadastrar empresa emissora.
+- As seis abas operacionais foram substituídas por links no menu lateral, mantendo os parâmetros de URL existentes e os componentes Livewire.
+- Não houve mudança nas regras de transmissão nem nas permissões fiscais nesta etapa.
+
+### Pendências de continuidade
+- Separar autorização de configuração individual do prestador da autorização administrativa. PreparacaoNfse::podeConfigurar e AcessoEmissaoNfse::empresa são reutilizadas por homologação, simulações, fila, perfis e transmissão; não ampliar genericamente essas verificações. Criar verificações específicas, incluindo autorização do worker de teste de acesso, proteção contra troca de empresa em outra aba e testes de operador autorizado / acesso a outro escritório negado.
+- Permitir ao operador Configurações fiscais, Certificados e acessos e perfis da empresa; restringir cópia e mesclagem ao administrador. O teste test_operador_nao_configura_credenciais em NfseAcessoSimulacaoTenantTest deve ser ajustado à nova regra, preservando os testes de negação de acesso a outras empresas/escritórios.
+- Completar gerenciamento coletivo de perfis, indicadores reais da página inicial, fluxo guiado de preparação e revisão de visibilidade das opções administrativas. Visão geral do escritório mantém por enquanto a permissão já existente no código.
+- Revisar os links internos do cadastro reaproveitado para permanecer no contexto da NFS-e e concluir seleção após cadastro.
+- Homologar o comportamento em navegador desktop/mobile e múltiplas abas, executar suíte automatizada e build Vite. Nesta sessão as alterações foram realizadas pela API do GitHub, sem checkout executável do repositório ou Docker. Testes e build não executados. Não considerar pronto para produção.
