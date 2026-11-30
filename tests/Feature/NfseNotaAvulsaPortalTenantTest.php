@@ -501,4 +501,24 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
             $this->assertStringContainsString('<?php', $compilado);
         }
     }
+
+    public function test_inicio_emissao_lote_atualiza_cadastro_alterado_apos_preparacao(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], '');
+        $nota = $this->nota->fresh();
+        $tributacao = $nota->snapshot['tributacao'];
+        $versao = $nota->versao;
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id);
+        $tomador->update(['nome' => 'Tomador atualizado após preparar']);
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($this->empresa->id, $lote->id);
+        $nota->refresh();
+        $this->assertSame('Tomador atualizado após preparar', $nota->snapshot['tomador']['nome']);
+        $this->assertEquals($tributacao, $nota->snapshot['tributacao']);
+        $this->assertSame($versao + 1, $nota->versao);
+        $this->assertSame($nota->versao, $lote->fresh()->emissao['itens'][$nota->id]['versao']);
+        $this->assertSame('emitindo', $lote->fresh()->status);
+    }
 }

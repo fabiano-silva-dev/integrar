@@ -24,7 +24,7 @@ class EmissaoLoteNfse
         $hash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
         unset($entrada);
         DB::transaction(function () use ($empresa, $loteId, $hash) {
-            Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
             if (! in_array($lote->status, ['preparado', 'com_pendencias', 'interrompido'], true)
                 || Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists()
@@ -49,10 +49,10 @@ class EmissaoLoteNfse
                     $itens[$nota->id] = ['status' => 'erro', 'mensagem' => 'Nota alterada após a preparação do lote.', 'versao' => $itens[$nota->id]['versao'] ?? ((int) $versoes->get($nota->id, ['versao' => 0])['versao'] + 1)];
                 } else {
                     try {
-                        app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota);
+                        app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota, atualizarCadastros: true);
                         $itens[$nota->id] = ['status' => 'pendente', 'versao' => (int) $nota->versao];
                     } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
-                        $itens[$nota->id] = ['status' => 'erro', 'versao' => (int) $nota->versao, 'mensagem' => 'Serviço indisponível. Confira os cadastros da nota.'];
+                        $itens[$nota->id] = ['status' => 'erro', 'versao' => (int) $nota->versao, 'mensagem' => 'Tomador ou serviço indisponível. Confira os cadastros da nota.'];
                     }
                 }
             }

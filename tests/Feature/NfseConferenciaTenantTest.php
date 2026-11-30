@@ -131,19 +131,28 @@ class NfseConferenciaTenantTest extends TestCase
         $this->assertNull($this->conferencia->anterior($this->empresa, $atual));
     }
 
-    public function test_cadastro_alterado_exige_revisao_antes_do_lote(): void
+    public function test_preparacao_do_lote_atualiza_cadastros_sem_edicao_manual(): void
     {
         $nota = $this->nota();
+        $segunda = $this->nota(['valor' => '210.00']);
         $this->preparo->salvarTomador($this->empresa->id, $nota->tomador_id, ['documento' => '52998224725', 'nome' => 'Tomador revisado', 'ativo' => true]);
-        try {
-            $this->conferencia->prepararLote($this->empresa->id, '2026-11', [$nota->id => 1], '');
-            $this->fail('O snapshot deveria exigir revisão.');
-        } catch (ValidationException) {
-            $this->assertSame('rascunho', $nota->refresh()->status);
+        $this->preparo->salvarServico($this->empresa->id, $nota->servico_id, ['codigo' => 'S1', 'nome' => 'Serviço revisado', 'descricao' => 'Descrição padrão revisada', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $lote = $this->conferencia->prepararLote($this->empresa->id, '2026-11', [$nota->id => $nota->versao, $segunda->id => $segunda->versao], '');
+        $this->assertSame('310.01', $lote->valor_total);
+        $this->assertSame('preparado', $lote->status);
+        foreach ([$nota, $segunda] as $n) {
+            $n->refresh();
+            $item = collect($lote->snapshot)->firstWhere('id', $n->id);
+            $this->assertSame('Tomador revisado', $item['snapshot']['tomador']['nome']);
+            $this->assertSame('Serviço revisado', $item['snapshot']['servico']['nome']);
+            $this->assertSame('Serviço teste', $n->descricao);
+            $this->assertSame('em_lote', $n->status);
+            $this->assertSame($item['versao'] + 1, $n->versao);
+            $this->assertSame($item['snapshot'], $n->snapshot);
+            $this->assertDatabaseHas('nfse_conferencia_eventos', ['nota_id' => $n->id, 'acao' => 'atualizar_tributacao']);
         }
-        $this->conferencia->editar($this->empresa->id, '2026-11', [$nota->id => 1], ['valor' => '100.01']);
-        $lote = $this->conferencia->prepararLote($this->empresa->id, '2026-11', [$nota->id => 2], '');
-        $this->assertSame('Tomador revisado', $lote->snapshot[0]['snapshot']['tomador']['nome']);
+        $this->assertSame('100.01', $nota->valor);
+        $this->assertSame('210.00', $segunda->valor);
     }
 
     public function test_edicao_individual_pode_corrigir_competencia(): void

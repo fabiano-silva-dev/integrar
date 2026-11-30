@@ -130,8 +130,10 @@ class ConferenciaNfse
             $itens = [];
             $temAlertas = false;
             foreach ($notas as $nota) {
-                if (self::ordenarSnapshot($nota->snapshot) !== self::ordenarSnapshot($this->snapshotAtual($empresa, $nota))) {
-                    $this->falhar('A nota #'.$nota->id.' possui cadastro alterado. Edite e salve para revisar o snapshot.');
+                try {
+                    $this->atualizarNotaParaEmissao($empresa, $nota, atualizarCadastros: true);
+                } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                    $this->falhar('O tomador ou serviço da nota #'.$nota->id.' está indisponível. Confira o cadastro.');
                 }
                 $alertas = $this->alertas($empresa, $nota, true);
                 $temAlertas = $temAlertas || $alertas !== [];
