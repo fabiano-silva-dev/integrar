@@ -2,7 +2,7 @@
     <div class="max-w-7xl mx-auto space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-                <h1 class="text-2xl font-semibold tracking-tight text-gray-900">Empresas</h1>
+                <h1 class="text-2xl font-semibold tracking-tight text-gray-900">{{ $contextoNfse ? 'Empresas emissoras' : 'Empresas' }}</h1>
                 <p class="text-sm text-gray-500 mt-0.5">
                     Clique em uma empresa para abrir a ficha. Cadastre manualmente, por certificado ou por planilha.
                 </p>
@@ -25,7 +25,7 @@
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/>
                     </svg>
-                    Nova empresa
+                    {{ $contextoNfse ? 'Cadastrar empresa emissora' : 'Nova empresa' }}
                 </button>
             </div>
         </div>
@@ -597,7 +597,7 @@
              wire:click.self="fecharModalCadastro">
             <div class="bg-white rounded-lg p-6 w-full {{ $modalAba === 'dados' ? 'max-w-7xl' : 'max-w-2xl' }} max-h-[90vh] overflow-y-auto">
                 <div class="flex items-start justify-between gap-3 mb-4">
-                    <h3 class="text-lg font-semibold text-gray-900">Cadastrar empresa</h3>
+                    <h3 class="text-lg font-semibold text-gray-900">{{ $contextoNfse ? 'Cadastrar empresa emissora' : 'Cadastrar empresa' }}</h3>
                     <button type="button" wire:click="fecharModalCadastro" class="text-gray-400 hover:text-gray-600" aria-label="Fechar">
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
@@ -743,7 +743,7 @@
                                         wire:target="cadastrarPorCertificado,certificadoArquivo"
                                         @disabled($enviandoCertificado)
                                         class="px-4 py-2 text-sm rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-50">
-                                    <span wire:loading.remove wire:target="cadastrarPorCertificado">Cadastrar empresa</span>
+                                    <span wire:loading.remove wire:target="cadastrarPorCertificado">{{ $contextoNfse ? 'Cadastrar empresa emissora' : 'Cadastrar empresa' }}</span>
                                     <span wire:loading wire:target="cadastrarPorCertificado">Cadastrando...</span>
                                 </button>
                             </div>
