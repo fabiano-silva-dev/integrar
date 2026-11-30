@@ -113,6 +113,7 @@
                                 </span>
                             @else
                                 <a href="{{ $item['url'] }}"
+                                   @if($item['nova_aba'] ?? false) target="_blank" rel="noopener" @endif
                                    role="menuitem"
                                    {{ isset($item['title']) ? 'title="' . e($item['title']) . '"' : '' }}
                                    class="flex items-center gap-2.5 px-3 py-2 text-sm transition-colors {{ ($item['active'] ?? false) ? 'bg-indigo-600 text-white' : 'text-gray-300 hover:bg-gray-800 hover:text-white' }}"
