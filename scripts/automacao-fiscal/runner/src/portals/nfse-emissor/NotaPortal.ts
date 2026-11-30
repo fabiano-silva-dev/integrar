@@ -83,6 +83,52 @@ async function select(page: Page, id: string, value: string): Promise<void> {
     await field.selectOption(value, { force: true });
     if ((await field.inputValue()) !== value) throw new NoteFailure('PORTAL_REJECTED', id);
 }
+// O Indicador Municipal pode ser bloqueado e vazio para o prestador identificado pelo portal.
+export async function selectProviderMunicipalRegistration(
+    page: Page,
+    registration?: string | null,
+): Promise<void> {
+    const id = 'Prestador_InscricaoMunicipal';
+    const field = page.locator('#' + id);
+    const expected = registration?.trim() ?? '';
+    const normalize = (value: string): string => value.trim().replace(/^0+(?=\d)/, '');
+
+    if (!(await field.count())) {
+        if (expected) throw new NoteFailure('LAYOUT_CHANGED', id);
+        return;
+    }
+
+    const current = (await field.inputValue()).trim();
+    if (await field.isDisabled()) {
+        // Um campo bloqueado sem valor significa que o portal não permite informar a inscrição.
+        // Não forçar seleção nem exigir uma opção fictícia. Divergências explícitas são mantidas.
+        if (expected && current && normalize(current) !== normalize(expected))
+            throw new NoteFailure('PORTAL_REJECTED', id);
+        return;
+    }
+
+    if (current && (!expected || normalize(current) === normalize(expected))) return;
+
+    const options = await field.locator('option').evaluateAll((nodes) =>
+        nodes
+            .map((node) => node as HTMLOptionElement)
+            .filter((option) => !option.matches(':disabled') && option.value.trim() !== '')
+            .map((option) => option.value),
+    );
+
+    if (expected) {
+        const matches = options.filter((value) => normalize(value) === normalize(expected));
+        if (matches.length !== 1) throw new NoteFailure('PORTAL_REJECTED', id);
+        await select(page, id, matches[0]!);
+        return;
+    }
+
+    // Sem inscrição cadastrada, não escolher arbitrariamente entre vários vínculos.
+    // Se não houver opção, deixar o campo vazio e permitir a validação normal do portal.
+    if (options.length > 1) throw new NoteFailure('PORTAL_REJECTED', id);
+    if (options.length === 1) await select(page, id, options[0]!);
+}
+
 async function fill(page: Page, id: string, value: string): Promise<void> {
     const field = page.locator(`#${id}`);
     if (!(await field.count()) || !(await field.isVisible())) {
@@ -206,31 +252,7 @@ export async function savePortalNote(
             'Prestador_EnderecoNacional_CodigoMunicipio',
             note.snapshot.prestador.codigo_municipio_ibge,
         );
-    if (note.snapshot.prestador.inscricao_municipal) {
-        const options = await page
-            .locator('#Prestador_InscricaoMunicipal option')
-            .evaluateAll((nodes) => nodes.map((n) => (n as HTMLOptionElement).value));
-        const matches = options.filter(
-            (v) =>
-                v.replace(/^0+/, '') ===
-                note.snapshot.prestador.inscricao_municipal!.replace(/^0+/, ''),
-        );
-        if (matches.length !== 1)
-            throw new NoteFailure('PORTAL_REJECTED', 'Prestador_InscricaoMunicipal');
-        await select(page, 'Prestador_InscricaoMunicipal', matches[0]!);
-    } else {
-        const field = page.locator('#Prestador_InscricaoMunicipal');
-        if (!(await field.inputValue())) {
-            const options = await field
-                .locator('option')
-                .evaluateAll((nodes) =>
-                    nodes.map((n) => (n as HTMLOptionElement).value).filter(Boolean),
-                );
-            if (options.length !== 1)
-                throw new NoteFailure('PORTAL_REJECTED', 'Prestador_InscricaoMunicipal');
-            await select(page, 'Prestador_InscricaoMunicipal', options[0]!);
-        }
-    }
+    await selectProviderMunicipalRegistration(page, note.snapshot.prestador.inscricao_municipal);
     if (tax.regApTribSN)
         await select(page, 'SimplesNacional_RegimeApuracaoTributosSN', tax.regApTribSN);
     await radio(page, 'EhCompraGovernamental', '0');

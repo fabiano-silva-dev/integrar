@@ -6,6 +6,7 @@ import {
     NoteFailure,
     readSummary,
     savePortalNote,
+    selectProviderMunicipalRegistration,
     summaryHash,
     type PortalNote,
 } from '../src/portals/nfse-emissor/NotaPortal.js';
@@ -64,7 +65,7 @@ test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir'
         input('DataCompetencia'),
         radio('TipoEmitente', '1'),
         select('Prestador_EnderecoNacional_CodigoMunicipio', '4308003'),
-        select('Prestador_InscricaoMunicipal', '0004485'),
+        '<select id="Prestador_InscricaoMunicipal" disabled><option value=""></option></select>',
         select('SimplesNacional_RegimeApuracaoTributosSN', '1'),
         radio('EhCompraGovernamental', '0'),
         radio('Tomador.LocalDomicilio', '1'),
@@ -284,6 +285,50 @@ test('assinador externo é identificado antes de qualquer tentativa de emissão'
             }),
             (error) => error instanceof NoteFailure && error.code === 'MANUAL_REQUIRED',
         );
+    } finally {
+        await browser.close();
+    }
+});
+
+test('indicador municipal respeita campo bloqueado, ausência e opções reais do portal', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    const id = 'Prestador_InscricaoMunicipal';
+    try {
+        const page = await browser.newPage();
+        const scenarios: {
+            name: string;
+            html: string;
+            registration?: string;
+            expected?: string;
+            error?: string;
+        }[] = [
+            { name: 'bloqueado e vazio', html: '<select disabled><option value=""></option></select>', expected: '' },
+            { name: 'bloqueado vazio com inscrição local', html: '<select disabled><option value=""></option></select>', registration: '4485', expected: '' },
+            { name: 'bloqueado preenchido pelo portal', html: '<select disabled><option value="0004485">4485</option></select>', expected: '0004485' },
+            { name: 'bloqueado com divergência explícita', html: '<select disabled><option value="123">123</option></select>', registration: '4485', error: 'PORTAL_REJECTED' },
+            { name: 'campo ausente sem cadastro', html: '' },
+            { name: 'campo ausente com cadastro explícito', html: '', registration: '4485', error: 'LAYOUT_CHANGED' },
+            { name: 'editável sem opções válidas', html: '<select><option value=""></option><option disabled value="123">123</option></select>', expected: '' },
+            { name: 'único vínculo disponível', html: '<select><option value=""></option><option value="0004485">4485</option></select>', expected: '0004485' },
+            { name: 'vínculos múltiplos sem indicação', html: '<select><option value=""></option><option value="123">123</option><option value="0004485">4485</option></select>', error: 'PORTAL_REJECTED' },
+            { name: 'vínculos múltiplos com inscrição cadastrada', html: '<select><option value=""></option><option value="123">123</option><option value="0004485">4485</option></select>', registration: '4485', expected: '0004485' },
+            { name: 'vínculo previamente selecionado', html: '<select><option value="123">123</option><option value="0004485" selected>4485</option></select>', expected: '0004485' },
+            { name: 'inscrição explícita não encontrada', html: '<select><option value=""></option><option value="123">123</option></select>', registration: '4485', error: 'PORTAL_REJECTED' },
+        ];
+        for (const scenario of scenarios) {
+            await page.setContent(scenario.html.replace('<select', '<select id="' + id + '"'));
+            if (scenario.error) {
+                await assert.rejects(
+                    selectProviderMunicipalRegistration(page, scenario.registration),
+                    (error) => error instanceof NoteFailure && error.code === scenario.error && error.field === id,
+                    scenario.name,
+                );
+            } else {
+                await selectProviderMunicipalRegistration(page, scenario.registration);
+                if (scenario.expected !== undefined)
+                    assert.equal(await page.locator('#' + id).inputValue(), scenario.expected, scenario.name);
+            }
+        }
     } finally {
         await browser.close();
     }
