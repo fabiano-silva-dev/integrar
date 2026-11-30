@@ -21,6 +21,11 @@
                             @if($info['captura'] ?? false)
                                 <a class="text-blue-700" target="_blank" rel="noopener noreferrer" href="{{ route('nfse.diagnostico.captura', ['empresa'=>$historicoEmpresaId, 'nota'=>$historicoNotaId, 'atividade'=>$evento->id]) }}">Visualizar tela do portal no momento da falha</a>
                             @endif
+                            @if(!empty($info['consultas']))
+                                <details><summary class="text-gray-600">Consultas com falha (suporte)</summary>
+                                    @foreach($info['consultas'] as $consulta)<p>{{ $consulta['metodo'] }} {{ $consulta['rota'] }} — {{ $consulta['resultado'] }}</p>@endforeach
+                                </details>
+                            @endif
                             @if(filled($info['codigo'] ?? null))<details><summary class="text-gray-600">Código para suporte</summary>{{ $info['codigo'] }}</details>@endif
                         @elseif(($info['tipo'] ?? '') === 'recuperacao')
                             <p>{{ $info['mensagem'] ?? '' }}</p>

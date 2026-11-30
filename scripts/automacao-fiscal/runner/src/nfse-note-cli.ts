@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { assertCompanyIdentity, testWebAccess, webAccessSchema } from './portals/nfse-emissor/WebAccess.js';
 import {
+    assertMunicipalitiesAvailable,
     issuePortalNote,
     noteSchema,
     NoteFailure,
@@ -40,10 +41,37 @@ try {
     let stage = 'acesso';
     let field = '';
     let screenshot: string | undefined;
+    const network: { route: string; method: string; status: string }[] = [];
     const access = await testWebAccess(
         input.access,
         undefined,
         async (page) => {
+            // Diagnóstico somente de chamadas auxiliares do próprio portal, sem query,
+            // corpo, cabeçalhos, documentos ou identificadores de rascunho.
+            const registerNetwork = (raw: string, method: string, kind: string, status: string): void => {
+                if (!['xhr', 'fetch'].includes(kind)) return;
+                try {
+                    const url = new URL(raw);
+                    if (url.origin !== 'https://www.nfse.gov.br') return;
+                    const match = url.pathname.match(/^\/EmissorNacional\/([A-Za-z_]{1,45})\/([A-Za-z_]{1,65})\/?$/i);
+                    if (!match || !['GET','POST','HEAD','OPTIONS','PUT','DELETE','PATCH'].includes(method)) return;
+                    const item = { route: '/EmissorNacional/' + match[1] + '/' + match[2], method, status };
+                    if (!network.some((n) => n.route === item.route && n.method === method && n.status === status)) {
+                        network.push(item);
+                        if (network.length > 8) network.shift();
+                    }
+                } catch {}
+            };
+            page.on('requestfailed', (request) => {
+                const error = request.failure()?.errorText ?? '';
+                if (error === 'net::ERR_ABORTED') return;
+                registerNetwork(request.url(), request.method(), request.resourceType(),
+                    /BLOCKED_BY_CLIENT/i.test(error) ? 'BLOCKED_BY_CLIENT' : 'NETWORK_ERROR');
+            });
+            page.on('response', (response) => {
+                if (response.status() >= 400)
+                    registerNetwork(response.url(), response.request().method(), response.request().resourceType(), String(response.status()));
+            });
             try {
                 if (input.action === 'salvar') {
                     const saved = await savePortalNote(
@@ -114,6 +142,20 @@ try {
                     .catch(() => []);
                 if (missing.length) field = missing.join(', ').slice(0, 250);
                 message = message.replace(/\s+/g, ' ').trim();
+                // O modal do sistema fica fora de #main-content; não perder sua mensagem.
+                if (input.action === 'salvar') {
+                    try {
+                        await assertMunicipalitiesAvailable(page);
+                    } catch (municipalError) {
+                        if (municipalError instanceof NoteFailure && municipalError.code === 'MUNICIPALITIES_UNAVAILABLE') {
+                            failure = municipalError.code;
+                            field = municipalError.field;
+                        }
+                    }
+                    if (failure === 'MUNICIPALITIES_UNAVAILABLE') {
+                        message = 'O Portal Nacional informou: Não foi possível recuperar a lista de municípios. Nenhuma nota foi transmitida. Tente reprocessar a pendência.';
+                    }
+                }
                 // Captura apenas telas da DPS, após confirmar a empresa, nunca login.
                 try {
                     const url = new URL(page.url());
@@ -141,6 +183,7 @@ try {
             field,
             message,
             screenshot,
+            network,
         }),
         attempted,
     });

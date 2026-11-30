@@ -57,6 +57,22 @@ const money = (v: string): string => v.replace('.', ',');
 const digits = (v: string): string => v.replace(/\D/g, '');
 export const summaryHash = (s: string): string => createHash('sha256').update(s).digest('hex');
 
+export async function assertMunicipalitiesAvailable(page: Page): Promise<void> {
+    const messages = page.getByText(/^Não foi possível recuperar a lista de municípios\.?$/i);
+    for (const message of await messages.all()) {
+        if (await message.isVisible())
+            throw new NoteFailure('MUNICIPALITIES_UNAVAILABLE', 'Prestador_EnderecoNacional_CodigoMunicipio');
+    }
+}
+
+async function waitForPeopleUpdate(page: Page): Promise<void> {
+    await assertMunicipalitiesAvailable(page);
+    // Os controles da competência e do emitente disparam consultas assíncronas.
+    // Não interagir com os campos dependentes enquanto a consulta está em andamento.
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+    await assertMunicipalitiesAvailable(page);
+}
+
 async function radio(page: Page, name: string, value: string): Promise<void> {
     const field = page.locator(`input[type="radio"][name="${name}"][value="${value}"]`);
     if (!(await field.count())) throw new NoteFailure('LAYOUT_CHANGED');
@@ -243,15 +259,20 @@ export async function savePortalNote(
     if (draftId && draftId !== id) throw new NoteFailure('LAYOUT_CHANGED');
     if (id) checkpoint(id);
     progress('pessoas');
+    await waitForPeopleUpdate(page);
     await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!);
+    await waitForPeopleUpdate(page);
     await fill(page, 'DataCompetencia', note.competencia.split('-').reverse().join('/'));
+    await waitForPeopleUpdate(page);
     await radio(page, 'TipoEmitente', '1');
+    await waitForPeopleUpdate(page);
     if (note.snapshot.prestador.codigo_municipio_ibge)
         await select(
             page,
             'Prestador_EnderecoNacional_CodigoMunicipio',
             note.snapshot.prestador.codigo_municipio_ibge,
         );
+    await waitForPeopleUpdate(page);
     await selectProviderMunicipalRegistration(page, note.snapshot.prestador.inscricao_municipal);
     if (tax.regApTribSN)
         await select(page, 'SimplesNacional_RegimeApuracaoTributosSN', tax.regApTribSN);

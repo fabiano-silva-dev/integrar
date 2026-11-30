@@ -236,7 +236,7 @@ class NotaPortalNfse
             $p['campo'] = DiagnosticoEmissaoNfse::campo(is_string($resultado['field'] ?? null) ? $resultado['field'] : null);
             unset($p['progresso']);
             $p['versao'] = $versao;
-            $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED'], true) ? $resultado['code'] : 'UNAVAILABLE';
+            $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED', 'MUNICIPALITIES_UNAVAILABLE'], true) ? $resultado['code'] : 'UNAVAILABLE';
             $p['mensagem'] = trim(mb_substr((string) ($resultado['message'] ?? ''), 0, 1500));
             if (! $ok && $p['mensagem'] === '') {
                 $p['mensagem'] = match ($p['codigo']) {
@@ -244,6 +244,7 @@ class NotaPortalNfse
                     'LOGIN_REJECTED' => 'O portal recusou o acesso salvo. Confira as credenciais da empresa.',
                     'REPRESENTATION_NOT_CONFIRMED', 'IDENTITY_MISMATCH' => 'O portal não confirmou a representação da empresa selecionada.',
                     'SUMMARY_CHANGED' => 'Os dados foram alterados no portal. Confira o resumo antes de emitir.',
+                    'MUNICIPALITIES_UNAVAILABLE' => 'O Portal Nacional não conseguiu recuperar a lista de municípios. Reprocesse a pendência sem alterar os cadastros.',
                     'PORTAL_REJECTED' => 'O portal não aceitou '.($p['campo'] !== '' ? $p['campo'] : 'os dados desta etapa').'. Confira e corrija antes de tentar novamente.',
                     'LAYOUT_CHANGED' => 'A tela do portal não apresentou os campos esperados. Confira o histórico de processamento.',
                     'INVALID_INPUT' => 'As informações enviadas não foram aceitas para processamento. Confira os dados da nota.',
@@ -260,10 +261,20 @@ class NotaPortalNfse
             } elseif ($ok && $acao === 'emitir') {
                 $p['estado'] = 'incerta';
             }
+            $consultas = [];
+            foreach (array_slice(is_array($resultado['network'] ?? null) ? $resultado['network'] : [], 0, 8) as $consulta) {
+                if (! is_array($consulta)
+                    || ! preg_match('~^/EmissorNacional/[A-Za-z_]{1,45}/[A-Za-z_]{1,65}$~D', (string) ($consulta['route'] ?? ''))
+                    || ! in_array($consulta['method'] ?? '', ['GET','POST','HEAD','OPTIONS','PUT','DELETE','PATCH'], true)
+                    || ! preg_match('/^(?:[45]\d{2}|BLOCKED_BY_CLIENT|NETWORK_ERROR)$/D', (string) ($consulta['status'] ?? ''))) {
+                    continue;
+                }
+                $consultas[] = ['rota' => $consulta['route'], 'metodo' => $consulta['method'], 'resultado' => $consulta['status']];
+            }
             $captura = ! $ok && DiagnosticoEmissaoNfse::guardarCaptura($empresa,$n,$operacao,$resultado['screenshot'] ?? null);
             DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'resultado',[
                 'estado'=>$p['estado'], 'codigo'=>$p['codigo'], 'mensagem'=>$p['mensagem'],
-                'etapa'=>$p['etapa'], 'campo'=>$p['campo'], 'captura'=>$captura,
+                'etapa'=>$p['etapa'], 'campo'=>$p['campo'], 'captura'=>$captura, 'consultas'=>$consultas,
                 'tentativa_emissao'=>$p['tentativa_emissao'] ?? null,
             ]);
             $p['diagnostico_registrado'] = true;

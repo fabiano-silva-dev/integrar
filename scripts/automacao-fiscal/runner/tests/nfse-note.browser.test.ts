@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 import {
+    assertMunicipalitiesAvailable,
     issuePortalNote,
     NoteFailure,
     readSummary,
@@ -329,6 +330,23 @@ test('indicador municipal respeita campo bloqueado, ausência e opções reais d
                     assert.equal(await page.locator('#' + id).inputValue(), scenario.expected, scenario.name);
             }
         }
+    } finally {
+        await browser.close();
+    }
+});
+
+test('identifica a falha de municípios no modal externo sem tentar avançar', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    try {
+        const page = await browser.newPage();
+        const message = 'Não foi possível recuperar a lista de municípios.';
+        await page.setContent('<main id="main-content"></main><div style="display:none">' + message + '</div>');
+        await assertMunicipalitiesAvailable(page);
+        await page.setContent('<main id="main-content"></main><div class="jconfirm-box"><h2>Mensagem do Sistema</h2><p>' + message + '</p><button>FECHAR</button></div>');
+        await assert.rejects(
+            assertMunicipalitiesAvailable(page),
+            (error) => error instanceof NoteFailure && error.code === 'MUNICIPALITIES_UNAVAILABLE' && error.field === 'Prestador_EnderecoNacional_CodigoMunicipio',
+        );
     } finally {
         await browser.close();
     }
