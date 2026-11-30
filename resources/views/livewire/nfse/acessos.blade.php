@@ -18,7 +18,7 @@
                 @endif
             </div>
             @if(str_starts_with($modo, 'certificado_') && ($modo === 'certificado_proprio' || app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar()))
-                <details class="mt-4 border rounded-lg p-4"><summary class="cursor-pointer font-semibold">Cadastrar certificado A1</summary>
+                <details class="mt-4 border rounded-lg p-4" @if($arquivoCertificado) open @endif><summary class="cursor-pointer font-semibold">Cadastrar certificado A1</summary>
                     <form class="mt-3 space-y-3" x-on:submit.prevent="const senha=$refs.senhaA1.value; $refs.senhaA1.value=''; $wire.enviarCertificado(senha)">
                         <x-zona-upload input-id="nfse-certificado-upload" wire:model="arquivoCertificado" accept=".pfx,.p12" formato="PFX ou P12 · até 5 MB" :nome-arquivo="$arquivoCertificado?->getClientOriginalName()" />
                         @if($arquivoCertificado)<label class="block text-sm">Senha do certificado<input x-ref="senhaA1" type="password" autocomplete="new-password" required class="block w-full rounded-md border-gray-300"></label><button class="bg-indigo-600 text-white rounded-lg px-4 py-2" wire:loading.attr="disabled">Cadastrar certificado</button>@endif

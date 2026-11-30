@@ -641,6 +641,12 @@ class GerenciadorEmpresas extends Component
             return;
         }
 
+        if (\App\Models\Nfse\Atividade::daEmpresa($empresa)->exists()) {
+            session()->flash('error', 'Não é possível excluir uma empresa com histórico de NFS-e. Inative o cadastro para preservar os registros.');
+            $this->cancelarExclusao();
+            return;
+        }
+
         $empresa->delete();
         session()->flash('message', 'Empresa excluída com sucesso!');
         $this->confirmando_exclusao = false;

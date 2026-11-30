@@ -251,6 +251,16 @@ class NfseCentralTenantTest extends TestCase
         Livewire::test(Acessos::class)->set('modo', 'certificado_representante')->call('enviarCertificado', 'SenhaSintetica')->assertForbidden();
     }
 
+    public function test_exclusao_de_empresa_com_historico_nfse_preserva_os_dados(): void
+    {
+        app(PreparacaoNfse::class)->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true]);
+        Livewire::test(GerenciadorEmpresas::class)->call('confirmarExclusao', $this->empresa->id)->call('excluir')
+            ->assertSet('confirmando_exclusao', false)->assertSee('Não é possível excluir uma empresa com histórico de NFS-e.');
+        $this->assertDatabaseHas('empresas', ['id' => $this->empresa->id]);
+        $this->assertDatabaseHas('nfse_configuracoes', ['empresa_id' => $this->empresa->id]);
+        $this->assertSame(1, Atividade::daEmpresa($this->empresa)->count());
+    }
+
     public function test_cnpj_legado_sem_formatacao_nao_e_duplicado(): void
     {
         $this->empresa->update(['cnpj' => '11222333000181']);
