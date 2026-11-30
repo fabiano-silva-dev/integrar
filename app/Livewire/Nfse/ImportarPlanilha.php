@@ -303,7 +303,9 @@ class ImportarPlanilha extends Component
         }
         $texto = filled($this->config['coluna_endereco'] ?? null) ? ($linha[(int) $this->config['coluna_endereco']] ?? '') : '';
         $campos = app(EnderecoImportacaoNfse::class)->local($texto, $mapeado);
-        return ['texto' => $texto, 'campos' => $campos];
+        $documento = ($this->config['identificacao'] ?? 'documento') === 'documento' && filled($this->config['coluna_tomador'] ?? null)
+            ? (string) ($linha[(int) $this->config['coluna_tomador']] ?? '') : '';
+        return ['texto' => $texto, 'campos' => $campos, 'documento' => $documento];
     }
 
     private function reconhecerEnderecos(array $r): void
@@ -419,7 +421,7 @@ class ImportarPlanilha extends Component
         $this->resetValidation('endereco.cep');
         $this->opcoesCepEdicao = [];
         $svc = app(EnderecoImportacaoNfse::class);
-        $busca = $svc->localizarCeps((int) $empresa->empresa_operadora_id, [$this->linhaEdicao => $this->edicaoEndereco])[$this->linhaEdicao];
+        $busca = $svc->localizarCeps((int) $empresa->empresa_operadora_id, [$this->linhaEdicao => $this->edicaoEndereco], [$this->linhaEdicao => $this->entradaEndereco($this->edicao)['documento']])[$this->linhaEdicao];
         if ($busca['seguro']) {
             $this->aplicarOpcaoCep($busca['seguro']);
         } else {

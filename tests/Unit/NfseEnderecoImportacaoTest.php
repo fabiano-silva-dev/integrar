@@ -132,4 +132,58 @@ class NfseEnderecoImportacaoTest extends TestCase
         $this->assertNull($r['seguro']);
         $this->assertSame('97010000', $r['opcoes'][0]['cep']);
     }
+
+    public function test_busca_nacional_geoapify_confirma_cep_mas_exige_escolha_da_cidade(): void
+    {
+        config(['services.geoapify.key' => 'chave-teste']);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://api.geoapify.com/*' => Http::response(['results' => [
+                ['street' => 'Rua Doutor Bozano', 'suburb' => 'Centro', 'city' => 'Santa Maria', 'state_code' => 'RS', 'postcode' => '97010-000', 'country_code' => 'br'],
+            ]]),
+            'https://viacep.com.br/ws/97010000/json/' => Http::response([
+                'cep' => '97010-000', 'logradouro' => 'Rua Doutor Bozano', 'bairro' => 'Centro', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            ]),
+        ]);
+        $r = $this->servico()->localizarCeps(12, [2 => ['logradouro' => 'R. Dr. Bozano', 'bairro' => 'Centro', 'numero' => '120']])[2];
+        $this->assertNull($r['seguro']);
+        $this->assertSame('Santa Maria', $r['opcoes'][0]['municipio']);
+        $this->assertSame('RS', $r['opcoes'][0]['uf']);
+        $this->assertSame('97010000', $r['opcoes'][0]['cep']);
+        $this->assertSame('Geoapify', $r['opcoes'][0]['fonte']);
+    }
+
+    public function test_cnpj_com_endereco_identico_e_cep_confirmado_completa_cidade(): void
+    {
+        config(['services.geoapify.key' => null]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://brasilapi.com.br/api/cnpj/v1/11222333000181' => Http::response([
+                'cnpj' => '11222333000181', 'descricao_tipo_de_logradouro' => 'RUA', 'logradouro' => 'DO SOL', 'numero' => '120',
+                'bairro' => 'Centro', 'municipio' => 'Santa Maria', 'uf' => 'RS', 'cep' => '97010000',
+            ]),
+            'https://viacep.com.br/ws/97010000/json/' => Http::response([
+                'cep' => '97010-000', 'logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            ]),
+        ]);
+        $svc = $this->servico();
+        $e = $svc->local('', ['logradouro' => 'R. do Sol', 'bairro' => 'Centro', 'numero' => '120']);
+        $r = $svc->completar(12, [2 => ['texto' => '', 'campos' => $e, 'documento' => '11.222.333/0001-81']])[2];
+        $this->assertSame('97010000', $r['cep']);
+        $this->assertSame('Santa Maria', $r['municipio']);
+        $this->assertSame('120', $r['numero']);
+        $this->assertStringContainsString('BrasilAPI', $r['origem']);
+    }
+
+    public function test_busca_nacional_sem_chave_nao_inventa_cidade(): void
+    {
+        config(['services.geoapify.key' => null]);
+        Http::preventStrayRequests();
+        Http::fake();
+        $r = $this->servico()->localizarCeps(12, [2 => ['logradouro' => 'Rua das Flores', 'bairro' => 'Centro']])[2];
+        $this->assertNull($r['seguro']);
+        $this->assertSame([], $r['opcoes']);
+        $this->assertStringContainsString('não configurada', $r['aviso']);
+        Http::assertNothingSent();
+    }
 }

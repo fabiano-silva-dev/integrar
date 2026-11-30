@@ -3,6 +3,9 @@
 namespace App\Services\Nfse;
 
 use App\Services\Documentos\CredenciaisIaDocumentoService;
+use App\Models\Nfse\Tomador;
+use App\Rules\CnpjValido;
+use App\Services\OperadoraContext;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
@@ -186,7 +189,7 @@ class EnderecoImportacaoNfse
         }
         $semCep = array_filter($retorno, fn ($e) => blank($e['cep']) && filled($e['logradouro']));
         if ($semCep) {
-            foreach ($this->localizarCeps($operadoraId, $semCep) as $id => $busca) {
+            foreach ($this->localizarCeps($operadoraId, $semCep, array_map(fn ($l) => $l['documento'] ?? '', $linhas)) as $id => $busca) {
                 if ($busca['seguro']) {
                     $retorno[$id] = $this->aplicarCepEncontrado($retorno[$id], $busca['seguro']);
                 } elseif ($busca['aviso'] !== '') {
@@ -198,7 +201,7 @@ class EnderecoImportacaoNfse
         return $retorno;
     }
 
-    private function normalizarLogradouro(string $texto): string
+    public function normalizarLogradouro(string $texto): string
     {
         $texto = $this->normalizar($texto);
         $abreviacoes = [
@@ -225,11 +228,11 @@ class EnderecoImportacaoNfse
     }
 
     /** Somente dados postais públicos; nunca envia número, complemento, nome ou documento. */
-    public function localizarCeps(int $operadoraId, array $enderecos): array
+    public function localizarCeps(int $operadoraId, array $enderecos, array $documentos = []): array
     {
         $enderecos = array_slice($enderecos, 0, self::LOTE, true);
         $municipios = app(MunicipiosIbge::class);
-        $contextos = $retorno = $variantes = [];
+        $contextos = $retorno = $variantes = $semLocalidade = [];
         foreach ($enderecos as $id => $e) {
             $cidade = trim((string) ($e['municipio'] ?? ''));
             $uf = strtoupper(trim((string) ($e['uf'] ?? '')));
@@ -245,8 +248,13 @@ class EnderecoImportacaoNfse
             }
             $codigo = $municipios->porNome($cidade, $uf);
             $logradouro = trim((string) ($e['logradouro'] ?? ''));
+            if (! $codigo && $ibge === '' && ($cidade === '' || $uf === '') && mb_strlen($logradouro) >= 3
+                && mb_strlen($logradouro) <= 156 && filled($e['bairro'] ?? null)) {
+                $semLocalidade[$id] = $e;
+                continue;
+            }
             if (! $codigo || ($ibge !== '' && $ibge !== $codigo) || mb_strlen($logradouro) < 3 || mb_strlen($logradouro) > 156) {
-                $retorno[$id] = ['seguro' => null, 'opcoes' => [], 'aviso' => 'Informe município, UF e logradouro válidos para localizar o CEP.'];
+                $retorno[$id] = ['seguro' => null, 'opcoes' => [], 'aviso' => 'Informe logradouro e bairro ou município/UF válidos para localizar o CEP.'];
                 continue;
             }
             [$cidade, $uf] = explode('/', $municipios->rotulo($codigo), 2);
@@ -287,6 +295,286 @@ class EnderecoImportacaoNfse
             }
         }
 
+        if ($semLocalidade) {
+            $retorno += $this->descobrirLocalidades($operadoraId, $semLocalidade, $documentos);
+        }
+
+        return $retorno;
+    }
+
+    /** Busca nacional. Só a identidade do próprio tomador autoriza preenchimento automático sem município. */
+    private function descobrirLocalidades(int $operadoraId, array $enderecos, array $documentos): array
+    {
+        $municipios = app(MunicipiosIbge::class);
+        $sugestoes = $retorno = $cnpjs = [];
+        foreach ($enderecos as $id => $e) {
+            $retorno[$id] = ['seguro' => null, 'opcoes' => [], 'aviso' => 'Não foi possível identificar município e CEP com segurança. Revise o endereço.'];
+            $doc = preg_replace('/[.\/\-\s]/', '', (string) ($documentos[$id] ?? ''));
+            // Somente o contexto autenticado pode pesquisar a base de tomadores de um escritório.
+            if (OperadoraContext::id() === $operadoraId) {
+                $base = Tomador::query()->where('empresa_operadora_id', $operadoraId)->where('ativo', true)
+                    ->whereNotNull('codigo_municipio_ibge')->whereNotNull('cep');
+                $termos = array_values(array_filter(explode(' ', $this->normalizarLogradouro((string) $e['logradouro'])), fn ($p) => strlen($p) >= 4 && ! in_array($p, ['avenida','travessa','alameda','estrada','rodovia','doutor','presidente'], true)));
+                usort($termos, fn ($a, $b) => strlen($b) <=> strlen($a));
+                $proprios = preg_match('/^\d{11}$|^\d{14}$/D', $doc)
+                    ? (clone $base)->where('documento', $doc)->limit(30)->get() : collect();
+                $outros = $termos ? (clone $base)->where('logradouro', 'like', '%'.$termos[0].'%')->limit(100)->get() : collect();
+                foreach ($proprios->concat($outros)->unique('id') as $tomador) {
+                    $rotulo = $municipios->rotulo((string) $tomador->codigo_municipio_ibge);
+                    if (! $rotulo) {
+                        continue;
+                    }
+                    [$cidade, $uf] = explode('/', $rotulo, 2);
+                    $sugestoes[$id][] = [
+                        'logradouro' => (string) $tomador->logradouro, 'bairro' => (string) $tomador->bairro,
+                        'numero' => (string) $tomador->numero, 'cep' => (string) $tomador->cep, 'municipio' => $cidade, 'uf' => $uf,
+                        'fonte' => 'Cadastro do escritório', 'identidade' => $doc !== '' && $doc === (string) $tomador->documento,
+                    ];
+                }
+            }
+            if (preg_match('/^\d{14}$/D', $doc) && CnpjValido::isValid($doc)) {
+                $cnpjs[$id] = $doc;
+            }
+        }
+
+        // CNPJ: consultar apenas pessoa jurídica e aproveitar somente campos de endereço.
+        $consultas = [];
+        foreach ($cnpjs as $id => $doc) {
+            $consultas['https://brasilapi.com.br/api/cnpj/v1/'.$doc][] = $id;
+        }
+        foreach ($this->consultasPublicas(array_keys($consultas)) as $url => $dados) {
+            foreach ($consultas[$url] as $id) {
+                if (preg_replace('/\D/', '', (string) ($dados['cnpj'] ?? '')) !== $cnpjs[$id]) {
+                    continue;
+                }
+                $logradouro = trim((string) ($dados['logradouro'] ?? ''));
+                $tipo = trim((string) ($dados['descricao_tipo_de_logradouro'] ?? ''));
+                if ($tipo !== '' && ! str_starts_with($this->normalizarLogradouro($logradouro).' ', $this->normalizarLogradouro($tipo).' ')) {
+                    $logradouro = $tipo.' '.$logradouro;
+                }
+                $sugestoes[$id][] = ['logradouro' => $logradouro, 'bairro' => (string) ($dados['bairro'] ?? ''),
+                    'numero' => (string) ($dados['numero'] ?? ''), 'cep' => (string) ($dados['cep'] ?? ''),
+                    'municipio' => (string) ($dados['municipio'] ?? ''), 'uf' => (string) ($dados['uf'] ?? ''),
+                    'fonte' => 'CNPJ / BrasilAPI', 'identidade' => true];
+            }
+        }
+        $retorno = $this->validarLocalidades($enderecos, $sugestoes, $retorno);
+
+        $pendentes = array_filter($enderecos, fn ($id) => ! $retorno[$id]['seguro'], ARRAY_FILTER_USE_KEY);
+        $chave = trim((string) config('services.geoapify.key'));
+        if ($pendentes && $chave !== '') {
+            $variantes = [];
+            foreach ($pendentes as $id => $e) {
+                $variantes[$id] = array_slice($this->variantesLogradouro($e['logradouro']), 0, 2);
+            }
+            $geo = $this->consultarGeoapify($pendentes, $variantes, $chave);
+            $retorno = $this->validarLocalidades($pendentes, $geo, $retorno);
+            $paraIa = [];
+            foreach ($pendentes as $id => $e) {
+                if (! $retorno[$id]['opcoes']) {
+                    $paraIa[] = ['linha' => $id, 'logradouro' => $e['logradouro'], 'bairro' => $e['bairro'],
+                        'municipio' => $e['municipio'] ?? '', 'uf' => $e['uf'] ?? ''];
+                }
+            }
+            if ($paraIa) {
+                $novas = [];
+                $enviadas = array_column($paraIa, 'linha');
+                foreach ($this->interpretar($operadoraId, $paraIa, true) as $item) {
+                    if (! is_array($item) || ! is_int($item['linha'] ?? null) || ! in_array($item['linha'], $enviadas, true) || ! is_array($item['variantes'] ?? null)) {
+                        continue;
+                    }
+                    $id = $item['linha'];
+                    foreach (array_slice($item['variantes'], 0, 2) as $termo) {
+                        if (is_string($termo) && mb_strlen(trim($termo)) >= 3 && mb_strlen($termo) <= 156 && ! in_array($termo, $variantes[$id], true)) {
+                            $novas[$id][] = $termo;
+                        }
+                    }
+                }
+                if ($novas) {
+                    $geo = $this->consultarGeoapify(array_intersect_key($pendentes, $novas), $novas, $chave);
+                    $retorno = $this->validarLocalidades($pendentes, $geo, $retorno);
+                }
+            }
+        } elseif ($pendentes) {
+            foreach ($pendentes as $id => $e) {
+                if (! $retorno[$id]['opcoes']) {
+                    $retorno[$id]['aviso'] .= ' Pesquisa nacional Geoapify não configurada.';
+                }
+            }
+        }
+
+        return $retorno;
+    }
+
+    /** Consultas limitadas e paralelas. Sem registrar URLs, chaves ou respostas em logs. */
+    private function consultasPublicas(array $urls): array
+    {
+        $saida = [];
+        foreach (array_chunk(array_values(array_unique($urls)), self::LOTE) as $lote) {
+            try {
+                $respostas = Http::pool(fn (Pool $pool) => array_map(
+                    fn ($url) => $pool->as($url)->acceptJson()->connectTimeout(2)->timeout(4)->get($url), $lote
+                ));
+                foreach ($lote as $url) {
+                    $r = $respostas[$url] ?? null;
+                    if ($r instanceof Response && $r->successful() && is_array($r->json())) {
+                        $saida[$url] = $r->json();
+                    }
+                }
+            } catch (\Throwable) {
+                // Sem rede ou limite do provedor: manter a revisão manual disponível.
+            }
+        }
+        return $saida;
+    }
+
+    private function consultarGeoapify(array $enderecos, array $variantes, string $chave): array
+    {
+        $consultas = $resultado = [];
+        foreach ($enderecos as $id => $e) {
+            foreach ($variantes[$id] ?? [] as $logradouro) {
+                $texto = implode(', ', array_filter([$logradouro, $e['bairro'], $e['municipio'] ?? '', $e['uf'] ?? '', 'Brasil']));
+                $url = 'https://api.geoapify.com/v1/geocode/search?'.http_build_query([
+                    'text' => $texto, 'filter' => 'countrycode:br', 'lang' => 'pt', 'limit' => 5, 'format' => 'json', 'apiKey' => $chave,
+                ], '', '&', PHP_QUERY_RFC3986);
+                $consultas[$url][] = $id;
+            }
+        }
+        foreach ($this->consultasPublicas(array_keys($consultas)) as $url => $dados) {
+            foreach (array_slice(is_array($dados['results'] ?? null) ? $dados['results'] : [], 0, 5) as $r) {
+                if (! is_array($r) || strtolower((string) ($r['country_code'] ?? '')) !== 'br' || blank($r['street'] ?? null)) {
+                    continue;
+                }
+                foreach ($consultas[$url] as $id) {
+                    $resultado[$id][] = ['logradouro' => (string) $r['street'],
+                        'bairro' => (string) ($r['suburb'] ?? $r['district'] ?? $r['neighbourhood'] ?? ''),
+                        'numero' => (string) ($r['housenumber'] ?? ''), 'cep' => (string) ($r['postcode'] ?? ''),
+                        'municipio' => (string) ($r['city'] ?? $r['county'] ?? ''),
+                        'uf' => $this->ufGeoapify((string) ($r['state_code'] ?? ''), (string) ($r['state'] ?? '')),
+                        'fonte' => 'Geoapify', 'identidade' => false];
+                }
+            }
+        }
+        return $resultado;
+    }
+
+    private function ufGeoapify(string $codigo, string $estado): string
+    {
+        $codigo = preg_replace('/^BR-/', '', strtoupper(trim($codigo)));
+        $ufs = ['AC'=>'Acre','AL'=>'Alagoas','AP'=>'Amapá','AM'=>'Amazonas','BA'=>'Bahia','CE'=>'Ceará','DF'=>'Distrito Federal','ES'=>'Espírito Santo','GO'=>'Goiás','MA'=>'Maranhão','MT'=>'Mato Grosso','MS'=>'Mato Grosso do Sul','MG'=>'Minas Gerais','PA'=>'Pará','PB'=>'Paraíba','PR'=>'Paraná','PE'=>'Pernambuco','PI'=>'Piauí','RJ'=>'Rio de Janeiro','RN'=>'Rio Grande do Norte','RS'=>'Rio Grande do Sul','RO'=>'Rondônia','RR'=>'Roraima','SC'=>'Santa Catarina','SP'=>'São Paulo','SE'=>'Sergipe','TO'=>'Tocantins'];
+        if (isset($ufs[$codigo])) {
+            return $codigo;
+        }
+        foreach ($ufs as $uf => $nome) {
+            if ($this->normalizar($nome) === $this->normalizar($estado)) {
+                return $uf;
+            }
+        }
+        return '';
+    }
+
+    private function validarLocalidades(array $enderecos, array $sugestoes, array $retorno): array
+    {
+        $municipios = app(MunicipiosIbge::class);
+        $consultas = $contextos = $variantes = $origens = [];
+        foreach ($sugestoes as $id => $lista) {
+            $e = $enderecos[$id];
+            $vistos = [];
+            // Prioriza coincidências de identidade; não faz pesquisa ilimitada de cidades.
+            usort($lista, fn ($a, $b) => (int) $b['identidade'] <=> (int) $a['identidade']);
+            foreach ($lista as $s) {
+                $cidade = trim($s['municipio']);
+                $uf = strtoupper(trim($s['uf']));
+                $ibge = $municipios->porNome($cidade, $uf);
+                if (! $ibge || (filled($e['uf'] ?? null) && strtoupper($e['uf']) !== $uf)
+                    || (filled($e['municipio'] ?? null) && $this->normalizar($e['municipio']) !== $this->normalizar($cidade))
+                    || blank($s['logradouro']) || mb_strlen($s['logradouro']) > 156) {
+                    continue;
+                }
+                $ruaIgual = $this->normalizarLogradouro($s['logradouro']) === $this->normalizarLogradouro($e['logradouro']);
+                $bairroIgual = $this->normalizar($s['bairro']) === $this->normalizar($e['bairro']);
+                if ($s['fonte'] !== 'Geoapify' && (! $ruaIgual || ! $bairroIgual)) {
+                    continue;
+                }
+                // O retorno de Geoapify pode refletir uma grafia corrigida; exige sempre escolha humana.
+                $numeroIgual = blank($e['numero'] ?? null) || $this->normalizar((string) $e['numero']) === $this->normalizar($s['numero']);
+                $s['identidade'] = $s['identidade'] && $ruaIgual && $bairroIgual && $numeroIgual;
+                $cep = preg_replace('/\D/', '', $s['cep']);
+                [$cidade, $uf] = explode('/', $municipios->rotulo($ibge), 2);
+                $ch = $ibge.'|'.$this->normalizarLogradouro($s['logradouro']).'|'.$cep;
+                if (isset($vistos[$ch])) {
+                    continue;
+                }
+                if (count($vistos) >= 5) {
+                    break;
+                }
+                $vistos[$ch] = true;
+                $ctx = ['cidade' => $cidade, 'uf' => $uf, 'ibge' => $ibge, 'logradouro' => $s['logradouro'], 'bairro' => $e['bairro']];
+                $idx = count($origens);
+                $origens[$idx] = ['linha' => $id, 'fonte' => $s['fonte'], 'identidade' => $s['identidade'], 'ctx' => $ctx, 'cep' => $cep];
+                if (preg_match('/^\d{8}$/D', $cep)) {
+                    $consultas['https://viacep.com.br/ws/'.$cep.'/json/'][] = $idx;
+                } else {
+                    $contextos[$idx] = $ctx;
+                    $variantes[$idx] = array_slice($this->variantesLogradouro($s['logradouro']), 0, 2);
+                }
+            }
+        }
+        $confirmados = [];
+        foreach ($this->consultasPublicas(array_keys($consultas)) as $url => $r) {
+            foreach ($consultas[$url] as $idx) {
+                $o = $origens[$idx];
+                $ctx = $o['ctx'];
+                if (! empty($r['erro']) || preg_replace('/\D/', '', (string) ($r['cep'] ?? '')) !== $o['cep']
+                    || (string) ($r['ibge'] ?? '') !== $ctx['ibge'] || ($r['uf'] ?? '') !== $ctx['uf']
+                    || $this->normalizar((string) ($r['localidade'] ?? '')) !== $this->normalizar($ctx['cidade'])
+                    || blank($r['logradouro'] ?? null)
+                    || $this->normalizarLogradouro((string) $r['logradouro']) !== $this->normalizarLogradouro($ctx['logradouro'])) {
+                    continue;
+                }
+                $confirmados[$idx][$o['cep']] = ['cep' => $o['cep'], 'logradouro' => mb_substr((string) $r['logradouro'], 0, 156),
+                    'bairro' => mb_substr((string) ($r['bairro'] ?? ''), 0, 60), 'municipio' => $ctx['cidade'], 'uf' => $ctx['uf'],
+                    'codigo_municipio_ibge' => $ctx['ibge'], 'trecho' => mb_substr((string) ($r['complemento'] ?? ''), 0, 156)];
+            }
+        }
+        // CEP da geocodificação pode estar ausente ou desatualizado: confirmar também por logradouro.
+        foreach ($origens as $idx => $o) {
+            if (empty($confirmados[$idx])) {
+                $contextos[$idx] = $o['ctx'];
+                $variantes[$idx] = array_slice($this->variantesLogradouro($o['ctx']['logradouro']), 0, 2);
+            }
+        }
+        $confirmados += $this->consultarVariantes($contextos, $variantes);
+        $identidades = [];
+        foreach ($confirmados as $idx => $opcoes) {
+            $o = $origens[$idx];
+            $id = $o['linha'];
+            $e = $enderecos[$id];
+            foreach ($opcoes as $cep => $opcao) {
+                if ($this->normalizarLogradouro($opcao['logradouro']) !== $this->normalizarLogradouro($o['ctx']['logradouro'])) {
+                    continue;
+                }
+                $opcao['fonte'] = $o['fonte'];
+                $retorno[$id]['opcoes'][$cep] = $opcao;
+                if ($o['identidade'] && blank($opcao['trecho']) && $this->normalizar($opcao['bairro']) === $this->normalizar($e['bairro'])) {
+                    $identidades[$id][$cep] = $opcao;
+                }
+            }
+        }
+        foreach ($enderecos as $id => $e) {
+            // Preservar opções anteriores quando a pesquisa seguinte não encontra novos resultados.
+            $opcoes = [];
+            foreach ($retorno[$id]['opcoes'] as $opcao) {
+                $opcoes[$opcao['cep']] = $opcao;
+            }
+            $retorno[$id]['opcoes'] = array_values(array_slice($opcoes, 0, 30, true));
+            if (count($identidades[$id] ?? []) === 1 && count($opcoes) === 1) {
+                $retorno[$id]['seguro'] = reset($identidades[$id]);
+                $retorno[$id]['aviso'] = '';
+            } elseif ($opcoes && ! $retorno[$id]['seguro']) {
+                $retorno[$id]['aviso'] = 'Possíveis cidades e CEPs encontrados. Abra Editar e confirme o endereço correto.';
+            }
+        }
         return $retorno;
     }
 
@@ -366,7 +654,7 @@ class EnderecoImportacaoNfse
             }
         }
         $endereco['aviso'] = '';
-        $endereco['origem'] = ($endereco['origem'] ?? 'planilha').' + CEP por endereço';
+        $endereco['origem'] = mb_substr(($endereco['origem'] ?? 'planilha').' + CEP por endereço'.(filled($opcao['fonte'] ?? null) ? ' ('.$opcao['fonte'].')' : ''), 0, 255);
         return $endereco;
     }
 
