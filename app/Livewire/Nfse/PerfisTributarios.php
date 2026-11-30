@@ -94,8 +94,8 @@ class PerfisTributarios extends Component
         $this->form['regime'] = Configuracao::daEmpresa($empresa)->value('regime_tributario') ?? '';
         if ($this->servicoFixoId !== null) {
             Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($this->servicoFixoId);
-            $this->form['municipio_prestacao'] = (string) ($empresa->codigo_municipio_ibge ?? '');
         }
+        $this->form['municipio_prestacao'] = app(PerfisTributariosNfse::class)->municipioEmitente($empresa) ?? '';
         $this->formularioAberto = true;
     }
 

@@ -50,6 +50,7 @@
                 @if($servicoId !== '' || $padraoServicos)
                 <h2 class="font-bold border-t pt-4">Regras do serviço</h2>
                 <livewire:nfse.seletor-municipio wire:model="form.municipio_prestacao" wire:key="municipio-perfil" />
+                 <p class="text-sm text-gray-600">Por padrão, utiliza o município da empresa emissora. Altere somente quando o serviço for prestado em outro município.</p>
                 <h2 class="font-bold border-t pt-4">Tributação Municipal — ISSQN</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <label class="text-sm">Tributação do ISSQN<select wire:model="form.iss" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(['tributado'=>'1 — Operação tributável','imune'=>'Imune','isento'=>'Isento','nao_incidente'=>'Não incidente','exportacao'=>'Exportação','suspenso'=>'Suspenso','outro'=>'Outro / revisar'] as $v=>$l)<option value="{{ $v }}">{{ $l }}</option>@endforeach</select></label>

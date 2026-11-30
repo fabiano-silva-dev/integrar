@@ -320,4 +320,38 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->assertNull($this->nota->fresh()->lote_id);
         $this->assertSame('liberada', $lote->fresh()->emissao['itens'][$this->nota->id]['status']);
     }
+
+    public function test_municipio_do_emitente_completa_nota_sem_perfil_e_preserva_excecao(): void
+    {
+        $this->empresa->forceFill(['codigo_municipio_ibge' => null, 'municipio' => 'Santa Maria', 'uf' => 'RS'])->save();
+        $preparo = app(PreparacaoNfse::class);
+        $dados = $this->dados;
+        unset($dados['tributacao']['municipio_prestacao']);
+        $nota = $preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), $dados);
+        $this->assertSame('4316907', $nota->snapshot['tributacao']['municipio_prestacao']);
+        $outra = $preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), $this->dados);
+        $this->assertSame('4308003', $outra->snapshot['tributacao']['municipio_prestacao']);
+        $semTributos = $dados;
+        unset($semTributos['tributacao']);
+        $nova = $preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), $semTributos);
+        $this->assertSame('4316907', $nova->snapshot['tributacao']['municipio_prestacao']);
+    }
+
+    public function test_municipio_faltante_em_rascunho_antigo_e_completado_antes_do_portal(): void
+    {
+        $this->empresa->forceFill(['codigo_municipio_ibge' => '4316907', 'municipio' => 'Santa Maria', 'uf' => 'RS'])->save();
+        $nota = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), $this->dados);
+        $snapshot = $nota->snapshot;
+        unset($snapshot['tributacao']['municipio_prestacao']);
+        $nota->snapshot = $snapshot;
+        $nota->save();
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturnUsing(function ($entrada, $evento) {
+            $this->assertSame('4316907', $entrada['note']['tributacao']['municipio_prestacao']);
+            $evento(['event' => 'draft', 'id' => 'rascunho-fixture-123']);
+            return ['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'hash' => str_repeat('a', 64), 'summary' => 'Resumo'];
+        });
+        $registro = app(NotaPortalNfse::class)->executar($this->empresa->id, $nota->id, 'salvar', $nota->versao);
+        $this->assertSame('4316907', $registro->snapshot['tributacao']['municipio_prestacao']);
+        $this->assertSame('salva', $registro->portal['estado']);
+    }
 }

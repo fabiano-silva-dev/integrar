@@ -79,13 +79,17 @@ class NotaPortalNfse
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
         $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
         $nota = Nota::daEmpresa($empresa)->findOrFail($notaId);
-        $tributacao = $this->validarTributacao($nota->snapshot['tributacao'] ?? [], true);
+        $tributacaoOriginal = $nota->snapshot['tributacao'] ?? [];
+        $tributacaoCompleta = $acao === 'salvar'
+            ? app(PerfisTributariosNfse::class)->completarMunicipioNota($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacaoOriginal)
+            : $tributacaoOriginal;
+        $tributacao = $this->validarTributacao($tributacaoCompleta, true);
         app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacao);
         $tributacao['municipio_nome'] = app(MunicipiosIbge::class)->rotulo($tributacao['municipio_prestacao']);
         $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
         $acessoHash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
         $operacao = (string) Str::uuid();
-        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao, $acessoHash, $loteId, $tokenLote) {
+        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao, $acessoHash, $loteId, $tokenLote, $tributacaoOriginal, $tributacaoCompleta) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
                 ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             if ($loteId !== null) {
@@ -127,6 +131,20 @@ class NotaPortalNfse
             }
             if ($acao === 'emitir' && ! hash_equals((string) ($p['acesso_hash'] ?? ''), $acessoHash)) {
                 throw ValidationException::withMessages(['nota' => 'A configuração de acesso mudou. Salve e confira novamente o resumo no portal.']);
+            }
+            if (($n->snapshot['tributacao'] ?? []) != $tributacaoOriginal) {
+                throw ValidationException::withMessages(['nota' => 'A tributação mudou. Confira a nota novamente.']);
+            }
+            if ($acao === 'salvar' && blank($tributacaoOriginal['municipio_prestacao'] ?? null)
+                && filled($tributacaoCompleta['municipio_prestacao'] ?? null)) {
+                $atual = app(PerfisTributariosNfse::class)->completarMunicipioNota($empresa, $n->servico_id, $n->competencia->toDateString(), $tributacaoOriginal);
+                if (($atual['municipio_prestacao'] ?? null) !== $tributacaoCompleta['municipio_prestacao']) {
+                    throw ValidationException::withMessages(['nota' => 'O município padrão mudou. Confira a nota novamente.']);
+                }
+                $n->snapshot = array_replace($n->snapshot, ['tributacao' => $tributacaoCompleta]);
+                app(HistoricoNfse::class)->registrar($empresa, 'completar_municipio_nota', 'nota', $n->id, [
+                    'municipio_prestacao' => $tributacaoCompleta['municipio_prestacao'], 'lote_id' => $loteId,
+                ]);
             }
             $p['acesso_hash'] = $acessoHash;
             $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir'];

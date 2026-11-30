@@ -198,6 +198,8 @@ class PreparacaoNfse
                 $tributacao = app(PerfisTributariosNfse::class)->dadosParaNota($empresa, $servico->id, $validos['competencia']);
                 $tributacao = $tributacao ? app(NotaPortalNfse::class)->validarTributacao($tributacao) : null;
             }
+            $tributacao = app(PerfisTributariosNfse::class)->completarMunicipioNota($empresa, $servico->id, $validos['competencia'], $tributacao ?? []);
+            $tributacao = $tributacao ? app(NotaPortalNfse::class)->validarTributacao($tributacao) : null;
             unset($validos['tributacao']);
             $snapshot = $this->snapshot($empresa, $tomador, $servico);
             if ($tributacao !== null) {

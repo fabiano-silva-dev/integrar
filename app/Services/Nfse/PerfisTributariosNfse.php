@@ -47,6 +47,9 @@ class PerfisTributariosNfse
             }
             $dados = array_replace(array_diff_key($dados, array_flip(self::CAMPOS_EMPRESA)), array_intersect_key($geral->dados, array_flip(self::CAMPOS_EMPRESA)));
         }
+        if (! $somenteEmpresa && blank($dados['municipio_prestacao'] ?? null)) {
+            $dados['municipio_prestacao'] = $this->municipioEmitente($empresa);
+        }
         $regras = [
             'vigencia' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D'],
             'regime' => 'required|in:mei,simples_nacional,normal',
@@ -157,6 +160,30 @@ class PerfisTributariosNfse
         return ['empresa' => $geral?->id, 'servico' => $servico?->id];
     }
 
+    public function municipioEmitente(Empresa $empresa): ?string
+    {
+        $municipios = app(MunicipiosIbge::class);
+        $codigo = (string) ($empresa->codigo_municipio_ibge ?? '');
+        if ($codigo !== '' && $municipios->rotulo($codigo) !== null) {
+            return $codigo;
+        }
+
+        return $municipios->porNome((string) $empresa->municipio, (string) $empresa->uf);
+    }
+
+    public function completarMunicipioNota(Empresa $empresa, int $servicoId, string $competencia, array $tributacao): array
+    {
+        if (blank($tributacao['municipio_prestacao'] ?? null)) {
+            $padroes = $this->dadosParaNota($empresa, $servicoId, $competencia);
+            $municipio = $padroes['municipio_prestacao'] ?? $this->municipioEmitente($empresa);
+            if ($municipio !== null) {
+                $tributacao['municipio_prestacao'] = $municipio;
+            }
+        }
+
+        return $tributacao;
+    }
+
     /**
      * Resolve parâmetros declarados, sem presumir enquadramento nem calcular retenções.
      * O perfil específico substitui as regras do serviço, mas não o regime do prestador.
@@ -173,8 +200,10 @@ class PerfisTributariosNfse
         // Perfis antigos completos continuam disponíveis quando não há perfil geral.
         $prestador = ($geral ?? $especifico)?->dados ?? [];
         $cfg = Configuracao::daEmpresa($empresa)->first();
+        $municipio = filled($servico['municipio_prestacao'] ?? null)
+            ? $servico['municipio_prestacao'] : $this->municipioEmitente($empresa);
         if (! $servico || ! $prestador || ($cfg?->regime_tributario && $cfg->regime_tributario !== ($prestador['regime'] ?? null))) {
-            return [];
+            return $municipio !== null ? ['municipio_prestacao' => $municipio] : [];
         }
         $ibscbs = match ($servico['ibscbs'] ?? null) {
             'exigido' => '1', 'dispensado' => '0', default => null,
@@ -184,7 +213,7 @@ class PerfisTributariosNfse
         };
         $percentuais = $servico['percentuais_tributos'] ?? [];
         return array_filter([
-            'municipio_prestacao' => $servico['municipio_prestacao'] ?? null,
+            'municipio_prestacao' => $municipio,
             'regApTribSN' => ($prestador['regime'] ?? null) === 'simples_nacional' ? ($prestador['regApTribSN'] ?? null) : null,
             'regime_especial' => $regime,
             'iss_retido' => match ($servico['iss_retido'] ?? null) {

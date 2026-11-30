@@ -492,7 +492,7 @@ class CentralEmissao extends Component
     private function tributacaoVazia(): array
     {
         return array_replace(array_fill_keys(array_keys(NotaPortalNfse::ROTULOS_TRIBUTARIOS), ''), [
-            'municipio_prestacao' => $this->empresa()->codigo_municipio_ibge ?? '',
+            'municipio_prestacao' => app(PerfisTributariosNfse::class)->municipioEmitente($this->empresa()) ?? '',
         ]);
     }
 
@@ -547,6 +547,11 @@ class CentralEmissao extends Component
         $this->resetValidation();
         session()->forget('nfse_mensagem');
         try {
+            if (filled($this->nota['servico_id'] ?? null) && filled($this->nota['competencia'] ?? null)) {
+                $this->nota['tributacao'] = app(PerfisTributariosNfse::class)->completarMunicipioNota(
+                    $empresa, (int) $this->nota['servico_id'], (string) $this->nota['competencia'], $this->nota['tributacao'] ?? []
+                );
+            }
             if ($conferir && $preparo->podeEmitir()) {
                 $tributacao = $portal->validarTributacao($this->nota['tributacao'] ?? [], true);
                 if (filled($this->nota['servico_id'] ?? null) && filled($this->nota['competencia'] ?? null)) {
@@ -595,7 +600,11 @@ class CentralEmissao extends Component
         $this->intencao = $registro->intencao;
         $this->nota = $registro->only(['tomador_id', 'servico_id', 'descricao', 'valor']);
         $this->nota['competencia'] = $registro->competencia->toDateString();
-        $this->nota['tributacao'] = array_replace($this->tributacaoVazia(), $registro->snapshot['tributacao'] ?? []);
+        $tributacao = $registro->snapshot['tributacao'] ?? [];
+        if ($registro->status === 'rascunho' && blank($tributacao['municipio_prestacao'] ?? null)) {
+            $tributacao = app(PerfisTributariosNfse::class)->completarMunicipioNota($this->empresa(), $registro->servico_id, $registro->competencia->toDateString(), $tributacao);
+        }
+        $this->nota['tributacao'] = array_replace($this->tributacaoVazia(), $tributacao);
         $this->formularioAberto = true;
         $this->resumoNota = true;
         $this->secaoNota = 'todas';
