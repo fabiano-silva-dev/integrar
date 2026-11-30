@@ -98,6 +98,12 @@ class ImportarPlanilha extends Component
     #[Locked]
     public ?int $historicoId = null;
 
+    #[Locked]
+    public ?int $reprocessamentoId = null;
+
+    #[Locked]
+    public array $linhasProtegidas = [];
+
     public function mount(int $empresaId, ?string $mesInicial = null): void
     {
         $this->empresaId = app(PreparacaoNfse::class)->empresa($empresaId)->id;
@@ -113,6 +119,51 @@ class ImportarPlanilha extends Component
     public function dehydrate(): void
     {
         AndamentoNfse::limpar($this->empresaId, $this->getId());
+    }
+
+    public function updating(string $nome): void
+    {
+        if ($this->reprocessamentoId !== null && (in_array($nome, ['arquivo', 'layoutId', 'competencia', 'config'], true) || str_starts_with($nome, 'config.'))) {
+            abort(422, 'Cancele o reprocessamento antes de trocar o arquivo, a competência ou o layout.');
+        }
+    }
+
+    private function arquivoEmUso(): \Illuminate\Http\UploadedFile
+    {
+        if ($this->reprocessamentoId !== null) {
+            return app(ImportacaoPlanilha::class)->arquivoHistorico($this->empresaId, $this->reprocessamentoId);
+        }
+        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        return $this->arquivo;
+    }
+
+    public function reprocessarPendencias(int $id): void
+    {
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
+        $this->informarAndamento('Recuperando a planilha original e separando as pendências');
+        $svc = app(ImportacaoPlanilha::class);
+        $dados = $svc->dadosReprocessamento($this->empresaId, $id);
+        $arquivo = $svc->arquivoHistorico($this->empresaId, $id);
+        $config = $dados['layout']->configuracao;
+        $r = $svc->ler($this->empresaId, $arquivo, $config);
+        abort_unless($dados['layout']->assinatura === $r['assinatura'], 422, 'Estrutura original não confere.');
+        $svc->aplicarAjustes($r, $dados['ajustes']);
+        $this->cancelar();
+        $this->reprocessamentoId = $id;
+        $this->historicoId = null;
+        $this->linhasProtegidas = $dados['protegidas'];
+        $this->competencia = $dados['competencia'];
+        $this->layoutId = $dados['layout']->id;
+        $this->config = array_replace($this->config, $config);
+        $this->tipoArquivo = $arquivo->getClientOriginalExtension();
+        $this->abas = $svc->abas($this->empresaId, $arquivo);
+        $this->ajustes = $dados['ajustes'];
+        $this->colunas = $r['colunas'];
+        $this->ignoradas = $r['ignoradas'];
+        $this->origemMapeamento = 'layout';
+        $this->leitura = $r['nome_aba'].' — reprocessamento das pendências';
+        $this->atualizarGrade($r);
+        $this->reconhecerEnderecos($r, $dados['manuais']);
     }
 
     public function updated(string $nome): void
@@ -199,7 +250,7 @@ class ImportarPlanilha extends Component
 
     public function cancelar(): void
     {
-        $this->reset('arquivo', 'layoutId', 'nomeLayout', 'config');
+        $this->reset('arquivo', 'layoutId', 'nomeLayout', 'config', 'reprocessamentoId', 'linhasProtegidas');
         $this->limparLeitura();
         $this->uploadVersao++;
         $this->resetValidation();
@@ -208,7 +259,7 @@ class ImportarPlanilha extends Component
     public function ajustarLayout(): void
     {
         $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
-        abort_unless($this->layoutId && $this->colunas, 422);
+        abort_unless($this->layoutId && $this->colunas && $this->reprocessamentoId === null, 422);
         $layout = LayoutImportacao::daEmpresa($empresa)->findOrFail($this->layoutId);
         $this->layoutId = null;
         $this->nomeLayout = $layout->nome;
@@ -322,11 +373,19 @@ class ImportarPlanilha extends Component
         return ['texto' => $texto, 'campos' => $campos, 'documento' => $documento];
     }
 
-    private function reconhecerEnderecos(array $r): void
+    private function reconhecerEnderecos(array $r, array $manuais = []): void
     {
         $this->informarAndamento('Separando os endereços da planilha');
         $this->enderecos = $this->enderecosProcessados = [];
         foreach ($r['linhas'] as $numero => $linha) {
+            if (in_array((int) $numero, $this->linhasProtegidas, true)) {
+                continue;
+            }
+            if (isset($manuais[$numero])) {
+                $this->enderecos[$numero] = $manuais[$numero];
+                $this->enderecosProcessados[$numero] = true;
+                continue;
+            }
             $entrada = $this->entradaEndereco($linha);
             if (filled($entrada['texto']) || array_filter(array_intersect_key($entrada['campos'], array_flip(EnderecoImportacaoNfse::CAMPOS)), fn ($v) => filled($v))) {
                 $this->enderecos[$numero] = $entrada['campos'];
@@ -339,7 +398,7 @@ class ImportarPlanilha extends Component
 
     public function completarEnderecos(): void
     {
-        if ($this->linhaEdicao !== null || ! $this->colunas || ! $this->arquivo) {
+        if ($this->linhaEdicao !== null || ! $this->colunas || (! $this->arquivo && $this->reprocessamentoId === null)) {
             return;
         }
         $r = $this->planilhaOriginal();
@@ -389,16 +448,16 @@ class ImportarPlanilha extends Component
     {
         $this->celulasNumericas = $planilha['numericas'] ?? [];
         // Todas as linhas ficam acessíveis. Textos longos têm versão integral no editor.
-        $this->amostra = array_map(fn ($linha) => array_map(fn ($v) => \Illuminate\Support\Str::limit($v, 250), $linha), $planilha['linhas']);
+        $this->amostra = array_map(fn ($linha) => array_map(fn ($v) => \Illuminate\Support\Str::limit($v, 250), $linha), array_diff_key($planilha['linhas'], array_flip($this->linhasProtegidas)));
     }
 
     private function planilhaOriginal(): array
     {
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $arquivo = $this->arquivoEmUso();
         abort_unless($this->colunas, 422);
         $svc = app(ImportacaoPlanilha::class);
         $config = $this->layoutId ? $svc->configuracao($this->empresaId, $this->layoutId, []) : $this->configNormalizada();
-        $r = $svc->ler($this->empresaId, $this->arquivo, $config);
+        $r = $svc->ler($this->empresaId, $arquivo, $config);
         abort_unless($r['colunas'] === $this->colunas, 422, 'A estrutura da planilha mudou. Leia novamente.');
         return $r;
     }
@@ -433,7 +492,7 @@ class ImportarPlanilha extends Component
     {
         $r = $this->planilhaOriginal();
         app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
-        abort_unless(isset($r['linhas'][$linha]), 404);
+        abort_unless(isset($r['linhas'][$linha]) && ! in_array($linha, $this->linhasProtegidas, true), 404);
         $this->linhaEdicao = $linha;
         $this->opcoesCepEdicao = [];
         $this->confirmarEndereco = false;
@@ -518,7 +577,7 @@ class ImportarPlanilha extends Component
     {
         $r = $this->planilhaOriginal();
         $linha = $this->linhaEdicao;
-        abort_unless($linha !== null && isset($r['linhas'][$linha]), 404);
+        abort_unless($linha !== null && isset($r['linhas'][$linha]) && ! in_array($linha, $this->linhasProtegidas, true), 404);
         app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
         $preparo = app(PreparacaoNfse::class);
         $empresa = $preparo->empresa($this->empresaId);
@@ -539,7 +598,7 @@ class ImportarPlanilha extends Component
     {
         $r = $this->planilhaOriginal();
         $linha = $this->linhaEdicao;
-        abort_unless($linha !== null && isset($r['linhas'][$linha]), 404);
+        abort_unless($linha !== null && isset($r['linhas'][$linha]) && ! in_array($linha, $this->linhasProtegidas, true), 404);
         if (array_keys($this->edicao) !== array_keys($r['linhas'][$linha])) {
             $this->addError('edicao', 'As colunas da edição não correspondem à planilha.');
             return;
@@ -603,7 +662,7 @@ class ImportarPlanilha extends Component
     public function desfazerLinha(int $linha): void
     {
         $r = $this->planilhaOriginal();
-        abort_unless(isset($r['linhas'][$linha]), 404);
+        abort_unless(isset($r['linhas'][$linha]) && ! in_array($linha, $this->linhasProtegidas, true), 404);
         unset($this->ajustes[$linha], $this->enderecos[$linha], $this->enderecosProcessados[$linha]);
         app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
         $entrada = $this->entradaEndereco($r['linhas'][$linha]);
@@ -637,15 +696,15 @@ class ImportarPlanilha extends Component
     public function conferir(): void
     {
         $this->informarAndamento('Conferindo clientes, serviços e valores');
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $arquivo = $this->arquivoEmUso();
         abort_unless($this->colunas && $this->linhaEdicao === null, 422, 'Conclua a edição e leia a planilha.');
         if (count($this->enderecosProcessados) < count($this->enderecos)) {
             $this->addError('arquivo', 'Aguarde a conclusão do reconhecimento dos endereços.');
             return;
         }
         $this->previa = [];
-        $resultado = app(ImportacaoPlanilha::class)->previa($this->empresaId, $this->arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->ajustes, $this->enderecos);
-        $this->previa = array_intersect_key($resultado, array_flip(['conferencia', 'aptas', 'pendentes', 'total', 'ignoradas', 'novos_tomadores', 'tomadores_existentes', 'tomadores_pendentes', 'total_tomadores']));
+        $resultado = app(ImportacaoPlanilha::class)->previa($this->empresaId, $arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->ajustes, $this->enderecos, $this->reprocessamentoId);
+        $this->previa = array_intersect_key($resultado, array_flip(['conferencia', 'aptas', 'pendentes', 'total', 'ignoradas', 'novos_tomadores', 'tomadores_existentes', 'tomadores_pendentes', 'total_tomadores', 'ja_geradas']));
         $this->previa['linhas'] = array_map(function ($linha) {
             $visivel = array_intersect_key($linha, array_flip(['linha', 'tomador', 'servico', 'valor', 'valor_formatado', 'descricao', 'erro', 'formulas', 'erro_tomador', 'situacao_tomador']));
             foreach (['tomador', 'servico', 'valor', 'descricao'] as $campo) {
@@ -662,13 +721,13 @@ class ImportarPlanilha extends Component
     public function cadastrarTomadores(): void
     {
         $this->informarAndamento('Cadastrando os novos clientes');
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $arquivo = $this->arquivoEmUso();
         abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
         if ($this->linhaEdicao !== null || ! isset($this->previa['conferencia'])) {
             $this->addError('arquivo', 'Faça a pré-conferência primeiro.');
             return;
         }
-        $quantidade = app(ImportacaoPlanilha::class)->cadastrarTomadores($this->empresaId, $this->arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->previa['conferencia'], $this->ajustes, $this->enderecos);
+        $quantidade = app(ImportacaoPlanilha::class)->cadastrarTomadores($this->empresaId, $arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->previa['conferencia'], $this->ajustes, $this->enderecos, $this->reprocessamentoId);
         $this->conferir();
         session()->flash('nfse_importacao_mensagem', "{$quantidade} novos tomadores cadastrados. Nenhuma nota foi gerada.");
     }
@@ -677,19 +736,24 @@ class ImportarPlanilha extends Component
     {
         $this->informarAndamento('Salvando a planilha e gerando as notas pendentes');
         abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $arquivo = $this->arquivoEmUso();
         if ($this->linhaEdicao !== null || ! isset($this->previa['conferencia'])) {
             $this->addError('arquivo', 'Faça a pré-conferência primeiro.');
             return;
         }
         $novos = $this->previa['novos_tomadores'];
-        $registro = app(ImportacaoPlanilha::class)->importar($this->empresaId, $this->arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->nomeLayout, $this->previa['conferencia'], $this->ajustes, $this->enderecos);
-        $this->reset('arquivo', 'nomeLayout');
+        $svc = app(ImportacaoPlanilha::class);
+        $reprocessando = $this->reprocessamentoId !== null;
+        $aptas = $this->previa['aptas'];
+        $registro = $reprocessando
+            ? $svc->reprocessar($this->empresaId, $this->reprocessamentoId, $this->competencia, $this->previa['conferencia'], $this->ajustes, $this->enderecos)
+            : $svc->importar($this->empresaId, $arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->nomeLayout, $this->previa['conferencia'], $this->ajustes, $this->enderecos);
+        $this->reset('arquivo', 'nomeLayout', 'reprocessamentoId', 'linhasProtegidas');
         $this->limparLeitura();
         $this->uploadVersao++;
         $this->layoutId = $registro->layout_id;
         $this->historicoId = $registro->id;
-        session()->flash('nfse_importacao_mensagem', "{$novos} novos tomadores cadastrados. {$registro->quantidade_gerada} rascunhos gerados. Nenhuma nota transmitida.");
+        session()->flash('nfse_importacao_mensagem', $reprocessando ? "Reprocessamento concluído: {$aptas} novos rascunhos, {$registro->quantidade_pendente} pendências restantes. Notas anteriores preservadas. Nenhuma nota transmitida." : "{$novos} novos tomadores cadastrados. {$registro->quantidade_gerada} rascunhos gerados. Nenhuma nota transmitida.");
     }
 
     public function abrirHistorico(int $id): void

@@ -84,7 +84,71 @@ class ImportacaoPlanilha
         return $validos;
     }
 
-    public function previa(int $empresaId, UploadedFile $arquivo, string $competencia, ?int $layoutId, array $config, array $ajustes = [], array $enderecos = []): array
+    public function arquivoHistorico(int $empresaId, int $importacaoId): UploadedFile
+    {
+        $empresa = $this->empresaHabilitada($empresaId);
+        $registro = Importacao::daEmpresa($empresa)->findOrFail($importacaoId);
+        $prefixo = OperadoraStorage::diskPath('nfse/importacoes/'.$empresa->id, $empresa->empresa_operadora_id).'/';
+        $path = (string) $registro->storage_path;
+        $tipo = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        if ($path !== $prefixo.basename($path) || ! in_array($tipo, ['csv','xls','xlsx'], true)
+            || ! Storage::disk('local')->exists($path)) {
+            $this->falhar('Arquivo original indisponível no histórico. Nenhuma nota foi alterada.');
+        }
+        $arquivo = new UploadedFile(Storage::disk('local')->path($path), 'planilha.'.$tipo, null, null, true);
+        if (! hash_equals($registro->hash_arquivo, (string) hash_file('sha256', $arquivo->getRealPath()))) {
+            $this->falhar('O arquivo original mudou. Reprocessamento bloqueado para evitar duplicidade.');
+        }
+        return $arquivo;
+    }
+
+    private function linhasProtegidas(Empresa $empresa, Importacao $registro): array
+    {
+        // Inclui descartadas e qualquer nota cujo valor ou cadastro tenha mudado.
+        $ids = Nota::daEmpresa($empresa)->where('importacao_id', $registro->id)->whereNotNull('linha_importacao')
+            ->pluck('linha_importacao')->map(fn ($id) => (int) $id)->all();
+        foreach ($registro->relatorio as $linha) {
+            // A existência histórica de uma geração também impede recriação se a nota não estiver mais disponível.
+            if (! empty($linha['dados']) || ! empty($linha['nota_id']) || ! empty($linha['gerada'])) {
+                $ids[] = (int) $linha['linha'];
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        sort($ids);
+        return $ids;
+    }
+
+    public function dadosReprocessamento(int $empresaId, int $importacaoId): array
+    {
+        $empresa = $this->empresaHabilitada($empresaId);
+        $registro = Importacao::daEmpresa($empresa)->findOrFail($importacaoId);
+        $layout = LayoutImportacao::daEmpresa($empresa)->findOrFail($registro->layout_id);
+        $protegidas = $this->linhasProtegidas($empresa, $registro);
+        $ajustes = $manuais = [];
+        $competencia = $registro->competencia->toDateString();
+        foreach ($registro->relatorio as $linha) {
+            if (filled($linha['dados']['competencia'] ?? null)) {
+                $competencia = $linha['dados']['competencia'];
+                break;
+            }
+        }
+        foreach ($registro->relatorio as $linha) {
+            $id = (int) $linha['linha'];
+            if (in_array($id, $protegidas, true)) {
+                continue;
+            }
+            foreach ($linha['ajustes'] ?? [] as $coluna => $ajuste) {
+                $ajustes[$id][(int) $coluna] = $ajuste['ajustado'];
+            }
+            if (($linha['endereco_revisao']['origem'] ?? '') === 'ajuste manual') {
+                $manuais[$id] = $linha['endereco_revisao'];
+            }
+        }
+        return ['registro' => $registro, 'layout' => $layout, 'competencia' => $competencia,
+            'protegidas' => $protegidas, 'ajustes' => $ajustes, 'manuais' => $manuais];
+    }
+
+    public function previa(int $empresaId, UploadedFile $arquivo, string $competencia, ?int $layoutId, array $config, array $ajustes = [], array $enderecos = [], ?int $reprocessamentoId = null): array
     {
         $empresa = $this->empresaHabilitada($empresaId);
         Validator::make(['competencia' => $competencia], ['competencia' => 'required|date_format:Y-m-d'])->validate();
@@ -110,8 +174,16 @@ class ImportacaoPlanilha
         $inicio = CarbonImmutable::parse($competencia)->startOfMonth()->toDateString();
         $fim = CarbonImmutable::parse($competencia)->endOfMonth()->toDateString();
         $hash = hash_file('sha256', $arquivo->getRealPath());
-        if (Importacao::daEmpresa($empresa)->where('competencia', $inicio)->where('hash_arquivo', $hash)->exists()) {
-            $this->falhar('Este arquivo já foi importado nesta competência. Consulte o histórico.');
+        $protegidas = [];
+        if ($reprocessamentoId !== null) {
+            $registro = Importacao::daEmpresa($empresa)->findOrFail($reprocessamentoId);
+            if ((int) $registro->layout_id !== $layoutId || $registro->competencia->toDateString() !== $inicio
+                || ! hash_equals($registro->hash_arquivo, $hash)) {
+                $this->falhar('Arquivo, layout ou competência divergem da importação original.');
+            }
+            $protegidas = $this->linhasProtegidas($empresa, $registro);
+        } elseif (Importacao::daEmpresa($empresa)->where('competencia', $inicio)->where('hash_arquivo', $hash)->exists()) {
+            $this->falhar('Este arquivo já foi importado nesta competência. Use Reprocessar pendências no histórico.');
         }
         $linhas = [];
         $vistos = [];
@@ -119,6 +191,9 @@ class ImportacaoPlanilha
         $conflitos = [];
         $colunasCadastro = array_values(array_filter(array_map(fn ($campo) => $config[$campo] ?? null, ['coluna_tomador', ...array_keys(self::CAMPOS_OPCIONAIS)]), fn ($v) => $v !== null));
         foreach ($planilha['linhas'] as $numero => $celulas) {
+            if (in_array((int) $numero, $protegidas, true)) {
+                continue;
+            }
             $linha = ['linha' => $numero, 'tomador' => $celulas[$config['coluna_tomador']], 'servico' => '', 'valor' => $celulas[$config['coluna_valor']], 'descricao' => '', 'dados' => null, 'erro' => null];
             $linha['ajustes'] = $alteracoes[$numero] ?? [];
             $linha['cadastro'] = [];
@@ -229,20 +304,68 @@ class ImportacaoPlanilha
         }
         $total = intdiv($totalCentavos, 100).'.'.str_pad((string) ($totalCentavos % 100), 2, '0', STR_PAD_LEFT);
         $resultado = ['competencia' => $competencia, 'hash' => $hash, 'assinatura' => $planilha['assinatura'], 'config' => $config, 'linhas' => $linhas, 'aptas' => $aptas, 'pendentes' => count($linhas) - $aptas, 'total' => $total, 'ignoradas' => $planilha['ignoradas'], 'novos_tomadores' => $contagemTomadores['novo'] ?? 0, 'tomadores_existentes' => $contagemTomadores['existente'] ?? 0, 'tomadores_pendentes' => $contagemTomadores['pendente'] ?? 0, 'total_tomadores' => count($situacoesTomadores)];
+        if ($reprocessamentoId !== null) {
+            $resultado['ja_geradas'] = count($protegidas);
+            $resultado['reprocessamento_id'] = $reprocessamentoId;
+            $resultado['linhas_protegidas'] = $protegidas;
+        }
         $resultado['conferencia'] = hash('sha256', json_encode($resultado, JSON_THROW_ON_ERROR));
         return $resultado;
     }
 
-    public function cadastrarTomadores(int $empresaId, UploadedFile $arquivo, string $competencia, ?int $layoutId, array $config, string $conferencia, array $ajustes = [], array $enderecos = []): int
+    public function cadastrarTomadores(int $empresaId, UploadedFile $arquivo, string $competencia, ?int $layoutId, array $config, string $conferencia, array $ajustes = [], array $enderecos = [], ?int $reprocessamentoId = null): int
     {
         $empresa = $this->empresaHabilitada($empresaId);
-        return DB::transaction(function () use ($empresa, $arquivo, $competencia, $layoutId, $config, $conferencia, $ajustes, $enderecos) {
+        return DB::transaction(function () use ($empresa, $arquivo, $competencia, $layoutId, $config, $conferencia, $ajustes, $enderecos, $reprocessamentoId) {
             Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
-            $previa = $this->previa($empresa->id, $arquivo, $competencia, $layoutId, $config, $ajustes, $enderecos);
+            $previa = $this->previa($empresa->id, $arquivo, $competencia, $layoutId, $config, $ajustes, $enderecos, $reprocessamentoId);
             if (! hash_equals($previa['conferencia'], $conferencia)) {
                 $this->falhar('A conferência mudou. Confira os dados novamente antes de cadastrar.');
             }
             return count($this->persistirTomadores($empresa, $previa['linhas']));
+        });
+    }
+
+    public function reprocessar(int $empresaId, int $importacaoId, string $competencia, string $conferencia, array $ajustes = [], array $enderecos = []): Importacao
+    {
+        $empresa = $this->empresaHabilitada($empresaId);
+        return DB::transaction(function () use ($empresa, $importacaoId, $competencia, $conferencia, $ajustes, $enderecos) {
+            Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $registro = Importacao::daEmpresa($empresa)->lockForUpdate()->findOrFail($importacaoId);
+            $arquivo = $this->arquivoHistorico($empresa->id, $registro->id);
+            $previa = $this->previa($empresa->id, $arquivo, $competencia, $registro->layout_id, [], $ajustes, $enderecos, $registro->id);
+            if (! hash_equals($previa['conferencia'], $conferencia)) {
+                $this->falhar('As pendências mudaram. Confira novamente antes de confirmar.');
+            }
+            $relatorio = collect($registro->relatorio)->keyBy('linha')->all();
+            $criados = $this->persistirTomadores($empresa, $previa['linhas']);
+            $geradas = 0;
+            foreach ($previa['linhas'] as $linha) {
+                if ($linha['dados']) {
+                    // Segunda proteção, além da conferência e do índice único no banco.
+                    if (Nota::daEmpresa($empresa)->where('importacao_id', $registro->id)->where('linha_importacao', $linha['linha'])->exists()) {
+                        $this->falhar('Uma linha já foi aproveitada. Confira novamente.');
+                    }
+                    $dados = $linha['dados'];
+                    if ($linha['novo_tomador']) {
+                        $dados['tomador_id'] = $criados[$linha['novo_tomador']['documento']];
+                    }
+                    $nota = $this->preparo->salvarRascunho($empresa->id, (string) Str::uuid(), $dados);
+                    $nota->importacao_id = $registro->id;
+                    $nota->linha_importacao = $linha['linha'];
+                    $nota->save();
+                    $linha['nota_id'] = $nota->id;
+                    $geradas++;
+                }
+                $relatorio[$linha['linha']] = $linha;
+            }
+            ksort($relatorio);
+            $registro->update(['relatorio' => array_values($relatorio),
+                'quantidade_gerada' => $previa['ja_geradas'] + $geradas,
+                'quantidade_pendente' => $previa['pendentes']]);
+            app(HistoricoNfse::class)->registrar($empresa, 'reprocessar_importacao', 'importacao', $registro->id,
+                ['novas_notas' => $geradas, 'novos_tomadores' => count($criados), 'pendentes' => $registro->quantidade_pendente]);
+            return $registro;
         });
     }
 

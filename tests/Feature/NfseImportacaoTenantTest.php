@@ -434,4 +434,48 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame('Tomador fictício', $r->nome);
         \Illuminate\Support\Facades\Cache::forget('nfse:cep:form:v1:97010000');
     }
+
+    public function test_reprocessa_somente_pendencias_e_preserva_nota_alterada_ou_descartada(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
+        $nota->update(['valor' => '999.00', 'descricao' => 'Alterada', 'status' => 'descartada']);
+        $arquivo = $this->service->arquivoHistorico($this->empresa->id, $registro->id);
+        $ajustes = [3 => [0 => '52998224725']];
+        $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', $registro->layout_id, [], $ajustes, [], $registro->id);
+        $this->assertSame(1, $p['ja_geradas']);
+        $this->assertSame(1, $p['aptas']);
+        $this->assertSame([3], array_column($p['linhas'], 'linha'));
+        $r = $this->service->reprocessar($this->empresa->id, $registro->id, '2026-11-01', $p['conferencia'], $ajustes);
+        $this->assertSame($registro->id, $r->id);
+        $this->assertSame(2, $r->quantidade_gerada);
+        $this->assertSame(0, $r->quantidade_pendente);
+        $this->assertSame('999.00', $nota->fresh()->valor);
+        $this->assertSame('descartada', $nota->fresh()->status);
+        $this->assertSame(2, Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->count());
+        $nova = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', $registro->layout_id, [], [], [], $registro->id);
+        $this->assertSame(0, $nova['aptas']);
+        $this->assertSame(2, $nova['ja_geradas']);
+        $this->expectException(ValidationException::class);
+        $this->service->reprocessar($this->empresa->id, $registro->id, '2026-11-01', $p['conferencia'], $ajustes);
+    }
+
+    public function test_reprocessamento_pelo_historico_abre_somente_linhas_pendentes(): void
+    {
+        $registro = $this->importarPrimeiro();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->call('reprocessarPendencias', $registro->id)
+            ->assertSet('reprocessamentoId', $registro->id)->assertSet('linhasProtegidas', [2])
+            ->call('conferir')->assertSet('previa.ja_geradas', 1)->assertSet('previa.pendentes', 1)
+            ->assertSee('Reprocessar pendências da importação');
+        $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_reprocessamento_nao_acessa_arquivo_de_outra_empresa(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $this->expectException(ModelNotFoundException::class);
+        $this->service->arquivoHistorico($this->outra->id, $registro->id);
+    }
 }

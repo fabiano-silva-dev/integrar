@@ -1,6 +1,6 @@
 <div class="mt-6 space-y-4">
     @if(count($enderecosProcessados) >= count($enderecos) || $linhaEdicao !== null)
-        @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresaId, 'alvos'=>'arquivo,_finishUpload,detectarColunas,lerCabecalho,layoutId,config.aba,refazerMapeamentoIa,tentarNovamenteEnderecos,conferir,cadastrarTomadores,importar,localizarCepEdicao,consultarCepEdicao', 'titulo'=>'Processando planilha', 'inicial'=>'Recebendo e conferindo as informações', 'orientacao'=>'Aguarde. A planilha ficará disponível para conferência assim que esta etapa terminar.'])
+        @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresaId, 'alvos'=>'arquivo,_finishUpload,detectarColunas,lerCabecalho,layoutId,config.aba,refazerMapeamentoIa,tentarNovamenteEnderecos,reprocessarPendencias,conferir,cadastrarTomadores,importar,localizarCepEdicao,consultarCepEdicao', 'titulo'=>'Processando planilha', 'inicial'=>'Recebendo e conferindo as informações', 'orientacao'=>'Aguarde. A planilha ficará disponível para conferência assim que esta etapa terminar.'])
     @else
         <div x-data="{ aberto: true }" class="mt-3" wire:key="andamento-enderecos-{{ $uploadVersao }}">
             <button type="button" x-show="!aberto" @click="aberto = true" class="text-blue-700">Acompanhar processamento de endereços</button>
@@ -17,6 +17,13 @@
             </div>
         </div>
     @endif
+    @if($reprocessamentoId !== null)
+        <div class="border rounded-lg p-4">
+            <h2 class="text-2xl font-bold text-gray-800">Reprocessar pendências da importação #{{ $reprocessamentoId }}</h2>
+            <p class="text-sm mt-2">Competência: {{ $competencia }} · {{ count($linhasProtegidas) }} linhas já aproveitadas e protegidas contra duplicidade.</p>
+            <p class="text-sm mt-2">Somente as linhas pendentes são exibidas. O arquivo original, o layout e a competência são preservados. Confira os dados antes de gerar novas notas.</p>
+        </div>
+    @else
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-center">
         <div>
             <h2 class="text-2xl font-bold text-gray-800">Importar planilha de serviços</h2>
@@ -43,6 +50,7 @@
             <p wire:loading wire:target="arquivo,detectarColunas,lerCabecalho,layoutId,config.aba" class="mt-2 text-sm text-blue-700" role="status">Reconhecendo a estrutura da planilha...</p>
         </div>
     </div>
+    @endif
     @if(session('nfse_importacao_mensagem') && ! $errors->any())
         <p role="status" class="bg-gray-50 p-3 rounded-md">{{ session('nfse_importacao_mensagem') }}</p>
     @endif
@@ -51,7 +59,7 @@
             @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
         </div>
     @endif
-    @if($arquivo)
+    @if($arquivo || $reprocessamentoId !== null)
         <div class="border rounded-lg p-3 {{ $colunas ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50' }}">
             <div class="flex flex-wrap gap-x-5 gap-y-2 items-center text-sm">
                 <strong class="text-gray-800">{{ $colunas ? 'Colunas reconhecidas automaticamente' : 'Configuração da leitura' }}</strong>
@@ -99,9 +107,9 @@
         <section class="border border-gray-200 rounded-lg p-4">
             <div class="flex flex-wrap justify-between items-center gap-2">
                 <h3 class="font-semibold text-gray-800">Mapeamento de colunas</h3>
-                @if($layoutId)
+                @if($layoutId && $reprocessamentoId === null)
                     <button type="button" wire:click="ajustarLayout" class="text-sm text-blue-700">Ajustar mapeamento e salvar nova versão</button>
-                @else
+                @elseif(!$layoutId)
                     <button type="button" wire:click="refazerMapeamentoIa" wire:confirm="Refazer as sugestões de mapeamento? Confira novamente os campos." wire:loading.attr="disabled" @disabled($linhaEdicao !== null) class="text-sm text-blue-700">Refazer mapeamento com IA</button>
                 @endif
             </div>
@@ -275,6 +283,7 @@
         @if($previa)
             <section class="border border-gray-200 rounded-lg p-4">
                 <h3 class="font-bold text-gray-800">Conferência para gerar rascunhos</h3>
+                @if($reprocessamentoId !== null)<p class="text-sm mt-2">{{ $previa['ja_geradas'] ?? 0 }} linhas já aproveitadas foram excluídas desta conferência.</p>@endif
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
                     <div class="bg-gray-50 p-3 rounded-md">Aptas: <strong>{{ $previa['aptas'] }}</strong></div>
                     <div class="bg-gray-50 p-3 rounded-md">Pendentes: <strong>{{ $previa['pendentes'] }}</strong></div>
@@ -304,19 +313,19 @@
             </section>
         @endif
     @endif
-    @if($arquivo)
+    @if($arquivo || $reprocessamentoId !== null)
         <div class="flex flex-wrap justify-end items-center gap-3 border-t pt-4">
             <span wire:loading class="text-sm text-gray-600" role="status">Processando...</span>
             <button type="button" wire:click="cancelar" wire:confirm="Descartar a planilha e os ajustes desta importação?" class="border border-gray-300 rounded-md px-4 py-2">Cancelar</button>
             <button type="button" wire:click="conferir" wire:loading.attr="disabled" @disabled(!$colunas || $linhaEdicao !== null || count($enderecosProcessados)<count($enderecos)) class="px-4 py-2 rounded-md disabled:opacity-50 {{ $previa ? 'border border-gray-300 text-blue-700' : 'bg-blue-600 text-white' }}">Conferir dados</button>
             @if($previa)
-                <button type="button" wire:click="importar" wire:confirm="Confirmar os cadastros novos e gerar os rascunhos aptos? Nenhuma nota será transmitida." wire:loading.attr="disabled" @disabled((!$previa['aptas'] && !$previa['novos_tomadores']) || $linhaEdicao !== null) class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">Confirmar importação ({{ $previa['aptas'] }} rascunhos)</button>
+                <button type="button" wire:click="importar" wire:confirm="Confirmar os cadastros novos e gerar os rascunhos aptos? Nenhuma nota será transmitida." wire:loading.attr="disabled" @disabled(($reprocessamentoId === null && !$previa['aptas'] && !$previa['novos_tomadores']) || $linhaEdicao !== null) class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">{{ $reprocessamentoId !== null ? 'Confirmar reprocessamento' : 'Confirmar importação' }} ({{ $previa['aptas'] }} rascunhos)</button>
             @endif
         </div>
     @endif
     <h3 class="font-bold text-gray-800 mt-6">Últimas importações</h3>
     <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Arquivo</th><th class="text-left p-3">Competência</th><th class="text-right p-3">Geradas</th><th class="text-right p-3">Pendentes</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
-        @forelse($historico as $item)<tr wire:key="historico-{{ $item->id }}"><td class="p-3">{{ $item->arquivo_original }}</td><td class="p-3">{{ $item->competencia->format('m/Y') }}</td><td class="p-3 text-right">{{ $item->quantidade_gerada }}</td><td class="p-3 text-right">{{ $item->quantidade_pendente }}</td><td class="p-3"><button type="button" wire:click="abrirHistorico({{ $item->id }})" class="text-blue-600">Conferência</button></td></tr>
+        @forelse($historico as $item)<tr wire:key="historico-{{ $item->id }}"><td class="p-3">{{ $item->arquivo_original }}</td><td class="p-3">{{ $item->competencia->format('m/Y') }}</td><td class="p-3 text-right">{{ $item->quantidade_gerada }}</td><td class="p-3 text-right">{{ $item->quantidade_pendente }}</td><td class="p-3"><button type="button" wire:click="abrirHistorico({{ $item->id }})" class="text-blue-600">Conferência</button> @if($item->quantidade_pendente > 0)<button type="button" wire:click="reprocessarPendencias({{ $item->id }})" wire:confirm="Recuperar a planilha original e reprocessar somente as pendências? Os ajustes não salvos da tela serão descartados." wire:loading.attr="disabled" @disabled($reprocessamentoId !== null || $arquivo) class="text-blue-600">Reprocessar pendências</button>@endif</td></tr>
         @empty<tr><td colspan="5" class="p-3 text-gray-600">Nenhuma importação realizada.</td></tr>@endforelse
     </tbody></table></div>
     @if($detalhe)
