@@ -182,6 +182,10 @@ class NotaPortalNfse
         }
         $entrada = ['access' => $entrada, 'action' => $acao, 'draftId' => $p['idr'] ?? null, 'expectedHash' => $p['hash'] ?? null,
             'note' => $p['dados_envio']['nota']];
+        if ($sessao !== null && $loteId !== null) {
+            $entrada['session'] = ['operadoraId' => (int) $empresa->empresa_operadora_id,
+                'empresaId' => $empresaId, 'loteId' => $loteId, 'token' => $tokenLote, 'notaId' => $notaId];
+        }
         $passo = 0;
         $inicioExecucao = hrtime(true);
         $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao, $acao, $progresso, &$passo) {

@@ -106,7 +106,7 @@ test('aguarda a consulta do CEP e completa somente o endereço que ela não reto
 });
 
 for (const completeAddress of [true, false]) {
-for (const mode of ['save', 'single_save', 'session', 'keys_reordered', 'hash_changed', 'company_changed', 'note_changed', 'cancelled', 'summary_changed', 'identity_changed'] as const) {
+for (const mode of ['save', 'single_save', 'session', 'keys_reordered', 'hash_changed', 'company_changed', 'note_changed', 'cancelled', 'summary_changed', 'identity_changed', 'batch_session', 'batch_lote', 'batch_empresa', 'batch_escritorio', 'batch_token', 'batch_replay', 'batch_identity', 'batch_note_replay', 'batch_draft_replay', 'batch_uncertain'] as const) {
 if (!completeAddress && mode !== 'save' && mode !== 'session') continue;
 test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' : 'sem endereço completo'}, confirma troca de etapa e reabre o resumo sem emitir`, async () => {
     const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
@@ -116,7 +116,7 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
     const radio = (name: string, value: string, checked = true) =>
         `<label><input style="display:none" type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''}>${value}</label>`;
     const next = (step: string) =>
-        `<button onclick="setTimeout(()=>document.querySelector('#warning').style.display='block',25)">Avançar</button><div id="warning" class="jconfirm-box" style="display:none">Os dados já informados para os passos subsequentes serão perdidos. Deseja continuar?<button onclick="location.href='${root}/DPS/${step}?idr=fixture-123'">Sim</button></div>`;
+        `<button onclick="setTimeout(()=>document.querySelector('#warning').style.display='block',25)">Avançar</button><div id="warning" class="jconfirm-box" style="display:none">Os dados já informados para os passos subsequentes serão perdidos. Deseja continuar?<button onclick="location.href='${root}/DPS/${step}'+(location.search||'?idr=fixture-123')">Sim</button></div>`;
     const note: PortalNote = {
         competencia: '2026-11-29',
         descricao: 'Serviço da fixture',
@@ -240,20 +240,24 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
             }
             if (url.searchParams.has('early')) { await route.fallback(); return; }
             if (url.pathname.endsWith('/NFSe/Index')) issued++;
+            if (mode === 'batch_uncertain' && issued === 1 && url.pathname.endsWith('/NFSe/Index')) {
+                await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: `${header}<main id="main-content"><p class="alert-warning">Endereço incompleto na primeira nota da fixture</p></main>` });
+                return;
+            }
             if (url.pathname.endsWith('/NFSe/Index') || url.pathname.includes('/Notas/Visualizar/Index/')) {
                 await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: `${header}<main id="main-content">Chave de acesso: ${key}<a href="${root}/Notas/Download/NFSe/${key}">XML</a><div id="nfse">12.345.678/0001-90 100 - NFS-e Gerada</div></main>` });
                 return;
             }
             if (url.pathname.endsWith('/EmitirNFSe')) summaries++;
             const tampered = mode === 'summary_changed' && summaries >= 3 ? 'Resumo alterado' : '';
-            const pageHeader = mode === 'identity_changed' && summaries >= 3 ? header.replace('12.345.678/0001-90', '98.765.432/0001-00') : header;
+            const pageHeader = ((mode === 'identity_changed' && summaries >= 3) || (mode === 'batch_identity' && summaries >= 3 && url.pathname.endsWith('/Pessoas'))) ? header.replace('12.345.678/0001-90', '98.765.432/0001-00') : header;
             const body = url.pathname.endsWith('/Pessoas')
                 ? people
                 : url.pathname.endsWith('/Servico')
                   ? service
                   : url.pathname.endsWith('/Tributacao')
                     ? tax
-                    : `<p>52998224725 29/11/2026 10,00 Serviço da fixture ${tampered}</p><button id="btnProsseguir" value="DPS" onclick="location.href='${root}/DPS/NFSe/Index?idr=fixture-123'">Emitir NFS-e</button>`;
+                    : `<p>52998224725 29/11/2026 10,00 Serviço da fixture ${tampered}</p><button id="btnProsseguir" value="DPS" onclick="location.href='${root}/DPS/NFSe/Index'+(location.search||'?idr=fixture-123')">Emitir NFS-e</button>`;
             await route.fulfill({
                 status: 200,
                 contentType: 'text/html; charset=utf-8',
@@ -261,13 +265,38 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
             });
         });
         };
-        const command: NoteInput = { access, action: 'salvar', draftId: null, expectedHash: null, note };
+        const batch = mode.startsWith('batch_');
+        const session = { operadoraId: 1, empresaId: 20, loteId: 10, token: '11111111-1111-4111-8111-111111111111', notaId: 1 };
+        const command: NoteInput = { access, action: 'salvar', draftId: null, expectedHash: null, note,
+            ...(batch ? { session } : {}) };
         if (mode !== 'save') {
             const events: NoteEvent[] = [];
             const send = (event: NoteEvent) => { events.push(event); };
             if (mode === 'single_save') await runWebNote(command, send, fixture);
             else {
                 async function* commands() {
+                    if (batch) {
+                        yield command;
+                        const firstSave = events.find((event) => event.event === 'result')!;
+                        assert.equal(firstSave.ok, true);
+                        const emit = { ...command, action: 'emitir', draftId: 'fixture-123', expectedHash: firstSave.hash };
+                        yield emit;
+                        assert.equal(events.filter((event) => event.event === 'result').at(-1)?.ok, mode !== 'batch_uncertain');
+                        if (mode === 'batch_replay') { yield emit; return; }
+                        if (mode === 'batch_note_replay') { yield command; return; }
+                        const nextSession = { ...session, notaId: 2,
+                            loteId: mode === 'batch_lote' ? 11 : session.loteId,
+                            empresaId: mode === 'batch_empresa' ? 21 : session.empresaId,
+                            operadoraId: mode === 'batch_escritorio' ? 2 : session.operadoraId,
+                            token: mode === 'batch_token' ? '22222222-2222-4222-8222-222222222222' : session.token };
+                        const second = { ...command, session: nextSession, draftId: mode === 'batch_draft_replay' ? 'fixture-123' : 'fixture-second-123' };
+                        yield second;
+                        if (mode !== 'batch_session' && mode !== 'batch_uncertain') return;
+                        const saved = events.filter((event) => event.event === 'result').at(-1)!;
+                        assert.equal(saved.ok, true);
+                        yield { ...second, action: 'emitir', expectedHash: saved.hash };
+                        return;
+                    }
                     yield command;
                     const saved = events.find((event) => event.event === 'result');
                     assert.equal(saved?.ok, true);
@@ -288,6 +317,20 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
             }
             const results = events.filter((event) => event.event === 'result');
             assert.equal(logins, 1, 'uma autenticação por nota, inclusive ao preparar e emitir');
+            if (batch) {
+                assert.equal(results.length, (mode === 'batch_session' || mode === 'batch_uncertain') ? 4 : 3, JSON.stringify(results.map(({ code, field, message }) => ({ code, field, message }))));
+                assert.equal(results[0]?.sessionReused, false);
+                assert.equal(results.slice(1).every((result) => result.sessionReused === true), true);
+                assert.equal(results[1]?.ok, mode !== 'batch_uncertain');
+                assert.equal(results.at(-1)?.ok, mode === 'batch_session' || mode === 'batch_uncertain');
+                assert.equal(issued, mode === 'batch_session' || mode === 'batch_uncertain' ? 2 : 1);
+                if (mode !== 'batch_session' && mode !== 'batch_uncertain') assert.equal(results.at(-1)?.attempted, false);
+                if (mode === 'batch_uncertain') {
+                    assert.equal(results[1]?.attempted, true);
+                    assert.equal(results[1]?.sessionReusable, true);
+                }
+                return;
+            }
             assert.equal(results[0]?.ok, true);
             assert.equal(results[0]?.sessionReused, false);
             assert.equal(typeof results[0]?.durationMs, 'number');

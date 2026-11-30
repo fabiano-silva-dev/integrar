@@ -15,6 +15,21 @@ class SessaoPortalNfse
 
     private bool $encerrada = false;
 
+    private bool $reutilizavel = true;
+
+    private int $duracaoMaxima = 300;
+
+    public function __construct(int $duracaoMaxima = 300)
+    {
+        $this->duracaoMaxima = max(300, min(880, $duracaoMaxima));
+    }
+
+    public function podeReutilizar(): bool
+    {
+        return ! $this->encerrada && $this->reutilizavel
+            && ($this->processo === null || $this->processo->isRunning());
+    }
+
     protected function criarProcesso(InputStream $entrada): Process
     {
         $runner = base_path('scripts/automacao-fiscal/runner');
@@ -22,7 +37,8 @@ class SessaoPortalNfse
         return new Process(['node', $runner.'/dist/nfse-note-session-cli.js'], $runner, [
             'PLAYWRIGHT_BROWSERS_PATH' => config('automacao_fiscal.playwright_browsers_path', '/var/cache/integrar-playwright'),
             'DEBUG' => false, 'PWDEBUG' => false, 'NODE_OPTIONS' => false,
-        ], $entrada, 300);
+            'NFSE_SESSION_TIMEOUT_MS' => (string) (($this->duracaoMaxima - 15) * 1000),
+        ], $entrada, $this->duracaoMaxima);
     }
 
     public function executar(#[\SensitiveParameter] array $dados, callable $evento): array
@@ -59,6 +75,10 @@ class SessaoPortalNfse
                         continue;
                     }
                     if (($linha['event'] ?? '') === 'result') {
+                        $this->reutilizavel = ($linha['sessionReusable'] ?? false) === true;
+                        if (($linha['ok'] ?? false) !== true && ! $this->reutilizavel) {
+                            $this->encerrar();
+                        }
                         return $linha + ['started' => $resultado['started']];
                     }
                     if ((($linha['event'] ?? '') === 'draft' && preg_match('/^[A-Za-z0-9+=\/_-]{8,500}$/D', $linha['id'] ?? ''))

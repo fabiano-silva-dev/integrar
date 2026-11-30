@@ -319,6 +319,111 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->assertFalse($this->nota->refresh()->portal['tentativa_emissao']);
     }
 
+    public function test_lote_reaproveita_sessao_entre_notas_e_confere_contexto_em_cada_comando(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $segunda = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), array_replace($this->dados, ['valor'=>'20.00']));
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao, $segunda->id => $segunda->versao], '');
+        $sessoes = [];
+        $notas = [];
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->times(4)->andReturnUsing(function ($entrada, $evento, $sessao) use (&$sessoes, &$notas, $lote) {
+            $sessoes[] = $sessao;
+            $notas[] = $entrada['session']['notaId'];
+            $this->assertSame((int) $this->empresa->empresa_operadora_id, $entrada['session']['operadoraId']);
+            $this->assertSame($this->empresa->id, $entrada['session']['empresaId']);
+            $this->assertSame($lote->id, $entrada['session']['loteId']);
+            $this->assertSame($lote->fresh()->emissao['token'], $entrada['session']['token']);
+            if ($entrada['action'] === 'salvar') {
+                $evento(['event'=>'draft','id'=>'rascunho-fixture-'.$entrada['session']['notaId']]);
+                return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','hash'=>str_repeat('a',64),'summary'=>'Resumo'];
+            }
+            return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','key'=>str_repeat('1',50),'sessionReused'=>true];
+        });
+        $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
+        $svc->iniciar($this->empresa->id, $lote->id);
+        $svc->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $this->nota->id, $lote->fresh()->emissao['token'], 900);
+        $this->assertSame('concluido', $lote->fresh()->status);
+        $this->assertSame([$this->nota->id,$this->nota->id,$segunda->id,$segunda->id], $notas);
+        foreach ($sessoes as $sessao) $this->assertSame($sessoes[0], $sessao);
+        $this->assertFalse($sessoes[0]->podeReutilizar());
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Nfse\EmitirNotaLoteJob::class, 1);
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Nfse\EmitirNotaLoteJob::class,
+            fn ($job) => $job->timeout === 900 && $job->timeout < config('queue.connections.database.retry_after'));
+    }
+
+    public function test_reaproveitamento_do_lote_revalida_usuario_antes_da_proxima_nota(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $segunda = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), array_replace($this->dados, ['valor'=>'20.00']));
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao, $segunda->id => $segunda->versao], '');
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->twice()->andReturnUsing(function ($entrada, $evento) {
+            if ($entrada['action'] === 'salvar') {
+                $evento(['event'=>'draft','id'=>'rascunho-fixture-123']);
+                return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','hash'=>str_repeat('a',64),'summary'=>'Resumo'];
+            }
+            auth()->user()->update(['ativo'=>false]);
+            return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','key'=>str_repeat('1',50)];
+        });
+        $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
+        $svc->iniciar($this->empresa->id, $lote->id);
+        $svc->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $this->nota->id, $lote->fresh()->emissao['token'], 900);
+        $this->assertSame('emitida', $this->nota->fresh()->status);
+        $this->assertSame('em_lote', $segunda->fresh()->status);
+        $this->assertSame('erro', $lote->fresh()->emissao['itens'][$segunda->id]['status']);
+    }
+
+    public function test_reinicio_da_fila_encerra_sessao_apos_nota_e_preserva_continuacao(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $segunda = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), array_replace($this->dados, ['valor'=>'20.00']));
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao, $segunda->id => $segunda->versao], '');
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->twice()->andReturnUsing(function ($entrada, $evento) {
+            if ($entrada['action'] === 'salvar') {
+                $evento(['event'=>'draft','id'=>'rascunho-fixture-123']);
+                return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','hash'=>str_repeat('a',64),'summary'=>'Resumo'];
+            }
+            \Illuminate\Support\Facades\Cache::forever('illuminate:queue:restart', 'reinicio-simulado');
+            return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','key'=>str_repeat('1',50)];
+        });
+        $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
+        $svc->iniciar($this->empresa->id, $lote->id);
+        $svc->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $this->nota->id, $lote->fresh()->emissao['token'], 900);
+        $this->assertSame('emitida', $this->nota->fresh()->status);
+        $this->assertSame('pendente', $lote->fresh()->emissao['itens'][$segunda->id]['status']);
+        \Illuminate\Support\Facades\Queue::assertPushed(\App\Jobs\Nfse\EmitirNotaLoteJob::class, 2);
+    }
+
+    public function test_timeout_do_bloco_protege_nota_em_execucao_e_preserva_primeira_emitida(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $segunda = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), array_replace($this->dados, ['valor'=>'20.00']));
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao, $segunda->id => $segunda->versao], '');
+        $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->times(3)->andReturnUsing(function ($entrada, $evento) use ($lote, $segunda, $svc) {
+            if ($entrada['action'] === 'salvar') {
+                $evento(['event'=>'draft','id'=>'rascunho-fixture-'.$entrada['session']['notaId']]);
+                if ($entrada['session']['notaId'] === $segunda->id)
+                    $svc->interromper($this->empresa->empresa_operadora_id,$this->empresa->id,$lote->id,$this->nota->id,$lote->fresh()->emissao['token']);
+                return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','hash'=>str_repeat('a',64),'summary'=>'Resumo'];
+            }
+            return ['ok'=>true,'code'=>'ACCESS_CONFIRMED','key'=>str_repeat('1',50)];
+        });
+        $svc->iniciar($this->empresa->id, $lote->id);
+        $svc->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $this->nota->id, $lote->fresh()->emissao['token'], 900);
+        $this->assertSame('interrompido', $lote->fresh()->status);
+        $this->assertSame('emitida', $lote->fresh()->emissao['itens'][$this->nota->id]['status']);
+        $this->assertSame('incerta', $lote->fresh()->emissao['itens'][$segunda->id]['status']);
+        $execucao = $lote->fresh()->emissao;
+        $execucao['itens'][$segunda->id] = ['status'=>'processando','job_origem'=>$segunda->id];
+        $lote->update(['status'=>'emitindo','emissao'=>$execucao]);
+        $svc->interromper($this->empresa->empresa_operadora_id,$this->empresa->id,$lote->id,$this->nota->id,$execucao['token']);
+        $this->assertSame('emitindo', $lote->fresh()->status, 'Falha de um job anterior não interrompe a continuação.');
+    }
+
     public function test_emissao_incerta_do_lote_nao_e_reenviada(): void
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);

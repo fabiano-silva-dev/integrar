@@ -10,6 +10,7 @@ use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -153,9 +154,26 @@ class EmissaoLoteNfse
         return null;
     }
 
-    public function processar(int $operadoraId, int $empresaId, int $loteId, int $notaId, string $token): void
+    public function processar(int $operadoraId, int $empresaId, int $loteId, int $notaId, string $token, int $tempoMaximo = 340): void
     {
-        $execucao = DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token) {
+        $inicio = hrtime(true);
+        $reinicioFila = Cache::get('illuminate:queue:restart');
+        $notaInicial = $notaId;
+        $sessao = new SessaoPortalNfse($tempoMaximo - 20);
+        try {
+            do {
+                $notaId = $this->processarNota($operadoraId, $empresaId, $loteId, $notaId, $token, $sessao, $notaInicial,
+                    fn () => $sessao->podeReutilizar() && (hrtime(true) - $inicio) / 1000000000 < $tempoMaximo - 360
+                        && Cache::get('illuminate:queue:restart') === $reinicioFila);
+            } while ($notaId !== null);
+        } finally {
+            $sessao->encerrar();
+        }
+    }
+
+    private function processarNota(int $operadoraId, int $empresaId, int $loteId, int $notaId, string $token, SessaoPortalNfse $sessao, int $notaInicial, callable $continuar): ?int
+    {
+        $execucao = DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token, $notaInicial) {
             $lote = $this->query($operadoraId, $empresaId, $loteId)->lockForUpdate()->first();
             $e = $lote?->emissao ?? [];
             if (! $lote || $lote->status !== 'emitindo' || ($e['token'] ?? '') !== $token
@@ -164,15 +182,15 @@ class EmissaoLoteNfse
                 return null;
             }
             $e['itens'][$notaId]['status'] = 'processando';
+            $e['itens'][$notaId]['job_origem'] = $notaInicial;
             $lote->update(['emissao' => $e]);
 
             return $e;
         });
         if (! $execucao) {
-            return;
+            return null;
         }
 
-        $sessao = new SessaoPortalNfse;
         $guard = Auth::guard();
         $usuarioAnterior = $guard->user();
         $sessaoAnterior = session()->only(['operadora_context_id', 'empresa_selecionada_id']);
@@ -208,7 +226,6 @@ class EmissaoLoteNfse
         } catch (\Throwable) {
             // Não registrar exceções que possam incluir credenciais.
         } finally {
-            $sessao->encerrar();
             $nota = Nota::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('empresa_id', $empresaId)->where('lote_id', $loteId)->find($notaId);
             if ($nota && ($nota->status === 'emitida' || in_array($nota->portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($nota->portal['tentativa_emissao']))) {
                 $resultado = $this->resultadoNota($nota);
@@ -217,21 +234,26 @@ class EmissaoLoteNfse
             session($sessaoAnterior);
             $usuarioAnterior ? $guard->setUser($usuarioAnterior) : $guard->forgetUser();
         }
-        DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token, $resultado) {
+        return DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token, $resultado, $continuar) {
             $lote = $this->query($operadoraId, $empresaId, $loteId)->lockForUpdate()->first();
             $e = $lote?->emissao ?? [];
             if (! $lote || $lote->status !== 'emitindo' || ($e['token'] ?? '') !== $token || ($e['itens'][$notaId]['status'] ?? '') !== 'processando') {
-                return;
+                return null;
             }
             $e['itens'][$notaId] = $resultado + ['versao' => $e['itens'][$notaId]['versao'], 'finalizado_em' => now()->toDateTimeString()];
             $proxima = $this->proxima($e);
             if ($proxima !== null) {
                 $lote->update(['emissao' => $e]);
+                // Reservar até 300s de portal e margem para concluir outra nota antes do timeout da fila.
+                if ($continuar()) {
+                    return $proxima;
+                }
                 $this->despachar($operadoraId, $empresaId, $loteId, $proxima, $token);
             } else {
                 $e['fim'] = now()->toDateTimeString();
                 $lote->update(['emissao' => $e, 'status' => collect($e['itens'])->every(fn ($i) => $i['status'] === 'emitida') ? 'concluido' : 'com_pendencias']);
             }
+            return null;
         });
     }
 
@@ -253,6 +275,13 @@ class EmissaoLoteNfse
         DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token) {
             $lote = $this->query($operadoraId, $empresaId, $loteId)->lockForUpdate()->first();
             $e = $lote?->emissao ?? [];
+            // Um timeout no bloco deve proteger a nota que estava em execução, não a primeira já concluída.
+            foreach ($e['itens'] ?? [] as $id => $item) {
+                if (($item['status'] ?? '') === 'processando' && (int) ($item['job_origem'] ?? $id) === $notaId) {
+                    $notaId = (int) $id;
+                    break;
+                }
+            }
             if (! $lote || $lote->status !== 'emitindo' || ($e['token'] ?? '') !== $token || ! in_array($e['itens'][$notaId]['status'] ?? '', ['processando', 'pendente'], true)) {
                 return;
             }

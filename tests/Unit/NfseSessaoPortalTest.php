@@ -9,6 +9,31 @@ use Symfony\Component\Process\Process;
 
 class NfseSessaoPortalTest extends TestCase
 {
+    public function test_mesmo_processo_atende_varias_notas_e_fechamento_libera_recursos(): void
+    {
+        $sessao = $this->sessao(<<<'PHP'
+            while (($line = fgets(STDIN)) !== false) {
+                $input = json_decode($line, true);
+                echo json_encode(['event'=>'result','ok'=>true,'code'=>'ACCESS_CONFIRMED',
+                    'pid'=>getmypid(),'nota'=>$input['nota'],'sessionReusable'=>true])."\n";
+            }
+            PHP);
+        try {
+            $pid = null;
+            foreach ([1, 1, 2, 2, 3, 3] as $nota) {
+                $resultado = $sessao->executar(['nota'=>$nota], fn () => null);
+                $this->assertTrue($resultado['ok']);
+                $this->assertSame($nota, $resultado['nota']);
+                $this->assertTrue($sessao->podeReutilizar());
+                $pid ??= $resultado['pid'];
+                $this->assertSame($pid, $resultado['pid']);
+            }
+        } finally {
+            $sessao->encerrar();
+        }
+        $this->assertFalse($sessao->podeReutilizar());
+    }
+
     private function sessao(string $script): SessaoPortalNfse
     {
         return new class($script) extends SessaoPortalNfse
@@ -20,6 +45,30 @@ class NfseSessaoPortalTest extends TestCase
                 return new Process([PHP_BINARY, '-r', $this->script], null, null, $entrada, 10);
             }
         };
+    }
+
+    public function test_pendencia_preserva_sessao_confirmada_para_outra_nota(): void
+    {
+        $sessao = $this->sessao(<<<'PHP'
+            fgets(STDIN);
+            echo json_encode(['event'=>'result','ok'=>false,'code'=>'UNAVAILABLE','attempted'=>true,
+                'pid'=>getmypid(),'sessionReusable'=>true])."\n";
+            fgets(STDIN);
+            echo json_encode(['event'=>'result','ok'=>true,'code'=>'ACCESS_CONFIRMED',
+                'pid'=>getmypid(),'sessionReusable'=>true])."\n";
+            fgets(STDIN);
+            PHP);
+        try {
+            $primeira = $sessao->executar(['nota'=>1], fn () => null);
+            $this->assertFalse($primeira['ok']);
+            $this->assertTrue($primeira['attempted']);
+            $this->assertTrue($sessao->podeReutilizar());
+            $segunda = $sessao->executar(['nota'=>2], fn () => null);
+            $this->assertTrue($segunda['ok']);
+            $this->assertSame($primeira['pid'], $segunda['pid']);
+        } finally {
+            $sessao->encerrar();
+        }
     }
 
     public function test_dois_comandos_usam_mesmo_processo_e_resultados_ficam_separados(): void

@@ -1,4 +1,4 @@
-import type { BrowserContext, Page } from 'playwright';
+import type { BrowserContext, Page, Request, Response } from 'playwright';
 import { z } from 'zod';
 import { assertCompanyIdentity, testWebAccess, webAccessSchema } from './WebAccess.js';
 import { assertMunicipalitiesAvailable, issuePortalNote, noteSchema, NoteFailure, savePortalNote } from './NotaPortal.js';
@@ -16,6 +16,13 @@ export const noteInputSchema = z
             .regex(/^[a-f0-9]{64}$/)
             .nullable(),
         note: noteSchema,
+        session: z.object({
+            operadoraId: z.number().int().positive(),
+            empresaId: z.number().int().positive(),
+            loteId: z.number().int().positive(),
+            token: z.string().uuid(),
+            notaId: z.number().int().positive(),
+        }).strict().optional(),
     })
     .strict();
 export type NoteInput = z.infer<typeof noteInputSchema>;
@@ -49,16 +56,18 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
             // Diagnóstico auxiliar; ignorar URLs que não puderem ser interpretadas.
         }
     };
-    page.on('requestfailed', (request) => {
+    const requestFailed = (request: Request): void => {
         const error = request.failure()?.errorText ?? '';
         if (error === 'net::ERR_ABORTED') return;
         registerNetwork(request.url(), request.method(), request.resourceType(),
             /BLOCKED_BY_CLIENT/i.test(error) ? 'BLOCKED_BY_CLIENT' : 'NETWORK_ERROR');
-    });
-    page.on('response', (response) => {
+    };
+    const responseReceived = (response: Response): void => {
         if (response.status() >= 400)
             registerNetwork(response.url(), response.request().method(), response.request().resourceType(), String(response.status()));
-    });
+    };
+    page.on('requestfailed', requestFailed);
+    page.on('response', responseReceived);
     try {
         if (input.action === 'salvar') {
             const saved = await savePortalNote(
@@ -157,6 +166,9 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
         } catch {
             // Captura auxiliar; não modifica o resultado fiscal.
         }
+    } finally {
+        page.off('requestfailed', requestFailed);
+        page.off('response', responseReceived);
     }
 
     return {

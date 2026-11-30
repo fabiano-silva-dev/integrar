@@ -17,7 +17,9 @@ async function* commands(): AsyncGenerator<unknown> {
 }
 try {
     process.stdin.setEncoding('utf8');
-    await runNoteSession(commands(), send);
+    const configured = Number(process.env.NFSE_SESSION_TIMEOUT_MS ?? 285000);
+    const timeoutMs = Number.isInteger(configured) && configured >= 30000 && configured <= 885000 ? configured : 285000;
+    await runNoteSession(commands(), send, undefined, timeoutMs);
 } catch {
     // Uma interrupção sem resultado de emissão continua incerta no PHP.
     send({ event: 'result', ok: false, code: 'UNAVAILABLE' });
