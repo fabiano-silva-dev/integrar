@@ -195,4 +195,60 @@ class NfseEnderecoImportacaoTest extends TestCase
         $this->assertSame('Centro', $e['bairro']);
         $this->assertSame('', $e['municipio']);
     }
+
+    public function test_separa_municipio_com_hifen_e_cep_sem_numero(): void
+    {
+        $svc = $this->servico();
+        $casos = [
+            ['R. Cel. Benjamin Branco, nº 1173, Centro - RESERVA/PR - CEP', 'R. Cel. Benjamin Branco', '1173', 'Centro', 'RESERVA', 'PR', ''],
+            ['R. Antônio Mourthe Sampaio, nº 302, AP A, Curiango - CURVELO/MG -', 'R. Antônio Mourthe Sampaio', '302', 'Curiango', 'CURVELO', 'MG', 'AP A'],
+            ['Rua 7 de Setembro, 120, Centro, Santa Maria – RS, CEP', 'Rua 7 de Setembro', '120', 'Centro', 'Santa Maria', 'RS', ''],
+        ];
+        foreach ($casos as [$texto, $rua, $numero, $bairro, $cidade, $uf, $complemento]) {
+            $r = $svc->local($texto);
+            $this->assertSame([$rua, $numero, $bairro, $cidade, $uf, $complemento, ''], [
+                $r['logradouro'], $r['numero'], $r['bairro'], $r['municipio'], $r['uf'], $r['complemento'], $r['cep'],
+            ]);
+        }
+    }
+
+    public function test_municipio_e_ibge_sao_identificados_mesmo_sem_cep_encontrado(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['https://viacep.com.br/ws/PR/*' => Http::response([])]);
+        $svc = $this->servico();
+        $texto = 'R. Cel. Benjamin Branco, nº 1173, Centro - RESERVA/PR - CEP';
+        $r = $svc->completar(12, [2 => ['texto' => $texto, 'campos' => $svc->local($texto)]])[2];
+        $this->assertSame('Reserva', $r['municipio']);
+        $this->assertSame('PR', $r['uf']);
+        $this->assertSame(app(\App\Services\Nfse\MunicipiosIbge::class)->porNome('Reserva', 'PR'), $r['codigo_municipio_ibge']);
+        $this->assertNotEmpty($r['codigo_municipio_ibge']);
+        $this->assertSame('', $r['cep']);
+        Http::assertSent(fn (Request $req) => str_contains(rawurldecode($req->url()), '/PR/Reserva/'));
+    }
+
+    public function test_ia_extrai_cidade_e_uf_literais_sem_aceitar_inventadas(): void
+    {
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste'], 'services.geoapify.key' => null]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://viacep.com.br/ws/PR/*' => Http::response([]),
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode(['linhas' => [
+                    ['linha' => 2, 'municipio' => 'Reserva', 'uf' => 'PR', 'logradouro' => 'Rua das Flores', 'numero' => '120', 'bairro' => 'Centro'],
+                    ['linha' => 3, 'municipio' => 'Curvelo', 'uf' => 'MG', 'logradouro' => 'Rua inventada', 'numero' => '999', 'bairro' => 'Inventado'],
+                ]])]]]]],
+            ]),
+        ]);
+        $svc = $this->servico('chave-teste');
+        $a = 'Rua das Flores 120 Centro Reserva PR';
+        $b = 'Rua do Sol 84';
+        $r = $svc->completar(12, [2 => ['texto' => $a, 'campos' => $svc->local($a)], 3 => ['texto' => $b, 'campos' => $svc->local($b)]]);
+        $this->assertSame('Reserva', $r[2]['municipio']);
+        $this->assertSame('PR', $r[2]['uf']);
+        $this->assertNotEmpty($r[2]['codigo_municipio_ibge']);
+        $this->assertSame('', $r[3]['municipio']);
+        $this->assertSame('', $r[3]['uf']);
+        $this->assertSame('', $r[3]['codigo_municipio_ibge']);
+    }
 }

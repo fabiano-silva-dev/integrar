@@ -409,12 +409,17 @@ class ImportarPlanilha extends Component
     public function tentarNovamenteEnderecos(): void
     {
         abort_unless($this->linhaEdicao === null, 422);
+        $r = $this->planilhaOriginal();
+        app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
         foreach ($this->enderecos as $linha => $e) {
-            if ($e['origem'] !== 'ajuste manual' && (filled($e['aviso']) || array_filter(EnderecoImportacaoNfse::OBRIGATORIOS, fn ($c) => blank($e[$c])))) {
+            if ($e['origem'] !== 'ajuste manual' && isset($r['linhas'][$linha])
+                && (filled($e['aviso']) || array_filter(EnderecoImportacaoNfse::OBRIGATORIOS, fn ($c) => blank($e[$c])))) {
+                // Refazer a separação a partir da fonte, em vez de perpetuar campos interpretados incorretamente.
+                $this->enderecos[$linha] = $this->entradaEndereco($r['linhas'][$linha])['campos'];
                 unset($this->enderecosProcessados[$linha]);
             }
         }
-        $this->completarEnderecos();
+        $this->completarLoteEnderecos($r);
     }
 
     private function completarLoteEnderecos(array $r): void
