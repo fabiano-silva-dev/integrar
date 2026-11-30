@@ -75,38 +75,57 @@
                 <h2 class="font-bold border-t pt-4">Reforma Tributária — IBS/CBS</h2>
                 <label class="block text-sm max-w-xl">Preenchimento do grupo IBS/CBS<select wire:model.live="form.ibscbs" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="dispensado">Dispensado conforme regra aplicável</option><option value="exigido">Exigido</option><option value="indefinido">A definir</option></select></label>
                 @php
-                    $opcoesComboClassificacao = [];
-                    $metodoClassificacao = 'escolherClassificacao';
-                    $fecharClassificacao = true;
-                    if (! $classificacaoEscolhida && blank($form['cclass_trib'] ?? null)) {
-                        if (mb_strlen(trim($buscaClassificacao)) >= 2 || filled($form['cst'] ?? null)) {
-                            $opcoesComboClassificacao = $opcoesClasse->map(fn ($classe) => ['valor' => $classe->cclass_trib, 'titulo' => $classe->cclass_trib.' — '.$classe->descricao, 'detalhe' => $classe->cst.' — '.$classe->descricao_cst])->all();
-                        } else {
-                            $opcoesComboClassificacao = $tipos->map(fn ($tipo) => ['valor' => $tipo->cst, 'titulo' => $tipo->cst.' — '.$tipo->descricao_cst, 'detalhe' => ''])->all();
-                            $metodoClassificacao = 'escolherTipo';
-                            $fecharClassificacao = false;
-                        }
-                    }
-                    $opcoesComboIndicador = $indicadores->map(fn ($indicador) => ['valor' => $indicador->codigo, 'titulo' => $indicador->codigo.' — '.(string) \Illuminate\Support\Str::of($indicador->descricao)->before(' | ')->replace(["\r", "\n"], ' '), 'detalhe' => ''])->all();
-                    $rotuloIndicador = $indicadorEscolhido ? $indicadorEscolhido->codigo.' — '.(string) \Illuminate\Support\Str::of($indicadorEscolhido->descricao)->before(' | ')->replace(["\r", "\n"], ' ') : '';
+                    $opcoesComboClassificacao = $opcoesClasse->map(fn ($classe) => ['valor' => $classe->cclass_trib, 'titulo' => $classe->cclass_trib.' — '.$classe->descricao, 'detalhe' => $classe->descricao_cst])->all();
+                    $opcoesComboIndicador = $indicadores->map(fn ($indicador) => ['valor' => $indicador->codigo, 'titulo' => $indicador->codigo.' — '.\App\Services\Nfse\CatalogoIndicadoresNfse::rotuloOperacao($indicador->descricao), 'detalhe' => ''])->all();
+                    $rotuloIndicador = $indicadorEscolhido ? $indicadorEscolhido->codigo.' — '.\App\Services\Nfse\CatalogoIndicadoresNfse::rotuloOperacao($indicadorEscolhido->descricao) : '';
                 @endphp
+                <label class="block text-sm font-medium">Código de Situação Tributária (CST)
+                    <select wire:model.live="form.cst" class="block w-full rounded-md border-gray-300">
+                        <option value="">Selecione o CST</option>
+                        @if(filled($form['cst']) && !$tipos->contains('cst', $form['cst']))<option value="{{ $form['cst'] }}">{{ $form['cst'] }} — Indisponível na competência</option>@endif
+                        @foreach($tipos as $tipo)<option value="{{ $tipo->cst }}">{{ $tipo->cst }} — {{ \App\Services\Nfse\CatalogoTributarioNfse::rotuloCst($tipo->cst, $tipo->descricao_cst) }}</option>@endforeach
+                    </select>
+                </label>
+                @if($tipos->isEmpty())<p class="text-sm text-amber-900">Não há situações tributárias disponíveis na competência. Confira a vigência e a instalação do catálogo fiscal.</p>@endif
                 <div>
-                    <p class="text-sm font-medium">Código de Situação Tributária (CST) e classificação tributária (cClassTrib)</p>
-                    @if(filled($form['cclass_trib'] ?? null) && ! $classificacaoEscolhida)
+                    <p class="text-sm font-medium">Código de Classificação Tributária (cClassTrib)</p>
+                    @if(blank($form['cst']))
+                        <p class="text-sm text-gray-600">Selecione primeiro o CST.</p>
+                    @elseif(filled($form['cclass_trib'] ?? null) && ! $classificacaoEscolhida)
                         <div class="mt-1 flex items-start justify-between gap-3 border border-amber-300 rounded-md p-3 bg-amber-50">
-                            <p class="text-sm text-amber-900">A classificação desta versão não está disponível na competência.</p>
+                            <p class="text-sm text-amber-900">{{ $form['cclass_trib'] }} — classificação indisponível na competência.</p>
                             <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm shrink-0">Trocar</button>
                         </div>
                     @else
-                        @if(filled($form['cst'] ?? null) && ! $classificacaoEscolhida)
-                            <div class="mt-1 flex items-center justify-between">
-                                <span class="text-sm text-gray-600">{{ $form['cst'] }} — {{ $opcoesClasse->first()->descricao_cst ?? '' }}</span>
-                                <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm">Voltar</button>
-                            </div>
-                        @endif
-                        <x-nfse.combobox :selecionado="(bool) $classificacaoEscolhida" :rotulo="$classificacaoEscolhida ? $classificacaoEscolhida->cclass_trib.' — '.$classificacaoEscolhida->descricao : ''" busca-model="buscaClassificacao" :busca-valor="$buscaClassificacao" :resultados="$opcoesComboClassificacao" :selecionar-method="$metodoClassificacao" limpar-method="limparClassificacao" :fechar="$fecharClassificacao" placeholder="Busque pela situação, por exemplo imunidade" vazio="Nenhuma situação encontrada." :sem-resultados="! $classificacaoEscolhida && $opcoesComboClassificacao === []" />
+                        <x-nfse.combobox :selecionado="(bool) $classificacaoEscolhida" :rotulo="$classificacaoEscolhida ? $classificacaoEscolhida->cclass_trib.' — '.$classificacaoEscolhida->descricao : ''" busca-model="buscaClassificacao" :busca-valor="$buscaClassificacao" :resultados="$opcoesComboClassificacao" selecionar-method="escolherClassificacao" limpar-method="limparClassificacao" :largo="true" placeholder="Busque código ou descrição da classificação" vazio="Nenhuma classificação deste CST encontrada." :sem-resultados="! $classificacaoEscolhida && $opcoesComboClassificacao === []" />
+                    @endif
+                    @if($classificacaoEscolhida)
+                        <div class="grid grid-cols-2 gap-3 mt-3">
+                            <div class="border border-gray-200 rounded-md p-3 text-sm">Redução IBS: <strong>{{ $classificacaoEscolhida->reducao_ibs !== null ? number_format((float) $classificacaoEscolhida->reducao_ibs, 2, ',', '.').'%' : 'Não informada' }}</strong></div>
+                            <div class="border border-gray-200 rounded-md p-3 text-sm">Redução CBS: <strong>{{ $classificacaoEscolhida->reducao_cbs !== null ? number_format((float) $classificacaoEscolhida->reducao_cbs, 2, ',', '.').'%' : 'Não informada' }}</strong></div>
+                        </div>
                     @endif
                 </div>
+                @if($servicoNbs)
+                    <div>
+                        <p class="text-sm font-medium">Item da NBS correspondente ao serviço prestado</p>
+                        @if($erroCatalogoNbs)
+                            <p class="text-sm text-amber-900">Catálogo NBS indisponível. Confira a instalação dos recursos oficiais.</p>
+                        @elseif($alterandoNbs)
+                            <x-nfse.combobox :selecionado="filled($nbsPendente)" :rotulo="$nbsPendente ? $nbsPendente.' — '.$descricaoNbsPendente : ''" busca-model="buscaNbs" :busca-valor="$buscaNbs" :resultados="$opcoesNbs" selecionar-method="escolherNbs" limpar-method="limparNbsPendente" :largo="true" placeholder="Busque qualquer NBS pelo código ou descrição" vazio="Nenhuma NBS encontrada." :sem-resultados="$opcoesNbs === []" />
+                            <div class="flex flex-wrap gap-2 mt-2">
+                                <button type="button" wire:click="salvarNbs" @disabled(!$nbsPendente) wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">Salvar NBS no serviço</button>
+                                <button type="button" wire:click="cancelarNbs" class="text-blue-700">Cancelar alteração</button>
+                            </div>
+                        @else
+                            <div class="flex items-center gap-3 border border-gray-300 rounded-md p-3">
+                                <span class="flex-1 text-sm">{{ $servicoNbs->nbs ? $servicoNbs->nbs.' — '.($descricaoNbs ?? 'Código não localizado no catálogo') : 'NBS não configurada' }}</span>
+                                @if($servicoNbs->ativo)<button type="button" wire:click="alterarNbs" class="text-blue-700 text-sm">Selecionar / alterar NBS</button>@endif
+                            </div>
+                        @endif
+                        <p class="text-sm text-gray-600">A NBS pertence ao cadastro do serviço, não à versão do perfil. Notas anteriores preservam seus dados.</p>
+                    </div>
+                @endif
                 <div>
                     <p class="text-sm font-medium">Código indicador da operação (cIndOp)</p>
                     @if(filled($form['ind_op'] ?? null) && ! $indicadorEscolhido)
@@ -115,9 +134,10 @@
                             <button type="button" wire:click="limparIndicador" class="text-blue-700 text-sm shrink-0">Trocar</button>
                         </div>
                     @else
-                        <x-nfse.combobox :selecionado="(bool) $indicadorEscolhido" :rotulo="$rotuloIndicador" busca-model="buscaIndicador" :busca-valor="$buscaIndicador" :resultados="$opcoesComboIndicador" selecionar-method="escolherIndicador" limpar-method="limparIndicador" placeholder="Busque a operação, por exemplo local ou exportação" vazio="Nenhum indicador encontrado." :sem-resultados="! $indicadorEscolhido && $opcoesComboIndicador === []" />
+                        <x-nfse.combobox :selecionado="(bool) $indicadorEscolhido" :rotulo="$rotuloIndicador" busca-model="buscaIndicador" :busca-valor="$buscaIndicador" :resultados="$opcoesComboIndicador" selecionar-method="escolherIndicador" limpar-method="limparIndicador"  :largo="true" placeholder="Busque código ou descrição da operação" vazio="Nenhum indicador encontrado." :sem-resultados="! $indicadorEscolhido && $opcoesComboIndicador === []" />
                     @endif
                 </div>
+                @if($indicadorEscolhido)<p class="text-sm text-gray-600">{{ $indicadorEscolhido->fundamento }}</p>@endif
                 <h2 class="font-bold border-t pt-4">Percentuais aproximados de tributos (não são alíquotas de retenção)</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @foreach(['pTotTribFed'=>'Federal','pTotTribEst'=>'Estadual','pTotTribMun'=>'Municipal'] as $campo=>$label)

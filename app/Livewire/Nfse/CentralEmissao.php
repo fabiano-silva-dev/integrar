@@ -432,6 +432,9 @@ class CentralEmissao extends Component
             abort_unless($this->editandoId, 422, 'Salve o serviço antes de configurar a tributação.');
             Servico::daEmpresa($empresa)->findOrFail($this->editandoId);
         }
+        if ($aba === 'dados' && $this->abaServico === 'tributacao' && $this->editandoId) {
+            $this->form['nbs'] = Servico::daEmpresa($empresa)->findOrFail($this->editandoId)->nbs;
+        }
         $this->abaServico = $aba;
     }
 
@@ -511,9 +514,18 @@ class CentralEmissao extends Component
         }
     }
 
+    public function updatedNotaTributacaoCst($codigo): void
+    {
+        if (blank($codigo) || ! str_starts_with((string) ($this->nota['tributacao']['cclass_trib'] ?? ''), (string) $codigo)) {
+            $this->nota['tributacao']['cclass_trib'] = '';
+        }
+    }
+
     public function updatedNotaTributacaoCclassTrib($codigo): void
     {
-        $this->nota['tributacao']['cst'] = preg_match('/^\d{6}$/D', (string) $codigo) ? substr((string) $codigo, 0, 3) : '';
+        if (preg_match('/^\d{6}$/D', (string) $codigo)) {
+            $this->nota['tributacao']['cst'] = substr((string) $codigo, 0, 3);
+        }
     }
 
     public function salvarRascunhoNota(): void
@@ -664,7 +676,7 @@ class CentralEmissao extends Component
             if ($this->aba === 'notas') {
                 if ($this->formularioAberto) {
                     $tomadores = Tomador::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'documento']);
-                    $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'codigo']);
+                    $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'codigo', 'nbs']);
                     $opcoesTomador = ComboboxNfse::filtrar($tomadores, $this->buscaTomador, fn ($t) => $t->id, fn ($t) => $t->nome, fn ($t) => $t->documento);
                     $opcoesServico = ComboboxNfse::filtrar($servicos, $this->buscaServico, fn ($s) => $s->id, fn ($s) => $s->codigo.' — '.$s->nome);
                 }

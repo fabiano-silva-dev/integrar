@@ -51,6 +51,13 @@ class CatalogoIndicadoresNfse
     }
 
     /** Seleção pela data de emissão/consulta, não pela competência do serviço. */
+    public static function rotuloOperacao(string $descricao): string
+    {
+        $partes = explode(' | ', $descricao);
+        // O Anexo C separa natureza, descrição, local e instruções técnicas do XML.
+        return trim(preg_replace('/\s+/u', ' ', count($partes) >= 3 ? $partes[0].' — '.$partes[2] : $descricao));
+    }
+
     public function atual(): ?stdClass
     {
         return DB::table('nfse_indop_versoes')->whereNotNull('restrita_desde')

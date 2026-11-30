@@ -303,4 +303,30 @@ class CadastroEmissoraParaTeste extends GerenciadorEmpresas
         $servico = app(PreparacaoNfse::class)->salvarServico($this->destino->id, null, ['codigo' => 'TRIB2', 'nome' => 'Serviço externo', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
         Livewire::test(PerfisTributarios::class, ['servicoFixoId' => $servico->id, 'empresaEsperadaId' => $this->empresa->id])->assertNotFound();
     }
+
+    public function test_nbs_da_tributacao_atualiza_o_mesmo_cadastro_do_servico(): void
+    {
+        $servico = app(PreparacaoNfse::class)->salvarServico($this->empresa->id, null, ['codigo' => 'NBS1', 'nome' => 'Serviço jurídico', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $this->actingAs($this->operador);
+        Livewire::test(PerfisTributarios::class, ['servicoFixoId' => $servico->id, 'empresaEsperadaId' => $this->empresa->id])
+            ->call('novoPerfil')->call('alterarNbs')->set('buscaNbs', '113019000')
+            ->call('escolherNbs', '113019000')->call('salvarNbs')->assertHasNoErrors();
+        $this->assertSame('113019000', $servico->refresh()->nbs);
+    }
+
+    public function test_cst_200_exibe_rotulo_geral_e_filtra_classificacao(): void
+    {
+        $catalogo = app(\App\Services\Nfse\CatalogoTributarioNfse::class);
+        $csv = implode(';', $catalogo::CABECALHO)."\n"
+            ."000;Tributação integral;000001;Integral;2026-01-01;;1;1;0.00;0.00\n"
+            ."200;Alíquota zero;200001;Zero;2026-01-01;;1;1;100.00;100.00\n"
+            ."200;Alíquota reduzida em 30%;200052;Profissões intelectuais;2026-01-01;;1;1;30.00;30.00\n";
+        $catalogo->importar($csv, 'svrs', 'Teste CST separado', now()->toDateString(), hash('sha256', $csv));
+        Livewire::test(PerfisTributarios::class)->call('novoPerfil')->set('padraoServicos', true)->set('vigencia', '2026-11')
+            ->assertSee('200 — Alíquota reduzida')->call('escolherTipo', '200')
+            ->assertSet('form.cclass_trib', null)->set('buscaClassificacao', '200052')
+            ->call('escolherClassificacao', '200052')->assertSet('form.cst', '200')
+            ->assertSee('30,00%')->call('limparClassificacao')->assertSet('form.cst', '200')
+            ->call('escolherClassificacao', '000001')->assertStatus(422);
+    }
 }

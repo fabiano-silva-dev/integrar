@@ -140,6 +140,26 @@ class PreparacaoNfse
         });
     }
 
+    public function salvarNbsServico(int $empresaId, int $servicoId, ?string $nbs, ?string $nbsAnterior): Servico
+    {
+        abort_unless($this->podeConfigurarEmpresa(), 403);
+        $empresa = $this->empresa($empresaId);
+        Validator::make(['nbs' => $nbs], ['nbs' => 'nullable|digits:9'])->validate();
+        if (filled($nbs) && app(CatalogoServicosNfse::class)->descricao('nbs', $nbs) === null) {
+            throw ValidationException::withMessages(['nbs' => 'Selecione uma NBS existente no catálogo oficial.']);
+        }
+
+        return DB::transaction(function () use ($empresa, $servicoId, $nbs, $nbsAnterior) {
+            $this->bloquearEmpresa($empresa);
+            $registro = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($servicoId);
+            if (($registro->nbs ?: null) !== $nbsAnterior) {
+                throw ValidationException::withMessages(['nbs' => 'A NBS foi alterada em outra tela. Reabra o cadastro.']);
+            }
+
+            return $this->persistir($registro, $empresa, ['nbs' => $nbs]);
+        });
+    }
+
     public function salvarRascunho(int $empresaId, string $intencao, array $dados, ?int $notaId = null, ?int $versao = null): Nota
     {
         $empresa = $this->empresa($empresaId);

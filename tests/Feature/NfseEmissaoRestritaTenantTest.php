@@ -367,7 +367,8 @@ class NfseEmissaoRestritaTenantTest extends TestCase
             ->call('novoPerfil')->set('padraoServicos', true)->set('vigencia', '2026-11')
             ->assertSee('CST fictício')->assertDontSee('Vedado teste')
             ->call('escolherTipo', '000')
-            ->assertSet('form.cst', '000')->assertSet('form.cclass_trib', '000001')
+            ->assertSet('form.cst', '000')->assertSet('form.cclass_trib', null)
+            ->call('escolherClassificacao', '000001')->assertSet('form.cclass_trib', '000001')
             ->assertSee('Permitido teste')->assertSet('form.ibscbs', '')->assertSet('confirmado', false)
             ->assertSet('versaoRevisada', (int) $v->id);
     }

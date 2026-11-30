@@ -54,6 +54,17 @@ class CatalogoTributarioNfse
         });
     }
 
+    /** Rótulo da situação, não da redução particular de uma classificação. */
+    public static function rotuloCst(string $cst, string $descricao): string
+    {
+        return match ($cst) {
+            '010' => 'Tributação com alíquotas uniformes',
+            '011' => 'Tributação com alíquotas uniformes reduzidas',
+            '200' => 'Alíquota reduzida',
+            default => $descricao,
+        };
+    }
+
     public function atual(): ?stdClass
     {
         return DB::table('nfse_catalogo_versoes')->orderByDesc('publicada_em')->orderByDesc('id')->first();

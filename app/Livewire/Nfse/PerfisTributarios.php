@@ -9,6 +9,7 @@ use App\Models\Nfse\Servico;
 use App\Services\Nfse\AcessoEmissaoNfse;
 use App\Services\Nfse\CatalogoTributarioNfse;
 use App\Services\Nfse\CatalogoIndicadoresNfse;
+use App\Services\Nfse\CatalogoServicosNfse;
 use Illuminate\Support\Facades\DB;
 use App\Services\Nfse\PerfisTributariosNfse;
 use App\Services\Nfse\PreparacaoNfse;
@@ -42,6 +43,17 @@ class PerfisTributarios extends Component
     public string $buscaClassificacao = '';
 
     public string $buscaIndicador = '';
+
+    public string $buscaNbs = '';
+
+    #[Locked]
+    public ?string $nbsPendente = null;
+
+    #[Locked]
+    public ?string $nbsAnterior = null;
+
+    #[Locked]
+    public bool $alterandoNbs = false;
 
     #[Locked]
     public ?int $versaoRevisada = null;
@@ -90,7 +102,7 @@ class PerfisTributarios extends Component
     public function voltarListagem(): void
     {
         $this->formularioAberto = false;
-        $this->reset('form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'versaoRevisada', 'versaoIndopRevisada');
+        $this->reset('form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs', 'versaoRevisada', 'versaoIndopRevisada');
         if ($this->servicoFixoId !== null) {
             $this->servicoId = (string) $this->servicoFixoId;
         }
@@ -99,15 +111,19 @@ class PerfisTributarios extends Component
 
     public function updated(string $campo): void
     {
-        if (! in_array($campo, ['confirmado', 'buscaClassificacao', 'buscaIndicador'], true)) {
+        if (! in_array($campo, ['confirmado', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs'], true)) {
             $this->confirmado = false;
+        }
+        if ($campo === 'servicoId') {
+            $this->reset('buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs');
         }
         if ($campo === 'form.regime' && $this->form['regime'] !== 'simples_nacional') {
             $this->form['regApTribSN'] = null;
         }
         if ($campo === 'form.cst') {
             $classe = (string) ($this->form['cclass_trib'] ?? '');
-            if ($classe !== '' && ! str_starts_with($classe, (string) $this->form['cst'])) {
+            $this->buscaClassificacao = '';
+            if ($classe !== '' && (blank($this->form['cst']) || ! str_starts_with($classe, (string) $this->form['cst']))) {
                 $this->form['cclass_trib'] = null;
             }
             $this->versaoRevisada = filled($this->form['cst']) || filled($this->form['cclass_trib'])
@@ -145,11 +161,6 @@ class PerfisTributarios extends Component
         abort_unless($this->formularioAberto, 422);
         $itens = $this->classificacoesVigentes()->where('cst', $cst)->values();
         abort_unless($itens->isNotEmpty(), 422, 'Selecione uma classificação da lista.');
-        if ($itens->count() === 1) {
-            $this->aplicarClassificacao($itens->first());
-
-            return;
-        }
         $this->form['cst'] = $cst;
         $this->form['cclass_trib'] = null;
         $this->buscaClassificacao = '';
@@ -161,7 +172,7 @@ class PerfisTributarios extends Component
     {
         $this->empresa();
         abort_unless($this->formularioAberto, 422);
-        $item = $this->classificacoesVigentes()->firstWhere('cclass_trib', $codigo);
+        $item = $this->classificacoesVigentes()->where('cst', (string) $this->form['cst'])->firstWhere('cclass_trib', $codigo);
         abort_unless($item, 422, 'Selecione uma classificação da lista.');
         $this->aplicarClassificacao($item);
     }
@@ -170,9 +181,9 @@ class PerfisTributarios extends Component
     {
         $this->empresa();
         abort_unless($this->formularioAberto, 422);
-        $this->form['cst'] = $this->form['cclass_trib'] = null;
+        $this->form['cclass_trib'] = null;
         $this->buscaClassificacao = '';
-        $this->versaoRevisada = null;
+        $this->versaoRevisada = filled($this->form['cst']) ? $this->versaoCatalogo() : null;
         $this->confirmado = false;
     }
 
@@ -195,6 +206,57 @@ class PerfisTributarios extends Component
         $this->buscaIndicador = '';
         $this->versaoIndopRevisada = null;
         $this->confirmado = false;
+    }
+
+    private function servicoParaNbs(): Servico
+    {
+        $empresa = $this->empresa();
+        abort_unless($this->formularioAberto && ctype_digit($this->servicoId) && (int) $this->servicoId > 0, 422);
+        abort_unless($this->servicoFixoId === null || (int) $this->servicoId === $this->servicoFixoId, 403);
+
+        return Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail((int) $this->servicoId);
+    }
+
+    public function alterarNbs(): void
+    {
+        $servico = $this->servicoParaNbs();
+        $this->nbsAnterior = $servico->nbs ?: null;
+        $this->nbsPendente = null;
+        $this->buscaNbs = '';
+        $this->alterandoNbs = true;
+        $this->confirmado = false;
+    }
+
+    public function escolherNbs(string $codigo): void
+    {
+        $this->servicoParaNbs();
+        abort_unless($this->alterandoNbs && preg_match('/^\d{9}$/D', $codigo)
+            && app(CatalogoServicosNfse::class)->descricao('nbs', $codigo) !== null, 422);
+        $this->nbsPendente = $codigo;
+        $this->buscaNbs = '';
+    }
+
+    public function limparNbsPendente(): void
+    {
+        $this->servicoParaNbs();
+        abort_unless($this->alterandoNbs, 422);
+        $this->nbsPendente = null;
+    }
+
+    public function cancelarNbs(): void
+    {
+        $this->reset('buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs');
+        $this->resetValidation('nbs');
+    }
+
+    public function salvarNbs(): void
+    {
+        $servico = $this->servicoParaNbs();
+        abort_unless($this->alterandoNbs && filled($this->nbsPendente), 422);
+        app(PreparacaoNfse::class)->salvarNbsServico($this->empresaId, $servico->id, $this->nbsPendente, $this->nbsAnterior);
+        $this->cancelarNbs();
+        $this->confirmado = false;
+        session()->flash('nfse_perfil_mensagem', 'NBS atualizada no cadastro do serviço.');
     }
 
     private function aplicarClassificacao(object $item): void
@@ -262,6 +324,10 @@ class PerfisTributarios extends Component
         abort_unless($this->formularioAberto, 422);
         abort_unless($this->servicoFixoId === null || $this->servicoId === (string) $this->servicoFixoId, 403);
         $this->validate(['confirmado' => 'accepted', 'servicoId' => 'nullable|integer|min:1']);
+        if ($this->alterandoNbs) {
+            $this->addError('nbs', 'Salve ou cancele a alteração da NBS antes de registrar a versão tributária.');
+            return;
+        }
         $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
         app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada, true, $this->servicoId === '' && ! $this->padraoServicos);
         $this->voltarListagem();
@@ -293,9 +359,12 @@ class PerfisTributarios extends Component
         $servicoFixo = null;
         $cfg = null;
         $tipos = $opcoesClasse = $indicadores = $referencias = $referenciasIndop = collect();
-        $classificacaoEscolhida = $indicadorEscolhido = null;
+        $classificacaoEscolhida = $indicadorEscolhido = $servicoNbs = null;
+        $opcoesNbs = [];
+        $descricaoNbs = $descricaoNbsPendente = null;
+        $erroCatalogoNbs = false;
         if ($empresa) {
-            $servicos = Servico::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'codigo', 'ativo']);
+            $servicos = Servico::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'codigo', 'ativo', 'nbs', 'codigo_tributacao_nacional']);
             $servicoFixo = $this->servicoFixoId !== null ? $servicos->firstWhere('id', $this->servicoFixoId) : null;
             abort_unless($this->servicoFixoId === null || $servicoFixo, 404);
             $perfis = PerfilTributario::daEmpresa($empresa)
@@ -305,12 +374,29 @@ class PerfisTributarios extends Component
             if ($this->formularioAberto) {
                 $vigentes = $this->classificacoesVigentes();
                 $tipos = $vigentes->unique('cst')->values();
-                $classificacaoEscolhida = filled($this->form['cclass_trib']) ? $vigentes->firstWhere('cclass_trib', $this->form['cclass_trib']) : null;
+                $classesCst = $vigentes->where('cst', (string) $this->form['cst'])->values();
+                $classificacaoEscolhida = filled($this->form['cclass_trib']) ? $classesCst->firstWhere('cclass_trib', $this->form['cclass_trib']) : null;
                 if ($classificacaoEscolhida === null) {
                     $termo = trim($this->buscaClassificacao);
                     $opcoesClasse = mb_strlen($termo) >= 2
-                        ? $vigentes->filter(fn ($item) => $this->corresponde($item->cst.' '.$item->cclass_trib.' '.$item->descricao_cst.' '.$item->descricao, $termo))->take(15)->values()
-                        : (filled($this->form['cst']) ? $vigentes->where('cst', $this->form['cst'])->values() : collect());
+                        ? $classesCst->filter(fn ($item) => $this->corresponde($item->cclass_trib.' '.$item->descricao, $termo))->values()
+                        : $classesCst;
+                }
+                $servicoNbs = $servicos->firstWhere('id', (int) $this->servicoId);
+                if ($servicoNbs) {
+                    try {
+                        $catalogoNbs = app(CatalogoServicosNfse::class);
+                        $descricaoNbs = $catalogoNbs->descricao('nbs', (string) $servicoNbs->nbs);
+                        if ($this->alterandoNbs) {
+                            $descricaoNbsPendente = $catalogoNbs->descricao('nbs', (string) $this->nbsPendente);
+                            $listaNbs = trim($this->buscaNbs) === ''
+                                ? $catalogoNbs->buscarNbsDoNacional((string) $servicoNbs->codigo_tributacao_nacional, '')
+                                : $catalogoNbs->buscar('nbs', $this->buscaNbs);
+                            $opcoesNbs = array_map(fn ($item) => ['valor' => $item['codigo'], 'titulo' => $item['codigo'].' — '.$item['descricao'], 'detalhe' => ''], $listaNbs);
+                        }
+                    } catch (\RuntimeException) {
+                        $erroCatalogoNbs = true;
+                    }
                 }
                 $listaIndicadores = $this->indicadoresVigentes();
                 $indicadorEscolhido = filled($this->form['ind_op']) ? $listaIndicadores->firstWhere('codigo', $this->form['ind_op']) : null;
@@ -332,7 +418,7 @@ class PerfisTributarios extends Component
         return view('livewire.nfse.perfis-tributarios', compact(
             'empresa', 'servicos', 'servicoFixo', 'perfis', 'cfg', 'tipos', 'opcoesClasse',
             'classificacaoEscolhida', 'indicadores', 'indicadorEscolhido',
-            'referencias', 'referenciasIndop'
+            'referencias', 'referenciasIndop', 'servicoNbs', 'opcoesNbs', 'descricaoNbs', 'descricaoNbsPendente', 'erroCatalogoNbs'
         ))->layout($this->layout);
     }
 }
