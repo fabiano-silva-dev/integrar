@@ -143,13 +143,13 @@
                 <div @if(count($enderecosProcessados)<count($enderecos) && $linhaEdicao === null) wire:poll.8s="completarEnderecos" @endif class="mt-3 p-3 rounded-md border border-blue-200 bg-blue-50 text-sm">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div><strong>Reconhecimento de endereços</strong> · {{ count($enderecosProcessados) }} de {{ count($enderecos) }} processados
-                            <p class="text-xs text-gray-600 mt-1">CEP/UF por leitura local; município e IBGE por consulta de CEP. {{ ($ia['gemini'] || $ia['groq']) ? 'IA disponível para interpretar endereços ambíguos.' : 'IA não configurada. A leitura local e a consulta de CEP continuam disponíveis.' }} Somente o texto do endereço (sem nome, CPF e valor das demais colunas) é enviado à IA.</p>
+                            <p class="text-xs text-gray-600 mt-1">CEP, município e IBGE por consulta postal. Se faltar CEP, o sistema tenta localizar pelo logradouro e suas variações. {{ ($ia['gemini'] || $ia['groq']) ? 'IA disponível para interpretar endereços ambíguos.' : 'IA não configurada. A leitura local e a consulta de CEP continuam disponíveis.' }} Somente o texto do endereço (sem nome, CPF e valor das demais colunas) é enviado à IA.</p>
                         </div>
                         <div class="flex flex-wrap gap-2">
                             @if(count($enderecosProcessados)<count($enderecos))
                                 <button type="button" wire:click="completarEnderecos" wire:loading.attr="disabled" @disabled($linhaEdicao !== null) class="bg-blue-600 text-white px-3 py-2 rounded-md">Completar próximos endereços agora</button>
                             @else
-                                <button type="button" wire:click="tentarNovamenteEnderecos" wire:loading.attr="disabled" @disabled($linhaEdicao !== null) class="text-blue-700">Consultar pendências novamente</button>
+                                <button type="button" wire:click="tentarNovamenteEnderecos" wire:loading.attr="disabled" @disabled($linhaEdicao !== null) class="text-blue-700">Localizar CEPs faltantes / consultar pendências</button>
                             @endif
                         </div>
                     </div>
@@ -211,6 +211,19 @@
                         @endforeach
                     </div>
                     <button type="button" wire:click="consultarCepEdicao" wire:loading.attr="disabled" class="text-sm font-medium text-blue-700">Consultar CEP e preencher endereço</button>
+                    <button type="button" wire:click="localizarCepEdicao" wire:loading.attr="disabled" class="text-sm font-medium text-blue-700">Localizar CEP pelo endereço</button>
+                    <p wire:loading wire:target="localizarCepEdicao" class="text-sm text-gray-600">Pesquisando logradouro e variações...</p>
+                    @if($opcoesCepEdicao)
+                        <div class="border rounded-md bg-white p-3 space-y-2">
+                            <p class="font-medium text-sm">Selecione o CEP correto. Confira bairro, trecho e número do imóvel.</p>
+                            @foreach($opcoesCepEdicao as $opcao)
+                                <button type="button" wire:key="cep-opcao-{{ $opcao['cep'] }}" wire:click="escolherCepEdicao('{{ $opcao['cep'] }}')" class="block w-full text-left p-2 border-b text-sm text-blue-700">
+                                    {{ substr($opcao['cep'],0,5).'-'.substr($opcao['cep'],5) }} — {{ $opcao['logradouro'] }} · {{ $opcao['bairro'] }} · {{ $opcao['municipio'] }}/{{ $opcao['uf'] }}
+                                    @if(filled($opcao['trecho']))<span class="text-gray-600"> — {{ $opcao['trecho'] }}</span>@endif
+                                </button>
+                            @endforeach
+                        </div>
+                    @endif
                     @if(filled($enderecos[$linhaEdicao]['aviso'] ?? null))
                         <p class="text-sm text-red-700">{{ $enderecos[$linhaEdicao]['aviso'] }}</p>
                     @endif

@@ -80,6 +80,9 @@ class ImportarPlanilha extends Component
     public bool $confirmarEndereco = false;
 
     #[Locked]
+    public array $opcoesCepEdicao = [];
+
+    #[Locked]
     public array $enderecos = [];
 
     #[Locked]
@@ -103,6 +106,10 @@ class ImportarPlanilha extends Component
 
     public function updated(string $nome): void
     {
+        if (str_starts_with($nome, 'edicaoEndereco.')) {
+            $this->opcoesCepEdicao = [];
+            $this->confirmarEndereco = false;
+        }
         if ($nome === 'edicaoEndereco.codigo_municipio_ibge') {
             $this->aplicarMunicipioEdicao();
         }
@@ -399,9 +406,46 @@ class ImportarPlanilha extends Component
         app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
         abort_unless(isset($r['linhas'][$linha]), 404);
         $this->linhaEdicao = $linha;
+        $this->opcoesCepEdicao = [];
         $this->confirmarEndereco = false;
         $this->edicao = $r['linhas'][$linha];
         $this->edicaoEndereco = array_intersect_key($this->enderecos[$linha] ?? $this->entradaEndereco($r['linhas'][$linha])['campos'], array_flip(EnderecoImportacaoNfse::CAMPOS));
+    }
+
+    public function localizarCepEdicao(): void
+    {
+        abort_unless($this->linhaEdicao !== null, 422);
+        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $this->resetValidation('endereco.cep');
+        $this->opcoesCepEdicao = [];
+        $svc = app(EnderecoImportacaoNfse::class);
+        $busca = $svc->localizarCeps((int) $empresa->empresa_operadora_id, [$this->linhaEdicao => $this->edicaoEndereco])[$this->linhaEdicao];
+        if ($busca['seguro']) {
+            $this->aplicarOpcaoCep($busca['seguro']);
+        } else {
+            $this->opcoesCepEdicao = $busca['opcoes'];
+            if (! $this->opcoesCepEdicao) {
+                $this->addError('endereco.cep', $busca['aviso']);
+            }
+        }
+    }
+
+    public function escolherCepEdicao(string $cep): void
+    {
+        abort_unless($this->linhaEdicao !== null, 422);
+        app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $opcao = collect($this->opcoesCepEdicao)->firstWhere('cep', $cep);
+        abort_unless($opcao, 422, 'Consulte novamente as opções de CEP.');
+        $this->aplicarOpcaoCep($opcao);
+    }
+
+    private function aplicarOpcaoCep(array $opcao): void
+    {
+        $e = app(EnderecoImportacaoNfse::class)->aplicarCepEncontrado($this->edicaoEndereco, $opcao);
+        $this->edicaoEndereco = array_intersect_key($e, array_flip(EnderecoImportacaoNfse::CAMPOS));
+        $this->opcoesCepEdicao = [];
+        $this->confirmarEndereco = true;
+        $this->resetValidation('endereco.cep');
     }
 
     public function consultarCepEdicao(): void
@@ -513,6 +557,7 @@ class ImportarPlanilha extends Component
     public function fecharEdicao(): void
     {
         $this->linhaEdicao = null;
+        $this->opcoesCepEdicao = [];
         $this->edicao = $this->edicaoEndereco = [];
         $this->confirmarEndereco = false;
     }

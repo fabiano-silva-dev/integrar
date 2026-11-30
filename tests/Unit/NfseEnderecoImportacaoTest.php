@@ -88,4 +88,48 @@ class NfseEnderecoImportacaoTest extends TestCase
         $this->assertStringContainsString('diverge', $r['aviso']);
         Cache::forget('nfse:cep:v1:97010000');
     }
+
+    public function test_localiza_cep_sem_inventar_e_preserva_numero(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['https://viacep.com.br/ws/RS/*' => Http::response([[
+            'cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            'logradouro' => 'Avenida Presidente Vargas', 'bairro' => 'Centro', 'complemento' => '',
+        ]])]);
+        $svc = $this->servico();
+        $e = $svc->local('', ['municipio' => 'Santa Maria', 'uf' => 'RS', 'logradouro' => 'Av. Pres. Vargas', 'bairro' => 'Centro', 'numero' => '120', 'complemento' => 'Sala 2']);
+        $r = $svc->completar(12, [2 => ['texto' => '', 'campos' => $e]])[2];
+        $this->assertSame('97010000', $r['cep']);
+        $this->assertSame('Avenida Presidente Vargas', $r['logradouro']);
+        $this->assertSame('120', $r['numero']);
+        $this->assertSame('Sala 2', $r['complemento']);
+        $this->assertSame('4316907', $r['codigo_municipio_ibge']);
+    }
+
+    public function test_nao_escolhe_cep_quando_ha_trechos_distintos(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake(['https://viacep.com.br/ws/RS/*' => Http::response([
+            ['cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907', 'logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'complemento' => 'até 100'],
+            ['cep' => '97010-001', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907', 'logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'complemento' => 'de 101 ao fim'],
+        ])]);
+        $r = $this->servico()->localizarCeps(12, [2 => ['municipio' => 'Santa Maria', 'uf' => 'RS', 'logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'numero' => '80']])[2];
+        $this->assertNull($r['seguro']);
+        $this->assertCount(2, $r['opcoes']);
+    }
+
+    public function test_sugestao_ia_apenas_consulta_cep_e_exige_revisao_de_grafia_divergente(): void
+    {
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://viacep.com.br/ws/RS/*' => fn (Request $r) => str_contains(rawurldecode($r->url()), 'Bozano')
+                ? Http::response([['cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907', 'logradouro' => 'Rua Doutor Bozano', 'bairro' => 'Centro', 'complemento' => '']])
+                : Http::response([]),
+            'https://generativelanguage.googleapis.com/*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => json_encode(['linhas' => [['linha' => 2, 'variantes' => ['Rua Doutor Bozano']]]])]]]]]]),
+        ]);
+        $r = $this->servico('chave-teste')->localizarCeps(12, [2 => ['municipio' => 'Santa Maria', 'uf' => 'RS', 'logradouro' => 'Dr. Bosano', 'bairro' => 'Centro']])[2];
+        $this->assertNull($r['seguro']);
+        $this->assertSame('97010000', $r['opcoes'][0]['cep']);
+    }
 }
