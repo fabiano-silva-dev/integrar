@@ -20,11 +20,15 @@
     </a>
 
     <div class="flex-1 min-w-0">
+        @unless($moduloNfse ?? false)
         @include('partials.seletor-contexto-pill', [
             'empresas' => $empresas ?? collect(),
             'empresaAtual' => $empresaAtual ?? null,
             'operadoras' => $operadoras ?? collect(),
         ])
+        @else
+            <span class="text-sm font-semibold text-gray-700">Central de Emissão de NFS-e</span>
+        @endunless
     </div>
 
     <div class="relative group shrink-0">
