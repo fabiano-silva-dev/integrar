@@ -16,6 +16,7 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1050
 const observe = p => {
     p.setDefaultTimeout(20000);
     p.on('pageerror', e => errors.push(e.message));
+    p.on('console', m => { if (m.type() === 'error' && !/status of 403/.test(m.text())) errors.push(m.text()); });
     p.on('response', r => { if (r.status() >= 400 && new URL(r.url()).origin === new URL(base).origin && !(expectedForbidden && r.status() === 403)) httpErrors.push(`${r.status()} ${r.url()}`); });
     p.on('dialog', d => d.accept());
 };
@@ -27,7 +28,7 @@ const ui = async (action, p = page) => {
     await Promise.all([p.waitForResponse(r => r.url().endsWith('/livewire/update') && r.request().method() === 'POST'), action()]);
     await p.waitForTimeout(200);
 };
-const shot = async name => { await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true }); screens.push(name); console.log('APROVADO', name); };
+const shot = async name => { await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true, animations: 'disabled' }); screens.push(name); console.log('APROVADO', name); };
 const login = async (email, p = page) => {
     await p.goto(base + '/login');
     await p.locator('[name="email"]').fill(email);
@@ -146,6 +147,8 @@ try {
     await denied;
     expectedForbidden = false;
     console.log('APROVADO duas abas: gravação obsoleta bloqueada por HTTP 403');
+    await otherTab.goto(base + '/nfse/acessos');
+    await otherTab.getByText('Nenhuma configuração cadastrada para este prestador.', { exact: true }).waitFor();
     await otherTab.close();
     const opContext = await browser.newContext({ viewport: { width: 1440, height: 1050 }, locale: 'pt-BR' });
     opContext.on('page', observe);

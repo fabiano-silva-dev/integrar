@@ -19,7 +19,7 @@ const ui = async action => {
     await Promise.all([page.waitForResponse(r => r.url().endsWith('/livewire/update') && r.request().method() === 'POST'), action()]);
     await page.waitForTimeout(100);
 };
-const screen = async name => { await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true }); console.log('APROVADO', name); };
+const screen = async name => { await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage: true, animations: 'disabled' }); console.log('APROVADO', name); };
 try {
     for (let i = 0; i < 40; i++) { try { await page.goto(base + '/login'); break; } catch { await page.waitForTimeout(250); } }
     await page.locator('[name="email"]').fill(fixture.email);
@@ -60,11 +60,19 @@ try {
     await field('form.descricao').fill('Descrição fictícia para testar códigos fiscais.');
     await ui(() => page.getByPlaceholder('Busque a atividade ou o código nacional', { exact: true }).fill('171401'));
     await page.getByPlaceholder('Busque a atividade ou o código nacional', { exact: true }).press('ArrowDown');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('wire:click')?.startsWith('escolherCodigoNacional'));
     await ui(() => page.keyboard.press('Enter'));
+    await page.getByPlaceholder('Busque a atividade ou o código nacional', { exact: true }).waitFor({ state: 'hidden' });
     await ui(() => page.getByPlaceholder('Pesquise o código ou a descrição da NBS', { exact: true }).fill('101011100'));
     await ui(() => page.getByRole('button', { name: /^101011100/ }).click());
     await ui(() => page.getByRole('button', { name: 'Salvar', exact: true }).click());
     await screen('servico-codigos-nbs');
+    await ui(() => page.getByRole('row').filter({ hasText: 'Serviço fictício B' }).getByRole('button', { name: 'Editar', exact: true }).click());
+    await field('form.nome').fill('Serviço fictício B revisado');
+    await field('form.descricao').fill('Descrição revisada na homologação visual.');
+    await ui(() => page.getByRole('button', { name: 'Salvar', exact: true }).click());
+    await page.getByRole('cell', { name: 'Serviço fictício B revisado', exact: true }).waitFor();
+    await screen('servico-editado');
 
     await page.goto(base + '/nfse/perfis-tributarios');
     await ui(() => page.getByRole('button', { name: '+ Novo perfil tributário', exact: true }).click());
