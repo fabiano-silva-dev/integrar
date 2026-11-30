@@ -42,6 +42,9 @@ class CentralEmissao extends Component
     public bool $formularioAberto = false;
 
     #[Locked]
+    public string $abaServico = 'dados';
+
+    #[Locked]
     public string $intencao = '';
 
     #[Locked]
@@ -139,6 +142,7 @@ class CentralEmissao extends Component
     {
         $this->resetValidation();
         $this->formularioAberto = false;
+        $this->abaServico = 'dados';
         $this->notaId = $this->notaVersao = null;
         $this->resumoNota = false;
         $this->secaoNota = 'todas';
@@ -412,22 +416,50 @@ class CentralEmissao extends Component
         session()->flash('nfse_mensagem', $quantidade.' códigos complementares carregados para o município da empresa.');
     }
 
-    public function salvarCadastro(): void
+    public function abrirTributacaoServico(int $id): void
+    {
+        abort_unless($this->aba === 'servicos' && app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $this->editar($id);
+        $this->selecionarAbaServico('tributacao');
+    }
+
+    public function selecionarAbaServico(string $aba): void
+    {
+        $empresa = $this->empresa();
+        abort_unless($this->formularioAberto && $this->aba === 'servicos' && in_array($aba, ['dados', 'tributacao'], true), 422);
+        if ($aba === 'tributacao') {
+            abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+            abort_unless($this->editandoId, 422, 'Salve o serviço antes de configurar a tributação.');
+            Servico::daEmpresa($empresa)->findOrFail($this->editandoId);
+        }
+        $this->abaServico = $aba;
+    }
+
+    public function salvarCadastro(bool $configurarTributacao = false): void
     {
         $empresa = $this->empresa();
         abort_unless($this->formularioAberto && in_array($this->aba, ['tomadores', 'servicos'], true), 422);
         $service = app(PreparacaoNfse::class);
+        if ($configurarTributacao) {
+            abort_unless($this->aba === 'servicos' && $service->podeConfigurarEmpresa(), 403);
+            abort_unless((bool) ($this->form['ativo'] ?? false), 422, 'Ative o serviço para configurar sua tributação.');
+        }
         if ($this->aba === 'tomadores' && ! $this->retemIssqn) {
             $this->form['inscricao_municipal'] = '';
         }
         $dados = array_map(fn ($valor) => $valor === '' ? null : $valor, $this->form);
-        match ($this->aba) {
+        $registro = match ($this->aba) {
             'tomadores' => $service->salvarTomador($empresa->id, $this->editandoId, $dados),
             'servicos' => $service->salvarServico($empresa->id, $this->editandoId, $dados),
             default => abort(404),
         };
-        $this->voltarListagem();
-        $this->resetPage();
+        if ($configurarTributacao) {
+            $this->editar($registro->id);
+            $this->selecionarAbaServico('tributacao');
+        } else {
+            $this->voltarListagem();
+            $this->resetPage();
+        }
         session()->flash('nfse_mensagem', 'Cadastro salvo.');
     }
 

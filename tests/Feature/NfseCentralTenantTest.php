@@ -283,4 +283,24 @@ class CadastroEmissoraParaTeste extends GerenciadorEmpresas
         $this->contextoNfse = true;
         $this->novaEmpresa();
     }
+
+    public function test_tributacao_embutida_abre_apenas_servico_selecionado(): void
+    {
+        $preparo = app(PreparacaoNfse::class);
+        $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'TRIB1', 'nome' => 'Serviço teste', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $this->actingAs($this->operador);
+        Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->call('mudarAba', 'servicos')->call('abrirTributacaoServico', $servico->id)
+            ->assertSet('abaServico', 'tributacao')->assertSet('editandoId', $servico->id);
+        Livewire::test(PerfisTributarios::class, ['servicoFixoId' => $servico->id, 'empresaEsperadaId' => $this->empresa->id])
+            ->call('novoPerfil')->assertSet('servicoId', (string) $servico->id)
+            ->assertSee('Tributação do ISSQN')->assertSee('Código de Situação Tributária')->assertSee('Código indicador da operação')
+            ->set('servicoId', '')->call('salvar')->assertForbidden();
+    }
+
+    public function test_tributacao_embutida_recusa_servico_de_outra_empresa(): void
+    {
+        $servico = app(PreparacaoNfse::class)->salvarServico($this->destino->id, null, ['codigo' => 'TRIB2', 'nome' => 'Serviço externo', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        Livewire::test(PerfisTributarios::class, ['servicoFixoId' => $servico->id, 'empresaEsperadaId' => $this->empresa->id])->assertNotFound();
+    }
 }

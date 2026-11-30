@@ -59,6 +59,15 @@
                     <h2 class="text-xl font-bold text-gray-800">{{ $editandoId ? 'Editar' : 'Cadastrar' }} {{ $aba === 'tomadores' ? 'tomador' : 'serviço' }}</h2>
                     <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
                 </div>
+                @if($aba === 'servicos' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+                    <div class="flex flex-wrap gap-2 mt-4 border-b border-gray-200 pb-3">
+                        <button type="button" wire:click="selecionarAbaServico('dados')" class="px-4 py-2 rounded-lg {{ $abaServico === 'dados' ? 'bg-blue-600 text-white' : 'bg-gray-50 text-gray-800' }}">Dados gerais</button>
+                        <button type="button" wire:click="selecionarAbaServico('tributacao')" @disabled(!$editandoId) class="px-4 py-2 rounded-lg disabled:opacity-50 {{ $abaServico === 'tributacao' ? 'bg-blue-600 text-white' : 'bg-gray-50 text-gray-800' }}">Tributação</button>
+                    </div>
+                @endif
+                @if($aba === 'servicos' && $abaServico === 'tributacao' && $editandoId)
+                    <livewire:nfse.perfis-tributarios :servico-fixo-id="$editandoId" :empresa-esperada-id="$empresa->id" :key="'nfse-tributacao-servico-'.$empresa->id.'-'.$editandoId" />
+                @else
                 <form wire:submit="salvarCadastro" class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                     @if($aba === 'tomadores')
                         @include('livewire.nfse.partials.form-tomador')
@@ -66,8 +75,15 @@
                         @include('livewire.nfse.partials.form-servico')
                     @endif
                     <label class="block text-sm"><input type="checkbox" wire:model="form.ativo"> Ativo</label>
-                    <div class="flex gap-2 md:col-span-3"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar</button><button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-lg">Cancelar</button></div>
+                    <div class="flex flex-wrap gap-2 md:col-span-3">
+                        <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar</button>
+                        @if($aba === 'servicos' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+                            <button type="button" wire:click="salvarCadastro(true)" wire:loading.attr="disabled" class="border border-gray-300 text-blue-700 px-4 py-2 rounded-lg">Salvar e configurar tributação</button>
+                        @endif
+                        <button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-lg">Cancelar</button>
+                    </div>
                 </form>
+                @endif
                 @else
                 <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
                     <h2 class="text-xl font-bold text-gray-800">{{ $aba === 'tomadores' ? 'Tomadores cadastrados' : 'Serviços cadastrados' }}</h2>
@@ -76,7 +92,7 @@
                 <div class="mt-3"><input type="search" wire:model.live.debounce.300ms="busca" placeholder="Pesquisar por nome ou código/documento" aria-label="Pesquisar cadastros" class="w-full rounded-md border-gray-300"></div>
                 <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Nome</th><th class="text-left p-3">{{ $aba === 'tomadores' ? 'CPF/CNPJ' : 'Código' }}</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
                     @forelse ($registros as $registro)
-                        <tr wire:key="{{ $aba }}-{{ $registro->id }}"><td class="p-3">{{ $registro->nome }}</td><td class="p-3">{{ $aba === 'tomadores' ? \App\Rules\CnpjOuCpfValido::format($registro->documento) : $registro->codigo }}</td><td class="p-3">{{ $registro->ativo ? 'Ativo' : 'Inativo' }}</td><td class="p-3"><button type="button" wire:click="editar({{ $registro->id }})" class="text-blue-600">Editar</button></td></tr>
+                        <tr wire:key="{{ $aba }}-{{ $registro->id }}"><td class="p-3">{{ $registro->nome }}</td><td class="p-3">{{ $aba === 'tomadores' ? \App\Rules\CnpjOuCpfValido::format($registro->documento) : $registro->codigo }}</td><td class="p-3">{{ $registro->ativo ? 'Ativo' : 'Inativo' }}</td><td class="p-3"><button type="button" wire:click="editar({{ $registro->id }})" class="text-blue-600">Editar</button>@if($aba === 'servicos' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa()) <button type="button" wire:click="abrirTributacaoServico({{ $registro->id }})" class="text-blue-600">Tributação</button>@endif</td></tr>
                     @empty <tr><td colspan="4" class="p-3 text-gray-600">Nenhum cadastro encontrado.</td></tr> @endforelse
                 </tbody></table></div>
                 {{ $registros->links() }}

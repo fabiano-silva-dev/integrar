@@ -28,6 +28,9 @@ class PerfisTributarios extends Component
     public ?int $empresaId = null;
 
     #[Locked]
+    public ?int $servicoFixoId = null;
+
+    #[Locked]
     public bool $formularioAberto = false;
 
     public string $servicoId = '';
@@ -57,13 +60,17 @@ class PerfisTributarios extends Component
         'fundamento' => '',
     ];
 
-    public function mount(): void
+    public function mount(?int $servicoFixoId = null, ?int $empresaEsperadaId = null): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
         $this->vigencia = now()->format('Y-m');
         if ($id = session('empresa_selecionada_id')) {
             $this->empresaId = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id)->id;
-
+        }
+        if ($servicoFixoId !== null) {
+            abort_unless($empresaEsperadaId && $this->empresaId === $empresaEsperadaId, 403);
+            $this->servicoFixoId = Servico::daEmpresa($this->empresa())->findOrFail($servicoFixoId)->id;
+            $this->servicoId = (string) $this->servicoFixoId;
         }
     }
 
@@ -73,6 +80,10 @@ class PerfisTributarios extends Component
         $this->voltarListagem();
         $this->vigencia = now()->format('Y-m');
         $this->form['regime'] = Configuracao::daEmpresa($empresa)->value('regime_tributario') ?? '';
+        if ($this->servicoFixoId !== null) {
+            Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($this->servicoFixoId);
+            $this->form['municipio_prestacao'] = (string) ($empresa->codigo_municipio_ibge ?? '');
+        }
         $this->formularioAberto = true;
     }
 
@@ -80,6 +91,9 @@ class PerfisTributarios extends Component
     {
         $this->formularioAberto = false;
         $this->reset('form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'versaoRevisada', 'versaoIndopRevisada');
+        if ($this->servicoFixoId !== null) {
+            $this->servicoId = (string) $this->servicoFixoId;
+        }
         $this->resetValidation();
     }
 
@@ -228,7 +242,9 @@ class PerfisTributarios extends Component
     {
         abort_unless(app(PreparacaoNfse::class)->podeGerenciarPerfis(), 403);
         $empresa = $this->empresa();
-        $perfil = PerfilTributario::daEmpresa($empresa)->findOrFail($id);
+        $perfil = PerfilTributario::daEmpresa($empresa)
+            ->when($this->servicoFixoId !== null, fn ($q) => $q->where('servico_id', $this->servicoFixoId))
+            ->findOrFail($id);
         $this->novoPerfil();
         $this->form = array_replace($this->form, array_intersect_key($perfil->dados, $this->form));
         $this->versaoRevisada = null;
@@ -244,11 +260,12 @@ class PerfisTributarios extends Component
     {
         $empresa = $this->empresa();
         abort_unless($this->formularioAberto, 422);
+        abort_unless($this->servicoFixoId === null || $this->servicoId === (string) $this->servicoFixoId, 403);
         $this->validate(['confirmado' => 'accepted', 'servicoId' => 'nullable|integer|min:1']);
         $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
         app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada, true, $this->servicoId === '' && ! $this->padraoServicos);
         $this->voltarListagem();
-        $this->resetPage();
+        $this->resetPage($this->servicoFixoId === null ? 'page' : 'perfisServicoPage');
         session()->flash('nfse_perfil_mensagem', 'Nova versão registrada. O cadastro não comprova enquadramento fiscal nem autorização de emissão.');
     }
 
@@ -273,12 +290,17 @@ class PerfisTributarios extends Component
         $empresa = $this->empresaId ? $this->empresa() : null;
         $servicos = collect();
         $perfis = null;
+        $servicoFixo = null;
         $cfg = null;
         $tipos = $opcoesClasse = $indicadores = $referencias = $referenciasIndop = collect();
         $classificacaoEscolhida = $indicadorEscolhido = null;
         if ($empresa) {
             $servicos = Servico::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'codigo', 'ativo']);
-            $perfis = PerfilTributario::daEmpresa($empresa)->orderByDesc('vigencia')->orderByDesc('id')->paginate(20);
+            $servicoFixo = $this->servicoFixoId !== null ? $servicos->firstWhere('id', $this->servicoFixoId) : null;
+            abort_unless($this->servicoFixoId === null || $servicoFixo, 404);
+            $perfis = PerfilTributario::daEmpresa($empresa)
+                ->when($this->servicoFixoId !== null, fn ($q) => $q->where('servico_id', $this->servicoFixoId))
+                ->orderByDesc('vigencia')->orderByDesc('id')->paginate(20, ['*'], $this->servicoFixoId === null ? 'page' : 'perfisServicoPage');
             $cfg = Configuracao::daEmpresa($empresa)->first();
             if ($this->formularioAberto) {
                 $vigentes = $this->classificacoesVigentes();
@@ -308,7 +330,7 @@ class PerfisTributarios extends Component
         }
 
         return view('livewire.nfse.perfis-tributarios', compact(
-            'empresa', 'servicos', 'perfis', 'cfg', 'tipos', 'opcoesClasse',
+            'empresa', 'servicos', 'servicoFixo', 'perfis', 'cfg', 'tipos', 'opcoesClasse',
             'classificacaoEscolhida', 'indicadores', 'indicadorEscolhido',
             'referencias', 'referenciasIndop'
         ))->layout($this->layout);
