@@ -51,7 +51,10 @@ class EmissaoLoteNfse
                 } else {
                     try {
                         app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota, atualizarCadastros: true);
-                        $itens[$nota->id] = ['status' => 'pendente', 'versao' => (int) $nota->versao];
+                        $faltantes = $this->camposEnderecoFaltantes($nota);
+                        $itens[$nota->id] = $faltantes
+                            ? ['status' => 'erro', 'versao' => (int) $nota->versao, 'codigo' => 'ENDERECO_INCOMPLETO', 'mensagem' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']
+                            : ['status' => 'pendente', 'versao' => (int) $nota->versao];
                     } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
                         $itens[$nota->id] = ['status' => 'erro', 'versao' => (int) $nota->versao, 'mensagem' => 'Tomador ou serviço indisponível. Confira os cadastros da nota.'];
                     }
@@ -62,7 +65,9 @@ class EmissaoLoteNfse
                 'inicio' => now()->toDateTimeString(), 'itens' => $itens];
             $proxima = $this->proxima($execucao);
             if ($proxima === null) {
-                $this->falhar('Não existem notas disponíveis para emissão segura neste lote.');
+                $execucao['fim'] = now()->toDateTimeString();
+                $lote->update(['status' => 'com_pendencias', 'emissao' => $execucao]);
+                return;
             }
             $lote->update(['status' => 'emitindo', 'emissao' => $execucao]);
             $this->despachar((int) $empresa->empresa_operadora_id, $empresa->id, $lote->id, $proxima, $token);
@@ -144,6 +149,25 @@ class EmissaoLoteNfse
         return Lote::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('empresa_id', $empresaId)->whereKey($loteId);
     }
 
+    private function camposEnderecoFaltantes(Nota $nota): array
+    {
+        $endereco = $nota->snapshot['tomador'] ?? [];
+        $faltantes = [];
+        foreach (['logradouro' => 'logradouro', 'numero' => 'número', 'bairro' => 'bairro', 'uf' => 'UF'] as $campo => $rotulo) {
+            if (blank($endereco[$campo] ?? null)) {
+                $faltantes[] = $rotulo;
+            }
+        }
+        if (! preg_match('/^\\d{8}$/D', preg_replace('/\\D/', '', (string) ($endereco['cep'] ?? '')))) {
+            $faltantes[] = 'CEP';
+        }
+        if (! preg_match('/^\\d{7}$/D', (string) ($endereco['codigo_municipio_ibge'] ?? ''))) {
+            $faltantes[] = 'município';
+        }
+
+        return $faltantes;
+    }
+
     private function proxima(array $execucao): ?int
     {
         foreach ($execucao['itens'] as $id => $item) {
@@ -206,6 +230,10 @@ class EmissaoLoteNfse
             abort_unless((int) $empresa->empresa_operadora_id === $operadoraId && Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists(), 403);
             $nota = Nota::daEmpresa($empresa)->where('lote_id', $loteId)->findOrFail($notaId);
             $versao = (int) $execucao['itens'][$notaId]['versao'];
+            $faltantes = $this->camposEnderecoFaltantes($nota);
+            if ($faltantes) {
+                throw ValidationException::withMessages(['endereco' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']);
+            }
             $portal = app(NotaPortalNfse::class);
             $nota = $portal->executar($empresaId, $notaId, 'salvar', $versao, $loteId, $token, sessao: $sessao);
             if (($nota->portal['estado'] ?? '') === 'salva') {
