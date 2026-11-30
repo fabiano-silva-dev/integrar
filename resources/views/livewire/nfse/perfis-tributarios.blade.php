@@ -19,17 +19,17 @@
             <p class="mt-4"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}</p>
             @if($formularioAberto)
             <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
-                <h2 class="font-bold text-xl">Nova versão tributária</h2>
+                <h2 class="font-bold text-xl">{{ $perfilEditandoId ? 'Editar perfil do mês' : 'Nova versão tributária' }}</h2>
                 <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
             </div>
             <form wire:submit="salvar" class="mt-4 space-y-5">
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @if($servicoFixoId === null)
-                        <label class="text-sm">Aplicação<select wire:model.live="servicoId" class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
+                        <label class="text-sm">Aplicação<select wire:model.live="servicoId" @disabled($perfilEditandoId !== null) class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
                     @else
                         <label class="text-sm">Serviço<input type="text" readonly value="{{ $servicoFixo?->nome }}" class="block w-full rounded-md border-gray-300 bg-gray-50"></label>
                     @endif
-                    <label class="text-sm">Vigência a partir de<input type="month" wire:model.live="vigencia" required class="block w-full rounded-md border-gray-300"></label>
+                    <label class="text-sm">Vigência a partir de<input type="month" wire:model.live="vigencia" required @disabled($perfilEditandoId !== null) class="block w-full rounded-md border-gray-300"></label>
                     @if($servicoId === '')
                     <label class="text-sm">Regime tributário<select wire:model.live="form.regime" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="mei">MEI</option><option value="simples_nacional">Simples Nacional</option><option value="normal">Regime normal</option></select></label>
                     @if($form['regime']==='simples_nacional')<label class="text-sm md:col-span-3">Regime de apuração no Simples Nacional<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endforeach</select></label>@endif
@@ -147,9 +147,9 @@
                 </div>
                 @endif
                 <label class="block text-sm">Fundamento e orientações do responsável fiscal<textarea wire:model="form.fundamento" required rows="3" maxlength="2000" class="block w-full rounded-md border-gray-300" placeholder="Regra, referência normativa, aplicabilidade e ressalvas."></textarea></label>
-                <label class="block text-sm"><input type="checkbox" wire:click="confirmarRevisao" @checked($confirmado) required> Confirmei os dados e a vigência. Sei que o cadastro não constitui validação fiscal e que uma nova versão não sobrescreve o histórico.</label>
+                <label class="block text-sm"><input type="checkbox" wire:click="confirmarRevisao" @checked($confirmado) required> Confirmei os dados e a vigência. {{ $perfilEditandoId ? 'As alterações serão registradas no histórico. Notas já emitidas não serão alteradas.' : 'Uma nova vigência não sobrescreve o histórico.' }}</label>
                 <div class="flex flex-wrap gap-2">
-                    <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">Registrar versão tributária</button>
+                    <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">{{ $perfilEditandoId ? 'Salvar alterações' : 'Registrar versão tributária' }}</button>
                     <button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-md">Cancelar</button>
                 </div>
             </form>
@@ -158,11 +158,11 @@
                 <h2 class="font-bold text-xl">Histórico de versões</h2>
                 @if($servicoFixoId === null || $servicoFixo?->ativo)<button type="button" wire:click="novoPerfil" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $servicoFixoId !== null ? '+ Configurar tributação / nova vigência' : '+ Novo perfil tributário' }}</button>@else<p class="text-sm text-gray-600">Ative o serviço para registrar nova vigência.</p>@endif
             </div>
-            <p class="text-sm text-gray-600">Na emissão pelo portal, a versão do serviço determina suas regras e a versão da empresa determina o regime do prestador. Copie uma versão para registrar outra vigência.</p>
+            <p class="text-sm text-gray-600">Na emissão pelo portal, a versão do serviço determina suas regras e a versão da empresa determina o regime do prestador. Edite o perfil do mês atual para corrigir dados ou copie uma versão para registrar outra vigência.</p>
             @forelse($perfis as $p)
                 @php($impedimentos = app(\App\Services\Nfse\PerfisTributariosNfse::class)->impedimentos($p,$cfg))
                 <div wire:key="perfil-{{ $p->id }}" class="border-b p-3 text-sm">
-                    <div class="flex flex-wrap justify-between gap-2"><strong>#{{ $p->id }} · {{ $p->servico_id ? ($servicos->firstWhere('id',$p->servico_id)?->nome ?? 'Serviço #'.$p->servico_id) : 'Padrão da empresa' }} · {{ $p->vigencia->format('m/Y') }}</strong>@if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeGerenciarPerfis() && ($servicoFixoId === null || $servicoFixo?->ativo))<button type="button" wire:click="copiar({{ $p->id }})" class="text-blue-600">Copiar para nova vigência</button>@endif</div>
+                    <div class="flex flex-wrap justify-between gap-2"><strong>#{{ $p->id }} · {{ $p->servico_id ? ($servicos->firstWhere('id',$p->servico_id)?->nome ?? 'Serviço #'.$p->servico_id) : 'Padrão da empresa' }} · {{ $p->vigencia->format('m/Y') }}</strong>@if($p->vigencia->format('Y-m') === now()->format('Y-m') && (!$p->servico_id || $servicos->firstWhere('id', $p->servico_id)?->ativo))<button type="button" wire:click="editarPerfil({{ $p->id }})" class="text-blue-600">Editar perfil do mês</button>@endif @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeGerenciarPerfis() && ($servicoFixoId === null || $servicoFixo?->ativo))<button type="button" wire:click="copiar({{ $p->id }})" class="text-blue-600">Copiar para nova vigência</button>@endif</div>
                     <p>{{ $p->dados['regime'] }} @if(isset($p->dados['iss'])) · ISS {{ $p->dados['iss'] }} · IBS/CBS {{ $p->dados['ibscbs'] }} @else · Perfil exclusivo do prestador @endif @if(filled($p->dados['cst'] ?? null)) · CST {{ $p->dados['cst'] }} / {{ $p->dados['cclass_trib'] }} @endif @if(filled($p->dados['ind_op'] ?? null)) · cIndOp {{ $p->dados['ind_op'] }} @endif</p>
                     @if($ref = $referencias->get($p->classificacao_catalogo_id))
                         <p class="text-gray-600">Referência registrada: {{ $ref->versao }} ({{ $ref->fonte }}, {{ $ref->publicada_em }}) — {{ $ref->descricao }}</p>

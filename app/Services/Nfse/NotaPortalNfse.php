@@ -124,7 +124,7 @@ class NotaPortalNfse
                 throw ValidationException::withMessages(['nota' => 'Salve a nota e confira o resumo antes de emitir.']);
             }
             $perfis = app(PerfisTributariosNfse::class)->referenciasParaNota($empresa, $n->servico_id, $n->competencia->toDateString());
-            if (($n->snapshot['perfis_tributarios'] ?? ['empresa' => null, 'servico' => null]) !== $perfis) {
+            if (($n->snapshot['perfis_tributarios'] ?? ['empresa' => null, 'servico' => null]) != $perfis) {
                 throw ValidationException::withMessages(['perfil_tributario' => 'A configuração tributária vigente mudou. Edite a nota e confira novamente antes de continuar.']);
             }
             $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail($n->tomador_id);

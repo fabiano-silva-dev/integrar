@@ -4,6 +4,8 @@ namespace App\Services\Nfse;
 
 use App\Models\Empresa;
 use App\Models\Nfse\Configuracao;
+use App\Models\Nfse\Atividade;
+use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\PerfilTributario;
 use App\Models\Nfse\Servico;
@@ -35,7 +37,7 @@ class PerfisTributariosNfse
 
     public function __construct(private AcessoEmissaoNfse $acessos) {}
 
-    public function cadastrar(int $empresaId, ?int $servicoId, string $vigencia, array $dados, ?int $versaoRevisada = null, ?int $versaoIndopRevisada = null, bool $separarEscopos = false, bool $somenteEmpresa = false): PerfilTributario
+    public function cadastrar(int $empresaId, ?int $servicoId, string $vigencia, array $dados, ?int $versaoRevisada = null, ?int $versaoIndopRevisada = null, bool $separarEscopos = false, bool $somenteEmpresa = false, ?int $editarId = null, ?string $revisaoOriginal = null): PerfilTributario
     {
         $empresa = $this->acessos->empresaIndividual($empresaId);
         $somenteEmpresa = $separarEscopos && $somenteEmpresa && $servicoId === null;
@@ -96,7 +98,7 @@ class PerfisTributariosNfse
             $this->falhar('Informe CST e cClassTrib coerentes. A conferência na tabela oficial ainda é necessária.');
         }
 
-        return DB::transaction(function () use ($empresa, $servicoId, $v, $versaoRevisada, $versaoIndopRevisada) {
+        return DB::transaction(function () use ($empresa, $servicoId, $v, $versaoRevisada, $versaoIndopRevisada, $editarId, $revisaoOriginal) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
                 ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             if ($servicoId !== null) {
@@ -104,8 +106,21 @@ class PerfisTributariosNfse
             }
             $escopo = $servicoId === null ? 'empresa' : 'servico:'.$servicoId;
             $data = $v['vigencia'].'-01';
-            if (PerfilTributario::daEmpresa($empresa)->where('escopo', $escopo)->where('vigencia', $data)->exists()) {
-                $this->falhar('Já existe uma versão para este escopo e mês. O histórico não pode ser sobrescrito.');
+            $existente = PerfilTributario::daEmpresa($empresa)->where('escopo', $escopo)->where('vigencia', $data)->lockForUpdate()->first();
+            if ($editarId !== null) {
+                abort_unless($existente && (int) $existente->id === $editarId, 404);
+                if ($v['vigencia'] !== now()->format('Y-m')) {
+                    $this->falhar('Somente o perfil do mês atual pode ser editado. Para outra competência, registre uma nova vigência.');
+                }
+                if (! $revisaoOriginal || ! hash_equals($this->assinaturaEdicao($existente), $revisaoOriginal)) {
+                    $this->falhar('O perfil foi alterado por outro usuário. Abra novamente antes de salvar.');
+                }
+                if (Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists()
+                    || Nota::daEmpresa($empresa)->whereIn('portal->estado', ['salvando', 'emitindo'])->exists()) {
+                    $this->falhar('Há notas em processamento. Aguarde a conclusão antes de alterar a tributação.');
+                }
+            } elseif ($existente) {
+                $this->falhar('Já existe um perfil para este mês e aplicação. Volte ao histórico e clique em Editar perfil do mês.');
             }
             $catalogo = app(CatalogoTributarioNfse::class);
             $versao = $catalogo->atual();
@@ -132,7 +147,9 @@ class PerfisTributariosNfse
                     $this->falhar('Indicador de operação não localizado no catálogo aplicável à homologação e competência.');
                 }
             }
-            $perfil = new PerfilTributario([
+            $perfil = $existente ?? new PerfilTributario;
+            $antes = $existente?->only(['dados', 'classificacao_catalogo_id', 'indop_catalogo_id', 'usuario_id']);
+            $perfil->fill([
                 'indop_catalogo_id' => $indicador?->id,
                 'classificacao_catalogo_id' => $classificacao?->id,
                 'servico_id' => $servicoId, 'usuario_id' => auth()->id(), 'escopo' => $escopo, 'vigencia' => $data,
@@ -141,10 +158,18 @@ class PerfisTributariosNfse
             $perfil->empresa_operadora_id = $empresa->empresa_operadora_id;
             $perfil->empresa_id = $empresa->id;
             $perfil->save();
-            app(HistoricoNfse::class)->registrar($empresa, 'criar_perfil', 'perfil_tributario', $perfil->id, ['vigencia' => $data, 'escopo' => $escopo, 'dados' => $perfil->dados]);
+            app(HistoricoNfse::class)->registrar($empresa, $editarId === null ? 'criar_perfil' : 'editar_perfil', 'perfil_tributario', $perfil->id, [
+                'vigencia' => $data, 'escopo' => $escopo, 'dados' => $perfil->dados,
+                ...($editarId !== null ? ['antes' => $antes, 'depois' => $perfil->only(['dados', 'classificacao_catalogo_id', 'indop_catalogo_id', 'usuario_id'])] : []),
+            ]);
 
             return $perfil;
         });
+    }
+
+    public function assinaturaEdicao(PerfilTributario $perfil): string
+    {
+        return hash('sha256', json_encode($perfil->only(['id', 'dados', 'classificacao_catalogo_id', 'indop_catalogo_id', 'updated_at']), JSON_THROW_ON_ERROR));
     }
 
     private function perfilEmpresa(Empresa $empresa, string $data): ?PerfilTributario
@@ -157,7 +182,17 @@ class PerfisTributariosNfse
     {
         [$geral, $servico] = $this->perfisAplicaveis($empresa, $servicoId, $competencia);
 
-        return ['empresa' => $geral?->id, 'servico' => $servico?->id];
+        $refs = ['empresa' => $geral?->id, 'servico' => $servico?->id];
+        foreach (['empresa' => $geral, 'servico' => $servico] as $escopo => $perfil) {
+            if ($perfil) {
+                $revisao = Atividade::daEmpresa($empresa)->where('acao', 'editar_perfil')->where('entidade', 'perfil_tributario')
+                    ->where('registro_id', $perfil->id)->max('id');
+                if ($revisao !== null) {
+                    $refs[$escopo.'_revisao'] = (int) $revisao;
+                }
+            }
+        }
+        return $refs;
     }
 
     public function municipioEmitente(Empresa $empresa): ?string

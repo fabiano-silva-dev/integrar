@@ -204,6 +204,11 @@ class EmissaoRestrita
             }
             $perfis = app(\App\Services\Nfse\PerfisTributariosNfse::class);
             $perfil = $perfis->vigente($empresa, $nota);
+            $refs = $perfis->referenciasParaNota($empresa, $nota->servico_id, $nota->competencia->toDateString());
+            if ((isset($refs['empresa_revisao']) || isset($refs['servico_revisao']))
+                && ($nota->snapshot['perfis_tributarios'] ?? []) != $refs) {
+                $this->falhar('A configuração tributária foi editada. Revise a nota e prepare novamente a DPS.');
+            }
             if ($perfil?->id !== ($dps->perfil_tributario_id === null ? null : (int) $dps->perfil_tributario_id)
                 || ($perfil && $perfis->impedimentos($perfil, $cfg) !== [])) {
                 $this->falhar('O perfil tributário vigente mudou ou está impedido. Revise a nota e a DPS.');

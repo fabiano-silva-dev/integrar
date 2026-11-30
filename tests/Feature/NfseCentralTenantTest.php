@@ -273,6 +273,28 @@ class NfseCentralTenantTest extends TestCase
         Livewire::test(GerenciadorEmpresas::class)->set('razao_social', 'Duplicada')->set('cnpj', '11222333000181')->call('salvar')->assertHasErrors(['cnpj' => 'Este CNPJ já está cadastrado neste escritório. Selecione a empresa existente.']);
         $this->assertSame(1, Empresa::query()->where('cnpj', $this->empresa->cnpj)->count());
     }
+
+    public function test_edita_perfil_do_mes_e_complementa_regras_padrao_sem_duplicar(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-11-30 12:00:00'));
+        $perfil = $this->perfil($this->empresa);
+        $svc = app(PerfisTributariosNfse::class);
+        $servico = app(PreparacaoNfse::class)->salvarServico($this->empresa->id, null, ['codigo' => 'ED1', 'nome' => 'Serviço teste', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $refs = $svc->referenciasParaNota($this->empresa, $servico->id, '2026-11-30');
+        Livewire::test(PerfisTributarios::class)->call('editarPerfil', $perfil->id)
+            ->assertSet('vigencia', '2026-11')->assertSet('form.fundamento', 'Origem sintética')
+            ->set('padraoServicos', true)->set('form.municipio_prestacao', '4316907')
+            ->set('form.iss', 'tributado')->set('form.iss_retido', 'nao')->set('form.deducoes_beneficios', 'nao')
+            ->set('form.ibscbs', 'dispensado')->set('form.retencoes', array_fill_keys(PerfisTributariosNfse::RETENCOES, 'nao'))
+            ->set('form.percentuais_tributos', ['pTotTribFed' => '1.00', 'pTotTribEst' => '0.00', 'pTotTribMun' => '2.00'])
+            ->call('confirmarRevisao')->call('salvar')->assertHasNoErrors()->assertSee('Perfil do mês atualizado com sucesso');
+        $this->assertSame(1, PerfilTributario::daEmpresa($this->empresa)->count());
+        $this->assertSame('dispensado', $perfil->fresh()->dados['ibscbs']);
+        $this->assertSame('0', $svc->dadosParaNota($this->empresa, $servico->id, '2026-11-30')['ibscbs']);
+        $this->assertNotEquals($refs, $svc->referenciasParaNota($this->empresa, $servico->id, '2026-11-30'));
+        $this->assertDatabaseHas('nfse_atividades', ['acao' => 'editar_perfil', 'registro_id' => $perfil->id, 'empresa_id' => $this->empresa->id]);
+    }
+
 }
 
 class CadastroEmissoraParaTeste extends GerenciadorEmpresas

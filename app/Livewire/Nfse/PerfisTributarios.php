@@ -34,6 +34,12 @@ class PerfisTributarios extends Component
     #[Locked]
     public bool $formularioAberto = false;
 
+    #[Locked]
+    public ?int $perfilEditandoId = null;
+
+    #[Locked]
+    public ?string $revisaoOriginal = null;
+
     public string $servicoId = '';
     public string $vigencia = '';
     public bool $confirmado = false;
@@ -102,7 +108,7 @@ class PerfisTributarios extends Component
     public function voltarListagem(): void
     {
         $this->formularioAberto = false;
-        $this->reset('form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs', 'versaoRevisada', 'versaoIndopRevisada');
+        $this->reset('perfilEditandoId', 'revisaoOriginal', 'form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs', 'versaoRevisada', 'versaoIndopRevisada');
         if ($this->servicoFixoId !== null) {
             $this->servicoId = (string) $this->servicoFixoId;
         }
@@ -300,6 +306,29 @@ class PerfisTributarios extends Component
         return str_contains(Str::ascii(mb_strtolower($texto)), $termo);
     }
 
+    public function editarPerfil(int $id): void
+    {
+        $empresa = $this->empresa();
+        $perfil = PerfilTributario::daEmpresa($empresa)
+            ->when($this->servicoFixoId !== null, fn ($q) => $q->where('servico_id', $this->servicoFixoId))
+            ->findOrFail($id);
+        abort_unless($perfil->vigencia->format('Y-m') === now()->format('Y-m'), 422, 'Somente o perfil do mês atual pode ser editado.');
+        if ($perfil->servico_id !== null) {
+            Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($perfil->servico_id);
+        }
+        $this->voltarListagem();
+        $this->perfilEditandoId = $perfil->id;
+        $this->revisaoOriginal = app(PerfisTributariosNfse::class)->assinaturaEdicao($perfil);
+        $this->servicoId = $perfil->servico_id === null ? '' : (string) $perfil->servico_id;
+        $this->padraoServicos = $perfil->servico_id === null && isset($perfil->dados['iss']);
+        $this->vigencia = $perfil->vigencia->format('Y-m');
+        $this->form = array_replace_recursive($this->form, array_intersect_key($perfil->dados, $this->form));
+        $this->form['municipio_prestacao'] = $this->form['municipio_prestacao'] ?: (app(PerfisTributariosNfse::class)->municipioEmitente($empresa) ?? '');
+        $this->versaoRevisada = $this->versaoCatalogo();
+        $this->versaoIndopRevisada = $this->versaoIndicador();
+        $this->formularioAberto = true;
+    }
+
     public function copiar(int $id): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeGerenciarPerfis(), 403);
@@ -329,10 +358,11 @@ class PerfisTributarios extends Component
             return;
         }
         $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
-        app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada, true, $this->servicoId === '' && ! $this->padraoServicos);
+        $editando = $this->perfilEditandoId !== null;
+        app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada, true, $this->servicoId === '' && ! $this->padraoServicos, $this->perfilEditandoId, $this->revisaoOriginal);
         $this->voltarListagem();
         $this->resetPage($this->servicoFixoId === null ? 'page' : 'perfisServicoPage');
-        session()->flash('nfse_perfil_mensagem', 'Nova versão registrada. O cadastro não comprova enquadramento fiscal nem autorização de emissão.');
+        session()->flash('nfse_perfil_mensagem', $editando ? 'Perfil do mês atualizado com sucesso. Atualize os dados das notas pendentes antes da emissão.' : 'Nova versão registrada. O cadastro não comprova enquadramento fiscal nem autorização de emissão.');
     }
 
     public function confirmarRevisao(): void
