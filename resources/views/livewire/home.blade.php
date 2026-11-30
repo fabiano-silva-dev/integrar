@@ -65,6 +65,20 @@
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <a href="{{ route('nfse.inicio') }}" target="_blank" rel="noopener"
+           class="group relative overflow-hidden rounded-2xl bg-indigo-600 p-6 text-white shadow-lg hover:bg-indigo-700 hover:shadow-xl hover:scale-[1.01] transition-all duration-200 min-h-[220px] flex flex-col"
+           style="background-color: #4f46e5;">
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-white/15">
+                <x-menu-icon name="document" class="w-7 h-7 text-white" />
+            </div>
+            <h3 class="mt-5 text-xl font-bold">Central de Emissão de NFS-e</h3>
+            <p class="mt-2 text-sm text-indigo-100 leading-relaxed flex-1">Emita e gerencie notas fiscais de serviço das empresas atendidas pelo escritório.</p>
+            <span class="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-white/90 group-hover:gap-2 transition-all">
+                Abrir central
+                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </span>
+        </a>
+
         <a href="{{ route('importador-avancado') }}"
            class="group relative overflow-hidden rounded-2xl bg-indigo-600 p-6 text-white shadow-lg hover:bg-indigo-700 hover:shadow-xl hover:scale-[1.01] transition-all duration-200 min-h-[220px] flex flex-col"
            style="background-color: #4f46e5;">
