@@ -209,6 +209,12 @@ class Conferencia extends Component
         $this->loteDetalhesId = Lote::daEmpresa($empresa)->findOrFail($id)->id;
     }
 
+    public function liberarNotaLote(int $loteId, int $notaId): void
+    {
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->liberarParaCorrecao($this->empresaId, $loteId, $notaId);
+        session()->flash('nfse_conferencia_mensagem', 'Nota liberada para correção nos rascunhos.');
+    }
+
     public function fecharLote(): void
     {
         $this->loteDetalhesId = null;

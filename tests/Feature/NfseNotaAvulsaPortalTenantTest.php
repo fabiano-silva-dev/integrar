@@ -304,4 +304,20 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->expectException(ValidationException::class);
         $svc->iniciar($this->empresa->id, $lote->id);
     }
+
+    public function test_erro_seguro_pode_ser_liberado_sem_reemitir(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], '');
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturn(['ok' => false, 'code' => 'LOGIN_REJECTED', 'started' => false]);
+        $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
+        $svc->iniciar($this->empresa->id, $lote->id);
+        $svc->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $this->nota->id, $lote->fresh()->emissao['token']);
+        $this->assertSame('erro', $lote->fresh()->emissao['itens'][$this->nota->id]['status']);
+        $svc->liberarParaCorrecao($this->empresa->id, $lote->id, $this->nota->id);
+        $this->assertSame('rascunho', $this->nota->fresh()->status);
+        $this->assertNull($this->nota->fresh()->lote_id);
+        $this->assertSame('liberada', $lote->fresh()->emissao['itens'][$this->nota->id]['status']);
+    }
 }

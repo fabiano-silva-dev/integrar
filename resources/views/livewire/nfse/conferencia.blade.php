@@ -1,11 +1,11 @@
 <div class="mt-6">
     <h2 class="text-xl font-bold text-gray-800">Conferência e lotes</h2>
-    <p class="text-sm text-gray-600 mt-1">Revise rascunhos de todas as origens. Preparar lote não aprova nem transmite documentos fiscais.</p>
+    <p class="text-sm text-gray-600 mt-1">Revise rascunhos de todas as origens. Após preparar o lote, utilize Emitir notas do lote na lista abaixo para iniciar a emissão real.</p>
     @if(session('nfse_conferencia_mensagem') && ! $errors->any())<p role="status" class="mt-3 text-gray-800">{{ session('nfse_conferencia_mensagem') }}</p>@endif
     @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
         <label class="block text-sm">Competência<input type="month" wire:model.live="mes" class="w-full rounded-md border-gray-300"></label>
-        <label class="block text-sm">Situação<select wire:model.live="status" class="w-full rounded-md border-gray-300"><option value="rascunho">Rascunhos</option><option value="em_lote">Em lote preparado</option><option value="emitida">Emitidas</option><option value="descartada">Descartadas</option><option value="">Todas</option></select></label>
+        <label class="block text-sm">Situação<select wire:model.live="status" class="w-full rounded-md border-gray-300"><option value="rascunho">Rascunhos</option><option value="em_lote">Em lote</option><option value="emitida">Emitidas</option><option value="descartada">Descartadas</option><option value="">Todas</option></select></label>
         <label class="block text-sm">Buscar<input type="search" wire:model.live.debounce.300ms="busca" placeholder="Tomador, documento ou serviço" class="w-full rounded-md border-gray-300"></label>
     </div>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
@@ -107,7 +107,7 @@
         <div class="mt-4 border border-gray-300 rounded-lg p-4">
             <div class="flex flex-wrap justify-between gap-2"><h3 class="font-bold text-xl">Notas do lote #{{ $loteDetalhes->id }}</h3><button type="button" wire:click="fecharLote" class="text-blue-600">Fechar</button></div>
             @php($contagemDetalhes = collect($loteDetalhes->emissao['itens'] ?? [])->countBy('status'))
-            <p class="mt-2 text-sm">{{ $contagemDetalhes['emitida'] ?? 0 }} emitidas de {{ $loteDetalhes->quantidade }} · {{ $contagemDetalhes['erro'] ?? 0 }} erros · {{ $contagemDetalhes['incerta'] ?? 0 }} a confirmar · {{ $contagemDetalhes['pendente'] ?? 0 }} aguardando</p>
+            <p class="mt-2 text-sm">{{ $contagemDetalhes['emitida'] ?? 0 }} emitidas de {{ $loteDetalhes->quantidade }} · {{ $contagemDetalhes['erro'] ?? 0 }} erros · {{ $contagemDetalhes['incerta'] ?? 0 }} a confirmar · {{ $contagemDetalhes['pendente'] ?? 0 }} aguardando · {{ $contagemDetalhes['liberada'] ?? 0 }} liberadas para correção</p>
             <p class="text-sm text-gray-600 mt-2">Emissões sem confirmação exigem consulta ao Portal Nacional. Não são reenviadas automaticamente.</p>
             <div class="overflow-x-auto mt-3"><table class="min-w-full text-sm"><thead><tr><th class="text-left p-2">Tomador</th><th class="text-right p-2">Valor</th><th class="text-left p-2">Resultado</th><th class="text-left p-2">Documentos</th></tr></thead><tbody>
                 @foreach($notasLote as $n)
@@ -116,6 +116,12 @@
                         <td class="p-2">{{ $n->snapshot['tomador']['nome'] ?? '' }}</td><td class="p-2 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($n->valor) }}</td>
                         <td class="p-2">{{ match($item['status'] ?? '') {'emitida'=>'Emitida','erro'=>'Erro','incerta'=>'A confirmar no portal','processando'=>'Processando','pendente'=>'Aguardando',default=>$n->situacaoOperacional()} }}<p class="text-sm text-gray-600">{{ $item['mensagem'] ?? '' }}</p></td>
                         <td class="p-2">
+                            @if(in_array($loteDetalhes->status, ['com_pendencias','interrompido'], true) && in_array($item['status'] ?? '', ['erro','pendente'], true) && empty($n->portal['tentativa_emissao']) && !in_array($n->portal['estado'] ?? '', ['salvando','emitindo','emitida','incerta'], true))
+                                <button type="button" wire:click="liberarNotaLote({{ $loteDetalhes->id }}, {{ $n->id }})" wire:confirm="Liberar esta nota para correção? As demais notas permanecem no lote." class="text-blue-600">Liberar para correção</button>
+                            @endif
+                            @if(($item['status'] ?? '') === 'incerta')
+                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional" class="text-blue-600">Consultar no Portal Nacional</a>
+                            @endif
                             @if($n->status === 'emitida' && preg_match('/^[A-Za-z0-9]{50}$/D', $n->portal['chave'] ?? ''))
                                 <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $n->portal['chave'] }}" class="text-blue-600">Visualizar no portal</a>
                                 <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $n->portal['chave'] }}" class="text-blue-600">XML</a>
@@ -123,6 +129,11 @@
                             @endif
                         </td>
                     </tr>
+                @endforeach
+                @foreach($loteDetalhes->snapshot as $original)
+                    @if(($loteDetalhes->emissao['itens'][$original['id']]['status'] ?? '') === 'liberada')
+                        <tr class="border-b" wire:key="emissao-liberada-{{ $original['id'] }}"><td class="p-2">{{ $original['snapshot']['tomador']['nome'] ?? '' }}</td><td class="p-2 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($original['valor']) }}</td><td class="p-2">Liberada para correção</td><td class="p-2">—</td></tr>
+                    @endif
                 @endforeach
             </tbody></table></div>
         </div>

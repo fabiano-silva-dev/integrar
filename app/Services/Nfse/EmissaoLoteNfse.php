@@ -5,6 +5,7 @@ namespace App\Services\Nfse;
 use App\Jobs\Nfse\EmitirNotaLoteJob;
 use App\Models\Empresa;
 use App\Models\Nfse\Configuracao;
+use App\Models\Nfse\ConferenciaEvento;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\User;
@@ -32,7 +33,8 @@ class EmissaoLoteNfse
             }
             $itens = $lote->emissao['itens'] ?? [];
             $notas = Nota::daEmpresa($empresa)->where('lote_id', $lote->id)->orderBy('id')->lockForUpdate()->get();
-            if ($notas->count() !== (int) $lote->quantidade) {
+            $liberadas = collect($itens)->where('status', 'liberada')->count();
+            if ($notas->count() + $liberadas !== (int) $lote->quantidade) {
                 $this->falhar('Os itens do lote mudaram. Confira antes de emitir.');
             }
             $versoes = collect($lote->snapshot)->keyBy('id');
@@ -58,6 +60,36 @@ class EmissaoLoteNfse
             }
             $lote->update(['status' => 'emitindo', 'emissao' => $execucao]);
             $this->despachar((int) $empresa->empresa_operadora_id, $empresa->id, $lote->id, $proxima, $token);
+        });
+    }
+
+    public function liberarParaCorrecao(int $empresaId, int $loteId, int $notaId): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
+        DB::transaction(function () use ($empresa, $loteId, $notaId) {
+            Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
+            $e = $lote->emissao ?? [];
+            $nota = Nota::daEmpresa($empresa)->where('lote_id', $loteId)->lockForUpdate()->findOrFail($notaId);
+            if (! in_array($lote->status, ['com_pendencias', 'interrompido'], true)
+                || ! in_array($e['itens'][$notaId]['status'] ?? '', ['erro', 'pendente'], true)
+                || $nota->status !== 'em_lote' || ! empty($nota->portal['tentativa_emissao'])
+                || in_array($nota->portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)) {
+                $this->falhar('Não é possível liberar esta nota com segurança.');
+            }
+            $antes = $nota->only(['status', 'lote_id', 'versao', 'snapshot']);
+            $nota->status = 'rascunho';
+            $nota->lote_id = null;
+            $nota->versao++;
+            $nota->save();
+            $evento = new ConferenciaEvento(['nota_id' => $nota->id, 'usuario_id' => auth()->id(),
+                'acao' => 'liberar_correcao_lote', 'antes' => $antes, 'depois' => $nota->only(['status', 'lote_id', 'versao', 'snapshot'])]);
+            $evento->empresa_id = $empresa->id;
+            $evento->empresa_operadora_id = $empresa->empresa_operadora_id;
+            $evento->save();
+            $e['itens'][$notaId] = ['status' => 'liberada', 'mensagem' => 'Liberada para correção e nova conferência.'];
+            $lote->update(['emissao' => $e]);
         });
     }
 
