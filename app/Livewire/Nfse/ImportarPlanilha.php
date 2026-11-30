@@ -9,6 +9,7 @@ use App\Models\Nfse\Tomador;
 use App\Services\Nfse\EnderecoImportacaoNfse;
 use App\Services\Nfse\ImportacaoPlanilha;
 use App\Services\Nfse\LeitorPlanilha;
+use App\Services\Nfse\MapeamentoIaPlanilhaNfse;
 use App\Services\Nfse\MunicipiosIbge;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Validation\ValidationException;
@@ -47,6 +48,15 @@ class ImportarPlanilha extends Component
 
     #[Locked]
     public string $leitura = '';
+
+    #[Locked]
+    public string $origemMapeamento = '';
+
+    #[Locked]
+    public string $avisoMapeamento = '';
+
+    #[Locked]
+    public array $camposMapeadosIa = [];
 
     #[Locked]
     public array $ignoradas = [];
@@ -100,6 +110,9 @@ class ImportarPlanilha extends Component
             return;
         }
         $this->previa = [];
+        if (str_starts_with($nome, 'config.coluna_')) {
+            $this->camposMapeadosIa = array_values(array_diff($this->camposMapeadosIa, [substr($nome, 7)]));
+        }
         if (in_array($nome, ['arquivo', 'layoutId'], true)) {
             $this->limparLeitura();
             if ($this->arquivo) {
@@ -130,7 +143,8 @@ class ImportarPlanilha extends Component
     private function limparLeitura(bool $metadados = true): void
     {
         $this->colunas = $this->amostra = $this->ignoradas = $this->ajustes = $this->previa = [];
-        $this->leitura = '';
+        $this->leitura = $this->origemMapeamento = $this->avisoMapeamento = '';
+        $this->camposMapeadosIa = [];
         $this->celulasNumericas = [];
         $this->enderecos = $this->enderecosProcessados = [];
         $this->fecharEdicao();
@@ -216,14 +230,42 @@ class ImportarPlanilha extends Component
         $this->ignoradas = $r['ignoradas'];
         $this->leitura = $r['nome_aba'].' — '.count($r['linhas']).' linhas de dados';
         if (! $sugerir) {
+            $this->origemMapeamento = 'layout';
             $this->reconhecerEnderecos($r);
             return;
         }
-        foreach (['coluna_tomador', 'coluna_valor', 'coluna_servico', 'coluna_descricao', ...array_keys(ImportacaoPlanilha::CAMPOS_OPCIONAIS)] as $campo) {
-            $this->config[$campo] = null;
+        $this->aplicarMapeamento($r);
+        $this->reconhecerEnderecos($r);
+    }
+
+    public function refazerMapeamentoIa(): void
+    {
+        abort_unless(! $this->layoutId && $this->colunas && $this->linhaEdicao === null, 422);
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
+        if ($this->ajustes || collect($this->enderecos)->contains(fn ($e) => ($e['origem'] ?? '') === 'ajuste manual')) {
+            $this->addError('arquivo', 'Desfaça os ajustes das linhas antes de refazer o mapeamento.');
+            return;
         }
-        foreach (app(LeitorPlanilha::class)->sugerir($this->colunas) as $campo => $indice) {
-            $this->config[$campo] = $indice;
+        $r = $this->planilhaOriginal();
+        if ($this->aplicarMapeamento($r, true)) {
+            $this->previa = [];
+            $this->reconhecerEnderecos($r);
+        }
+    }
+
+    private function aplicarMapeamento(array $r, bool $refazer = false): bool
+    {
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
+        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $resultado = app(MapeamentoIaPlanilhaNfse::class)->sugerir((int) $empresa->empresa_operadora_id, $r, $refazer);
+        $this->avisoMapeamento = $resultado['aviso'] ?? '';
+        if ($refazer && $resultado['origem'] !== 'ia') {
+            return false;
+        }
+        $this->origemMapeamento = $resultado['origem'];
+        $this->camposMapeadosIa = $resultado['campos_ia'];
+        foreach (['coluna_tomador', 'coluna_valor', 'coluna_servico', 'coluna_descricao', ...array_keys(ImportacaoPlanilha::CAMPOS_OPCIONAIS)] as $campo) {
+            $this->config[$campo] = $resultado['mapa'][$campo] ?? null;
         }
         $this->config['servico_fixo'] = null;
         if (isset($this->config['coluna_tomador'])) {
@@ -240,7 +282,7 @@ class ImportarPlanilha extends Component
         if ($this->nomeLayout === '') {
             $this->nomeLayout = 'Planilha de serviços';
         }
-        $this->reconhecerEnderecos($r);
+        return true;
     }
 
     private function entradaEndereco(array $linha): array

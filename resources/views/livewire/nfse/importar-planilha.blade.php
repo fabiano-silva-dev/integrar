@@ -83,14 +83,23 @@
                 <h3 class="font-semibold text-gray-800">Mapeamento de colunas</h3>
                 @if($layoutId)
                     <button type="button" wire:click="ajustarLayout" class="text-sm text-blue-700">Ajustar mapeamento e salvar nova versão</button>
+                @else
+                    <button type="button" wire:click="refazerMapeamentoIa" wire:confirm="Refazer as sugestões de mapeamento? Confira novamente os campos." wire:loading.attr="disabled" @disabled($linhaEdicao !== null) class="text-sm text-blue-700">Refazer mapeamento com IA</button>
                 @endif
             </div>
-            <p class="text-sm text-gray-600 mt-1">Confira as relações entre as colunas da planilha e os campos da NFS-e.</p>
+            <p class="text-sm text-gray-600 mt-1">
+                @if($origemMapeamento === 'ia') Mapeamento inteligente: {{ count($camposMapeadosIa) }} campo(s) sugerido(s) por IA.
+                @elseif($origemMapeamento === 'layout') Mapeamento do layout salvo.
+                @else Mapeamento pelo cabeçalho.
+                @endif Confira os campos antes de continuar.
+            </p>
+            @if($avisoMapeamento)<p class="text-sm text-amber-900 mt-2">{{ $avisoMapeamento }}</p>@endif
+            <p wire:loading wire:target="refazerMapeamentoIa" role="status" class="text-sm text-blue-700 mt-2">Analisando as primeiras linhas da planilha...</p>
             <fieldset @disabled($layoutId) class="mt-4">
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
                     @foreach(['coluna_nome'=>'Nome / razão social do tomador','coluna_tomador'=>'CPF/CNPJ ou código do tomador','coluna_endereco'=>'Endereço completo (separar automaticamente)','coluna_valor'=>'Valor do serviço','coluna_servico'=>'Código interno do serviço (opcional)','coluna_descricao'=>'Descrição (opcional)'] as $campo=>$rotulo)
                         <label class="flex flex-col sm:flex-row sm:items-center gap-2 border border-gray-200 bg-gray-50 rounded-md p-2 text-sm" wire:key="mapa-{{ $campo }}">
-                            <span class="flex-1 font-medium">{{ $rotulo }}</span>
+                            <span class="flex-1 font-medium">{{ $rotulo }} @if(in_array($campo, $camposMapeadosIa, true))<span class="text-xs text-blue-700">· IA</span>@elseif(!filled($config[$campo] ?? null) && in_array($campo, ['coluna_tomador','coluna_valor','coluna_nome'], true))<span class="text-xs text-amber-900">· Conferir</span>@endif</span>
                             <span class="hidden sm:inline text-gray-500" aria-hidden="true">←</span>
                             <select wire:model.live="config.{{ $campo }}" class="w-full sm:w-1/2 rounded-md border-gray-300 text-sm">
                                 <option value="">Não mapeado</option>@foreach($colunas as $indice=>$coluna)<option value="{{ $indice }}">{{ $coluna }}</option>@endforeach
@@ -116,7 +125,7 @@
                             <select wire:model.live="config.formato_valor" class="w-full rounded-md border-gray-300"><option value="br">Brasileiro: 1.234,56</option><option value="decimal">Decimal: 1234.56</option></select>
                         </label>
                         @foreach(['coluna_cep'=>'CEP','coluna_logradouro'=>'Logradouro','coluna_numero'=>'Número','coluna_bairro'=>'Bairro','coluna_complemento'=>'Complemento','coluna_municipio'=>'Código IBGE do município','coluna_cidade'=>'Município (nome)','coluna_uf'=>'UF','coluna_email'=>'E-mail','coluna_telefone'=>'Telefone'] as $campo=>$rotulo)
-                            <label class="block text-sm" wire:key="mapa-{{ $campo }}">{{ $rotulo }}<select wire:model.live="config.{{ $campo }}" class="w-full rounded-md border-gray-300"><option value="">Não mapeado</option>@foreach($colunas as $indice=>$coluna)<option value="{{ $indice }}">{{ $coluna }}</option>@endforeach</select></label>
+                            <label class="block text-sm" wire:key="mapa-{{ $campo }}">{{ $rotulo }} @if(in_array($campo, $camposMapeadosIa, true))<span class="text-xs text-blue-700">· IA</span>@endif<select wire:model.live="config.{{ $campo }}" class="w-full rounded-md border-gray-300"><option value="">Não mapeado</option>@foreach($colunas as $indice=>$coluna)<option value="{{ $indice }}">{{ $coluna }}</option>@endforeach</select></label>
                         @endforeach
                     </div>
                     <p class="text-xs text-gray-600 mt-2">Quando o endereço estiver em uma única coluna, o sistema separa os campos automaticamente. Colunas específicas têm preferência. Confira o código IBGE, número e bairro na grade; os dados originais ficam no histórico.</p>
