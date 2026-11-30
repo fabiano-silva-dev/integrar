@@ -17,8 +17,6 @@ npm run build
 python3 -m pip install -r scripts/requirements.txt --break-system-packages
 php artisan migrate --path=database/migrations/2025_07_06_220835_create_empresas_table.php --force
 php artisan migrate --force
-php artisan nfse:instalar-recursos
-php artisan nfse:instalar-recursos --verificar
 mkdir -p storage/framework/testing
 php artisan test --filter='Nfse|MunicipiosIbge' --log-junit=storage/framework/testing/nfse-php.xml
 node --test tests/browser/nfse-moeda.test.cjs
@@ -28,6 +26,8 @@ npm --prefix scripts/automacao-fiscal/runner run lint
 npm --prefix scripts/automacao-fiscal/runner test
 npm --prefix scripts/automacao-fiscal/runner run build
 (cd scripts/automacao-fiscal/runner && npx playwright install --with-deps chromium && npm run test:nfse-web)
+php artisan nfse:instalar-recursos
+php artisan nfse:instalar-recursos --verificar
 php tests/browser/preparar-nfse.php
 APP_ENV=homologacao php artisan serve --no-reload --host=127.0.0.1 --port=8093 > storage/logs/nfse-browser-server.log 2>&1 &
 nfse_server_pid=$!
