@@ -333,4 +333,33 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame(0, $this->service->cadastrarTomadores($this->empresa->id, $arquivo, '2026-11-01', null, $config, $p['conferencia']));
     }
 
+
+    public function test_confirma_planilha_com_tomadores_validos_sem_notas_aptas(): void
+    {
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Nome\n11144477735;20,00;inexistente;Novo cliente\n");
+        $config = array_replace($this->config, ['coluna_nome' => 3]);
+        $p = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $this->assertSame(0, $p['aptas']);
+        $this->assertSame(1, $p['novos_tomadores']);
+        $registro = $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $config, 'Cliente', $p['conferencia']);
+        $this->assertSame(0, (int) $registro->quantidade_gerada);
+        $this->assertSame(1, (int) $registro->quantidade_pendente);
+        $this->assertSame(1, \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->count());
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_interface_cadastra_tomadores_e_atualiza_conferencia_sem_importar(): void
+    {
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-11-01')
+            ->set('arquivo', $this->arquivo("Nome completo;CPF;Valor pago\nNovo cliente;11144477735;20,00\n"))
+            ->call('conferir')->assertSet('previa.novos_tomadores', 1)
+            ->assertSee('Cadastrar todos os tomadores válidos (1)')
+            ->call('cadastrarTomadores')->assertHasNoErrors()
+            ->assertSet('previa.novos_tomadores', 0)
+            ->assertSet('previa.tomadores_existentes', 1)
+            ->assertSet('previa.aptas', 1);
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
+        $this->assertSame(1, \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->count());
+    }
 }
