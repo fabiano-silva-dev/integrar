@@ -45,9 +45,10 @@ class EmissaoLoteNfse
                     $itens[$nota->id] = ['status' => 'emitida'];
                 } elseif (in_array($anterior, ['incerta', 'processando'], true) || in_array($portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($portal['tentativa_emissao'])) {
                     $itens[$nota->id] = ['status' => 'incerta', 'mensagem' => 'Confira a emissão diretamente no portal. Reenvio bloqueado.'];
-                } elseif ($nota->status !== 'em_lote' || ! $versoes->has($nota->id) || (int) $nota->versao !== (int) $versoes->get($nota->id)['versao'] + 1) {
-                    $itens[$nota->id] = ['status' => 'erro', 'mensagem' => 'Nota alterada após a preparação do lote.'];
+                } elseif ($nota->status !== 'em_lote' || ! $versoes->has($nota->id) || (int) $nota->versao !== (int) ($itens[$nota->id]['versao'] ?? ((int) $versoes->get($nota->id)['versao'] + 1))) {
+                    $itens[$nota->id] = ['status' => 'erro', 'mensagem' => 'Nota alterada após a preparação do lote.', 'versao' => $itens[$nota->id]['versao'] ?? ((int) $versoes->get($nota->id, ['versao' => 0])['versao'] + 1)];
                 } else {
+                    app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota);
                     $itens[$nota->id] = ['status' => 'pendente', 'versao' => (int) $nota->versao];
                 }
             }
@@ -60,6 +61,26 @@ class EmissaoLoteNfse
             }
             $lote->update(['status' => 'emitindo', 'emissao' => $execucao]);
             $this->despachar((int) $empresa->empresa_operadora_id, $empresa->id, $lote->id, $proxima, $token);
+        });
+    }
+
+    public function atualizarNota(int $empresaId, int $loteId, int $notaId, int $versao): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
+        DB::transaction(function () use ($empresa, $loteId, $notaId, $versao) {
+            $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
+            $execucao = $lote->emissao ?? [];
+            $nota = Nota::daEmpresa($empresa)->where('lote_id', $loteId)->where('status', 'em_lote')->lockForUpdate()->findOrFail($notaId);
+            if (! in_array($lote->status, ['preparado', 'com_pendencias', 'interrompido'], true)
+                || ! in_array($execucao['itens'][$notaId]['status'] ?? 'pendente', ['erro', 'pendente'], true)
+                || (int) $nota->versao !== $versao) {
+                $this->falhar('Nota indisponível para atualizar. Confira a situação do lote.');
+            }
+            app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota, true, true);
+            $execucao['itens'][$notaId] = ['status' => 'pendente', 'versao' => (int) $nota->versao, 'mensagem' => 'Configurações recarregadas. Confira a nota antes de emitir.'];
+            $lote->update(['emissao' => $execucao]);
         });
     }
 
@@ -88,7 +109,7 @@ class EmissaoLoteNfse
             $evento->empresa_id = $empresa->id;
             $evento->empresa_operadora_id = $empresa->empresa_operadora_id;
             $evento->save();
-            $e['itens'][$notaId] = ['status' => 'liberada', 'mensagem' => 'Liberada para correção e nova conferência.'];
+            $e['itens'][$notaId] = ['status' => 'liberada', 'mensagem' => 'Liberada para correção e nova conferência.', 'registro' => $antes, 'dados_envio' => $nota->portal['dados_envio'] ?? null];
             $lote->update(['emissao' => $e]);
         });
     }
@@ -154,7 +175,8 @@ class EmissaoLoteNfse
             }
             $resultado = $this->resultadoNota($nota);
         } catch (ValidationException $e) {
-            $resultado['mensagem'] = mb_substr(collect($e->errors())->flatten()->first() ?? 'Confira os dados fiscais.', 0, 1000);
+            $resultado['erros'] = collect($e->errors())->flatten()->map(fn ($mensagem) => mb_substr((string) $mensagem, 0, 1000))->values()->all();
+            $resultado['mensagem'] = $resultado['erros'][0] ?? 'Confira os dados fiscais.';
         } catch (\Throwable) {
             // Não registrar exceções que possam incluir credenciais.
         } finally {
@@ -172,7 +194,7 @@ class EmissaoLoteNfse
             if (! $lote || $lote->status !== 'emitindo' || ($e['token'] ?? '') !== $token || ($e['itens'][$notaId]['status'] ?? '') !== 'processando') {
                 return;
             }
-            $e['itens'][$notaId] = $resultado + ['finalizado_em' => now()->toDateTimeString()];
+            $e['itens'][$notaId] = $resultado + ['versao' => $e['itens'][$notaId]['versao'], 'finalizado_em' => now()->toDateTimeString()];
             $proxima = $this->proxima($e);
             if ($proxima !== null) {
                 $lote->update(['emissao' => $e]);

@@ -83,13 +83,25 @@ class NotaPortalNfse
         $tributacaoCompleta = $acao === 'salvar'
             ? app(PerfisTributariosNfse::class)->completarMunicipioNota($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacaoOriginal)
             : $tributacaoOriginal;
-        $tributacao = $this->validarTributacao($tributacaoCompleta, true);
-        app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacao);
+        $erros = [];
+        try {
+            app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacaoCompleta);
+        } catch (ValidationException $e) {
+            $erros = $e->errors();
+        }
+        try {
+            $tributacao = $this->validarTributacao($tributacaoCompleta, true);
+        } catch (ValidationException $e) {
+            $erros = array_merge($erros, $e->errors());
+        }
+        if ($erros) {
+            throw ValidationException::withMessages($erros);
+        }
         $tributacao['municipio_nome'] = app(MunicipiosIbge::class)->rotulo($tributacao['municipio_prestacao']);
         $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
         $acessoHash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
         $operacao = (string) Str::uuid();
-        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao, $acessoHash, $loteId, $tokenLote, $tributacaoOriginal, $tributacaoCompleta) {
+        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao, $acessoHash, $loteId, $tokenLote, $tributacaoOriginal, $tributacaoCompleta, $tributacao) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
                 ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             if ($loteId !== null) {
@@ -146,6 +158,9 @@ class NotaPortalNfse
                     'municipio_prestacao' => $tributacaoCompleta['municipio_prestacao'], 'lote_id' => $loteId,
                 ]);
             }
+            $p['dados_envio'] = ['acao' => $acao, 'data' => now()->toDateTimeString(), 'versao' => $versao,
+                'nota' => ['competencia' => $n->competencia->toDateString(), 'descricao' => $n->descricao, 'valor' => $n->valor,
+                    'snapshot' => $n->snapshot, 'tributacao' => $tributacao]];
             $p['acesso_hash'] = $acessoHash;
             $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir'];
             $n->save();
@@ -154,8 +169,7 @@ class NotaPortalNfse
         });
         $p = $nota->portal;
         $entrada = ['access' => $entrada, 'action' => $acao, 'draftId' => $p['idr'] ?? null, 'expectedHash' => $p['hash'] ?? null,
-            'note' => ['competencia' => $nota->competencia->toDateString(), 'descricao' => $nota->descricao, 'valor' => $nota->valor,
-                'snapshot' => $nota->snapshot, 'tributacao' => $tributacao]];
+            'note' => $p['dados_envio']['nota']];
         $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao) {
             DB::transaction(function () use ($empresa, $notaId, $operacao, $evento) {
                 $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);

@@ -354,4 +354,50 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->assertSame('4316907', $registro->snapshot['tributacao']['municipio_prestacao']);
         $this->assertSame('salva', $registro->portal['estado']);
     }
+
+    public function test_lote_com_tributacao_incompleta_recupera_perfil_vigente_e_registra_dados_de_envio(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $snapshot = $this->nota->snapshot;
+        $snapshot['tributacao'] = ['municipio_prestacao' => '4308003'];
+        $this->nota->snapshot = $snapshot;
+        $this->nota->save();
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], '');
+        $perfil = new \App\Models\Nfse\PerfilTributario([
+            'escopo' => 'servico:'.$this->nota->servico_id, 'servico_id' => $this->nota->servico_id,
+            'vigencia' => '2026-11-01', 'usuario_id' => auth()->id(),
+            'dados' => ['regime' => 'normal', 'regime_especial' => 'nao', 'iss' => 'tributado', 'iss_retido' => 'nao',
+                'municipio_prestacao' => '4308003', 'ibscbs' => 'exigido', 'cst' => '200', 'cclass_trib' => '200052', 'ind_op' => '100301',
+                'percentuais_tributos' => ['pTotTribFed' => '1.00', 'pTotTribEst' => '0.00', 'pTotTribMun' => '2.00']],
+        ]);
+        $perfil->empresa_id = $this->empresa->id;
+        $perfil->empresa_operadora_id = $this->empresa->empresa_operadora_id;
+        $perfil->save();
+        $svc = app(\App\Services\Nfse\EmissaoLoteNfse::class);
+        $svc->atualizarNota($this->empresa->id, $lote->id, $this->nota->id, $this->nota->fresh()->versao);
+        $this->assertSame('1', $this->nota->fresh()->snapshot['tributacao']['ibscbs']);
+        $this->assertSame($perfil->id, $this->nota->fresh()->snapshot['perfis_tributarios']['servico']);
+        $runner = $this->mock(PortalWebNfseRunner::class);
+        $runner->shouldReceive('executarNota')->once()->withArgs(fn ($entrada, $evento) => $entrada['action'] === 'salvar' && $entrada['note']['tributacao']['cclass_trib'] === '200052')->andReturnUsing(function ($entrada, $evento) {
+            $evento(['event' => 'draft', 'id' => 'rascunho-fixture-123']);
+            return ['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'hash' => str_repeat('a', 64), 'summary' => 'Resumo'];
+        });
+        $runner->shouldReceive('executarNota')->once()->withArgs(fn ($entrada, $evento) => $entrada['action'] === 'emitir')->andReturn(['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'key' => str_repeat('1', 50)]);
+        $svc->iniciar($this->empresa->id, $lote->id);
+        $svc->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $this->nota->id, $lote->fresh()->emissao['token']);
+        $this->assertSame('concluido', $lote->fresh()->status);
+        $this->assertSame('200052', $this->nota->fresh()->portal['dados_envio']['nota']['tributacao']['cclass_trib']);
+        $this->assertArrayNotHasKey('access', $this->nota->fresh()->portal['dados_envio']);
+    }
+
+    public function test_visualizar_nota_do_lote_exibe_tributacao_sem_transmitir(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], '');
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Conferencia::class, ['empresaId' => $this->empresa->id, 'mesInicial' => '2026-11'])
+            ->call('visualizarLote', $lote->id)->call('visualizarNota', $this->nota->id, $lote->id)
+            ->assertSee('Tributação da nota')->assertSee('200052')->assertSee('Cliente fictício')->assertSee('Dados técnicos encaminhados ao robô');
+    }
 }

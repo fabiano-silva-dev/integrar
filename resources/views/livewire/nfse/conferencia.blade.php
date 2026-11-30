@@ -31,7 +31,7 @@
                     <td class="p-3 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($nota->valor) }}</td>
                     <td class="p-3 text-right">@if($detalhes[$nota->id]['anterior'] !== null)R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($detalhes[$nota->id]['anterior']) }} @if($detalhes[$nota->id]['anterior'] !== $nota->valor)<p class="text-gray-600">Valor diferente</p>@endif @else — @endif</td>
                     <td class="p-3">{{ match($nota->status) {'rascunho'=>'Rascunho','em_lote'=>$nota->situacaoOperacional(), 'emitida'=>'Emitida','descartada'=>'Descartada',default=>$nota->status} }}@foreach($detalhes[$nota->id]['alertas'] as $alerta)<p class="text-red-700">{{ $alerta }}</p>@endforeach</td>
-                    <td class="p-3">@if($nota->status === 'rascunho')<button type="button" wire:click="abrirEdicao({{ $nota->id }})" class="text-blue-600">Editar</button>@endif</td>
+                    <td class="p-3"><button type="button" wire:click="visualizarNota({{ $nota->id }})" class="text-blue-600">Visualizar nota</button> @if($nota->status === 'rascunho')<button type="button" wire:click="abrirEdicao({{ $nota->id }})" class="text-blue-600">Editar</button>@endif</td>
                 </tr>
                 @if(isset($versaoEdicao[$nota->id]))
                     <tr wire:key="conf-editar-{{ $nota->id }}"><td colspan="8" class="p-3 bg-gray-50">
@@ -89,13 +89,13 @@
                 @php($contagem = collect($lote->emissao['itens'] ?? [])->countBy('status'))
                 <td class="p-3">#{{ $lote->id }}</td><td class="p-3">{{ $lote->created_at->format('d/m/Y H:i') }}</td><td class="p-3 text-right">{{ $lote->quantidade }}</td><td class="p-3 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($lote->valor_total) }}</td>
                 <td class="p-3">{{ match($lote->status) {'preparado'=>'Preparado — não transmitido','emitindo'=>'Em processamento','concluido'=>'Concluído','com_pendencias'=>'Concluído com pendências','interrompido'=>'Interrompido',default=>'Desfeito'} }}
-                    @if($lote->emissao)<p class="text-sm">{{ $contagem['emitida'] ?? 0 }} emitidas · {{ $contagem['erro'] ?? 0 }} erros · {{ $contagem['incerta'] ?? 0 }} a confirmar</p>@endif
+                    @if($lote->emissao)<p class="text-sm">{{ $contagem['emitida'] ?? 0 }} emitidas · {{ $contagem['erro'] ?? 0 }} erros · {{ $contagem['incerta'] ?? 0 }} a confirmar · {{ $contagem['liberada'] ?? 0 }} liberadas</p>@endif
                 </td>
                 <td class="p-3 space-y-2">
                     @if($lote->status === 'emitindo')<span wire:poll.5s class="text-sm">Atualizando andamento...</span>@endif
                     <button type="button" wire:click="visualizarLote({{ $lote->id }})" class="text-blue-600">Visualizar notas</button>
                     @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir() && ($lote->status === 'preparado' || (in_array($lote->status,['com_pendencias','interrompido'],true) && (($contagem['erro'] ?? 0) + ($contagem['pendente'] ?? 0) > 0))))
-                        <button type="button" wire:click="emitirLote({{ $lote->id }})" wire:confirm="Confirma a emissão REAL das NFS-e disponíveis deste lote, em nome da empresa selecionada? Notas com resultado incerto não serão reenviadas." wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $lote->status === 'preparado' ? 'Emitir notas do lote' : 'Reprocessar pendências seguras' }}</button>
+                        <button type="button" wire:click="emitirLote({{ $lote->id }})" wire:confirm="Confirma a emissão REAL das NFS-e disponíveis deste lote? Os parâmetros faltantes serão completados pelo perfil vigente; notas importadas ou recorrentes serão atualizadas se o perfil mudou. Notas com resultado incerto não serão reenviadas." wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $lote->status === 'preparado' ? 'Emitir notas do lote' : 'Reprocessar pendências seguras' }}</button>
                     @endif
                     @if($lote->status === 'preparado')<button type="button" wire:click="desfazerLote({{ $lote->id }})" wire:confirm="Desfazer lote e liberar os rascunhos?" wire:loading.attr="disabled" class="text-blue-600">Desfazer lote</button>@endif
                 </td>
@@ -104,7 +104,7 @@
     </tbody></table></div>
     {{ $lotes->links() }}
     @if($loteDetalhes)
-        <div class="mt-4 border border-gray-300 rounded-lg p-4">
+        <div class="mt-4 border border-gray-300 rounded-lg p-4" wire:key="lote-detalhes-{{ $loteDetalhes->id }}" x-data x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))">
             <div class="flex flex-wrap justify-between gap-2"><h3 class="font-bold text-xl">Notas do lote #{{ $loteDetalhes->id }}</h3><button type="button" wire:click="fecharLote" class="text-blue-600">Fechar</button></div>
             @php($contagemDetalhes = collect($loteDetalhes->emissao['itens'] ?? [])->countBy('status'))
             <p class="mt-2 text-sm">{{ $contagemDetalhes['emitida'] ?? 0 }} emitidas de {{ $loteDetalhes->quantidade }} · {{ $contagemDetalhes['erro'] ?? 0 }} erros · {{ $contagemDetalhes['incerta'] ?? 0 }} a confirmar · {{ $contagemDetalhes['pendente'] ?? 0 }} aguardando · {{ $contagemDetalhes['liberada'] ?? 0 }} liberadas para correção</p>
@@ -116,6 +116,7 @@
                         <td class="p-2">{{ $n->snapshot['tomador']['nome'] ?? '' }}</td><td class="p-2 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($n->valor) }}</td>
                         <td class="p-2">{{ match($item['status'] ?? '') {'emitida'=>'Emitida','erro'=>'Erro','incerta'=>'A confirmar no portal','processando'=>'Processando','pendente'=>'Aguardando',default=>$n->situacaoOperacional()} }}<p class="text-sm text-gray-600">{{ $item['mensagem'] ?? '' }}</p></td>
                         <td class="p-2">
+                            <button type="button" wire:click="visualizarNota({{ $n->id }}, {{ $loteDetalhes->id }})" class="text-blue-600">Visualizar nota</button>
                             @if(in_array($loteDetalhes->status, ['com_pendencias','interrompido'], true) && in_array($item['status'] ?? '', ['erro','pendente'], true) && empty($n->portal['tentativa_emissao']) && !in_array($n->portal['estado'] ?? '', ['salvando','emitindo','emitida','incerta'], true))
                                 <button type="button" wire:click="liberarNotaLote({{ $loteDetalhes->id }}, {{ $n->id }})" wire:confirm="Liberar esta nota para correção? As demais notas permanecem no lote." class="text-blue-600">Liberar para correção</button>
                             @endif
@@ -131,11 +132,14 @@
                     </tr>
                 @endforeach
                 @foreach($loteDetalhes->snapshot as $original)
-                    @if(($loteDetalhes->emissao['itens'][$original['id']]['status'] ?? '') === 'liberada')
-                        <tr class="border-b" wire:key="emissao-liberada-{{ $original['id'] }}"><td class="p-2">{{ $original['snapshot']['tomador']['nome'] ?? '' }}</td><td class="p-2 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($original['valor']) }}</td><td class="p-2">Liberada para correção</td><td class="p-2">—</td></tr>
+                    @if(($loteDetalhes->emissao['itens'][$original['id']]['status'] ?? '') === 'liberada' || $loteDetalhes->status === 'desfeito')
+                        <tr class="border-b" wire:key="emissao-liberada-{{ $original['id'] }}"><td class="p-2">{{ $original['snapshot']['tomador']['nome'] ?? '' }}</td><td class="p-2 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($original['valor']) }}</td><td class="p-2">{{ $loteDetalhes->status === 'desfeito' ? 'Lote desfeito' : 'Liberada para correção' }}</td><td class="p-2"><button type="button" wire:click="visualizarNota({{ $original['id'] }}, {{ $loteDetalhes->id }})" class="text-blue-600">Visualizar nota</button></td></tr>
                     @endif
                 @endforeach
             </tbody></table></div>
         </div>
+    @endif
+    @if($dadosNota)
+        @include('livewire.nfse.partials.detalhes-nota-lote')
     @endif
 </div>

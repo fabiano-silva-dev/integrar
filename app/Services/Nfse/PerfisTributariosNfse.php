@@ -171,6 +171,36 @@ class PerfisTributariosNfse
         return $municipios->porNome((string) $empresa->municipio, (string) $empresa->uf);
     }
 
+    /** Parâmetros declarados no perfil, não valores de retenção específicos de cada operação. */
+    public const CAMPOS_PADRAO_NOTA = ['municipio_prestacao', 'regApTribSN', 'regime_especial', 'iss_retido', 'aliquota_iss',
+        'ibscbs', 'cst', 'cclass_trib', 'ind_op', 'pis_cofins_situacao', 'aliquota_pis', 'aliquota_cofins',
+        'percentual_federal', 'percentual_estadual', 'percentual_municipal'];
+
+    public function completarTributacaoNota(Empresa $empresa, int $servicoId, string $competencia, array $tributacao, bool $recarregar = false): array
+    {
+        $padroes = $this->dadosParaNota($empresa, $servicoId, $competencia);
+        // Sem perfil operacional completo, não apagar parâmetros individuais já declarados.
+        if ($recarregar && isset($padroes['ibscbs'])) {
+            $tributacao = array_diff_key($tributacao, array_flip(self::CAMPOS_PADRAO_NOTA));
+        }
+        foreach ($padroes as $campo => $valor) {
+            if (in_array($campo, ['cst', 'cclass_trib', 'ind_op'], true) && ($tributacao['ibscbs'] ?? $padroes['ibscbs'] ?? null) !== '1') {
+                continue;
+            }
+            if ($campo === 'cclass_trib' && filled($tributacao['cst'] ?? null) && substr((string) $valor, 0, 3) !== (string) $tributacao['cst']) {
+                continue;
+            }
+            if ($campo === 'cst' && filled($tributacao['cclass_trib'] ?? null) && substr((string) $tributacao['cclass_trib'], 0, 3) !== (string) $valor) {
+                continue;
+            }
+            if (blank($tributacao[$campo] ?? null)) {
+                $tributacao[$campo] = $valor;
+            }
+        }
+
+        return $tributacao;
+    }
+
     public function completarMunicipioNota(Empresa $empresa, int $servicoId, string $competencia, array $tributacao): array
     {
         if (blank($tributacao['municipio_prestacao'] ?? null)) {

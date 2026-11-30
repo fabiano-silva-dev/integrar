@@ -3,6 +3,7 @@
 namespace App\Livewire\Nfse;
 
 use App\Models\Nfse\Lote;
+use App\Models\Nfse\Nota;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Services\Nfse\ComboboxNfse;
@@ -22,6 +23,12 @@ class Conferencia extends Component
 
     #[Locked]
     public ?int $loteDetalhesId = null;
+
+    #[Locked]
+    public ?int $notaDetalhesId = null;
+
+    #[Locked]
+    public ?int $notaDetalhesLoteId = null;
 
     public string $mes = '';
     public string $busca = '';
@@ -55,6 +62,7 @@ class Conferencia extends Component
             $this->resetPage('paginaConferencia');
             $this->resetPage('paginaLotes');
             $this->loteDetalhesId = null;
+            $this->fecharNota();
         }
     }
 
@@ -207,6 +215,7 @@ class Conferencia extends Component
     {
         $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
         $this->loteDetalhesId = Lote::daEmpresa($empresa)->findOrFail($id)->id;
+        $this->fecharNota();
     }
 
     public function liberarNotaLote(int $loteId, int $notaId): void
@@ -215,9 +224,39 @@ class Conferencia extends Component
         session()->flash('nfse_conferencia_mensagem', 'Nota liberada para correção nos rascunhos.');
     }
 
+    public function visualizarNota(int $id, ?int $loteId = null): void
+    {
+        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        if ($loteId !== null) {
+            $lote = Lote::daEmpresa($empresa)->findOrFail($loteId);
+            abort_unless(collect($lote->snapshot)->contains(fn ($item) => (int) $item['id'] === $id), 404);
+        } else {
+            Nota::daEmpresa($empresa)->findOrFail($id);
+        }
+        $this->notaDetalhesId = $id;
+        $this->notaDetalhesLoteId = $loteId;
+    }
+
+    public function fecharNota(): void
+    {
+        $this->notaDetalhesId = $this->notaDetalhesLoteId = null;
+    }
+
+    public function atualizarDadosNota(int $id, int $versao, ?int $loteId = null): void
+    {
+        if ($loteId === null) {
+            app(ConferenciaNfse::class)->atualizarRascunho($this->empresaId, $id, $versao);
+        } else {
+            app(\App\Services\Nfse\EmissaoLoteNfse::class)->atualizarNota($this->empresaId, $loteId, $id, $versao);
+        }
+        $this->limparSelecao();
+        session()->flash('nfse_conferencia_mensagem', 'Dados e perfil tributário atualizados. Confira os dados antes de emitir.');
+    }
+
     public function fecharLote(): void
     {
         $this->loteDetalhesId = null;
+        $this->fecharNota();
     }
 
     public function desfazerLote(int $id): void
@@ -267,6 +306,51 @@ class Conferencia extends Component
         $lotes = $lotesQuery->latest('id')->paginate(10, ['*'], 'paginaLotes');
         $loteDetalhes = $this->loteDetalhesId ? Lote::daEmpresa($empresa)->findOrFail($this->loteDetalhesId) : null;
         $notasLote = $loteDetalhes ? \App\Models\Nfse\Nota::daEmpresa($empresa)->where('lote_id', $loteDetalhes->id)->orderBy('id')->get() : collect();
-        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes', 'loteDetalhes', 'notasLote'));
+        $notaDetalhes = null;
+        $dadosNota = [];
+        $itemNota = [];
+        $padroesNota = [];
+        $errosNota = [];
+        $podeAtualizarNota = false;
+        if ($this->notaDetalhesId) {
+            $loteNota = $this->notaDetalhesLoteId ? Lote::daEmpresa($empresa)->findOrFail($this->notaDetalhesLoteId) : null;
+            $query = Nota::daEmpresa($empresa);
+            if ($loteNota) {
+                $query->where('lote_id', $loteNota->id);
+                $itemNota = $loteNota->emissao['itens'][$this->notaDetalhesId] ?? [];
+                $dadosNota = collect($loteNota->snapshot)->first(fn ($i) => (int) $i['id'] === $this->notaDetalhesId) ?? [];
+            }
+            $notaDetalhes = $query->find($this->notaDetalhesId);
+            if ($notaDetalhes) {
+                $dadosNota = $notaDetalhes->only(['id', 'competencia', 'valor', 'descricao', 'snapshot', 'status', 'versao']);
+                $dadosNota['competencia'] = $notaDetalhes->competencia->toDateString();
+                $dadosNota['dados_envio'] = $notaDetalhes->portal['dados_envio'] ?? null;
+                $dadosNota['resumo_portal'] = $notaDetalhes->portal['resumo'] ?? null;
+                $podeAtualizarNota = app(PreparacaoNfse::class)->podeEmitir()
+                    && empty($notaDetalhes->portal['tentativa_emissao'])
+                    && ! in_array($notaDetalhes->portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)
+                    && ($loteNota ? $notaDetalhes->status === 'em_lote' && in_array($loteNota->status, ['preparado', 'com_pendencias', 'interrompido'], true)
+                        && in_array($itemNota['status'] ?? 'pendente', ['erro', 'pendente'], true) : $notaDetalhes->status === 'rascunho');
+                if ($podeAtualizarNota) {
+                    try {
+                        $padroesNota = app(\App\Services\Nfse\PerfisTributariosNfse::class)->dadosParaNota($empresa, $notaDetalhes->servico_id, $dadosNota['competencia']);
+                        app(\App\Services\Nfse\PerfisTributariosNfse::class)->validarContextoPortal($empresa, $notaDetalhes->servico_id, $dadosNota['competencia'], $dadosNota['snapshot']['tributacao'] ?? []);
+                    } catch (\Illuminate\Validation\ValidationException $ex) {
+                        $errosNota = collect($ex->errors())->flatten()->all();
+                    } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                        $errosNota[] = 'Serviço ou cadastro não está mais disponível.';
+                    }
+                    try {
+                        app(\App\Services\Nfse\NotaPortalNfse::class)->validarTributacao($dadosNota['snapshot']['tributacao'] ?? [], true);
+                    } catch (\Illuminate\Validation\ValidationException $ex) {
+                        $errosNota = array_merge($errosNota, collect($ex->errors())->flatten()->all());
+                    }
+                }
+            } elseif ($loteNota) {
+                $dadosNota['snapshot'] = $itemNota['registro']['snapshot'] ?? $dadosNota['snapshot'] ?? [];
+                $dadosNota['dados_envio'] = $itemNota['dados_envio'] ?? null;
+            }
+        }
+        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes', 'loteDetalhes', 'notasLote', 'notaDetalhes', 'dadosNota', 'itemNota', 'padroesNota', 'errosNota', 'podeAtualizarNota'));
     }
 }

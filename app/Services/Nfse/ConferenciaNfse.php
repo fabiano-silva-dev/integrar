@@ -76,6 +76,9 @@ class ConferenciaNfse
                 $snapshot = $this->snapshotAtual($empresa, $nota);
                 if ($recalcularPerfil) {
                     $snapshot['tributacao'] = app(PerfisTributariosNfse::class)->dadosParaNota($empresa, $nota->servico_id, $nota->competencia->toDateString());
+                    $snapshot['perfis_tributarios'] = app(PerfisTributariosNfse::class)->referenciasParaNota($empresa, $nota->servico_id, $nota->competencia->toDateString());
+                } else {
+                    $snapshot = $this->snapshotTributacaoAtual($empresa, $nota, $snapshot);
                 }
                 $nota->snapshot = $snapshot;
                 $this->salvarEvento($empresa, $nota, 'editar', $antes);
@@ -208,12 +211,69 @@ class ConferenciaNfse
         $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($nota->tomador_id);
         $servico = Servico::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($nota->servico_id);
         $snapshot = $this->preparo->snapshot($empresa, $tomador, $servico);
+        // A referência acompanha os valores realmente conferidos, não somente a versão vigente.
         if (isset($nota->snapshot['tributacao'])) {
             $snapshot['tributacao'] = $nota->snapshot['tributacao'];
         }
-        $snapshot['perfis_tributarios'] = app(PerfisTributariosNfse::class)->referenciasParaNota($empresa, $nota->servico_id, $nota->competencia->toDateString());
+        $snapshot['perfis_tributarios'] = $nota->snapshot['perfis_tributarios'] ?? ['empresa' => null, 'servico' => null];
 
         return $snapshot;
+    }
+
+    public function snapshotTributacaoAtual(Empresa $empresa, Nota $nota, array $snapshot, bool $recarregar = false): array
+    {
+        $perfis = app(PerfisTributariosNfse::class);
+        $competencia = $nota->competencia->toDateString();
+        $refs = $perfis->referenciasParaNota($empresa, $nota->servico_id, $competencia);
+        $antigas = $snapshot['perfis_tributarios'] ?? ['empresa' => null, 'servico' => null];
+        $automatico = $nota->importacao_id !== null || $nota->recorrencia_id !== null;
+        $tributacao = $snapshot['tributacao'] ?? [];
+        if ($antigas != $refs && ! $automatico && ! $recarregar && array_filter($tributacao, fn ($valor) => filled($valor))) {
+            // A alteração de um perfil não pode apagar decisões individuais sem confirmação.
+            return $snapshot;
+        }
+        $tributacao = $perfis->completarTributacaoNota($empresa, $nota->servico_id, $competencia, $tributacao, $recarregar || ($automatico && $antigas != $refs));
+        if ($tributacao || isset($snapshot['tributacao'])) {
+            $snapshot['tributacao'] = $tributacao;
+        }
+        $snapshot['perfis_tributarios'] = $refs;
+
+        return $snapshot;
+    }
+
+    /** Chamado somente após bloquear empresa e nota; não altera valor, tomador ou serviço selecionados. */
+    public function atualizarNotaParaEmissao(Empresa $empresa, Nota $nota, bool $recarregar = false, bool $atualizarCadastros = false): bool
+    {
+        if (! in_array($nota->status, ['rascunho', 'em_lote'], true) || ! empty($nota->portal['tentativa_emissao'])
+            || in_array($nota->portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)) {
+            $this->falhar('Esta nota não pode ser alterada com segurança.');
+        }
+        $snapshot = $atualizarCadastros ? $this->snapshotAtual($empresa, $nota) : $nota->snapshot;
+        $snapshot = $this->snapshotTributacaoAtual($empresa, $nota, $snapshot, $recarregar);
+        if (self::ordenarSnapshot($snapshot) === self::ordenarSnapshot($nota->snapshot)) {
+            return false;
+        }
+        $antes = $this->estado($nota);
+        $nota->snapshot = $snapshot;
+        if ($nota->portal) {
+            $nota->portal = array_diff_key([...$nota->portal, 'estado' => 'alterada'], array_flip(['resumo', 'hash', 'versao']));
+        }
+        $this->salvarEvento($empresa, $nota, 'atualizar_tributacao', $antes);
+
+        return true;
+    }
+
+    public function atualizarRascunho(int $empresaId, int $notaId, int $versao): void
+    {
+        abort_unless($this->preparo->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
+        DB::transaction(function () use ($empresaId, $notaId, $versao) {
+            $empresa = $this->bloquear($empresaId);
+            $nota = Nota::daEmpresa($empresa)->where('status', 'rascunho')->whereNull('lote_id')->lockForUpdate()->findOrFail($notaId);
+            if ($nota->versao !== $versao) {
+                $this->falhar('A nota mudou. Abra novamente.');
+            }
+            $this->atualizarNotaParaEmissao($empresa, $nota, true, true);
+        });
     }
 
     private static function ordenarSnapshot(array $snapshot): array
