@@ -57,7 +57,7 @@ class EnderecoImportacaoNfse
                     $outros[] = $p;
                 }
             }
-            if (count($outros) === 1 && $e['municipio'] !== '') {
+            if (count($outros) === 1) {
                 $e['bairro'] = $outros[0];
             }
             $e['complemento'] = implode(', ', $complementos);
@@ -433,7 +433,9 @@ class EnderecoImportacaoNfse
         $consultas = $resultado = [];
         foreach ($enderecos as $id => $e) {
             foreach ($variantes[$id] ?? [] as $logradouro) {
-                $texto = implode(', ', array_filter([$logradouro, $e['bairro'], $e['municipio'] ?? '', $e['uf'] ?? '', 'Brasil']));
+                $numero = trim((string) ($e['numero'] ?? ''));
+                $rua = $logradouro.(preg_match('/^\d{1,8}[A-Za-z]?$/D', $numero) ? ' '.$numero : '');
+                $texto = implode(', ', array_filter([$rua, $e['bairro'], $e['municipio'] ?? '', $e['uf'] ?? '', 'Brasil']));
                 $url = 'https://api.geoapify.com/v1/geocode/search?'.http_build_query([
                     'text' => $texto, 'filter' => 'countrycode:br', 'lang' => 'pt', 'limit' => 5, 'format' => 'json', 'apiKey' => $chave,
                 ], '', '&', PHP_QUERY_RFC3986);
@@ -556,7 +558,7 @@ class EnderecoImportacaoNfse
                 }
                 $opcao['fonte'] = $o['fonte'];
                 $retorno[$id]['opcoes'][$cep] = $opcao;
-                if ($o['identidade'] && blank($opcao['trecho']) && $this->normalizar($opcao['bairro']) === $this->normalizar($e['bairro'])) {
+                if ($o['identidade'] && $opcao['cep'] === $o['cep'] && blank($opcao['trecho']) && $this->normalizar($opcao['bairro']) === $this->normalizar($e['bairro'])) {
                     $identidades[$id][$cep] = $opcao;
                 }
             }

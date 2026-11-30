@@ -395,4 +395,43 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSet('origemMapeamento', 'layout')
             ->call('conferir')->assertSet('previa.aptas', 1);
     }
+
+    public function test_busca_nacional_reutiliza_endereco_do_mesmo_documento_no_escritorio(): void
+    {
+        config(['services.geoapify.key' => null]);
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->outra)->where('documento', '52998224725')->sole();
+        $tomador->update(['logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'numero' => '120',
+            'cep' => '97010000', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS']);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake([
+            'https://viacep.com.br/ws/97010000/json/' => \Illuminate\Support\Facades\Http::response([
+                'cep' => '97010-000', 'logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            ]),
+        ]);
+        $r = app(\App\Services\Nfse\EnderecoImportacaoNfse::class)->localizarCeps((int) $this->empresa->empresa_operadora_id,
+            [2 => ['logradouro' => 'R. do Sol', 'bairro' => 'Centro', 'numero' => '120']], [2 => '52998224725'])[2];
+        $this->assertSame('97010000', $r['seguro']['cep']);
+        $this->assertSame('Cadastro do escritório', $r['seguro']['fonte']);
+    }
+
+    public function test_completa_localizacao_do_tomador_sem_sobrescrever_dados_existentes(): void
+    {
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '52998224725')->sole();
+        $tomador->update(['logradouro' => 'R. do Sol', 'bairro' => 'Centro', 'numero' => '120']);
+        \Illuminate\Support\Facades\Cache::forget('nfse:cep:form:v1:97010000');
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake([
+            'https://viacep.com.br/ws/97010000/json/' => \Illuminate\Support\Facades\Http::response([
+                'cep' => '97010-000', 'logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            ]),
+        ]);
+        $r = app(PreparacaoNfse::class)->completarLocalizacaoTomador($this->empresa->id, $tomador->id, [
+            'cep' => '97010000', 'logradouro' => 'Rua do Sol', 'bairro' => 'Centro', 'numero' => '120', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS',
+        ]);
+        $this->assertSame('97010000', $r->cep);
+        $this->assertSame('4316907', $r->codigo_municipio_ibge);
+        $this->assertSame('R. do Sol', $r->logradouro);
+        $this->assertSame('Tomador fictício', $r->nome);
+        \Illuminate\Support\Facades\Cache::forget('nfse:cep:form:v1:97010000');
+    }
 }

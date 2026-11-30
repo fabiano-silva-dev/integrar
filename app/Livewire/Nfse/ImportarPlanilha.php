@@ -402,6 +402,17 @@ class ImportarPlanilha extends Component
         }
     }
 
+    private function tomadorDaLinha($empresa, array $linha): ?Tomador
+    {
+        $campo = ($this->config['identificacao'] ?? 'documento') === 'codigo_externo' ? 'codigo_externo' : 'documento';
+        $coluna = $this->config['coluna_tomador'] ?? null;
+        $id = $coluna !== null ? trim((string) ($linha[(int) $coluna] ?? '')) : '';
+        if ($campo === 'documento') {
+            $id = preg_replace('/[.\/\-\s]/', '', $id);
+        }
+        return $id !== '' ? Tomador::daEmpresa($empresa)->where($campo, $id)->first() : null;
+    }
+
     public function editarLinha(int $linha): void
     {
         $r = $this->planilhaOriginal();
@@ -412,6 +423,18 @@ class ImportarPlanilha extends Component
         $this->confirmarEndereco = false;
         $this->edicao = $r['linhas'][$linha];
         $this->edicaoEndereco = array_intersect_key($this->enderecos[$linha] ?? $this->entradaEndereco($r['linhas'][$linha])['campos'], array_flip(EnderecoImportacaoNfse::CAMPOS));
+        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $tomador = $this->tomadorDaLinha($empresa, $this->edicao);
+        if ($tomador) {
+            foreach (array_diff(EnderecoImportacaoNfse::CAMPOS, ['municipio']) as $campo) {
+                if (blank($this->edicaoEndereco[$campo] ?? null) && filled($tomador->{$campo})) {
+                    $this->edicaoEndereco[$campo] = (string) $tomador->{$campo};
+                }
+            }
+            if (blank($this->edicaoEndereco['municipio'] ?? null) && filled($this->edicaoEndereco['codigo_municipio_ibge'] ?? null)) {
+                $this->aplicarMunicipioEdicao();
+            }
+        }
     }
 
     public function localizarCepEdicao(): void
@@ -473,6 +496,27 @@ class ImportarPlanilha extends Component
         }
         $this->confirmarEndereco = true;
         $this->resetValidation('endereco.cep');
+    }
+
+    public function completarCadastroTomador(): void
+    {
+        $r = $this->planilhaOriginal();
+        $linha = $this->linhaEdicao;
+        abort_unless($linha !== null && isset($r['linhas'][$linha]), 404);
+        app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
+        $preparo = app(PreparacaoNfse::class);
+        $empresa = $preparo->empresa($this->empresaId);
+        $tomador = $this->tomadorDaLinha($empresa, $r['linhas'][$linha]);
+        $identificado = $this->tomadorDaLinha($empresa, $this->edicao);
+        abort_unless($tomador && $identificado?->id === $tomador->id, 422, 'Salve a linha antes de alterar a identificação do tomador.');
+        if (! $this->confirmarEndereco) {
+            $this->addError('endereco.cep', 'Confira e confirme o endereço antes de completar o cadastro.');
+            return;
+        }
+        $preparo->completarLocalizacaoTomador($empresa->id, $tomador->id, $this->edicaoEndereco);
+        $this->previa = [];
+        $this->resetValidation('endereco.cep');
+        session()->flash('nfse_importacao_mensagem', 'Localização do tomador atualizada. Os dados já preenchidos foram preservados.');
     }
 
     public function salvarEdicao(): void
@@ -666,7 +710,8 @@ class ImportarPlanilha extends Component
             if ($tomador) {
                 $efetivo = $tomador->only(['nome', 'email', 'telefone', ...array_diff(EnderecoImportacaoNfse::CAMPOS, ['municipio'])]);
                 // Município por extenso só pode aproveitar a consulta se o IBGE coincidir.
-                $efetivo['municipio'] = ($endereco['codigo_municipio_ibge'] ?? '') === $tomador->codigo_municipio_ibge ? ($endereco['municipio'] ?? '') : '';
+                $rotulo = app(MunicipiosIbge::class)->rotulo((string) $tomador->codigo_municipio_ibge);
+                $efetivo['municipio'] = $rotulo ? explode('/', $rotulo, 2)[0] : '';
                 $cadastro = array_replace($cadastro, $efetivo);
             }
             $valorOriginal = $valor($linha, 'coluna_valor');

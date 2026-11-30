@@ -186,4 +186,13 @@ class NfseEnderecoImportacaoTest extends TestCase
         $this->assertStringContainsString('não configurada', $r['aviso']);
         Http::assertNothingSent();
     }
+
+    public function test_separa_rua_numero_bairro_mesmo_sem_cidade(): void
+    {
+        $e = $this->servico()->local('Rua Doutor Bozano, 120, Centro');
+        $this->assertSame('Rua Doutor Bozano', $e['logradouro']);
+        $this->assertSame('120', $e['numero']);
+        $this->assertSame('Centro', $e['bairro']);
+        $this->assertSame('', $e['municipio']);
+    }
 }

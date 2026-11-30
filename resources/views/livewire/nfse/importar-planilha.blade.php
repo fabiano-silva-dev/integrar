@@ -143,7 +143,7 @@
                 <div @if(count($enderecosProcessados)<count($enderecos) && $linhaEdicao === null) wire:poll.8s="completarEnderecos" @endif class="mt-3 p-3 rounded-md border border-blue-200 bg-blue-50 text-sm">
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div><strong>Reconhecimento de endereços</strong> · {{ count($enderecosProcessados) }} de {{ count($enderecos) }} processados
-                            <p class="text-xs text-gray-600 mt-1">CEP, município e IBGE por consulta postal. Se faltar CEP ou município, o sistema pesquisa pelo logradouro e bairro, consulta cadastros e CNPJ, e usa Geoapify e IA quando configurados. {{ ($ia['gemini'] || $ia['groq']) ? 'IA disponível para interpretar endereços ambíguos.' : 'IA não configurada. A leitura local e a consulta de CEP continuam disponíveis.' }} Somente o texto do endereço é enviado à IA. A busca nacional consulta logradouro/bairro no Geoapify e CNPJ empresarial na BrasilAPI, sem enviar CPF, nome ou valor.</p>
+                            <p class="text-xs text-gray-600 mt-1">CEP, município e IBGE por consulta postal. Se faltar CEP ou município, o sistema pesquisa pelo logradouro e bairro, consulta cadastros e CNPJ, e usa Geoapify e IA quando configurados. {{ ($ia['gemini'] || $ia['groq']) ? 'IA disponível para interpretar endereços ambíguos.' : 'IA não configurada. A leitura local e a consulta de CEP continuam disponíveis.' }} Somente o texto do endereço é enviado à IA. A busca nacional consulta logradouro, bairro e número (se informado) no Geoapify e CNPJ empresarial na BrasilAPI, sem enviar CPF, nome ou valor.</p>
                         </div>
                         <div class="flex flex-wrap gap-2">
                             @if(count($enderecosProcessados)<count($enderecos))
@@ -191,7 +191,7 @@
                     </tbody>
                 </table>
             </div>
-            <p class="mt-2 text-xs text-gray-600">Endereços de tomadores existentes são exibidos conforme o cadastro atual, que não é sobrescrito. Para novos tomadores, confirme os campos reconhecidos. Complemento é opcional.</p>
+            <p class="mt-2 text-xs text-gray-600">Endereços de tomadores existentes não são sobrescritos. Para completar um cadastro incompleto, abra Editar, localize e confirme o endereço. Para novos tomadores, confira os campos reconhecidos. Complemento é opcional.</p>
             @if($linhaEdicao !== null)
                 <form x-data x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))" wire:submit="salvarEdicao" class="mt-4 border border-blue-200 rounded-lg bg-blue-50 p-4 space-y-3" wire:key="nfse-editor-{{ $linhaEdicao }}">
                     <h4 class="font-semibold">Editar linha {{ $linhaEdicao }}</h4>
@@ -229,6 +229,9 @@
                         <p class="text-sm text-red-700">{{ $enderecos[$linhaEdicao]['aviso'] }}</p>
                     @endif
                     <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="confirmarEndereco"> Conferi o CEP, município/UF e código IBGE do endereço corrigido.</label>
+                    @if(($gradeFiscal[$linhaEdicao]['existente'] ?? false) && (blank($gradeFiscal[$linhaEdicao]['cep'] ?? null) || blank($gradeFiscal[$linhaEdicao]['codigo_municipio_ibge'] ?? null) || blank($gradeFiscal[$linhaEdicao]['uf'] ?? null)))
+                        <button type="button" wire:click="completarCadastroTomador" wire:confirm="Completar os campos vazios do endereço no cadastro deste tomador? Nenhum dado preenchido será sobrescrito." wire:loading.attr="disabled" class="text-sm font-medium text-blue-700">Completar endereço no cadastro do tomador</button>
+                    @endif
                     <details class="border rounded-md bg-white p-3" open>
                         <summary class="font-medium text-sm cursor-pointer">Dados originais da planilha (nome, documento, valor e demais colunas)</summary>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">

@@ -108,6 +108,51 @@ class PreparacaoNfse
         });
     }
 
+    public function completarLocalizacaoTomador(int $empresaId, int $tomadorId, array $endereco): Tomador
+    {
+        abort_unless($this->podeConfigurarEmpresa(), 403);
+        $empresa = $this->empresa($empresaId);
+        $dados = Validator::make($endereco, [
+            'cep' => ['required', 'regex:/^\d{5}-?\d{3}$/D'],
+            'logradouro' => 'required|string|max:156', 'bairro' => 'required|string|max:60',
+            'numero' => 'nullable|string|max:30',
+            'codigo_municipio_ibge' => ['required', new \App\Rules\MunicipioIbge()],
+            'uf' => 'required|string|size:2',
+        ])->validate();
+        $dados['cep'] = str_replace('-', '', $dados['cep']);
+        $postal = app(ConsultaCepNfse::class)->consultar($dados['cep']);
+        $normalizar = fn ($valor) => trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(\Illuminate\Support\Str::ascii((string) $valor))));
+        $rua = app(EnderecoImportacaoNfse::class);
+        if (! $postal || blank($postal['logradouro'] ?? null) || blank($postal['bairro'] ?? null)
+            || $postal['ibge'] !== $dados['codigo_municipio_ibge'] || $postal['uf'] !== $dados['uf']
+            || $rua->normalizarLogradouro($postal['logradouro']) !== $rua->normalizarLogradouro($dados['logradouro'])
+            || $normalizar($postal['bairro']) !== $normalizar($dados['bairro'])) {
+            throw ValidationException::withMessages(['endereco.cep' => 'O CEP não confirmou logradouro, bairro e município. Consulte novamente antes de atualizar o cadastro.']);
+        }
+        return DB::transaction(function () use ($empresa, $tomadorId, $dados, $normalizar, $rua) {
+            $this->bloquearEmpresa($empresa);
+            $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($tomadorId);
+            $novos = [];
+            foreach ($dados as $campo => $valor) {
+                if (blank($valor)) {
+                    continue;
+                }
+                $anterior = $tomador->{$campo};
+                if (blank($anterior)) {
+                    $novos[$campo] = $valor;
+                    continue;
+                }
+                $igual = $campo === 'logradouro'
+                    ? $rua->normalizarLogradouro((string) $anterior) === $rua->normalizarLogradouro((string) $valor)
+                    : $normalizar($anterior) === $normalizar($valor);
+                if (! $igual) {
+                    throw ValidationException::withMessages(['endereco.cep' => 'O endereço diverge do cadastro do tomador. Revise o cadastro diretamente; nenhum dado foi sobrescrito.']);
+                }
+            }
+            return $novos ? $this->persistir($tomador, $empresa, $novos) : $tomador;
+        });
+    }
+
     public function salvarServico(int $empresaId, ?int $id, array $dados): Servico
     {
         $empresa = $this->empresa($empresaId);
