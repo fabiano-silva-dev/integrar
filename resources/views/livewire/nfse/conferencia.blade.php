@@ -124,7 +124,9 @@
     <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Lote</th><th class="text-left p-3">Preparado em</th><th class="text-right p-3">Notas</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
         @forelse($lotes as $lote)
             <tr wire:key="conf-lote-{{ $lote->id }}">
-                @php($contagem = collect($lote->emissao['itens'] ?? [])->countBy('status'))
+                @php
+                    $contagem = collect($lote->emissao['itens'] ?? [])->countBy('status');
+                @endphp
                 <td class="p-3">#{{ $lote->id }}</td><td class="p-3">{{ $lote->created_at->format('d/m/Y H:i') }}</td><td class="p-3 text-right">{{ $lote->quantidade }}</td><td class="p-3 text-right">R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($lote->valor_total) }}</td>
                 <td class="p-3">{{ match($lote->status) {'preparado'=>'Preparado — não transmitido','emitindo'=>'Em processamento','concluido'=>'Concluído','com_pendencias'=>'Concluído com pendências','interrompido'=>'Interrompido',default=>'Desfeito'} }}
                     @if($lote->emissao)<p class="text-sm">{{ $contagem['emitida'] ?? 0 }} emitidas · {{ $contagem['erro'] ?? 0 }} erros · {{ $contagem['incerta'] ?? 0 }} a confirmar · {{ $contagem['liberada'] ?? 0 }} liberadas</p>@endif
@@ -145,7 +147,9 @@
     @if($loteDetalhes)
         <div class="mt-4 border border-gray-300 rounded-lg p-4" wire:key="lote-detalhes-{{ $loteDetalhes->id }}" x-data x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))">
             <div class="flex flex-wrap justify-between gap-2"><h3 class="font-bold text-xl">Notas do lote #{{ $loteDetalhes->id }}</h3><button type="button" wire:click="fecharLote" class="text-blue-600">Fechar</button></div>
-            @php($contagemDetalhes = collect($loteDetalhes->emissao['itens'] ?? [])->countBy('status'))
+            @php
+                $contagemDetalhes = collect($loteDetalhes->emissao['itens'] ?? [])->countBy('status');
+            @endphp
             <p class="mt-2 text-sm">{{ $contagemDetalhes['emitida'] ?? 0 }} emitidas de {{ $loteDetalhes->quantidade }} · {{ $contagemDetalhes['erro'] ?? 0 }} erros · {{ $contagemDetalhes['incerta'] ?? 0 }} a confirmar · {{ $contagemDetalhes['pendente'] ?? 0 }} aguardando · {{ $contagemDetalhes['liberada'] ?? 0 }} liberadas para correção</p>
             <p class="text-sm text-gray-600 mt-2">Emissões sem confirmação exigem consulta ao Portal Nacional. Não são reenviadas automaticamente.</p>
             <div class="overflow-x-auto mt-3"><table class="min-w-full text-sm"><thead><tr><th class="text-left p-2">Tomador</th><th class="text-right p-2">Valor</th><th class="text-left p-2">Resultado</th><th class="text-left p-2">Documentos</th></tr></thead><tbody>

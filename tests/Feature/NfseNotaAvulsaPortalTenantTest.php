@@ -490,4 +490,15 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         session()->forget('empresa_selecionada_id');
         $this->get($url)->assertForbidden();
     }
+
+    public function test_compila_view_de_conferencia_e_historico_sem_erro_de_sintaxe(): void
+    {
+        foreach (['livewire.nfse.conferencia', 'livewire.nfse.partials.detalhes-nota-lote', 'livewire.nfse.partials.historico-processamento'] as $view) {
+            $fonte = file_get_contents(view($view)->getPath());
+            $compilado = app('blade.compiler')->compileString($fonte);
+            // O parser do PHP verifica a sintaxe sem executar a view nem transmitir notas.
+            token_get_all($compilado, TOKEN_PARSE);
+            $this->assertStringContainsString('<?php', $compilado);
+        }
+    }
 }
