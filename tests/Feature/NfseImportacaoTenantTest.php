@@ -362,4 +362,37 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
         $this->assertSame(1, \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->count());
     }
+
+    public function test_upload_aplica_mapeamento_ia_e_preserva_ajustes_se_refazer_falhar(): void
+    {
+        $mapeamento = \Mockery::mock(\App\Services\Nfse\MapeamentoIaPlanilhaNfse::class);
+        $mapeamento->shouldReceive('sugerir')->once()->with((int) $this->empresa->empresa_operadora_id, \Mockery::type('array'), false)
+            ->andReturn(['mapa' => ['coluna_nome' => 0, 'coluna_tomador' => 1, 'coluna_valor' => 2], 'origem' => 'ia', 'campos_ia' => ['coluna_nome', 'coluna_tomador', 'coluna_valor']]);
+        $mapeamento->shouldReceive('sugerir')->once()->with((int) $this->empresa->empresa_operadora_id, \Mockery::type('array'), true)
+            ->andReturn(['mapa' => [], 'origem' => 'ia', 'campos_ia' => []]);
+        $this->app->instance(\App\Services\Nfse\MapeamentoIaPlanilhaNfse::class, $mapeamento);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('arquivo', $this->arquivo("Beneficiário;Identificação;Pagamento\nCliente fictício;52998224725;20,00\n"))
+            ->assertSet('origemMapeamento', 'ia')
+            ->assertSet('config.coluna_tomador', 1)
+            ->assertSet('config.coluna_valor', 2)
+            ->assertSee('Refazer mapeamento com IA')
+            ->call('refazerMapeamentoIa')
+            ->assertSet('config.coluna_tomador', 1)
+            ->assertSee('O mapeamento atual foi mantido')
+            ->call('conferir')->assertSet('previa.aptas', 1);
+    }
+
+    public function test_layout_selecionado_nao_consulta_ia_para_mapear(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $mapeamento = \Mockery::mock(\App\Services\Nfse\MapeamentoIaPlanilhaNfse::class);
+        $mapeamento->shouldNotReceive('sugerir');
+        $this->app->instance(\App\Services\Nfse\MapeamentoIaPlanilhaNfse::class, $mapeamento);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-12-01')->set('layoutId', $registro->layout_id)
+            ->set('arquivo', $this->arquivo())
+            ->assertSet('origemMapeamento', 'layout')
+            ->call('conferir')->assertSet('previa.aptas', 1);
+    }
 }

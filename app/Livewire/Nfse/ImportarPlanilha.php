@@ -259,7 +259,8 @@ class ImportarPlanilha extends Component
         $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
         $resultado = app(MapeamentoIaPlanilhaNfse::class)->sugerir((int) $empresa->empresa_operadora_id, $r, $refazer);
         $this->avisoMapeamento = $resultado['aviso'] ?? '';
-        if ($refazer && $resultado['origem'] !== 'ia') {
+        if ($refazer && ($resultado['origem'] !== 'ia' || ! $resultado['campos_ia'])) {
+            $this->avisoMapeamento = $resultado['aviso'] ?? 'A IA não encontrou novas correspondências. O mapeamento atual foi mantido.';
             return false;
         }
         $this->origemMapeamento = $resultado['origem'];
@@ -267,12 +268,12 @@ class ImportarPlanilha extends Component
         foreach (['coluna_tomador', 'coluna_valor', 'coluna_servico', 'coluna_descricao', ...array_keys(ImportacaoPlanilha::CAMPOS_OPCIONAIS)] as $campo) {
             $this->config[$campo] = $resultado['mapa'][$campo] ?? null;
         }
-        $this->config['servico_fixo'] = null;
+        $this->config['servico_fixo'] = $refazer && ! isset($this->config['coluna_servico']) ? ($this->config['servico_fixo'] ?? null) : null;
         if (isset($this->config['coluna_tomador'])) {
             $this->config['identificacao'] = 'documento';
         }
         $this->config['cadastrar_tomadores'] = true;
-        if (! isset($this->config['coluna_servico'])) {
+        if (! isset($this->config['coluna_servico']) && ! filled($this->config['servico_fixo'] ?? null)) {
             $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
             $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->limit(2)->pluck('codigo');
             if ($servicos->count() === 1) {

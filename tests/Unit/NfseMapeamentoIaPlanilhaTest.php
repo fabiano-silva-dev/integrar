@@ -61,4 +61,23 @@ class NfseMapeamentoIaPlanilhaTest extends TestCase
         $this->assertSame(['coluna_tomador' => 0, 'coluna_valor' => 1], $r['mapa']);
         $this->assertNotEmpty($r['aviso']);
     }
+
+    public function test_utiliza_groq_quando_gemini_falha(): void
+    {
+        $credenciais = Mockery::mock(CredenciaisIaDocumentoService::class);
+        $credenciais->shouldReceive('credenciais')->with(42)->andReturn(['gemini' => 'fixture', 'groq' => 'fixture']);
+        config(['documentos.ia.gemini_modelos' => ['fixture'], 'documentos.ia.groq_modelos' => ['fixture']]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([], 503),
+            'https://api.groq.com/*' => Http::response(['choices' => [['message' => ['content' => '{"mapa":{"coluna_tomador":0,"coluna_valor":1}}']]]]),
+        ]);
+        $r = (new MapeamentoIaPlanilhaNfse($credenciais))->sugerir(42, [
+            'colunas' => ['Identificação', 'Pagamento'],
+            'linhas' => [2 => ['52998224725', '20,00']],
+        ]);
+        $this->assertSame('ia', $r['origem']);
+        $this->assertSame(['coluna_tomador' => 0, 'coluna_valor' => 1], $r['mapa']);
+        Http::assertSentCount(2);
+    }
 }
