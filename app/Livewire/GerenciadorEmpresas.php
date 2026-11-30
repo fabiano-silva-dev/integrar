@@ -129,6 +129,10 @@ class GerenciadorEmpresas extends Component
         $this->limparFormulario();
         $this->modalCadastroAberto = false;
         $this->limparCertificado();
+        if (request()->routeIs('nfse.empresas') && request()->boolean('novo')) {
+            $this->novaEmpresa();
+            return;
+        }
         $empresaId = request()->integer('empresa');
         if ($empresaId > 0 && Empresa::query()->whereKey($empresaId)->exists()) {
             $this->editar($empresaId);
