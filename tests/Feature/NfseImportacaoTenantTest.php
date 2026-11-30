@@ -478,4 +478,37 @@ class NfseImportacaoTenantTest extends TestCase
         $this->expectException(ModelNotFoundException::class);
         $this->service->arquivoHistorico($this->outra->id, $registro->id);
     }
+
+    public function test_salvar_edicao_respeita_confirmacao_final_mesmo_apos_hooks_dos_campos(): void
+    {
+        config(['documentos.ia.gemini_api_key' => '', 'documentos.ia.groq_api_key' => '']);
+        \Illuminate\Support\Facades\Http::fake();
+        $editor = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-11-01')
+            ->set('arquivo', $this->arquivo("CPF;Valor;Serviço\n52998224725;123,45;S1\n"))
+            ->call('editarLinha', 2)
+            ->set('confirmarEndereco', true)
+            ->set('edicaoEndereco.cep', '97010000')
+            ->set('edicaoEndereco.codigo_municipio_ibge', '4316907')
+            ->set('edicaoEndereco.logradouro', 'Rua das Flores')
+            ->set('edicaoEndereco.bairro', 'Centro')
+            ->set('edicaoEndereco.numero', '120')
+            ->assertSet('confirmarEndereco', false)
+            ->call('salvarEdicao', true)
+            ->assertHasNoErrors()
+            ->assertSet('linhaEdicao', null)
+            ->assertSet('enderecos.2.cep', '97010000')
+            ->assertSet('enderecos.2.codigo_municipio_ibge', '4316907')
+            ->assertSet('enderecos.2.aviso', '')
+            ->assertSet('enderecos.2.origem', 'ajuste manual')
+            ->assertSet('enderecosProcessados.2', true);
+
+        // Uma nova alteração sem confirmação deve continuar exigindo conferência.
+        $editor->call('editarLinha', 2)
+            ->set('edicaoEndereco.cep', '97020000')
+            ->call('salvarEdicao', false)
+            ->assertHasNoErrors()
+            ->assertSet('enderecos.2.cep', '97020000')
+            ->assertSet('enderecos.2.aviso', 'CEP ou município alterado. Consulte o CEP ou confirme os dados revisados.');
+    }
 }

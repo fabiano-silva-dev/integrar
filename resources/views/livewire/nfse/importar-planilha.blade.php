@@ -219,11 +219,11 @@
             </div>
             <p class="mt-2 text-xs text-gray-600">Endereços de tomadores existentes não são sobrescritos. Para completar um cadastro incompleto, abra Editar, localize e confirme o endereço. Para novos tomadores, confira os campos reconhecidos. Complemento é opcional.</p>
             @if($linhaEdicao !== null)
-                <form x-data x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))" wire:submit="salvarEdicao" class="mt-4 border border-blue-200 rounded-lg bg-blue-50 p-4 space-y-3" wire:key="nfse-editor-{{ $linhaEdicao }}">
+                <form x-data x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))" wire:submit="salvarEdicao($event.target.elements.namedItem('confirmarEndereco').checked)" class="mt-4 border border-blue-200 rounded-lg bg-blue-50 p-4 space-y-3" wire:key="nfse-editor-{{ $linhaEdicao }}">
                     <h4 class="font-semibold">Editar linha {{ $linhaEdicao }}</h4>
                     <p class="text-sm text-gray-600">Os valores originais são preservados. Se alterar o valor do serviço, digite no formato {{ $config['formato_valor'] === 'br' ? 'brasileiro (1.234,56)' : 'decimal (1234.56)' }}.</p>
                     <h5 class="font-medium text-sm">Endereço fiscal reconhecido</h5>
-                    <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <div class="grid grid-cols-1 md:grid-cols-4 gap-3" x-on:input="$wire.$set('confirmarEndereco', false, false)">
                         @foreach(['cep'=>'CEP','municipio'=>'Município','uf'=>'UF','codigo_municipio_ibge'=>'Município (IBGE)','bairro'=>'Bairro','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento'] as $campo=>$rotulo)
                             @if($campo === 'codigo_municipio_ibge')
                                 <div class="block text-sm" wire:key="import-municipio-{{ $linhaEdicao }}">
@@ -254,9 +254,9 @@
                     @if(filled($enderecos[$linhaEdicao]['aviso'] ?? null))
                         <p class="text-sm text-red-700">{{ $enderecos[$linhaEdicao]['aviso'] }}</p>
                     @endif
-                    <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="confirmarEndereco"> Conferi o CEP, município/UF e código IBGE do endereço corrigido.</label>
+                    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="confirmarEndereco" wire:model="confirmarEndereco"> Conferi o CEP, município/UF e código IBGE do endereço corrigido.</label>
                     @if(($gradeFiscal[$linhaEdicao]['existente'] ?? false) && (blank($gradeFiscal[$linhaEdicao]['cep'] ?? null) || blank($gradeFiscal[$linhaEdicao]['codigo_municipio_ibge'] ?? null) || blank($gradeFiscal[$linhaEdicao]['uf'] ?? null)))
-                        <button type="button" wire:click="completarCadastroTomador" wire:confirm="Completar os campos vazios do endereço no cadastro deste tomador? Nenhum dado preenchido será sobrescrito." wire:loading.attr="disabled" class="text-sm font-medium text-blue-700">Completar endereço no cadastro do tomador</button>
+                        <button type="button" wire:click="completarCadastroTomador($event.target.closest('form').elements.namedItem('confirmarEndereco').checked)" wire:confirm="Completar os campos vazios do endereço no cadastro deste tomador? Nenhum dado preenchido será sobrescrito." wire:loading.attr="disabled" class="text-sm font-medium text-blue-700">Completar endereço no cadastro do tomador</button>
                     @endif
                     <details class="border rounded-md bg-white p-3" open>
                         <summary class="font-medium text-sm cursor-pointer">Dados originais da planilha (nome, documento, valor e demais colunas)</summary>

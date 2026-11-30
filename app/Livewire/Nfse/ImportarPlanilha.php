@@ -573,7 +573,7 @@ class ImportarPlanilha extends Component
         $this->resetValidation('endereco.cep');
     }
 
-    public function completarCadastroTomador(): void
+    public function completarCadastroTomador(?bool $confirmadoNoFormulario = null): void
     {
         $r = $this->planilhaOriginal();
         $linha = $this->linhaEdicao;
@@ -584,6 +584,7 @@ class ImportarPlanilha extends Component
         $tomador = $this->tomadorDaLinha($empresa, $r['linhas'][$linha]);
         $identificado = $this->tomadorDaLinha($empresa, $this->edicao);
         abort_unless($tomador && $identificado?->id === $tomador->id, 422, 'Salve a linha antes de alterar a identificação do tomador.');
+        $this->confirmarEndereco = $confirmadoNoFormulario ?? $this->confirmarEndereco;
         if (! $this->confirmarEndereco) {
             $this->addError('endereco.cep', 'Confira e confirme o endereço antes de completar o cadastro.');
             return;
@@ -594,7 +595,7 @@ class ImportarPlanilha extends Component
         session()->flash('nfse_importacao_mensagem', 'Localização do tomador atualizada. Os dados já preenchidos foram preservados.');
     }
 
-    public function salvarEdicao(): void
+    public function salvarEdicao(?bool $confirmadoNoFormulario = null): void
     {
         $r = $this->planilhaOriginal();
         $linha = $this->linhaEdicao;
@@ -617,6 +618,9 @@ class ImportarPlanilha extends Component
             'endereco.complemento' => 'nullable|string|max:156',
             'endereco.bairro' => 'nullable|string|max:60',
         ])->validate()['endereco'];
+        // Os hooks dos campos adiados podem desmarcar a confirmação na mesma
+        // requisição. O formulário envia a decisão final junto com a ação.
+        $this->confirmarEndereco = $confirmadoNoFormulario ?? $this->confirmarEndereco;
         $manual = [];
         foreach ($validos as $campo => $valor) {
             $valor = trim((string) $valor);
