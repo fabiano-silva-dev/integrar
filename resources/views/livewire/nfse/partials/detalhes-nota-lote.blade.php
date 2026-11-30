@@ -70,7 +70,7 @@
         </div>
     @endif
     @if($podeAtualizarNota)
-        <button type="button" wire:click="atualizarDadosNota({{ $notaDetalhesId }}, {{ $notaDetalhes->versao }}@if($notaDetalhesLoteId), {{ $notaDetalhesLoteId }}@endif)" wire:confirm="Atualizar os dados cadastrais e substituir os parâmetros tributários padrão pelos perfis vigentes? Valor, descrição e retenções específicas da operação serão preservados. Confira antes de emitir." wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Atualizar dados e tributação</button>
+        <button type="button" wire:click="atualizarDadosNota({{ $notaDetalhesId }}, {{ $notaDetalhes->versao }}, {{ $notaDetalhesLoteId ?? 'null' }})" wire:confirm="Atualizar os dados cadastrais e substituir os parâmetros tributários padrão pelos perfis vigentes? Valor, descrição e retenções específicas da operação serão preservados. Confira antes de emitir." wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Atualizar dados e tributação</button>
         <a href="{{ route('nfse.perfis-tributarios') }}" target="_blank" rel="noopener" class="text-blue-600">Configurar perfis tributários</a>
     @endif
     <details class="border rounded-md p-3">

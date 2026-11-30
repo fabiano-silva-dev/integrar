@@ -228,11 +228,17 @@ class ConferenciaNfse
         $antigas = $snapshot['perfis_tributarios'] ?? ['empresa' => null, 'servico' => null];
         $automatico = $nota->importacao_id !== null || $nota->recorrencia_id !== null;
         $tributacao = $snapshot['tributacao'] ?? [];
-        if ($antigas != $refs && ! $automatico && ! $recarregar && array_filter($tributacao, fn ($valor) => filled($valor))) {
-            // A alteração de um perfil não pode apagar decisões individuais sem confirmação.
-            return $snapshot;
+        if ($antigas != $refs && ! $automatico && ! $recarregar) {
+            $padroes = $perfis->dadosParaNota($empresa, $nota->servico_id, $competencia);
+            foreach (PerfisTributariosNfse::CAMPOS_PADRAO_NOTA as $campo) {
+                if (filled($tributacao[$campo] ?? null) && (! isset($padroes[$campo]) || (string) $tributacao[$campo] !== (string) $padroes[$campo])) {
+                    // Não apagar uma decisão individual sem confirmação.
+                    return $snapshot;
+                }
+            }
         }
-        $tributacao = $perfis->completarTributacaoNota($empresa, $nota->servico_id, $competencia, $tributacao, $recarregar || ($automatico && $antigas != $refs));
+        // Versões antigas podiam registrar a referência nova mantendo valores antigos.
+        $tributacao = $perfis->completarTributacaoNota($empresa, $nota->servico_id, $competencia, $tributacao, $recarregar || $automatico);
         if ($tributacao || isset($snapshot['tributacao'])) {
             $snapshot['tributacao'] = $tributacao;
         }
@@ -249,6 +255,10 @@ class ConferenciaNfse
             $this->falhar('Esta nota não pode ser alterada com segurança.');
         }
         $snapshot = $atualizarCadastros ? $this->snapshotAtual($empresa, $nota) : $nota->snapshot;
+        if (! $atualizarCadastros && ($nota->importacao_id !== null || $nota->recorrencia_id !== null)) {
+            $servico = Servico::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($nota->servico_id);
+            $snapshot['servico'] = $servico->only($servico->getFillable());
+        }
         $snapshot = $this->snapshotTributacaoAtual($empresa, $nota, $snapshot, $recarregar);
         if (self::ordenarSnapshot($snapshot) === self::ordenarSnapshot($nota->snapshot)) {
             return false;

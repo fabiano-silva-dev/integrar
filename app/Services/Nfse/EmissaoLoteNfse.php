@@ -48,8 +48,12 @@ class EmissaoLoteNfse
                 } elseif ($nota->status !== 'em_lote' || ! $versoes->has($nota->id) || (int) $nota->versao !== (int) ($itens[$nota->id]['versao'] ?? ((int) $versoes->get($nota->id)['versao'] + 1))) {
                     $itens[$nota->id] = ['status' => 'erro', 'mensagem' => 'Nota alterada após a preparação do lote.', 'versao' => $itens[$nota->id]['versao'] ?? ((int) $versoes->get($nota->id, ['versao' => 0])['versao'] + 1)];
                 } else {
-                    app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota);
-                    $itens[$nota->id] = ['status' => 'pendente', 'versao' => (int) $nota->versao];
+                    try {
+                        app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota);
+                        $itens[$nota->id] = ['status' => 'pendente', 'versao' => (int) $nota->versao];
+                    } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+                        $itens[$nota->id] = ['status' => 'erro', 'versao' => (int) $nota->versao, 'mensagem' => 'Serviço indisponível. Confira os cadastros da nota.'];
+                    }
                 }
             }
             $token = (string) Str::uuid();
