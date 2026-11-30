@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Models\Nfse\Atividade;
 use App\Models\Nfse\Nota;
 use App\Services\OperadoraStorage;
+use App\Services\OperadoraContext;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Storage;
 
@@ -106,19 +107,38 @@ class DiagnosticoEmissaoNfse
 
     public static function abrirCaptura(int $empresaId, int $notaId, int $atividadeId)
     {
-        abort_unless(app(PreparacaoNfse::class)->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
-        $empresa = app(PreparacaoNfse::class)->empresa($empresaId);
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        // A consulta de uma captura não altera a empresa selecionada na sessão.
+        // A autorização continua vinculada ao escritório e à empresa indicados no recurso.
+        $operadora = OperadoraContext::requireId();
+        abort_unless(Empresa::query()->where('empresa_operadora_id', $operadora)->where('ativo', true)->whereKey($empresaId)->exists(), 403);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
         Nota::daEmpresa($empresa)->findOrFail($notaId);
         $evento = Atividade::daEmpresa($empresa)->where('entidade','nota')->where('registro_id',$notaId)
             ->where('acao','processamento_nfse')->findOrFail($atividadeId);
         $op = $evento->dados['operacao'] ?? '';
         abort_unless(($evento->dados['captura'] ?? false) === true && preg_match('/^[a-f0-9-]{36}$/D', $op), 404);
         $path = self::caminho($empresa,$notaId,$op);
-        abort_unless(Storage::disk('local')->exists($path),404);
+        $disk = Storage::disk('local');
+        $headers = ['Content-Type' => 'text/plain; charset=UTF-8', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff'];
         try {
-            $bytes = Crypt::decryptString(Storage::disk('local')->get($path));
+            if (! $disk->exists($path)) {
+                return response('A captura desta tentativa não foi localizada no servidor.', 404, $headers);
+            }
+            $conteudo = $disk->get($path);
+            if (! is_string($conteudo) || $conteudo === '') {
+                return response('Não foi possível ler a captura. Solicite ao suporte a conferência das permissões do armazenamento.', 503, $headers);
+            }
         } catch (\Throwable) {
-            abort(404, 'Captura indisponível.');
+            return response('Não foi possível acessar o armazenamento da captura. Solicite ao suporte a conferência das permissões.', 503, $headers);
+        }
+        try {
+            $bytes = Crypt::decryptString($conteudo);
+        } catch (\Throwable) {
+            return response('Não foi possível decifrar a captura. Solicite ao suporte a conferência da chave da aplicação.', 422, $headers);
+        }
+        if (! str_starts_with($bytes, "\xff\xd8\xff")) {
+            return response('O arquivo da captura está inválido.', 422, $headers);
         }
         return response($bytes,200,['Content-Type'=>'image/jpeg','Cache-Control'=>'private, no-store',
             'X-Content-Type-Options'=>'nosniff','Content-Disposition'=>'inline; filename="portal-nfse.jpg"']);
