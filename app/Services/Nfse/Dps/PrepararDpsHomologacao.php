@@ -32,9 +32,6 @@ class PrepararDpsHomologacao
         $empresa = $this->acessos->empresa($empresaId);
         abort_unless(config('automacao_fiscal.nfse_dps_local_enabled', false), 403, 'Preparação de DPS local desabilitada.');
         $nota = Nota::daEmpresa($empresa)->where('status', 'em_lote')->findOrFail($notaId);
-        if (isset($nota->snapshot['tributacao'])) {
-            throw new RuntimeException('Esta nota possui tributação individual para o Emissor Web. Continue pela nota avulsa.');
-        }
         $lote = Lote::daEmpresa($empresa)->where('status', 'preparado')->findOrFail($nota->lote_id);
         $item = collect($lote->snapshot)->firstWhere('id', $nota->id);
         $cfg = Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->firstOrFail();
@@ -64,6 +61,7 @@ class PrepararDpsHomologacao
             'percentuais_tributos.pTotTribEst' => 'required|string',
             'percentuais_tributos.pTotTribMun' => 'required|string',
         ])->validate();
+        app(\App\Services\Nfse\PerfisTributariosNfse::class)->conferirTributacaoDps($nota->snapshot['tributacao'] ?? [], $v);
         $t = $nota->snapshot['tomador'];
         $s = $nota->snapshot['servico'];
         $end = array_filter([

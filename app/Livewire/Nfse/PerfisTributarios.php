@@ -251,6 +251,14 @@ class PerfisTributarios extends Component
         session()->flash('nfse_perfil_mensagem', 'Nova versão registrada. O cadastro não comprova enquadramento fiscal nem autorização de emissão.');
     }
 
+    public function confirmarRevisao(): void
+    {
+        $this->empresa();
+        abort_unless($this->formularioAberto, 422);
+        // A ação ocorre depois da sincronização dos campos diferidos do formulário.
+        $this->confirmado = ! $this->confirmado;
+    }
+
     private function empresa(): Empresa
     {
         abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');

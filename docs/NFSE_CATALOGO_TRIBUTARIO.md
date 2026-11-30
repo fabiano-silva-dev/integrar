@@ -31,7 +31,11 @@ Conferência sem gravação em desenvolvimento: `docker compose exec app php art
 A carga administrativa abaixo permanece disponível para futuras edições;
 ela não é um passo exigido na instalação normal. Nenhuma flag de transmissão é alterada.
 
-## Fonte e carga inicial
+## Revisão de 29/11/2026
+
+A correlação do Anexo VIII permanece orientativa. O cadastro sugere NBS relacionadas quando a pesquisa está vazia, mas permite buscar e selecionar qualquer NBS existente no Anexo B. Não recusa uma classificação apenas por não constar da correlação. A responsabilidade pelo enquadramento continua com o responsável fiscal.
+
+## Fonte e carga administrativa de novas edições
 
 Fontes de referência:
 
@@ -46,7 +50,7 @@ Após executar a migration, o administrador do servidor deve obter a tabela inte
 CST;descricaoCST;cClassTrib;descricao;dIniVig;dFimVig;indNFSe;ind_gIBSCBS;pRedIBS;pRedCBS
 ```
 
-Este é um formato interno de importação; não pressupõe que a planilha ou a API tenha esses cabeçalhos. Não use dados de terceiros, não invente datas ou indicadores, nem converta códigos em números. Mapeie explicitamente os campos conforme o informe técnico aplicável; se alguma coluna não estiver disponível, não presuma valores. A descrição deve preservar a fonte, datas AAAA-MM-DD (fim vazio somente se sem fim na fonte); indNFSe obrigatório 0/1; ind_gIBSCBS opcional 0/1 ou vazio se ausente; percentuais de redução em decimal com duas casas (vazio se ausente). Use aspas em campos com ponto e vírgula. Não há arquivo real incluído nesta entrega.
+Este é um formato interno de importação; não pressupõe que a planilha ou a API tenha esses cabeçalhos. Não use dados de terceiros, não invente datas ou indicadores, nem converta códigos em números. Mapeie explicitamente os campos conforme o informe técnico aplicável; se alguma coluna não estiver disponível, não presuma valores. A descrição deve preservar a fonte, datas AAAA-MM-DD (fim vazio somente se sem fim na fonte); indNFSe obrigatório 0/1; ind_gIBSCBS opcional 0/1 ou vazio se ausente; percentuais de redução em decimal com duas casas (vazio se ausente). Use aspas em campos com ponto e vírgula. Os arquivos da edição atual já estão incluídos; este procedimento aplica-se somente a futuras edições.
 
 Calcular SHA-256 do CSV normalizado e executar (substitua todos os parâmetros pelos metadados conferidos):
 

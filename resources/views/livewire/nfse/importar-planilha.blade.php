@@ -25,7 +25,7 @@
             <p wire:loading wire:target="arquivo,detectarColunas,lerCabecalho,layoutId,config.aba" class="mt-2 text-sm text-blue-700" role="status">Reconhecendo a estrutura da planilha...</p>
         </div>
     </div>
-    @if(session('nfse_importacao_mensagem'))
+    @if(session('nfse_importacao_mensagem') && ! $errors->any())
         <p role="status" class="bg-gray-50 p-3 rounded-md">{{ session('nfse_importacao_mensagem') }}</p>
     @endif
     @if($errors->any())

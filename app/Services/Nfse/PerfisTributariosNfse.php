@@ -149,6 +149,13 @@ class PerfisTributariosNfse
             ->where('vigencia', '<=', $data)->latest('vigencia')->first();
     }
 
+    public function referenciasParaNota(Empresa $empresa, int $servicoId, string $competencia): array
+    {
+        [$geral, $servico] = $this->perfisAplicaveis($empresa, $servicoId, $competencia);
+
+        return ['empresa' => $geral?->id, 'servico' => $servico?->id];
+    }
+
     /**
      * Resolve parâmetros declarados, sem presumir enquadramento nem calcular retenções.
      * O perfil específico substitui as regras do serviço, mas não o regime do prestador.
@@ -215,6 +222,9 @@ class PerfisTributariosNfse
         $d = ($especifico ?? $geral)?->dados ?? [];
         $cfg = Configuracao::daEmpresa($empresa)->first();
         $erros = [];
+        if (($tributacao['iss_retido'] ?? null) === '3') {
+            $erros['iss_retido'] = 'Retenção pelo intermediário exige identificar o intermediário. Utilize a emissão manual no portal para esta operação.';
+        }
         if ($prestador && $cfg?->regime_tributario && $cfg->regime_tributario !== ($prestador['regime'] ?? null)) {
             $erros['perfil_tributario'] = 'O regime do perfil diverge do cadastro da empresa. Revise o perfil tributário.';
         }
@@ -255,8 +265,43 @@ class PerfisTributariosNfse
         abort_unless((int) $nota->empresa_id === $empresa->id && (int) $nota->empresa_operadora_id === (int) $empresa->empresa_operadora_id, 403);
         $base = PerfilTributario::daEmpresa($empresa)->where('vigencia', '<=', $nota->competencia->toDateString());
         // Um perfil específico, mesmo incompleto/incompatível, nunca cai silenciosamente no geral.
-        return (clone $base)->where('escopo', 'servico:'.$nota->servico_id)->where('servico_id', $nota->servico_id)->latest('vigencia')->first()
+        $perfil = (clone $base)->where('escopo', 'servico:'.$nota->servico_id)->where('servico_id', $nota->servico_id)->latest('vigencia')->first()
             ?? (clone $base)->where('escopo', 'empresa')->whereNull('servico_id')->latest('vigencia')->first();
+        $geral = $this->perfilEmpresa($empresa, $nota->competencia->toDateString());
+        if ($perfil && $geral) {
+            // Combinação em memória; versões históricas permanecem imutáveis.
+            $perfil->dados = array_replace($perfil->dados, array_intersect_key($geral->dados, array_flip(self::CAMPOS_EMPRESA)));
+        }
+
+        return $perfil;
+    }
+
+    public function conferirTributacaoDps(array $tributacao, array $fiscal): void
+    {
+        if ($tributacao === []) {
+            return;
+        }
+        $permitidos = ['municipio_prestacao', 'regApTribSN', 'ibscbs', 'iss_retido', 'regime_especial', 'percentual_federal', 'percentual_estadual', 'percentual_municipal'];
+        foreach ($tributacao as $campo => $valor) {
+            if (filled($valor) && ! in_array($campo, $permitidos, true)) {
+                $this->falhar('A tributação individual contém campos ainda não suportados pela DPS simplificada. Utilize o fluxo correspondente no portal.');
+            }
+        }
+        if (($tributacao['ibscbs'] ?? null) !== '0' || ($tributacao['iss_retido'] ?? null) !== '0' || ($tributacao['regime_especial'] ?? null) !== '0') {
+            $this->falhar('IBS/CBS, retenção ou regime especial fora do recorte da DPS simplificada.');
+        }
+        $esperado = [
+            'municipio_prestacao' => $fiscal['municipio_prestacao'] ?? null,
+            'regApTribSN' => $fiscal['regApTribSN'] ?? null,
+            'percentual_federal' => $fiscal['percentuais_tributos']['pTotTribFed'] ?? null,
+            'percentual_estadual' => $fiscal['percentuais_tributos']['pTotTribEst'] ?? null,
+            'percentual_municipal' => $fiscal['percentuais_tributos']['pTotTribMun'] ?? null,
+        ];
+        foreach ($esperado as $campo => $valor) {
+            if (($tributacao[$campo] ?? null) !== $valor) {
+                $this->falhar('A tributação da nota diverge dos dados conferidos para a DPS. Revise antes de preparar.');
+            }
+        }
     }
 
     public function impedimentos(PerfilTributario $perfil, ?Configuracao $cfg): array

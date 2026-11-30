@@ -35,18 +35,13 @@ abstract class TestCase extends BaseTestCase
     {
         $fromCi = env('MYSQL_DATABASE');
         if (is_string($fromCi) && $fromCi !== '' && $fromCi !== ':memory:') {
+            if (! str_ends_with($fromCi, '_test') && ! str_ends_with($fromCi, '_testing')) {
+                throw new \RuntimeException('Os testes exigem banco exclusivo com sufixo _test ou _testing.');
+            }
+
             return $fromCi;
         }
 
-        $envPath = Application::inferBasePath().'/.env';
-
-        if (file_exists($envPath) && preg_match('/^DB_DATABASE=(.+)$/m', file_get_contents($envPath), $matches)) {
-            $nome = trim($matches[1]);
-            if ($nome !== '' && $nome !== ':memory:') {
-                return $nome;
-            }
-        }
-
-        return 'integrar';
+        return 'integrar_test';
     }
 }

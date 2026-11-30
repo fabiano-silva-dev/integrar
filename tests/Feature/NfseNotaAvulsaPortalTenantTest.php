@@ -94,7 +94,8 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
     private function pronta(): void
     {
         $this->nota->portal = ['idr' => 'rascunho-fixture-123', 'estado' => 'salva', 'versao' => (int) $this->nota->versao,
-            'hash' => str_repeat('a', 64), 'resumo' => 'Resumo aprovado'];
+            'hash' => str_repeat('a', 64), 'resumo' => 'Resumo aprovado',
+            'acesso_hash' => hash_hmac('sha256', json_encode(['fixture' => true], JSON_THROW_ON_ERROR), (string) config('app.key'))];
         $this->nota->save();
     }
 
@@ -191,4 +192,61 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
         app(PreparacaoNfse::class)->salvarRascunho($outra->id, $this->nota->intencao, $this->dados, $this->nota->id, (int) $this->nota->versao);
     }
+    public function test_troca_de_acesso_depois_do_resumo_exige_nova_conferencia(): void
+    {
+        $this->pronta();
+        $this->mock(ValidacaoPortalNfse::class)->shouldReceive('entradaParaNota')->andReturn(['fixture' => 'credencial alterada']);
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        $this->expectException(ValidationException::class);
+        app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+    }
+
+    public function test_nova_vigencia_nao_modifica_snapshot_e_bloqueia_resumo_antigo(): void
+    {
+        $this->pronta();
+        $antes = $this->nota->snapshot;
+        $p = new \App\Models\Nfse\PerfilTributario([
+            'escopo' => 'empresa', 'vigencia' => '2026-11-01', 'usuario_id' => auth()->id(),
+            'dados' => ['regime' => 'normal', 'regime_especial' => 'nao'],
+        ]);
+        $p->empresa_id = $this->empresa->id;
+        $p->empresa_operadora_id = $this->empresa->empresa_operadora_id;
+        $p->save();
+        $this->assertSame($antes, $this->nota->refresh()->snapshot);
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        $this->expectException(ValidationException::class);
+        app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+    }
+
+    public function test_edicao_de_valor_preserva_tributos_mas_troca_de_servico_limpa_regra_antiga(): void
+    {
+        $svc = app(ConferenciaNfse::class);
+        $svc->editar($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], ['valor' => '20.00']);
+        $this->assertSame('200052', $this->nota->refresh()->snapshot['tributacao']['cclass_trib']);
+        $novo = app(PreparacaoNfse::class)->salvarServico($this->empresa->id, null, [
+            'codigo' => 'NOVO', 'nome' => 'Outro serviço fictício', 'descricao' => 'Outra atividade',
+            'codigo_tributacao_nacional' => '170101', 'ativo' => true,
+        ]);
+        $svc->editar($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], ['servico_id' => $novo->id]);
+        $this->assertSame([], $this->nota->refresh()->snapshot['tributacao']);
+    }
+
+    public function test_situacao_incerta_e_processamento_sao_visiveis_sem_habilitar_reenvio(): void
+    {
+        $this->nota->portal = ['estado' => 'incerta'];
+        $this->assertSame('Emissão pendente de confirmação', $this->nota->situacaoOperacional());
+        $this->nota->portal = ['estado' => 'emitindo'];
+        $this->assertSame('Nota em processamento', $this->nota->situacaoOperacional());
+    }
+
+    public function test_cadastro_alterado_depois_do_resumo_impede_emitir_dados_antigos(): void
+    {
+        $this->pronta();
+        $t = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($this->nota->tomador_id);
+        $t->update(['nome' => 'Cadastro revisado']);
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        $this->expectException(ValidationException::class);
+        app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+    }
+
 }

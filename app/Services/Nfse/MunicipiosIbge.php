@@ -61,7 +61,7 @@ class MunicipiosIbge
         $saida = [];
         foreach ($this->indice() as $codigo => $item) {
             $alvo = $this->normalizar($item['nome'].' '.$item['uf']);
-            if (! str_contains($alvo, $termo) && $codigo !== preg_replace('/\D/', '', $termo)) {
+            if (! str_contains($alvo, $termo) && (string) $codigo !== preg_replace('/\D/', '', $termo)) {
                 continue;
             }
             $saida[] = ['codigo' => (string) $codigo, 'nome' => $item['nome'], 'uf' => $item['uf']];

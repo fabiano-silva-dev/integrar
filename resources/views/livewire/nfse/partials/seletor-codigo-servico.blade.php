@@ -21,8 +21,8 @@
         $opcoes = $opcoesNbs;
         $escolher = 'escolherNbs';
         $limpar = 'limparNbs';
-        $placeholder = blank($form['codigo_tributacao_nacional'] ?? null) ? 'Selecione primeiro o código nacional' : 'Busque a NBS correspondente a este código';
-        $vazio = $catalogoErro ? 'Catálogo indisponível. Solicite a atualização dos arquivos do sistema.' : (blank($form['codigo_tributacao_nacional'] ?? null) ? 'Selecione primeiro o código nacional.' : 'Nenhuma NBS correspondente a este código.');
+        $placeholder = blank($form['codigo_tributacao_nacional'] ?? null) ? 'Selecione primeiro o código nacional' : 'Pesquise o código ou a descrição da NBS';
+        $vazio = $catalogoErro ? 'Catálogo indisponível. Solicite a atualização dos arquivos do sistema.' : (blank($form['codigo_tributacao_nacional'] ?? null) ? 'Selecione primeiro o código nacional.' : 'Pesquise no catálogo completo de NBS.');
     } else {
         $selecionado = filled($form['codigo_tributacao_nacional'] ?? null);
         $rotuloSelecionado = $selecionado ? (\App\Services\Nfse\CatalogoServicosNfse::pontuarNacional((string) $form['codigo_tributacao_nacional']).' - '.($descricaoNacional ?? 'código salvo, não localizado na tabela')) : '';
@@ -42,7 +42,7 @@
         <details class="mt-2 border rounded-md p-3">
             <summary class="cursor-pointer text-blue-700">Carregar tabela municipal</summary>
             <p class="text-xs text-gray-600 mt-2">Utilize a exportação Lista Simples do município, com código completo (XX.XX.XX.XXX), descrição e código original opcional separados por |. A carga substitui a lista de complementos deste município para o escritório. Não altera serviços cadastrados.</p>
-            <input type="file" wire:model="tabelaMunicipal" accept=".csv,.txt" class="block w-full mt-2">
+            <x-zona-upload input-id="nfse-tabela-municipal" wire:model="tabelaMunicipal" accept=".csv,.txt" formato="CSV ou TXT · até 2 MB" :nome-arquivo="$tabelaMunicipal instanceof \Illuminate\Http\UploadedFile ? $tabelaMunicipal->getClientOriginalName() : null" />
             <button type="button" wire:click="importarTabelaMunicipal" wire:confirm="Confirma que a lista corresponde ao município selecionado e deseja substituir a tabela deste município?" wire:loading.attr="disabled" class="mt-2 border rounded-md px-3 py-2">Carregar códigos</button>
         </details>
     @endif

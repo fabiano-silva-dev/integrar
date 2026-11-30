@@ -9,6 +9,7 @@
         $podeEmitir = $editavel && ($portal['estado'] ?? '') === 'salva' && ($portal['versao'] ?? null) === $notaVersao && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar();
     @endphp
     <div class="mt-4 space-y-4">
+        <p role="status" class="font-semibold text-gray-700">{{ $notaSalva->situacaoOperacional() }}</p>
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
             <h3 class="font-semibold text-gray-800">Confira os dados da nota</h3>
             <span class="text-sm text-gray-600">{{ $notaSalva->competencia->format('d/m/Y') }} · R$ {{ number_format($notaSalva->valor, 2, ',', '.') }}</span>
@@ -52,7 +53,9 @@
             <summary class="cursor-pointer font-semibold text-gray-800">Tributação da nota</summary>
             <div class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-4">
                 @foreach(\App\Services\Nfse\NotaPortalNfse::ROTULOS_TRIBUTARIOS as $campo => $rotulo)
-                    @php($valorTributo = data_get($notaSalva->snapshot, 'tributacao.'.$campo))
+                    @php
+                        $valorTributo = data_get($notaSalva->snapshot, 'tributacao.'.$campo);
+                    @endphp
                     @if($valorTributo !== null && $valorTributo !== '')
                         <div class="text-sm"><span class="text-gray-600">{{ ucfirst($rotulo) }}</span><p>{{ $valorTributo }}</p></div>
                     @endif
@@ -91,6 +94,7 @@
     <form wire:submit="salvarNota" class="mt-4 space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             @if(in_array($secaoNota, ['todas', 'tomador'], true))
+                @error('nota.tomador_id')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <div class="block text-sm md:col-span-2">Tomador
                     @php $tomadorNota = $tomadores->firstWhere('id', (int) ($nota['tomador_id'] ?? 0)); @endphp
                     <x-nfse.combobox :selecionado="filled($nota['tomador_id'] ?? null)" :rotulo="$tomadorNota ? $tomadorNota->nome.' — '.$tomadorNota->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomadorNota" limpar-method="limparTomadorNota" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($nota['tomador_id'] ?? null) && $opcoesTomador === []" />
@@ -98,15 +102,19 @@
                 </div>
             @endif
             @if(in_array($secaoNota, ['todas', 'servico'], true))
+                @error('nota.servico_id')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <div class="block text-sm md:col-span-2">Serviço
                     @php $servicoNota = $servicos->firstWhere('id', (int) ($nota['servico_id'] ?? 0)); @endphp
                     <x-nfse.combobox :selecionado="filled($nota['servico_id'] ?? null)" :rotulo="$servicoNota ? $servicoNota->codigo.' — '.$servicoNota->nome : ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServicoNota" limpar-method="limparServicoNota" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($nota['servico_id'] ?? null) && $opcoesServico === []" />
                     @if($servicoNota)<button type="button" wire:click="editarCadastroDaNota('servicos')" class="mt-2 text-blue-600">Editar cadastro do serviço</button>@endif
                 </div>
+                @error('nota.descricao')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="nota.descricao" rows="3" required class="w-full rounded-md border-gray-300"></textarea></label>
             @endif
             @if(in_array($secaoNota, ['todas', 'valores'], true))
+                @error('nota.competencia')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <label class="block text-sm">Competência fiscal<input type="date" wire:model.live="nota.competencia" required class="w-full rounded-md border-gray-300"></label>
+                @error('nota.valor')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <label class="block text-sm">Valor (R$)<x-nfse.input-moeda wire:model="nota.valor" required class="w-full rounded-md border-gray-300" /></label>
             @endif
         </div>

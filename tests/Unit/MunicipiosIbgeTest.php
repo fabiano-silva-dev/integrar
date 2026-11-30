@@ -20,6 +20,7 @@ class MunicipiosIbgeTest extends TestCase
 
         $achou = collect($municipios->buscar('santa maria'))->firstWhere('codigo', '4316907');
         $this->assertSame(['codigo' => '4316907', 'nome' => 'Santa Maria', 'uf' => 'RS'], $achou);
+        $this->assertSame([['codigo' => '4316907', 'nome' => 'Santa Maria', 'uf' => 'RS']], $municipios->buscar('4316907'));
         $this->assertSame([], $municipios->buscar('x'));
         $this->assertSame('Faxinal do Soturno/RS', $municipios->rotuloCadastro('4308003', null, null));
         $this->assertSame('Faxinal do Soturno/RS', $municipios->rotuloCadastro(null, 'FAXINAL DO SOTURNO', 'rs'));

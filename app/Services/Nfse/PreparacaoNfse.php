@@ -102,8 +102,11 @@ class PreparacaoNfse
                 'nbs' => 'nullable|digits:9', 'valor_padrao' => ['nullable', 'regex:/^\d{1,13}(\.\d{1,2})?$/'], 'ativo' => 'required|boolean',
             ])->validate();
             $catalogo = app(CatalogoServicosNfse::class);
-            if (filled($validos['nbs'] ?? null) && ! $catalogo->nbsCorresponde($validos['codigo_tributacao_nacional'], $validos['nbs'])) {
-                throw ValidationException::withMessages(['nbs' => 'A NBS não corresponde ao código de tributação nacional.']);
+            if ($catalogo->descricao('nacional', $validos['codigo_tributacao_nacional']) === null) {
+                throw ValidationException::withMessages(['codigo_tributacao_nacional' => 'Selecione um código nacional existente no catálogo oficial.']);
+            }
+            if (filled($validos['nbs'] ?? null) && $catalogo->descricao('nbs', $validos['nbs']) === null) {
+                throw ValidationException::withMessages(['nbs' => 'Selecione uma NBS existente no catálogo oficial.']);
             }
             if (filled($validos['codigo_tributacao_municipal'] ?? null)) {
                 $lista = app(CatalogoMunicipalNfse::class)->consultar($empresa->id, $validos['codigo_tributacao_nacional']);
@@ -147,8 +150,10 @@ class PreparacaoNfse
             $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail($validos['tomador_id']);
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($validos['servico_id']);
             $antes = $registro->exists ? $registro->toArray() : null;
-            $tributacao = $validos['tributacao'] ?? $registro->snapshot['tributacao'] ?? null;
-            if ($tributacao === null && ! $registro->exists) {
+            $contextoAlterado = $registro->exists && ((int) $registro->servico_id !== (int) $servico->id
+                || $registro->competencia->toDateString() !== $validos['competencia']);
+            $tributacao = $validos['tributacao'] ?? ($contextoAlterado ? null : ($registro->snapshot['tributacao'] ?? null));
+            if ($tributacao === null) {
                 $tributacao = app(PerfisTributariosNfse::class)->dadosParaNota($empresa, $servico->id, $validos['competencia']);
                 $tributacao = $tributacao ? app(NotaPortalNfse::class)->validarTributacao($tributacao) : null;
             }
@@ -157,6 +162,7 @@ class PreparacaoNfse
             if ($tributacao !== null) {
                 $snapshot['tributacao'] = $tributacao;
             }
+            $snapshot['perfis_tributarios'] = app(PerfisTributariosNfse::class)->referenciasParaNota($empresa, $servico->id, $validos['competencia']);
             if ($registro->exists) {
                 $registro->versao = (int) $registro->versao + 1;
                 if ($registro->portal) {

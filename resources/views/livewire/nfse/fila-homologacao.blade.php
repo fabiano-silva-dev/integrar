@@ -5,7 +5,7 @@
             <a href="{{ route('nfse.homologacao') }}" class="text-blue-600">Preparar e revisar DPS</a>
         </div>
         <p class="mt-3 border border-amber-300 bg-amber-50 rounded-md p-3 font-semibold text-amber-900">PRODUÇÃO RESTRITA — SEM VALOR FISCAL. Somente prestador piloto e DPS já assinadas. Nenhum documento de produção é emitido.</p>
-        @if(session('nfse_fila_mensagem'))<p role="status" class="mt-3">{{ session('nfse_fila_mensagem') }}</p>@endif
+        @if(session('nfse_fila_mensagem') && ! $errors->any())<p role="status" class="mt-3">{{ session('nfse_fila_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if(!$empresa)
             <p class="mt-4">Selecione a empresa no cabeçalho.</p>

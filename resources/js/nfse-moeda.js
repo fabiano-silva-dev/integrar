@@ -34,7 +34,8 @@
             digits = cruNovo.replace(/^0+/, '')
         }
         if (digits.length > 13) digits = digits.slice(0, 13)
-        if (!digits) return ''
+        if (!cruNovo) return ''
+        if (!digits) return '0,00'
         return formatarDigitos(digits)
     }
 
@@ -47,14 +48,12 @@
     function texto(valor) {
         if (valor == null || valor === '') return ''
         const total = centavos(valor)
-        if (total === 0) return ''
         return formatarDigitos(String(total))
     }
 
     function canonico(valor) {
         if (valor == null || valor === '') return ''
         const total = centavos(valor)
-        if (total === 0) return ''
         const decimal = String(total % 100).padStart(2, '0')
         return Math.floor(total / 100) + '.' + decimal
     }

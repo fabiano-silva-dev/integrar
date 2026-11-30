@@ -109,6 +109,7 @@ class CentralEmissao extends Component
     private function empresa(): Empresa
     {
         abort_unless($this->empresaId, 422, 'Selecione uma empresa no cabeçalho.');
+        abort_unless((int) session('empresa_selecionada_id') === $this->empresaId, 403, 'A empresa selecionada mudou. Reabra a tela antes de continuar.');
 
         return app(PreparacaoNfse::class)->empresa($this->empresaId);
     }
@@ -327,7 +328,7 @@ class CentralEmissao extends Component
     {
         $this->exigirServico();
         $catalogo = app(CatalogoServicosNfse::class);
-        abort_unless($catalogo->nbsCorresponde((string) ($this->form['codigo_tributacao_nacional'] ?? ''), $codigo), 422, 'A NBS não corresponde ao código nacional.');
+        abort_unless(filled($this->form['codigo_tributacao_nacional'] ?? null) && $catalogo->descricao('nbs', $codigo) !== null, 422, 'Selecione uma NBS existente no catálogo oficial.');
         $this->form['nbs'] = $codigo;
         $this->buscaNbs = '';
     }
@@ -525,7 +526,8 @@ class CentralEmissao extends Component
             $this->resumoNota = false;
             $this->secaoNota = 'todas';
             foreach ($e->errors() as $campo => $mensagens) {
-                $chave = in_array($campo, array_keys(NotaPortalNfse::ROTULOS_TRIBUTARIOS), true) ? 'nota.tributacao.'.$campo : $campo;
+                $chave = in_array($campo, array_keys(NotaPortalNfse::ROTULOS_TRIBUTARIOS), true) ? 'nota.tributacao.'.$campo
+                    : (in_array($campo, ['tomador_id', 'servico_id', 'competencia', 'descricao', 'valor'], true) ? 'nota.'.$campo : $campo);
                 foreach ($mensagens as $mensagem) {
                     $this->addError($chave, $mensagem);
                 }
@@ -563,11 +565,15 @@ class CentralEmissao extends Component
         $this->resetValidation();
         $this->resumoNota = false;
         $this->secaoNota = $secao;
+        $padroes = app(PerfisTributariosNfse::class)->dadosParaNota($this->empresa(), $n->servico_id, $n->competencia->toDateString());
+        $preenchidos = array_filter($this->nota['tributacao'] ?? [], fn ($valor) => $valor !== '' && $valor !== null);
+        $this->nota['tributacao'] = array_replace($this->tributacaoVazia(), $padroes, $preenchidos);
     }
 
     public function emitirNota(): void
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas' && $this->resumoNota && $this->notaId, 422);
+        session()->forget('nfse_mensagem');
         $registro = app(NotaPortalNfse::class)->executar($this->empresa()->id, $this->notaId, 'emitir', $this->notaVersao);
         $this->carregarNota($registro);
         if ($registro->status === 'emitida') {
@@ -655,7 +661,9 @@ class CentralEmissao extends Component
                     $opcoesNacional = array_map(fn ($item) => ['valor' => $item['codigo'], 'titulo' => CatalogoServicosNfse::pontuarNacional($item['codigo']).' - '.$item['descricao'], 'detalhe' => ''], $catalogo->buscar('nacional', $this->buscaNacional));
                 }
                 if (blank($this->form['nbs'] ?? null) && filled($this->form['codigo_tributacao_nacional'] ?? null)) {
-                    $opcoesNbs = array_map(fn ($item) => ['valor' => $item['codigo'], 'titulo' => $item['codigo'].' - '.$item['descricao'], 'detalhe' => ''], $catalogo->buscarNbsDoNacional((string) $this->form['codigo_tributacao_nacional'], $this->buscaNbs));
+                    $opcoesNbs = array_map(fn ($item) => ['valor' => $item['codigo'], 'titulo' => $item['codigo'].' - '.$item['descricao'], 'detalhe' => ''], trim($this->buscaNbs) === ''
+                        ? $catalogo->buscarNbsDoNacional((string) $this->form['codigo_tributacao_nacional'], '')
+                        : $catalogo->buscar('nbs', $this->buscaNbs));
                 }
             } catch (\RuntimeException) {
                 $catalogoErro = true;

@@ -9,7 +9,7 @@ class ExtratorPlanoContasPdfServiceTest extends TestCase
 {
     public function test_extrai_linhas_de_pdf_dominio_nativo(): void
     {
-        $path = base_path('docs/plano-contas-dominio.pdf');
+        $path = base_path('tests/fixtures/pdf/plano-contas-dominio-sintetico.pdf');
         $this->assertFileExists($path);
 
         $service = new ExtratorPlanoContasPdfService();
@@ -22,6 +22,6 @@ class ExtratorPlanoContasPdfServiceTest extends TestCase
         $conta742 = collect($resultado['linhas'])->firstWhere('codigo', '742');
         $this->assertNotNull($conta742);
         $this->assertSame('1.1.2.01.001', $conta742['classificacao']);
-        $this->assertSame('ARBAZA ALIMENTOS LTDA - SORRISO MT', $conta742['descricao']);
+        $this->assertSame('CLIENTE FICTICIO LTDA', $conta742['descricao']);
     }
 }

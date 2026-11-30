@@ -2,7 +2,7 @@
     <div class="bg-white rounded-lg shadow-md p-6">
         <h1 class="text-2xl font-bold">Acesso para emissão de NFS-e</h1>
         <p class="text-gray-600 mt-2">Configure e teste o acesso do prestador ao Portal Nacional da NFS-e.</p>
-        @if(session('nfse_acesso_mensagem'))<p role="status" class="mt-3">{{ session('nfse_acesso_mensagem') }}</p>@endif
+        @if(session('nfse_acesso_mensagem') && ! $errors->any())<p role="status" class="mt-3">{{ session('nfse_acesso_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if(!$empresa)
             <p class="mt-4">Selecione a empresa prestadora no cabeçalho.</p>

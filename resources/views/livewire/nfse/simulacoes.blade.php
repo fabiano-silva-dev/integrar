@@ -2,7 +2,7 @@
     <div class="bg-white rounded-lg shadow-md p-6">
         <h1 class="text-2xl font-bold">Processamento simulado de NFS-e</h1>
         <p class="mt-3 bg-gray-50 border border-gray-200 rounded-md p-3">Ambiente de simulação interna. Não acessa o portal, não utiliza credenciais, não gera DPS e não autoriza NFS-e. Os lotes e notas fiscais permanecem inalterados.</p>
-        @if(session('nfse_sim_mensagem'))<p role="status" class="mt-3">{{ session('nfse_sim_mensagem') }}</p>@endif
+        @if(session('nfse_sim_mensagem') && ! $errors->any())<p role="status" class="mt-3">{{ session('nfse_sim_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if(!$empresa)<p class="mt-4">Selecione a empresa prestadora no cabeçalho.</p>@else
             <p class="mt-4"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}</p>

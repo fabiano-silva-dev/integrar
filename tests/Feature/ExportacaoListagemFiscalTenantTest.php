@@ -17,7 +17,7 @@ use Livewire\Livewire;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 
-class ExportacaoListagemFiscalTest extends TestCase
+class ExportacaoListagemFiscalTenantTest extends TestCase
 {
     use DatabaseTransactions;
 

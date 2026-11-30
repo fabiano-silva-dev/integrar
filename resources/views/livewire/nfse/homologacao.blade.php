@@ -2,7 +2,7 @@
     <div class="bg-white rounded-lg shadow-md p-6">
         <h1 class="text-2xl font-bold">Homologação de NFS-e</h1>
         <p class="mt-3 border border-amber-300 bg-amber-50 rounded-md p-3 text-sm font-semibold text-amber-900">AMBIENTE DE TESTES — SEM VALOR FISCAL. Nenhuma operação desta tela emite em produção ou altera o acervo fiscal real. Use dados autorizados para o piloto.</p>
-        @if(session('nfse_homologacao_mensagem'))<p role="status" class="mt-3 text-gray-800">{{ session('nfse_homologacao_mensagem') }}</p>@endif
+        @if(session('nfse_homologacao_mensagem') && ! $errors->any())<p role="status" class="mt-3 text-gray-800">{{ session('nfse_homologacao_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if(!$empresa)
             <p class="mt-4">Selecione a empresa prestadora no cabeçalho.</p>

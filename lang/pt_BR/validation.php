@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'uploaded' => 'Não foi possível enviar :attribute. Selecione o arquivo novamente.',
+    'file' => 'Selecione um arquivo válido para :attribute.',
+    'extensions' => 'O arquivo deve ter uma destas extensões: :values.',
+    'required_unless' => 'Informe :attribute para esta configuração.',
+    'prohibited_unless' => 'O campo :attribute não se aplica à configuração selecionada.',
     'accepted' => 'Confirme :attribute.',
     'required' => 'Informe :attribute.',
     'required_if' => 'Informe :attribute quando :other for :value.',

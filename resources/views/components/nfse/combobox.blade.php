@@ -14,7 +14,19 @@
     'largo' => false,
 ])
 
-<div class="relative" x-data="{ aberto: false }" @click.outside="aberto = false">
+<div class="relative" x-data="{
+    aberto: false,
+    mover(direcao) {
+        this.aberto = true
+        this.$nextTick(() => {
+            const opcoes = Array.from(this.$refs.lista?.querySelectorAll('button') || [])
+            if (!opcoes.length) return
+            const atual = opcoes.indexOf(document.activeElement)
+            const proxima = atual < 0 ? (direcao > 0 ? 0 : opcoes.length - 1) : (atual + direcao + opcoes.length) % opcoes.length
+            opcoes[proxima].focus()
+        })
+    }
+}" @click.outside="aberto = false" @keydown.arrow-down.prevent="mover(1)" @keydown.arrow-up.prevent="mover(-1)" @keydown.escape.stop.prevent="aberto = false; $refs.busca?.focus()">
     @if($selecionado || $bloqueado)
         <div class="flex min-h-[42px] items-center {{ $largo ? 'w-full rounded-md border border-gray-300 bg-white px-3' : '' }}">
             <span class="{{ $largo ? 'flex min-w-0 flex-1 items-center gap-1 text-sm text-gray-900' : 'inline-flex max-w-full items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 py-1 pl-3 '.($bloqueado || $limparMethod === '' ? 'pr-3' : 'pr-1').' text-sm font-medium text-indigo-900' }}">
@@ -27,9 +39,9 @@
             </span>
         </div>
     @else
-        <input type="search" wire:model.live.debounce.250ms="{{ $buscaModel }}" @focus="aberto = true" @input="aberto = true" placeholder="{{ $placeholder }}" autocomplete="off" role="combobox" class="w-full rounded-md border-gray-300 shadow-sm">
+        <input x-ref="busca" :aria-expanded="aberto" aria-autocomplete="list" aria-label="{{ $placeholder }}" type="search" wire:model.live.debounce.250ms="{{ $buscaModel }}" @focus="aberto = true" @input="aberto = true" placeholder="{{ $placeholder }}" autocomplete="off" role="combobox" class="w-full rounded-md border-gray-300 shadow-sm">
         @if(count($resultados) > 0)
-            <ul x-show="aberto" x-cloak class="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
+            <ul x-ref="lista" role="listbox" x-show="aberto" x-cloak class="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border border-gray-200 bg-white py-1 shadow-lg">
                 @foreach($resultados as $item)
                     <li wire:key="opcao-{{ $buscaModel }}-{{ $item['valor'] }}">
                         <button type="button" wire:click="{{ $selecionarMethod }}('{{ $item['valor'] }}')" @click="aberto = {{ $fechar ? 'false' : 'true' }}" class="flex w-full flex-col px-3 py-2 text-left hover:bg-indigo-50">

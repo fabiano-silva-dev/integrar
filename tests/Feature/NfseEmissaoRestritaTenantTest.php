@@ -364,7 +364,7 @@ class NfseEmissaoRestritaTenantTest extends TestCase
         $v = $this->catalogoFicticio('Teste tela', now()->toDateString());
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
-            ->call('novoPerfil')->set('vigencia', '2026-11')
+            ->call('novoPerfil')->set('padraoServicos', true)->set('vigencia', '2026-11')
             ->assertSee('CST fictício')->assertDontSee('Vedado teste')
             ->call('escolherTipo', '000')
             ->assertSet('form.cst', '000')->assertSet('form.cclass_trib', '000001')
@@ -430,7 +430,7 @@ class NfseEmissaoRestritaTenantTest extends TestCase
         $v = $this->indicadoresFicticios('Teste tela indop', now()->toDateString());
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
-            ->call('novoPerfil')->set('vigencia', '2026-11')
+            ->call('novoPerfil')->set('padraoServicos', true)->set('vigencia', '2026-11')
             ->assertSee('Operação fictícia A')->assertDontSee('Operação expirada')
             ->call('escolherIndicador', '010001')->assertSet('form.ind_op', '010001')
             ->assertSet('form.cst', null)->assertSet('form.ibscbs', '')->assertSet('confirmado', false)
@@ -448,6 +448,15 @@ class NfseEmissaoRestritaTenantTest extends TestCase
             ->set('form.fundamento', 'Alteração não salva')
             ->call('voltarListagem')->assertSet('formularioAberto', false)
             ->assertSet('form.fundamento', '')->assertSee('Histórico de versões');
+    }
+
+    public function test_confirmacao_da_revisao_ocorre_apos_sincronizar_campos_e_e_invalidada_na_edicao(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class)
+            ->call('novoPerfil')->set('form.fundamento', 'Fundamento digitado antes da confirmação')
+            ->call('confirmarRevisao')->assertSet('confirmado', true)
+            ->set('form.fundamento', 'Orientação fiscal alterada')->assertSet('confirmado', false);
     }
 
 }

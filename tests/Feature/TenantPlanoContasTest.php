@@ -145,7 +145,7 @@ class TenantPlanoContasTest extends TestCase
     {
         $this->actingAs($this->user);
 
-        $path = base_path('docs/plano-contas-dominio.pdf');
+        $path = base_path('tests/fixtures/pdf/plano-contas-dominio-sintetico.pdf');
         $this->assertFileExists($path);
 
         $extrator = new ExtratorPlanoContasPdfService();

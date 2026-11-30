@@ -1,7 +1,7 @@
 <div class="mt-6">
     <h2 class="text-xl font-bold text-gray-800">Conferência e lotes</h2>
     <p class="text-sm text-gray-600 mt-1">Revise rascunhos de todas as origens. Preparar lote não aprova nem transmite documentos fiscais.</p>
-    @if(session('nfse_conferencia_mensagem'))<p role="status" class="mt-3 text-gray-800">{{ session('nfse_conferencia_mensagem') }}</p>@endif
+    @if(session('nfse_conferencia_mensagem') && ! $errors->any())<p role="status" class="mt-3 text-gray-800">{{ session('nfse_conferencia_mensagem') }}</p>@endif
     @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
         <label class="block text-sm">Competência<input type="month" wire:model.live="mes" class="w-full rounded-md border-gray-300"></label>

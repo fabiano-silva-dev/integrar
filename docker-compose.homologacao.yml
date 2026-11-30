@@ -1,0 +1,41 @@
+services:
+  app:
+    build: .
+    working_dir: /var/www/html
+    volumes:
+      - .:/var/www/html
+    environment:
+      APP_ENV: testing
+      APP_URL: http://127.0.0.1:8093
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_DATABASE: integrar_homologacao_test
+      MYSQL_DATABASE: integrar_homologacao_test
+      DB_USERNAME: laravel
+      DB_PASSWORD: secret
+      CACHE_STORE: array
+      SESSION_DRIVER: file
+      QUEUE_CONNECTION: database
+      NFSE_DIAGNOSTICO_API_ENABLED: 'false'
+      NFSE_DPS_RESTRITA_ENABLED: 'false'
+      NFSE_DPS_FILA_ENABLED: 'false'
+    depends_on:
+      db:
+        condition: service_healthy
+    command: bash script-manutencao/homologar-nfse.sh
+  db:
+    image: mysql:5.7
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: integrar_homologacao_test
+      MYSQL_USER: laravel
+      MYSQL_PASSWORD: secret
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-uroot', '-proot', '--silent']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    # Base efêmera exclusiva desta composição, sem volumes ou portas de produção.
+    tmpfs:
+      - /var/lib/mysql

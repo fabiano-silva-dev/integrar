@@ -6,7 +6,7 @@
         </div>
         <p class="mt-2 text-gray-600">Cadastre primeiro o perfil da empresa (regime e apuração). Depois, cadastre as regras por serviço. A emissão pelo portal combina os dados vigentes do prestador e do serviço; sem regra específica utiliza os padrões declarados no perfil geral.</p>
         <p class="mt-3 bg-amber-50 border border-amber-300 rounded-md p-3 text-sm text-amber-900">Cadastro declaratório. Não há cálculo automático, validação oficial de CST/cClassTrib ou emissão de produção. Casos fora do gerador simplificado permanecem bloqueados.</p>
-        @if(session('nfse_perfil_mensagem'))<p role="status" class="mt-3">{{ session('nfse_perfil_mensagem') }}</p>@endif
+        @if(session('nfse_perfil_mensagem') && ! $errors->any())<p role="status" class="mt-3">{{ session('nfse_perfil_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if(!$empresa)
             <p class="mt-4">Selecione o prestador no cabeçalho.</p>
@@ -45,7 +45,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <label class="text-sm">Tratamento do ISS<select wire:model="form.iss" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(['tributado'=>'Tributado','imune'=>'Imune','isento'=>'Isento','nao_incidente'=>'Não incidente','exportacao'=>'Exportação','suspenso'=>'Suspenso','outro'=>'Outro / revisar'] as $v=>$l)<option value="{{ $v }}">{{ $l }}</option>@endforeach</select></label>
                     <label class="text-sm">Retenção de ISS<select wire:model="form.iss_retido" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não retido</option><option value="tomador">Tomador</option><option value="intermediario">Intermediário</option><option value="indefinido">A definir</option></select></label>
-                    <label class="text-sm">Alíquota ISS (%) — se aplicável<input wire:model="form.aliquota_iss" placeholder="Ex.: 2.00" pattern="[0-9]{1,3}\.[0-9]{2}" class="block w-full rounded-md border-gray-300"></label>
+                    <label class="text-sm">Alíquota ISS (%) — se aplicável<x-nfse.input-moeda wire:model="form.aliquota_iss" placeholder="Ex.: 2,00" class="block w-full rounded-md border-gray-300" /></label>
                     @foreach(['deducoes_beneficios'=>'Deduções ou benefícios'] as $campo=>$label)
                         <label class="text-sm">{{ $label }}<select wire:model="form.{{ $campo }}" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não</option><option value="sim">Sim</option><option value="indefinido">A definir</option></select></label>
                     @endforeach
@@ -57,7 +57,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <label class="text-sm">CST PIS/COFINS<select wire:model="form.pis_cofins_situacao" class="block w-full rounded-md border-gray-300"><option value="">Não configurado</option><option value="01">01 — Alíquota básica</option><option value="02">02 — Alíquota diferenciada</option><option value="04">04 — Revenda monofásica</option><option value="05">05 — Substituição tributária</option><option value="06">06 — Alíquota zero</option><option value="07">07 — Isenta</option><option value="08">08 — Sem incidência</option><option value="09">09 — Suspensa</option><option value="49">49 — Outras operações de saída</option></select></label>
                     @foreach(['aliquota_pis' => 'PIS (%)', 'aliquota_cofins' => 'COFINS (%)'] as $campo => $rotulo)
-                        <label class="text-sm">{{ $rotulo }}<input wire:model="form.{{ $campo }}" placeholder="Ex.: 0.65" class="block w-full rounded-md border-gray-300"></label>
+                        <label class="text-sm">{{ $rotulo }}<x-nfse.input-moeda wire:model="form.{{ $campo }}" placeholder="Ex.: 0,65" class="block w-full rounded-md border-gray-300" /></label>
                     @endforeach
                 </div>
                 <h2 class="font-bold border-t pt-4">Reforma Tributária — IBS/CBS</h2>
@@ -109,12 +109,12 @@
                 <h2 class="font-bold border-t pt-4">Percentuais aproximados de tributos (não são alíquotas de retenção)</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @foreach(['pTotTribFed'=>'Federal','pTotTribEst'=>'Estadual','pTotTribMun'=>'Municipal'] as $campo=>$label)
-                        <label class="text-sm">{{ $label }} (%)<input wire:model="form.percentuais_tributos.{{ $campo }}" required placeholder="0.00" pattern="[0-9]{1,3}\.[0-9]{2}" class="block w-full rounded-md border-gray-300"></label>
+                        <label class="text-sm">{{ $label }} (%)<x-nfse.input-moeda wire:model="form.percentuais_tributos.{{ $campo }}" required placeholder="0,00" class="block w-full rounded-md border-gray-300" /></label>
                     @endforeach
                 </div>
                 @endif
                 <label class="block text-sm">Fundamento e orientações do responsável fiscal<textarea wire:model="form.fundamento" required rows="3" maxlength="2000" class="block w-full rounded-md border-gray-300" placeholder="Regra, referência normativa, aplicabilidade e ressalvas."></textarea></label>
-                <label class="block text-sm"><input type="checkbox" wire:model="confirmado" required> Confirmei os dados e a vigência. Sei que o cadastro não constitui validação fiscal e que uma nova versão não sobrescreve o histórico.</label>
+                <label class="block text-sm"><input type="checkbox" wire:click="confirmarRevisao" @checked($confirmado) required> Confirmei os dados e a vigência. Sei que o cadastro não constitui validação fiscal e que uma nova versão não sobrescreve o histórico.</label>
                 <div class="flex flex-wrap gap-2">
                     <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">Registrar versão tributária</button>
                     <button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-md">Cancelar</button>

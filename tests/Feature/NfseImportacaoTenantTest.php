@@ -277,7 +277,7 @@ class NfseImportacaoTenantTest extends TestCase
                 ['529.982.247-25', 2000],
             ]);
             (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($book))->save($path);
-            $arquivo = new UploadedFile($path, 'valores.xlsx', null, null, true);
+            $arquivo = UploadedFile::fake()->createWithContent('valores.xlsx', file_get_contents($path));
             \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
                 ->set('competencia', '2026-11-01')->set('arquivo', $arquivo)
                 ->assertSee('934,16')->assertSee('2.000,00')

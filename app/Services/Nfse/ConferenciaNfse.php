@@ -70,8 +70,14 @@ class ConferenciaNfse
                 )) {
                     $this->falhar('Notas recorrentes mantêm o tomador, serviço e mês do contrato. Ajuste somente os dados permitidos.');
                 }
+                $recalcularPerfil = (isset($dados['servico_id']) && (int) $dados['servico_id'] !== (int) $nota->servico_id)
+                    || (isset($dados['competencia']) && $dados['competencia'] !== $nota->competencia->toDateString());
                 $nota->fill($dados);
-                $nota->snapshot = $this->snapshotAtual($empresa, $nota);
+                $snapshot = $this->snapshotAtual($empresa, $nota);
+                if ($recalcularPerfil) {
+                    $snapshot['tributacao'] = app(PerfisTributariosNfse::class)->dadosParaNota($empresa, $nota->servico_id, $nota->competencia->toDateString());
+                }
+                $nota->snapshot = $snapshot;
                 $this->salvarEvento($empresa, $nota, 'editar', $antes);
             }
         });
@@ -205,6 +211,7 @@ class ConferenciaNfse
         if (isset($nota->snapshot['tributacao'])) {
             $snapshot['tributacao'] = $nota->snapshot['tributacao'];
         }
+        $snapshot['perfis_tributarios'] = app(PerfisTributariosNfse::class)->referenciasParaNota($empresa, $nota->servico_id, $nota->competencia->toDateString());
 
         return $snapshot;
     }

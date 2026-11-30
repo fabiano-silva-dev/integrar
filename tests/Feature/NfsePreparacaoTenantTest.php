@@ -173,21 +173,23 @@ class NfsePreparacaoTenantTest extends TestCase
             ->call('limparNbs')->assertSet('form.nbs', '');
     }
 
-    public function test_nbs_e_codigo_municipal_fora_da_relacao_sao_recusados(): void
+    public function test_correlacao_orientativa_nao_proibe_nbs_valida_e_recusa_codigo_inexistente(): void
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')->call('novoCadastro')
-            ->call('escolherCodigoNacional', '171401')->call('escolherNbs', '101011100')
-            ->assertStatus(422)->assertSet('form.nbs', '');
-        try {
-            $this->service->salvarServico($this->empresa->id, null, [
-                'codigo' => 'S1', 'nome' => 'Advocacia', 'descricao' => 'Advocacia',
-                'codigo_tributacao_nacional' => '171401', 'nbs' => '101011100', 'ativo' => true,
-            ]);
-            $this->fail('A NBS de outro item não pode ser gravada.');
-        } catch (ValidationException $e) {
-            $this->assertArrayHasKey('nbs', $e->errors());
-        }
+            ->call('escolherCodigoNacional', '171401')->set('buscaNbs', '101011100')
+            ->assertSee('101011100')->call('escolherNbs', '101011100')
+            ->assertHasNoErrors()->assertSet('form.nbs', '101011100');
+        $servico = $this->service->salvarServico($this->empresa->id, null, [
+            'codigo' => 'S1', 'nome' => 'Serviço declarado', 'descricao' => 'Serviço declarado',
+            'codigo_tributacao_nacional' => '171401', 'nbs' => '101011100', 'ativo' => true,
+        ]);
+        $this->assertSame('101011100', $servico->nbs);
+        $this->expectException(ValidationException::class);
+        $this->service->salvarServico($this->empresa->id, $servico->id, [
+            'codigo' => 'S1', 'nome' => 'Serviço declarado', 'descricao' => 'Serviço declarado',
+            'codigo_tributacao_nacional' => '171401', 'nbs' => '999999999', 'ativo' => true,
+        ]);
     }
 
     public function test_tabelas_oficiais_de_faxinal_e_santa_maria_disponibilizam_o_complemento(): void
@@ -355,9 +357,11 @@ class NfsePreparacaoTenantTest extends TestCase
             ->assertSee('inputmode="decimal"', false)
             ->set('nota.tomador_id', $dados['tomador_id'])
             ->set('nota.servico_id', $dados['servico_id'])->set('nota.valor', '123.45')
-            ->set('nota.competencia', '2026-11-01')->call('salvarNota')->assertHasNoErrors()
+            ->set('nota.competencia', '2026-11-01')
+            ->set('nota.tributacao', ['municipio_prestacao' => '4308003', 'ibscbs' => '0', 'iss_retido' => '0', 'regime_especial' => '0', 'percentual_federal' => '1.00', 'percentual_estadual' => '0.00', 'percentual_municipal' => '2.00'])
+            ->call('salvarNota')->assertHasNoErrors()
             ->assertSet('formularioAberto', true)->assertSet('resumoNota', true)
-            ->assertSee('Salvo.')->assertSee('Emitir nota')->assertSee('Resumo conferido no portal');
+            ->assertSee('Dados conferidos no portal.')->assertSee('Emitir nota')->assertSee('Resumo conferido no portal');
         $id = $tela->get('notaId');
         $tela->call('editarSecaoNota', 'valores')->assertSet('resumoNota', false)
             ->set('nota.valor', '150.00')->call('salvarNota')->assertHasNoErrors()
@@ -366,4 +370,14 @@ class NfsePreparacaoTenantTest extends TestCase
         $this->assertSame(1, Nota::where('empresa_id', $this->empresa->id)->count());
         $tela->call('voltarListagem')->call('abrirNota', $id)->assertSet('nota.valor', '150.00')->assertSet('resumoNota', true);
     }
+    public function test_trocar_empresa_em_outra_aba_impede_gravar_no_contexto_anterior(): void
+    {
+        $this->habilitar();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = Livewire::test(CentralEmissao::class)->call('novaNota');
+        session(['empresa_selecionada_id' => $this->outraEmpresa->id]);
+        $tela->call('salvarRascunhoNota')->assertStatus(403);
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
+    }
+
 }

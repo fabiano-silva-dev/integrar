@@ -2,7 +2,10 @@
 
 namespace App\Services\Nfse;
 
+use App\Models\Empresa;
 use App\Models\Nfse\Nota;
+use App\Models\Nfse\Servico;
+use App\Models\Nfse\Tomador;
 use App\Rules\MunicipioIbge;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -78,8 +81,11 @@ class NotaPortalNfse
         app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacao);
         $tributacao['municipio_nome'] = app(MunicipiosIbge::class)->rotulo($tributacao['municipio_prestacao']);
         $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
+        $acessoHash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
         $operacao = (string) Str::uuid();
-        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao) {
+        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao, $acessoHash) {
+            $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+                ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
             $p = $n->portal ?? [];
             if ($n->status !== 'rascunho' || $n->lote_id !== null || (int) $n->versao !== $versao
@@ -89,6 +95,28 @@ class NotaPortalNfse
             if ($acao === 'emitir' && (($p['estado'] ?? '') !== 'salva' || ($p['versao'] ?? null) !== $versao || empty($p['idr']) || empty($p['hash']))) {
                 throw ValidationException::withMessages(['nota' => 'Salve a nota e confira o resumo antes de emitir.']);
             }
+            $perfis = app(PerfisTributariosNfse::class)->referenciasParaNota($empresa, $n->servico_id, $n->competencia->toDateString());
+            if (($n->snapshot['perfis_tributarios'] ?? ['empresa' => null, 'servico' => null]) !== $perfis) {
+                throw ValidationException::withMessages(['perfil_tributario' => 'A configuração tributária vigente mudou. Edite a nota e confira novamente antes de continuar.']);
+            }
+            $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail($n->tomador_id);
+            $servico = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($n->servico_id);
+            $cadastros = app(PreparacaoNfse::class)->snapshot($empresa, $tomador, $servico);
+            foreach ($cadastros as $campo => $dados) {
+                $salvo = $n->snapshot[$campo] ?? [];
+                if (is_array($salvo)) {
+                    // MySQL pode reordenar chaves de objetos JSON na persistência.
+                    ksort($salvo);
+                }
+                ksort($dados);
+                if ($salvo !== $dados) {
+                    throw ValidationException::withMessages(['nota' => 'O cadastro do prestador, tomador ou serviço mudou. Edite e salve a nota para conferir os dados atualizados.']);
+                }
+            }
+            if ($acao === 'emitir' && ! hash_equals((string) ($p['acesso_hash'] ?? ''), $acessoHash)) {
+                throw ValidationException::withMessages(['nota' => 'A configuração de acesso mudou. Salve e confira novamente o resumo no portal.']);
+            }
+            $p['acesso_hash'] = $acessoHash;
             $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir'];
             $n->save();
 

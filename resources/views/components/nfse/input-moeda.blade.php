@@ -5,9 +5,7 @@
         $numero = str_contains((string) $gravado, ',')
             ? (float) str_replace(',', '.', str_replace('.', '', (string) $gravado))
             : (float) $gravado;
-        if (round($numero, 2) !== 0.0) {
-            $inicial = number_format($numero, 2, ',', '.');
-        }
+        $inicial = number_format($numero, 2, ',', '.');
     }
 @endphp
 <div
