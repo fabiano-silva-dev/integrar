@@ -25,66 +25,84 @@ Não havia `AGENTS.md` no checkout. Foram consultadas as regras `.cursor/rules/`
 - Duplicidade de CNPJ também é detectada em registros legados sem pontuação. Cadastro por certificado reaproveita esse registro em vez de cadastrar outra empresa.
 - Testes antigos de autenticação/perfil migrados para transações no MySQL de testes e nomes `Tenant`, conforme a convenção do projeto. Nenhuma classe foi excluída da execução. A expectativa antiga de HTTP 200 na raiz foi corrigida para o redirecionamento efetivo e sua proteção de autenticação.
 
-## Ambiente efetivamente utilizado
+## Ambiente e versões
 
-Docker não está instalado no executor Work; `docker compose` retornou comando não encontrado. Foram instaladas as dependências dos arquivos de lock, sem atualização de versões: PHP 8.3.28, Composer, Node 24 e dependências do frontend/runner. MySQL 8.4.9 foi iniciado exclusivamente para estes testes, em porta própria e diretório de dados novo.
+- Base inicial atualizada da master: `f2faaf53eb63f66babfee4fa4e889d47ba43fa0e`.
+- Código final homologado e publicado: `c9aaf07b91df436124734f97ebcbd002338cfbb4`.
+- Fechamento posterior restrito à documentação; não modifica o código testado.
+- Ambiente local exclusivo: PHP 8.3.28, MySQL 8.4.9, dependências dos arquivos de lock, bancos novos para testes e fixtures, migrations aplicadas. Nenhum backup de cliente importado.
+- Ambiente remoto de homologação: Docker, PHP 8.2, MySQL 5.7 e Chromium. Dados fictícios, usuários por perfil, escritórios, empresas, planilha e certificado autofirmado sintéticos.
+- O navegador local não iniciou por restrições do executor. A validação efetiva da aplicação foi concluída no Chromium do procedimento existente de CI, sem contornar o bloqueio local.
 
-Bancos separados: `integrar_test` para a suíte e `integrar_browser_test` para fixtures. Migrations históricas aplicadas conforme a preparação do projeto, antecipando `create_empresas_table` na base vazia. A nova migration `2026_11_30_103500_create_nfse_atividades` foi aplicada com sucesso nos dois bancos. Foram preparados escritório, empresas, usuários por perfil, tomadores, serviços, perfis, planilha e certificado autofirmado sintéticos. O certificado não é credencial de cliente e não foi usado em serviço fiscal.
+## Testes efetivamente executados
 
-A aplicação Laravel iniciou localmente na porta 8093. Isso confirma inicialização do servidor, sem comprovar sua navegação em navegador.
+**Suíte PHP integral: 517 aprovados, zero reprovados, 4.594 assertions**, tanto no ambiente local quanto no Docker/MySQL 5.7. Nenhuma classe foi excluída. A execução local final levou 49,17 segundos.
 
-## Testes executados e resultados
+A primeira execução local teve 468 aprovados e 26 reprovados. Foram corrigidas expectativas anteriores das permissões do operador, preparação inadequada em SQLite dos testes de autenticação/perfil e expectativa de redirecionamento da raiz. As validações de segurança foram preservadas.
 
-A primeira execução completa produziu 468 aprovados e 26 reprovados: duas expectativas antigas de permissão do operador; testes de autenticação/perfil falhando nas migrations SQLite; expectativa incorreta do teste da raiz. As falhas foram investigadas e corrigidas sem remover testes. Durante a implementação, as regressões novas também foram executadas e corrigidas.
+Os testes PHP executaram emissão preparada/simulada, notas, tomadores, serviços, importação, recorrências, conferência/lotes, configurações fiscais, perfis, certificados/acessos, visão geral, simulações e homologação com transportes falsos. Executaram permissões autenticadas de operador, administrador, gerente e super_admin; chamadas diretas Livewire; isolamento por escritório/empresa; manipulação de parâmetros; cadastro/seleção; duplicidade normalizada de CNPJ; cópia, duplicação e mesclagem; preservação histórica; prévia obsoleta; upload sintético e sigilo da auditoria.
 
-**Resultado final da suíte PHP: 516 aprovados, 0 reprovados, 4.589 assertions; duração 49,82 segundos.** Foram executadas todas as classes, sem `--exclude-filter`. Os testes `Tenant` usaram MySQL; testes unitários e componentes com schema próprio mantiveram sua preparação existente.
+Também aprovados:
 
-Cobertura executada inclui preparação avulsa, notas, tomadores, serviços, importação, recorrências, conferência/lotes, configuração fiscal, perfis, certificados/acessos, visão geral, simulação e homologação com transportes falsos. Inclui isolamento por escritório/empresa, acesso indevido por parâmetros, permissões de operador/admin/gerente/super_admin, acesso direto a componentes Livewire, seleção automática, CNPJ normalizado, rejeição de perfil obsoleto, gestão coletiva, preservação das versões anteriores, upload sintético e sigilo da auditoria. A simulação de troca de empresa entre abas foi executada em testes Livewire; não constitui teste com duas abas reais.
+- Build Vite local e build do frontend em Docker.
+- Runner: typecheck, lint e build; 39 testes unitários.
+- Chromium contra portal simulado: 19 testes de autenticação própria/representação por senha/certificado e respectivos erros.
+- Máscara monetária: 1 teste JavaScript; leitor de planilhas: 5 testes Python.
+- Scripts de instalação nativa e atualização: testes/dry-run, sem execução em produção.
+- Compilação Blade, cache de rotas, sintaxe dos arquivos alterados e verificação de whitespace.
 
-Também executados:
+**CI final: todos os cinco jobs aprovados**, incluindo suíte integral em Docker, frontend, runner e scripts: [execução 46409307402](https://github.com/fabiano-silva-dev/integrar/actions/runs/46409307402).
 
-- Build Vite aprovado, incluindo as novas classes das views.
-- Runner: typecheck, lint e build TypeScript aprovados; 39 testes unitários aprovados via `node --import tsx --test` — o CLI padrão do tsx depende de socket Unix indisponível no executor.
-- Máscara monetária: 1 teste JavaScript aprovado.
-- Leitor de planilhas: 5 testes Python aprovados.
-- Scripts de atualização de produção e instalação nativa: testes aprovados, em modo de testes/dry-run, sem atualizar servidor.
-- Compilação das views Blade e cache de rotas aprovados; cache de rotas de teste removido em seguida.
-- Sintaxe dos PHP alterados, sintaxe dos scripts de navegador e `git diff --check` verificados.
+## Homologação efetiva no navegador
 
-Não houve transmissão fiscal real. Resultados de portal, emissão, rejeição, resultados incertos e reconciliação nos testes PHP são simulados, não respostas oficiais.
+Os dois roteiros `tests/browser/nfse.mjs` e `tests/browser/central-nfse.mjs` foram executados integralmente em Chromium contra a aplicação Laravel real no ambiente Docker. Foram usados desktop e resolução móvel de 390 × 844.
 
-## Navegador e screenshots — impedimento
+- Primeiro cartão da página inicial, acesso à Central em nova aba e preservação da autenticação.
+- Seleção imediata sem empresa, pesquisa por razão social e CNPJ, seleção anterior, navegação lateral exclusiva, atalhos, links diretos, atualizar, voltar e avançar.
+- Cadastro manual de empresa sem seleção anterior, seleção automática e continuidade nas configurações fiscais.
+- Cadastro e edição de tomadores e serviços, pesquisa de códigos/NBS e navegação por teclado.
+- Configuração fiscal e perfis com vigências; cadastro de acesso fictício sem autenticar em serviço oficial; upload de certificado autofirmado.
+- Rascunho de nota, alteração de tributação, importação de planilha com conferência e processamento parcial, recorrência com pausa/retomada/geração, preparação e desfazimento de lote.
+- Gestão administrativa de perfis com prévia e cópia efetivamente realizadas; histórico de atividades.
+- Navegação às telas administrativas de visão geral, simulações, homologação, fila, configurações gerais e usuários. As regras e operações simuladas dessas rotinas também foram executadas nos testes PHP.
+- Menu e autorização do administrador e operador. O operador recebeu HTTP 403 nas rotas administrativas testadas.
+- Duas abas reais compartilhando sessão: após trocar a empresa na segunda aba, salvar o acesso pela aba antiga foi bloqueado com HTTP 403; a empresa de destino não recebeu credenciais indevidas.
+- Menu móvel, troca de empresa e ausência de transbordamento horizontal do documento nas resoluções testadas.
+- Zero erros JavaScript, erros de console ou respostas HTTP inesperadas nos roteiros. Os HTTP 403 esperados foram validados como bloqueios de segurança.
 
-A homologação visual solicitada **não foi concluída**. O navegador integrado retornou `ERR_CONNECTION_REFUSED` ao abrir a aplicação local isolada. O navegador local fornecido estava incompleto; a execução do Chrome instalado para testes falhou porque o executor proíbe o socket necessário à inicialização. A revisão automática rejeitou a tentativa de usar outro executável de navegador, classificando-a como contorno dessa restrição. Não foram feitas novas tentativas de contornar o bloqueio.
+Duplicação e mesclagem de perfis foram executadas nos testes PHP; a cópia também foi executada pela interface. Gerente e super_admin foram validados autenticados em PHP; a interação visual por perfil foi feita com administrador e operador. Esta distinção evita apresentar análise de código como interação realizada.
 
-Consequentemente, não existem screenshots novas comprovando a interface deste commit. As imagens da revisão anterior no repositório não são evidência de homologação da nova Central.
+## Problemas encontrados e corrigidos durante a homologação
 
-Permanecem sem execução visual nesta sessão: abertura autenticada em outra aba, navegação/voltar/avançar/atualizar, responsividade, cadastros completos por interação, seletor móvel, uso de duas abas reais e ausência de erros de console/HTTP durante esses fluxos. Esses pontos foram inspecionados no código e têm parte das regras coberta por testes PHP, mas não devem ser apresentados como homologados no navegador.
+- Permissões individuais compartilhavam verificações administrativas: foram separadas antes de liberar o operador.
+- Risco de salvar acessos em contexto alterado por outra aba: bloqueio no backend e regressão com duas abas reais.
+- Cadastro não retomava de forma consistente o contexto da Central: seleção e continuidade integradas.
+- Duplicidade com CNPJ legado sem pontuação: normalização e reaproveitamento.
+- Upload de certificado recolhia o formulário após selecionar o arquivo, escondendo a senha: painel permanece aberto durante o upload.
+- Exclusão de empresa com histórico NFS-e podia falhar pela chave estrangeira: bloqueio explicado ao usuário, preservando o histórico e orientando inativação; teste de regressão aprovado.
+- Ambiente Docker mantinha fila assíncrona no teste de webhook: fila/cache/sessão isolados no comando da suíte, mantendo a fila da aplicação do navegador.
+- Roteiros tinham condições de corrida nos filtros e teclado: passaram a aguardar os estados reais da interface, sem reduzir as validações.
 
-O roteiro `tests/browser/nfse.mjs` foi adaptado para links laterais; `tests/browser/central-nfse.mjs` cobre as entradas da Central, cadastro/seleção, menus por perfil, gestão de perfis, upload fictício, responsividade e duas abas. Foram verificadas suas sintaxes; sua execução completa permanece pendente. O procedimento Docker existente passa a executar a suíte PHP integral e ambos os roteiros. Não há declaração antecipada de sucesso do pipeline remoto.
+## Screenshots e evidências
+
+Foram capturadas **33 screenshots** nesta versão. Incluem todas as telas solicitadas: página inicial do IntegraExpert, início exclusivo NFS-e, seleção e cadastro de empresa, tomadores, serviços, configurações fiscais, certificados/acessos, gerenciamento de perfis, menu do operador e menu do administrador. Incluem também histórico, certificado fictício, empresa selecionada após cadastro, importação, recorrência, lotes e versões móveis.
+
+[Baixar screenshots, JUnit e log da aplicação — artefato homologacao-nfse](https://github.com/fabiano-silva-dev/integrar/actions/runs/46409307402/artifacts/15374510090). O acesso exige permissão no repositório e está sujeito à retenção de artefatos do GitHub Actions.
+
+A estrutura, legibilidade e organização foram verificadas pelos fluxos, capturas e validações de layout dos roteiros. Não houve teste manual em dispositivos físicos.
+
+## Commits publicados diretamente na master
+
+- `6f9d03b44d5bcd644914d501e9ab609e2e0a592a` — Conclui permissões e gestão da Central de NFS-e com testes de regressão.
+- `f7ca29f8af0edb5fdb0f16bd7cc45775bd63ee89` — Isola filas da suíte de homologação e ajusta verificações do navegador.
+- `fbd0b7ccd708c0a44567801e61b2e75020df4771` — Sincroniza verificações da Central com a atualização da interface.
+- `bc8ae79a230569095e2b9133dc997e31e9e0744b` — Estabiliza navegação por teclado e verifica edição e console na homologação.
+- `c9aaf07b91df436124734f97ebcbd002338cfbb4` — Mantém upload de certificado aberto e preserva histórico ao excluir empresas.
+
+A publicação usou o conector autenticado do GitHub, com atualização fast-forward e conferência da árvore de arquivos, pois o Git CLI não possuía credencial. Nenhum pull request foi criado. O fechamento documental é publicado na sequência, sem alteração do código homologado.
 
 ## Pendências e parecer para produção
 
-1. Executar o procedimento Docker de homologação em ambiente compatível, com MySQL 5.7 e navegador permitido. MySQL 8.4 local não comprova compatibilidade executada com 5.7.
-2. Executar e ajustar, se necessário, os roteiros de navegador e preservar as capturas de todas as telas solicitadas. Validar console/HTTP e duas abas reais.
-3. Homologação fiscal externa continua dependente de ambiente e credenciais autorizadas, sem habilitação automática de produção. Não foi parte executada desta sessão.
-4. Não havia worker de homologação ativo neste checkout para reiniciar. Nenhum worker de produção foi acessado ou reiniciado.
+A homologação funcional solicitada foi concluída no ambiente de testes, com suíte integral, build e navegação real aprovados. A atualização controlada do código pode ser programada com backup e aplicação da migration aditiva. A entrega preserva dados e snapshots e não habilita flags de transmissão automaticamente.
 
-**Parecer:** backend e build podem ser avaliados pelos resultados automatizados registrados. Não considerar a homologação completa e não recomendar liberação operacional de produção antes de concluir a validação visual e a execução em MySQL 5.7. A migration é aditiva; não remove tabelas nem altera os snapshots fiscais existentes. Nenhuma flag de transmissão é habilitada pelo código desta entrega.
-
-## Registro de fechamento
-
-- Suíte completa: **516 aprovados, 0 reprovados, 4.589 assertions**, em 49,82 segundos.
-- Build Vite: aprovado, em 1,82 segundo.
-- Runner unitário: **39 aprovados, 0 reprovados**. Typecheck, lint e build aprovados.
-- Máscara monetária: **1 aprovado**. Leitor Python: **5 aprovados**.
-- Não houve testes excluídos, transmissão externa nem produção alterada.
-- Homologação visual e screenshots deste incremento: **pendentes**, pelos impedimentos descritos acima.
-- Alterações preparadas para commit em português e push direto à `master`, sem pull request. O resultado da publicação deve ser conferido pelo hash e pelo estado remoto da branch; esta seção não declara sucesso antecipado do push ou do CI.
-
-
-## Publicação e primeira execução do CI
-
-Código publicado diretamente na `master` pelo conector autenticado do GitHub no commit `6f9d03b44d5bcd644914d501e9ab609e2e0a592a`; a árvore `b3c8f6c71e751e9a944f0dd886df6725637f0b6e` é idêntica à versão local testada. O push pelo Git CLI não tinha credencial; não houve pull request.
-
-No [CI 46404786788](https://github.com/fabiano-silva-dev/integrar/actions/runs/46404786788), PHP, frontend, runner e scripts passaram. O runner executou efetivamente **19 testes Chromium de portal simulado**, sem falhas; isso não comprova navegação na Central. No Docker/MySQL 5.7, a suíte integral chegou a **515 aprovados e 1 reprovado**: o teste de webhook esperava processamento síncrono, mas a composição mantinha `QUEUE_CONNECTION=database` no ambiente do PHPUnit. O comando de teste da homologação passa a fixar fila síncrona, cache e sessão isolados, preservando a fila da aplicação usada pelo roteiro de navegador. As validações do webhook não foram removidas nem afrouxadas. A execução Docker parou antes da navegação e não gerou screenshots nessa rodada.
+**Não houve deploy nem alteração de produção, transmissão fiscal real ou uso de credenciais de clientes.** Autenticação e transmissão nos testes usaram simuladores. A liberação da emissão fiscal externa depende da homologação autorizada com o provedor oficial e das configurações de cada empresa; o sucesso dos simuladores não substitui esse aceite fiscal.
