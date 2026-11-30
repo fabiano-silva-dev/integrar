@@ -2,7 +2,7 @@
     @include('livewire.nfse.partials.mascara-moeda')
     <div class="bg-white rounded-lg shadow-md {{ $aba === 'importar' ? 'p-3 md:p-4' : 'p-6' }}">
         <div class="flex flex-wrap justify-between items-center gap-2"><h1 class="text-2xl font-bold text-gray-800">Emissão de NFS-e</h1><a href="{{ route('nfse.painel') }}" class="text-blue-600">Visão geral do escritório</a></div>
-        <p class="text-gray-600 mt-1">Preparação fiscal — transmissão indisponível até homologação.</p>
+        <p class="text-gray-600 mt-1">Prepare a nota, confira os dados e emita.</p>
         @if (!$empresa)
             <p class="mt-4 border border-gray-200 rounded-md bg-gray-50 p-3">Selecione o escritório e a empresa prestadora no cabeçalho.</p>
         @else
@@ -24,29 +24,7 @@
             @endif
             @if ($aba === 'notas')
                 @if($formularioAberto)
-                    <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
-                        <h2 class="text-xl font-bold text-gray-800">Nova nota avulsa</h2>
-                        <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
-                    </div>
-                    <form wire:submit="salvarNota" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div class="block text-sm">Tomador
-                            @php $tomadorNota = $tomadores->firstWhere('id', (int) ($nota['tomador_id'] ?? 0)); @endphp
-                            <x-nfse.combobox :selecionado="filled($nota['tomador_id'] ?? null)" :rotulo="$tomadorNota ? $tomadorNota->nome.' — '.$tomadorNota->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomadorNota" limpar-method="limparTomadorNota" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($nota['tomador_id'] ?? null) && $opcoesTomador === []" />
-                        </div>
-                        <div class="block text-sm">Serviço
-                            @php $servicoNota = $servicos->firstWhere('id', (int) ($nota['servico_id'] ?? 0)); @endphp
-                            <x-nfse.combobox :selecionado="filled($nota['servico_id'] ?? null)" :rotulo="$servicoNota->nome ?? ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServicoNota" limpar-method="limparServicoNota" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($nota['servico_id'] ?? null) && $opcoesServico === []" />
-                        </div>
-                        <label class="block text-sm">Competência fiscal<input type="date" wire:model="nota.competencia" required class="w-full rounded-md border-gray-300"></label>
-                        <label class="block text-sm">Valor (R$)
-                            <x-nfse.input-moeda wire:model="nota.valor" required class="w-full rounded-md border-gray-300" />
-                        </label>
-                        <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="nota.descricao" rows="3" required class="w-full rounded-md border-gray-300"></textarea></label>
-                        <div class="flex gap-2 md:col-span-2">
-                            <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar rascunho</button>
-                            <button type="button" wire:click="voltarListagem" class="px-4 py-2 rounded-lg bg-gray-50">Cancelar</button>
-                        </div>
-                    </form>
+                    @include('livewire.nfse.partials.nota-avulsa')
                 @else
                 <div class="flex flex-wrap justify-between items-center mt-6 gap-4">
                     <h2 class="text-xl font-bold text-gray-800">Notas de serviço</h2>
@@ -56,10 +34,10 @@
                     <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
                 @endunless
                 <div class="mt-3"><label class="text-sm">Competência <input type="month" wire:model.live="competencia" class="rounded-md border-gray-300"></label></div>
-                <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Tomador</th><th class="text-left p-3">Serviço</th><th class="text-left p-3">Competência</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th></tr></thead><tbody>
+                <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Tomador</th><th class="text-left p-3">Serviço</th><th class="text-left p-3">Competência</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
                     @forelse ($registros as $registro)
-                        <tr wire:key="nota-{{ $registro->id }}"><td class="p-3">{{ data_get($registro->snapshot, 'tomador.nome') }}<p class="text-gray-600">{{ data_get($registro->snapshot, 'tomador.documento') }}</p></td><td class="p-3">{{ data_get($registro->snapshot, 'servico.nome') }}<p class="text-gray-600">{{ $registro->descricao }}</p></td><td class="p-3">{{ $registro->competencia->format('d/m/Y') }}</td><td class="p-3 text-right">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td><td class="p-3">{{ match($registro->status) {'rascunho'=>'Rascunho — não transmitida','em_lote'=>'Lote #'.$registro->lote_id.' preparado','descartada'=>'Descartada',default=>$registro->status} }} @if ($registro->recorrencia_id)<p class="text-gray-600">Recorrência #{{ $registro->recorrencia_id }}</p>@endif @if ($registro->importacao_id)<p class="text-gray-600">Planilha #{{ $registro->importacao_id }} · linha {{ $registro->linha_importacao }}</p>@endif</td></tr>
-                    @empty <tr><td colspan="5" class="p-3 text-gray-600">Nenhum rascunho nesta competência.</td></tr> @endforelse
+                        <tr wire:key="nota-{{ $registro->id }}"><td class="p-3">{{ data_get($registro->snapshot, 'tomador.nome') }}<p class="text-gray-600">{{ data_get($registro->snapshot, 'tomador.documento') }}</p></td><td class="p-3">{{ data_get($registro->snapshot, 'servico.nome') }}<p class="text-gray-600">{{ $registro->descricao }}</p></td><td class="p-3">{{ $registro->competencia->format('d/m/Y') }}</td><td class="p-3 text-right">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td><td class="p-3">{{ match($registro->status) {'rascunho'=>'Salva','em_lote'=>'Lote #'.$registro->lote_id.' preparado','descartada'=>'Descartada',default=>$registro->status} }} @if ($registro->recorrencia_id)<p class="text-gray-600">Recorrência #{{ $registro->recorrencia_id }}</p>@endif @if ($registro->importacao_id)<p class="text-gray-600">Planilha #{{ $registro->importacao_id }} · linha {{ $registro->linha_importacao }}</p>@endif</td><td class="p-3">@if(!$registro->importacao_id && !$registro->recorrencia_id)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-600">Abrir</button>@endif</td></tr>
+                    @empty <tr><td colspan="6" class="p-3 text-gray-600">Nenhuma nota nesta competência.</td></tr> @endforelse
                 </tbody></table></div>
                 {{ $registros->links() }}
                 @endif

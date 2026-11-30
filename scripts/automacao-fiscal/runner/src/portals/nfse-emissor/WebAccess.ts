@@ -48,7 +48,14 @@ export type WebAccessResult = {
     code: WebAccessCode;
     identityConfirmed: boolean;
     representationConfirmed: boolean;
-    stage?: 'entrada_runner' | 'iniciar_navegador' | 'abrir_portal' | 'autenticar' | 'confirmar_identidade' | 'selecionar_representacao' | 'concluido';
+    stage?:
+        | 'entrada_runner'
+        | 'iniciar_navegador'
+        | 'abrir_portal'
+        | 'autenticar'
+        | 'confirmar_identidade'
+        | 'selecionar_representacao'
+        | 'concluido';
 };
 const ORIGIN = 'https://www.nfse.gov.br';
 const CERT_ORIGIN = 'https://certificado.nfse.gov.br';
@@ -89,6 +96,21 @@ export function identityMatches(
             active,
         )
     );
+}
+
+export async function assertCompanyIdentity(page: Page, input: WebAccessInput): Promise<void> {
+    await manual(page);
+    const { header, warning } = await headerIdentity(page);
+    if (
+        !identityMatches(
+            header,
+            warning,
+            input.loginDocument,
+            input.companyDocument,
+            input.mode.endsWith('_representante'),
+        )
+    )
+        throw new AccessFailure('IDENTITY_MISMATCH');
 }
 
 class AccessFailure extends Error {
@@ -200,13 +222,11 @@ async function represent(page: Page, input: WebAccessInput): Promise<void> {
         if (candidates.length !== 1) throw new AccessFailure('LAYOUT_CHANGED');
         await candidates[0]!.click();
         option = await visible(
-            page
-                .getByRole('link', { name: /procura[çc][aã]o\s*\/\s*representa[çc][aã]o/i })
-                .or(
-                    page.getByRole('button', {
-                        name: /procura[çc][aã]o\s*\/\s*representa[çc][aã]o/i,
-                    }),
-                ),
+            page.getByRole('link', { name: /procura[çc][aã]o\s*\/\s*representa[çc][aã]o/i }).or(
+                page.getByRole('button', {
+                    name: /procura[çc][aã]o\s*\/\s*representa[çc][aã]o/i,
+                }),
+            ),
         );
     }
     if (!option) throw new AccessFailure('LAYOUT_CHANGED');
@@ -257,17 +277,35 @@ async function represent(page: Page, input: WebAccessInput): Promise<void> {
 export async function testWebAccess(
     input: WebAccessInput,
     fixture?: (context: BrowserContext) => Promise<void>,
+    operation?: (page: Page) => Promise<void>,
+    allowIssue = false,
 ): Promise<WebAccessResult> {
     const parsed = webAccessSchema.safeParse(input);
     if (!parsed.success)
-        return { code: 'INVALID_INPUT', identityConfirmed: false, representationConfirmed: false, stage: 'entrada_runner' };
+        return {
+            code: 'INVALID_INPUT',
+            identityConfirmed: false,
+            representationConfirmed: false,
+            stage: 'entrada_runner',
+        };
     input = parsed.data;
     let stage: NonNullable<WebAccessResult['stage']> = 'iniciar_navegador';
-    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] }).catch(() => null);
-    if (!browser) return { code: 'UNAVAILABLE', identityConfirmed: false, representationConfirmed: false, stage };
-    const deadline = setTimeout(() => {
-        void browser.close();
-    }, 75_000);
+    const browser = await chromium
+        .launch({ headless: true, args: ['--disable-dev-shm-usage'] })
+        .catch(() => null);
+    if (!browser)
+        return {
+            code: 'UNAVAILABLE',
+            identityConfirmed: false,
+            representationConfirmed: false,
+            stage,
+        };
+    const deadline = setTimeout(
+        () => {
+            void browser.close();
+        },
+        operation ? 135_000 : 75_000,
+    );
     deadline.unref();
     try {
         // Sem trace, screenshots, vídeo, storageState ou perfis persistentes.
@@ -299,7 +337,19 @@ export async function testWebAccess(
                 /^\/EmissorNacional\/(?:Login(?:\/|$)|[^/]*(?:Represent|Procurac|Perfil)[^/]*(?:\/|$))/i.test(
                     url.pathname,
                 );
-            if (!approvedUrl(req.url()) || fiscal || (mutation && !authMutation))
+            const noteOperation =
+                operation &&
+                url.origin === ORIGIN &&
+                (/^\/EmissorNacional\/DPS\//i.test(url.pathname) ||
+                    (allowIssue && /^\/EmissorNacional\/ByPass\/NFSe\//i.test(url.pathname))) &&
+                !/cancel|substitu/i.test(url.pathname) &&
+                (allowIssue || !/^\/EmissorNacional\/DPS\/NFSe\//i.test(url.pathname)) &&
+                (!mutation || allowIssue || !/emitir/i.test(url.pathname));
+            if (
+                !approvedUrl(req.url()) ||
+                (fiscal && !noteOperation) ||
+                (mutation && !authMutation && !noteOperation)
+            )
                 await route.abort('blockedbyclient');
             else await route.continue();
         });
@@ -342,6 +392,10 @@ export async function testWebAccess(
         if (represented) {
             stage = 'selecionar_representacao';
             await represent(page, input);
+        }
+        if (operation) {
+            await assertCompanyIdentity(page, input);
+            await operation(page);
         }
         return {
             code: 'ACCESS_CONFIRMED',

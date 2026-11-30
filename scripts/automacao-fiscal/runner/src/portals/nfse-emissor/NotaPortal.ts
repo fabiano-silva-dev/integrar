@@ -1,0 +1,456 @@
+import { createHash } from 'node:crypto';
+import type { Dialog, Locator, Page } from 'playwright';
+import { z } from 'zod';
+import { assertCompanyIdentity, type WebAccessInput } from './WebAccess.js';
+
+const text = z.string().max(255).nullable().optional();
+export const noteSchema = z.object({
+    competencia: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    descricao: z.string().min(1).max(2000),
+    valor: z.string().regex(/^\d{1,13}\.\d{2}$/),
+    snapshot: z
+        .object({
+            prestador: z
+                .object({
+                    cnpj: z.string(),
+                    inscricao_municipal: text,
+                    codigo_municipio_ibge: text,
+                })
+                .passthrough(),
+            tomador: z
+                .object({
+                    documento: z.string().regex(/^(?:\d{11}|\d{14})$/),
+                    nome: z.string(),
+                    email: text,
+                    telefone: text,
+                    inscricao_municipal: text,
+                    cep: text,
+                    logradouro: text,
+                    numero: text,
+                    complemento: text,
+                    bairro: text,
+                    codigo_municipio_ibge: text,
+                })
+                .passthrough(),
+            servico: z
+                .object({
+                    codigo_tributacao_nacional: z.string().regex(/^\d{6}$/),
+                    codigo_tributacao_municipal: text,
+                    nbs: text,
+                })
+                .passthrough(),
+        })
+        .passthrough(),
+    tributacao: z.record(z.string().nullable()),
+});
+export type PortalNote = z.infer<typeof noteSchema>;
+export class NoteFailure extends Error {
+    constructor(
+        readonly code: string,
+        readonly field = '',
+    ) {
+        super(code);
+    }
+}
+const ROOT = 'https://www.nfse.gov.br/EmissorNacional';
+const money = (v: string): string => v.replace('.', ',');
+const digits = (v: string): string => v.replace(/\D/g, '');
+export const summaryHash = (s: string): string => createHash('sha256').update(s).digest('hex');
+
+async function radio(page: Page, name: string, value: string): Promise<void> {
+    const field = page.locator(`input[type="radio"][name="${name}"][value="${value}"]`);
+    if (!(await field.count())) throw new NoteFailure('LAYOUT_CHANGED');
+    if (await field.isDisabled()) {
+        if (!(await field.isChecked())) throw new NoteFailure('PORTAL_REJECTED', name);
+    } else await checkField(field, true);
+}
+async function checkField(field: Locator, checked: boolean): Promise<void> {
+    if ((await field.isChecked()) === checked) return;
+    const parent = field.locator('..');
+    if ((await parent.evaluate((e) => e.tagName)) === 'LABEL') await parent.click();
+    else await field.setChecked(checked, { force: true });
+    if ((await field.isChecked()) !== checked) throw new NoteFailure('PORTAL_REJECTED');
+}
+async function select(page: Page, id: string, value: string): Promise<void> {
+    const field = page.locator(`select#${id}`);
+    if (!(await field.count())) throw new NoteFailure('LAYOUT_CHANGED');
+    if ((await field.inputValue()) === value) return;
+    if (await field.isDisabled()) {
+        if ((await field.inputValue()) !== value) throw new NoteFailure('PORTAL_REJECTED', id);
+        return;
+    }
+    // Chosen usa selects ocultos, mas mantém o evento change do controle original.
+    await field.selectOption(value, { force: true });
+    if ((await field.inputValue()) !== value) throw new NoteFailure('PORTAL_REJECTED', id);
+}
+async function fill(page: Page, id: string, value: string): Promise<void> {
+    const field = page.locator(`#${id}`);
+    if (!(await field.count()) || !(await field.isVisible())) {
+        if (value !== '') throw new NoteFailure('PORTAL_REJECTED', id);
+        return;
+    }
+    if ((await field.inputValue()) === value) return;
+    if (!(await field.isEditable())) {
+        if (digits(await field.inputValue()) !== digits(value))
+            throw new NoteFailure('PORTAL_REJECTED', id);
+        return;
+    }
+    await field.fill(value);
+    await field.press('Tab');
+}
+async function advance(page: Page, step: string): Promise<void> {
+    const confirm = async (dialog: Dialog): Promise<void> => {
+        if (
+            dialog.type() === 'confirm' &&
+            /dados j[aá] informados.*passos subsequentes.*perdidos.*continuar/is.test(
+                dialog.message(),
+            )
+        )
+            await dialog.accept();
+        else await dialog.dismiss();
+    };
+    page.on('dialog', confirm);
+    try {
+        await page.getByRole('button', { name: /^Avançar$/i }).click();
+        const warning = page.locator('.jconfirm-box').filter({
+            hasText: /dados j[aá] informados.*passos subsequentes.*perdidos.*continuar/is,
+        });
+        await Promise.race([
+            page
+                .waitForURL(new RegExp(`/DPS/${step}(?:\\?|$)`, 'i'), { timeout: 15000 })
+                .catch(() => {}),
+            warning.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {}),
+        ]);
+        if (await warning.isVisible())
+            await warning.getByRole('button', { name: /^sim$/i }).click();
+        if (await page.locator('#modalCaptcha').isVisible())
+            throw new NoteFailure('MANUAL_REQUIRED');
+        await page
+            .waitForURL(new RegExp(`/DPS/${step}(?:\\?|$)`, 'i'), { timeout: 15000 })
+            .catch(() => {
+                throw new NoteFailure('PORTAL_REJECTED', 'avancar_' + step);
+            });
+    } finally {
+        page.off('dialog', confirm);
+    }
+}
+async function selectSearch(page: Page, id: string, value: string, query: string): Promise<void> {
+    const field = page.locator(`select#${id}`);
+    if (
+        (await field.locator('option').all()).length &&
+        (await field.locator(`option[value="${value}"]`).count())
+    ) {
+        await select(page, id, value);
+        return;
+    }
+    const container = page.locator(`[role="combobox"][aria-labelledby="select2-${id}-container"]`);
+    await container.click();
+    const search = page.locator('.select2-container--open input.select2-search__field');
+    await search.fill(query);
+    const results = page.locator(
+        '.select2-results__option[role="option"]:not([aria-disabled="true"]):not(.loading-results)',
+    );
+    await results.first().waitFor({ state: 'visible', timeout: 10000 });
+    const matches = results.filter({ hasText: value });
+    const labelMatches = results.filter({
+        hasText: new RegExp('^\\s*' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i'),
+    });
+    if ((await matches.count()) === 1) await matches.click();
+    else if ((await labelMatches.count()) === 1) await labelMatches.click();
+    else if ((await results.count()) === 1) await results.click();
+    else throw new NoteFailure('PORTAL_REJECTED', id + '_ambiguous');
+    if ((await field.inputValue()) !== value)
+        throw new NoteFailure('PORTAL_REJECTED', id + '_mismatch');
+}
+
+export async function readSummary(page: Page): Promise<string> {
+    if (!/\/DPS\/EmitirNFSe(?:\?|$)/i.test(page.url())) throw new NoteFailure('LAYOUT_CHANGED');
+    return page.locator('#main-content').evaluate((main) => {
+        const copy = main.cloneNode(true) as HTMLElement;
+        copy.querySelectorAll('a, button, input, script, style, .nav').forEach((n) => n.remove());
+        return (copy.innerText || copy.textContent || '')
+            .replace(/(?:\.\s*){5,}/g, '')
+            .replace(/[ \t]+/g, ' ')
+            .replace(/\n\s*\n/g, '\n')
+            .trim();
+    });
+}
+
+export async function savePortalNote(
+    page: Page,
+    access: WebAccessInput,
+    note: PortalNote,
+    draftId: string | null,
+    checkpoint: (id: string) => void,
+    progress: (stage: string) => void = () => {},
+): Promise<{ id: string; summary: string; hash: string }> {
+    const tax = note.tributacao;
+    const receiver = note.snapshot.tomador;
+    const service = note.snapshot.servico;
+    if (digits(note.snapshot.prestador.cnpj) !== access.companyDocument)
+        throw new NoteFailure('IDENTITY_MISMATCH');
+    await page.goto(`${ROOT}/DPS/Pessoas${draftId ? `?idr=${encodeURIComponent(draftId)}` : ''}`, {
+        waitUntil: 'domcontentloaded',
+    });
+    await assertCompanyIdentity(page, access);
+    let id = new URL(page.url()).searchParams.get('idr');
+    if (draftId && draftId !== id) throw new NoteFailure('LAYOUT_CHANGED');
+    if (id) checkpoint(id);
+    progress('pessoas');
+    await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!);
+    await fill(page, 'DataCompetencia', note.competencia.split('-').reverse().join('/'));
+    await radio(page, 'TipoEmitente', '1');
+    if (note.snapshot.prestador.codigo_municipio_ibge)
+        await select(
+            page,
+            'Prestador_EnderecoNacional_CodigoMunicipio',
+            note.snapshot.prestador.codigo_municipio_ibge,
+        );
+    if (note.snapshot.prestador.inscricao_municipal) {
+        const options = await page
+            .locator('#Prestador_InscricaoMunicipal option')
+            .evaluateAll((nodes) => nodes.map((n) => (n as HTMLOptionElement).value));
+        const matches = options.filter(
+            (v) =>
+                v.replace(/^0+/, '') ===
+                note.snapshot.prestador.inscricao_municipal!.replace(/^0+/, ''),
+        );
+        if (matches.length !== 1)
+            throw new NoteFailure('PORTAL_REJECTED', 'Prestador_InscricaoMunicipal');
+        await select(page, 'Prestador_InscricaoMunicipal', matches[0]!);
+    } else {
+        const field = page.locator('#Prestador_InscricaoMunicipal');
+        if (!(await field.inputValue())) {
+            const options = await field
+                .locator('option')
+                .evaluateAll((nodes) =>
+                    nodes.map((n) => (n as HTMLOptionElement).value).filter(Boolean),
+                );
+            if (options.length !== 1)
+                throw new NoteFailure('PORTAL_REJECTED', 'Prestador_InscricaoMunicipal');
+            await select(page, 'Prestador_InscricaoMunicipal', options[0]!);
+        }
+    }
+    if (tax.regApTribSN)
+        await select(page, 'SimplesNacional_RegimeApuracaoTributosSN', tax.regApTribSN);
+    await radio(page, 'EhCompraGovernamental', '0');
+    await radio(page, 'Tomador.LocalDomicilio', '1');
+    if (
+        digits(await page.locator('#Tomador_Inscricao').inputValue()) !== receiver.documento ||
+        !(await page.locator('#Tomador_Nome').inputValue())
+    ) {
+        await fill(page, 'Tomador_Inscricao', receiver.documento);
+        await page.locator('#btn_Tomador_Inscricao_pesquisar').click();
+    }
+    await page.waitForFunction(
+        () => (document.querySelector('#Tomador_Nome') as HTMLInputElement | null)?.value,
+        undefined,
+        { timeout: 15000 },
+    );
+    if (digits(await page.locator('#Tomador_Inscricao').inputValue()) !== receiver.documento)
+        throw new NoteFailure('IDENTITY_MISMATCH');
+    await fill(page, 'Tomador_Telefone', receiver.telefone ?? '');
+    await fill(page, 'Tomador_Email', receiver.email ?? '');
+    await fill(page, 'Tomador_InscricaoMunicipal', receiver.inscricao_municipal ?? '');
+    const address = Boolean(
+        receiver.cep && receiver.logradouro && receiver.numero && receiver.bairro,
+    );
+    await checkField(page.locator('#Tomador_InformarEndereco[type="checkbox"]'), address);
+    if (address) {
+        await fill(page, 'Tomador_EnderecoNacional_CEP', receiver.cep!);
+        await fill(page, 'Tomador_EnderecoNacional_Logradouro', receiver.logradouro!);
+        await fill(page, 'Tomador_EnderecoNacional_Numero', receiver.numero!);
+        await fill(page, 'Tomador_EnderecoNacional_Bairro', receiver.bairro!);
+        await fill(page, 'Tomador_EnderecoNacional_Complemento', receiver.complemento ?? '');
+    }
+    if (tax.ibscbs === '1') await radio(page, 'DestinatarioEhOAdquirente', '1');
+    await radio(page, 'Intermediario.LocalDomicilio', '0');
+    await assertCompanyIdentity(page, access);
+    await advance(page, 'Servico');
+    id = new URL(page.url()).searchParams.get('idr');
+    if (!id || !/^[A-Za-z0-9+=/_-]{8,500}$/.test(id) || (draftId && id !== draftId))
+        throw new NoteFailure('LAYOUT_CHANGED');
+    checkpoint(id);
+    progress('servico');
+    await assertCompanyIdentity(page, access);
+    const national = service.codigo_tributacao_nacional.replace(
+        /(\d{2})(\d{2})(\d{2})/,
+        '$1.$2.$3',
+    );
+    await select(page, 'LocalPrestacao_CodigoPaisPrestacao', 'BR');
+    const city = tax.municipio_prestacao!;
+    // A busca Select2 por código devolve uma opção cujo valor é conferido após a escolha.
+    if ((await page.locator('#LocalPrestacao_CodigoMunicipioPrestacao').inputValue()) !== city)
+        await selectSearch(
+            page,
+            'LocalPrestacao_CodigoMunicipioPrestacao',
+            city,
+            tax.municipio_nome ?? city,
+        );
+    await selectSearch(page, 'ServicoPrestado_CodigoTributacaoNacional', national, national);
+    if (service.codigo_tributacao_municipal)
+        await select(
+            page,
+            'ServicoPrestado_CodigoComplementarMunicipal',
+            service.codigo_tributacao_municipal,
+        );
+    await radio(page, 'ServicoPrestado.HaExportacaoImunidadeNaoIncidencia', '0');
+    if (service.nbs) await select(page, 'ServicoPrestado_CodigoNBS', service.nbs);
+    if (tax.ibscbs === '1') await select(page, 'ServicoPrestado_CodigoIndOp', tax.ind_op!);
+    await fill(page, 'ServicoPrestado_Descricao', note.descricao);
+    await advance(page, 'Tributacao');
+    progress('tributacao');
+    await assertCompanyIdentity(page, access);
+    await fill(page, 'Valores_ValorServico', money(note.valor));
+    await select(page, 'ISSQN_RegimeEspecial', tax.regime_especial!);
+    await radio(page, 'ISSQN.HaRetencao', tax.iss_retido === '0' ? '0' : '1');
+    if (tax.iss_retido !== '0') await radio(page, 'ISSQN.TipoRetencao', tax.iss_retido!);
+    if (tax.aliquota_iss) await fill(page, 'ISSQN_AliquotaInformada', money(tax.aliquota_iss));
+    const fields: Record<string, string> = {
+        irrf: 'TributacaoFederal_ValorIRRF',
+        csll: 'TributacaoFederal_ValorCSLL',
+        inss: 'TributacaoFederal_ValorCP',
+        bc_pis_cofins: 'TributacaoFederal_PISCofins_BaseDeCalculo',
+        aliquota_pis: 'TributacaoFederal_PISCofins_AliquotaPIS',
+        aliquota_cofins: 'TributacaoFederal_PISCofins_AliquotaCOFINS',
+    };
+    if (tax.pis_cofins_situacao)
+        await select(
+            page,
+            'TributacaoFederal_PISCofins_SituacaoTributaria',
+            tax.pis_cofins_situacao,
+        );
+    if (tax.pis_cofins_retencao)
+        await select(page, 'TributacaoFederal_PISCofins_TipoRetencao', tax.pis_cofins_retencao);
+    for (const [key, field] of Object.entries(fields))
+        if (tax[key]) await fill(page, field, money(tax[key]!));
+    if (tax.ibscbs === '1') {
+        await select(page, 'ValorTributos_CodigoSituacaoTributaria', tax.cst!);
+        await page.waitForLoadState('networkidle');
+        await page
+            .locator(
+                `#ValorTributos_CodigoClassificacaoTributaria option[value="${tax.cclass_trib}"]`,
+            )
+            .waitFor({ state: 'attached', timeout: 10000 });
+        await select(page, 'ValorTributos_CodigoClassificacaoTributaria', tax.cclass_trib!);
+        await page.waitForLoadState('networkidle');
+    }
+    await radio(page, 'ValorTributos.TipoValorTributos', '2');
+    for (const [key, field] of [
+        ['percentual_federal', 'Federal'],
+        ['percentual_estadual', 'Estadual'],
+        ['percentual_municipal', 'Municipal'],
+    ])
+        await fill(page, `ValorTributos_PercentualTotal${field}`, money(tax[key!]!));
+    if (
+        tax.ibscbs === '1' &&
+        (await page.locator('#ValorTributos_CodigoClassificacaoTributaria').inputValue()) !==
+            tax.cclass_trib
+    ) {
+        await select(page, 'ValorTributos_CodigoClassificacaoTributaria', tax.cclass_trib!);
+        await page.waitForLoadState('networkidle');
+    }
+    await assertCompanyIdentity(page, access);
+    await advance(page, 'EmitirNFSe');
+    progress('resumo');
+    await assertCompanyIdentity(page, access);
+    const summary = await readSummary(page);
+    if (
+        !digits(summary).includes(receiver.documento) ||
+        !summary.includes(note.competencia.split('-').reverse().join('/')) ||
+        !summary.replace(/\.(?=\d{3})/g, '').includes(money(note.valor)) ||
+        !summary.includes(note.descricao)
+    )
+        throw new NoteFailure('PORTAL_REJECTED');
+    // Abre novamente o resumo para comprovar que a nota foi persistida no portal.
+    await page.goto(`${ROOT}/DPS/EmitirNFSe?idr=${encodeURIComponent(id)}`, {
+        waitUntil: 'domcontentloaded',
+    });
+    await assertCompanyIdentity(page, access);
+    const persisted = await readSummary(page);
+    if (summaryHash(persisted) !== summaryHash(summary)) throw new NoteFailure('SUMMARY_CHANGED');
+    return { id, summary: persisted, hash: summaryHash(persisted) };
+}
+
+export async function issuePortalNote(
+    page: Page,
+    access: WebAccessInput,
+    draftId: string,
+    expectedHash: string,
+    beforeIssue: () => void,
+): Promise<string> {
+    await page.goto(`${ROOT}/DPS/EmitirNFSe?idr=${encodeURIComponent(draftId)}`, {
+        waitUntil: 'domcontentloaded',
+    });
+    await assertCompanyIdentity(page, access);
+    if (summaryHash(await readSummary(page)) !== expectedHash)
+        throw new NoteFailure('SUMMARY_CHANGED');
+    const button = page.locator('button#btnProsseguir');
+    if (!['DPS', 'ByPass'].includes((await button.getAttribute('value')) ?? ''))
+        throw new NoteFailure('MANUAL_REQUIRED');
+    // Único clique de emissão, sempre sobre o resumo aprovado. Nunca há retry.
+    beforeIssue();
+    await button.click();
+    if (access.mode.endsWith('_representante')) {
+        const confirmation = page
+            .locator('.jconfirm-box')
+            .filter({ hasText: /esta NFS-e ser[aá] gerada.*emitente.*confirmar a emiss[aã]o/is });
+        await confirmation.waitFor({ state: 'visible', timeout: 10000 });
+        const content = digits(await confirmation.innerText());
+        if (!content.includes(access.companyDocument) || !content.includes(access.loginDocument))
+            throw new NoteFailure('IDENTITY_MISMATCH');
+        await assertCompanyIdentity(page, access);
+        await confirmation.getByRole('button', { name: /^sim$/i }).click();
+    }
+    const result = await page.waitForFunction(
+        () => {
+            if (
+                !/^\/EmissorNacional\/(?:(?:DPS|ByPass)\/NFSe\/|Notas\/Visualizar\/Index\/)/i.test(
+                    location.pathname,
+                )
+            )
+                return false;
+            const main = document.querySelector<HTMLElement>('#main-content');
+            if (!main) return false;
+            const content = main.innerText;
+            if (
+                !/Chave de acesso|gerada com sucesso|emitida com sucesso|Identifica[çc][aã]o da NFS-e/i.test(
+                    content,
+                )
+            )
+                return false;
+            const paths = [
+                location.href,
+                ...Array.from(main.querySelectorAll<HTMLAnchorElement>('a[href]')).map(
+                    (a) => a.href,
+                ),
+            ];
+            const link = paths.find((path) =>
+                /\/(?:Notas\/Visualizar\/Index|Notas\/Download\/(?:NFSe|DANFSe))\/[A-Za-z0-9]{50}(?:[?#]|$)/i.test(
+                    path,
+                ),
+            );
+            if (link) return link;
+            const keys = [
+                ...new Set(content.match(/(?<![A-Za-z0-9])[A-Za-z0-9]{50}(?![A-Za-z0-9])/g) ?? []),
+            ];
+            return keys.length === 1
+                ? `https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/${keys[0]}`
+                : false;
+        },
+        undefined,
+        { timeout: 30000 },
+    );
+    const href = await result.jsonValue();
+    if (typeof href !== 'string') throw new NoteFailure('LAYOUT_CHANGED');
+    const url = new URL(href);
+    if (url.origin !== 'https://www.nfse.gov.br') throw new NoteFailure('LAYOUT_CHANGED');
+    const key = url.pathname.match(/\/([A-Za-z0-9]{50})$/)?.[1];
+    if (!key) throw new NoteFailure('LAYOUT_CHANGED');
+    await page.goto(`${ROOT}/Notas/Visualizar/Index/${key}`, { waitUntil: 'domcontentloaded' });
+    await assertCompanyIdentity(page, access);
+    const proof = await page.locator('#nfse').innerText();
+    if (!digits(proof).includes(access.companyDocument) || !/100\s*-\s*NFS-e Gerada/i.test(proof))
+        throw new NoteFailure('PORTAL_REJECTED');
+    return key;
+}

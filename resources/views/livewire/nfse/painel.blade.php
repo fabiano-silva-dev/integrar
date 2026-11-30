@@ -2,7 +2,7 @@
     <div class="bg-white rounded-lg shadow-md p-6">
         <h1 class="text-2xl font-bold text-gray-800">Visão geral de NFS-e</h1>
         <p class="text-gray-600 mt-1">Empresas com emissão habilitada e regime tributário configurado, por competência.</p>
-        <p class="mt-3 border border-gray-200 bg-gray-50 rounded-md p-3 text-sm">A transmissão fiscal ainda não está habilitada. Valores previstos e preparados são operacionais, não representam NFS-e autorizadas ou faturamento do escritório.</p>
+        <p class="mt-3 border border-gray-200 bg-gray-50 rounded-md p-3 text-sm">Valores previstos e preparados são operacionais, não representam NFS-e autorizadas ou faturamento do escritório.</p>
         @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if($semContexto)
             <p class="mt-4 text-gray-600">Selecione um escritório no cabeçalho para consultar os indicadores.</p>

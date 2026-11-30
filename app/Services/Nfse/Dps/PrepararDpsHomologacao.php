@@ -32,6 +32,9 @@ class PrepararDpsHomologacao
         $empresa = $this->acessos->empresa($empresaId);
         abort_unless(config('automacao_fiscal.nfse_dps_local_enabled', false), 403, 'Preparação de DPS local desabilitada.');
         $nota = Nota::daEmpresa($empresa)->where('status', 'em_lote')->findOrFail($notaId);
+        if (isset($nota->snapshot['tributacao'])) {
+            throw new RuntimeException('Esta nota possui tributação individual para o Emissor Web. Continue pela nota avulsa.');
+        }
         $lote = Lote::daEmpresa($empresa)->where('status', 'preparado')->findOrFail($nota->lote_id);
         $item = collect($lote->snapshot)->firstWhere('id', $nota->id);
         $cfg = Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->firstOrFail();
@@ -52,7 +55,7 @@ class PrepararDpsHomologacao
             default => throw new RuntimeException('Regime tributário não configurado.'),
         };
         $v = Validator::make($fiscal, [
-            'municipio_prestacao' => ['required', new MunicipioIbge()],
+            'municipio_prestacao' => ['required', new MunicipioIbge],
             'regApTribSN' => 'nullable|in:1,2,3',
             'escopo_confirmado' => 'required|accepted',
             'ibscbs_nao_exigido' => 'required|accepted',
@@ -93,6 +96,7 @@ class PrepararDpsHomologacao
             }
             $assinado = $this->assinador->assinar($xml, $pem['cert'], $pem['key'], (string) config('automacao_fiscal.nfse_dps_algoritmo', ''));
             $this->validador->validar($assinado);
+
             return $assinado;
         } finally {
             unset($pem);

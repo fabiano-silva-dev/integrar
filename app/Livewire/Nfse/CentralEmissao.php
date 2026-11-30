@@ -14,6 +14,7 @@ use App\Services\Nfse\ComboboxNfse;
 use App\Services\Nfse\ConsultaCepNfse;
 use App\Services\Nfse\ConsultaDocumentoNfse;
 use App\Services\Nfse\MunicipiosIbge;
+use App\Services\Nfse\NotaPortalNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\OperadoraContext;
 use Illuminate\Support\Str;
@@ -45,21 +46,44 @@ class CentralEmissao extends Component
     public string $aba = 'notas';
 
     public string $busca = '';
+
     public string $buscaNacional = '';
+
     public string $buscaNbs = '';
+
     public string $buscaMunicipal = '';
+
     public string $buscaTomador = '';
+
     public string $buscaServico = '';
+
     public array $form = [];
 
     public bool $retemIssqn = false;
 
     public $tabelaMunicipal = null;
+
     public array $nota = [];
+
     public string $competencia = '';
 
     #[Locked]
     public string $situacaoInicial = 'rascunho';
+
+    #[Locked]
+    public ?int $notaId = null;
+
+    #[Locked]
+    public ?int $notaVersao = null;
+
+    #[Locked]
+    public bool $resumoNota = false;
+
+    #[Locked]
+    public string $secaoNota = 'todas';
+
+    #[Locked]
+    public string $cadastroNota = '';
 
     public function mount(): void
     {
@@ -83,6 +107,7 @@ class CentralEmissao extends Component
     private function empresa(): Empresa
     {
         abort_unless($this->empresaId, 422, 'Selecione uma empresa no cabeçalho.');
+
         return app(PreparacaoNfse::class)->empresa($this->empresaId);
     }
 
@@ -111,6 +136,10 @@ class CentralEmissao extends Component
     {
         $this->resetValidation();
         $this->formularioAberto = false;
+        $this->notaId = $this->notaVersao = null;
+        $this->resumoNota = false;
+        $this->secaoNota = 'todas';
+        $this->cadastroNota = '';
         $this->editandoId = null;
         $this->form = $this->nota = [];
         $this->retemIssqn = false;
@@ -356,7 +385,7 @@ class CentralEmissao extends Component
     private function exigirServico(): void
     {
         $this->empresa();
-        abort_unless($this->formularioAberto && $this->aba === 'servicos', 404);
+        abort_unless($this->formularioAberto && ($this->aba === 'servicos' || $this->cadastroNota === 'servicos'), 404);
     }
 
     private function preencherServicoNota(int $id): void
@@ -406,7 +435,10 @@ class CentralEmissao extends Component
         $this->intencao = (string) Str::uuid();
         $data = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->competencia) && $this->competencia !== now()->format('Y-m')
             ? $this->competencia.'-01' : now()->toDateString();
-        $this->nota = ['tomador_id' => '', 'servico_id' => '', 'competencia' => $data, 'descricao' => '', 'valor' => ''];
+        $this->nota = ['tomador_id' => '', 'servico_id' => '', 'competencia' => $data, 'descricao' => '', 'valor' => '',
+            'tributacao' => array_fill_keys(['regApTribSN', 'ibscbs', 'ind_op', 'cst', 'cclass_trib', 'iss_retido', 'regime_especial',
+                'aliquota_iss', 'irrf', 'csll', 'inss', 'bc_pis_cofins', 'aliquota_pis', 'aliquota_cofins', 'pis_cofins_situacao', 'pis_cofins_retencao',
+                'percentual_federal', 'percentual_estadual', 'percentual_municipal'], '') + ['municipio_prestacao' => $empresa->codigo_municipio_ibge ?? '']];
         $this->resetValidation();
     }
 
@@ -419,13 +451,98 @@ class CentralEmissao extends Component
         $this->preencherServicoNota((int) $id);
     }
 
+    public function updatedNotaTributacaoCclassTrib($codigo): void
+    {
+        $this->nota['tributacao']['cst'] = preg_match('/^\d{6}$/D', (string) $codigo) ? substr((string) $codigo, 0, 3) : '';
+    }
+
     public function salvarNota(): void
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
-        app(PreparacaoNfse::class)->salvarRascunho($this->empresa()->id, $this->intencao, $this->nota);
+        $empresa = $this->empresa();
+        $registro = app(PreparacaoNfse::class)->salvarRascunho($empresa->id, $this->intencao, $this->nota, $this->notaId, $this->notaVersao);
+        $this->carregarNota($registro);
+        session()->flash('nfse_mensagem', 'Salvo.');
+        if (app(PreparacaoNfse::class)->podeConfigurar()) {
+            $registro = app(NotaPortalNfse::class)->executar($empresa->id, $registro->id, 'salvar', (int) $registro->versao);
+            $this->carregarNota($registro);
+        }
+    }
+
+    public function abrirNota(int $id): void
+    {
+        $empresa = $this->empresa();
+        abort_unless($this->aba === 'notas', 422);
+        $registro = Nota::daEmpresa($empresa)->whereNull('importacao_id')->whereNull('recorrencia_id')->findOrFail($id);
         $this->voltarListagem();
-        $this->resetPage();
-        session()->flash('nfse_mensagem', 'Rascunho salvo. Nenhum documento fiscal foi transmitido.');
+        $this->carregarNota($registro);
+    }
+
+    private function carregarNota(Nota $registro): void
+    {
+        $this->notaId = $registro->id;
+        $this->notaVersao = (int) $registro->versao;
+        $this->intencao = $registro->intencao;
+        $this->nota = $registro->only(['tomador_id', 'servico_id', 'descricao', 'valor']);
+        $this->nota['competencia'] = $registro->competencia->toDateString();
+        $this->nota['tributacao'] = $registro->snapshot['tributacao'] ?? [];
+        $this->formularioAberto = true;
+        $this->resumoNota = true;
+        $this->secaoNota = 'todas';
+    }
+
+    public function editarSecaoNota(string $secao): void
+    {
+        abort_unless(in_array($secao, ['tomador', 'servico', 'tributos', 'valores', 'todas'], true) && $this->notaId, 422);
+        $n = Nota::daEmpresa($this->empresa())->findOrFail($this->notaId);
+        abort_unless($n->status === 'rascunho' && $n->lote_id === null && ! in_array($n->portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true), 422);
+        $this->resetValidation();
+        $this->resumoNota = false;
+        $this->secaoNota = $secao;
+    }
+
+    public function emitirNota(): void
+    {
+        abort_unless($this->formularioAberto && $this->aba === 'notas' && $this->resumoNota && $this->notaId, 422);
+        $registro = app(NotaPortalNfse::class)->executar($this->empresa()->id, $this->notaId, 'emitir', $this->notaVersao);
+        $this->carregarNota($registro);
+        if ($registro->status === 'emitida') {
+            session()->flash('nfse_mensagem', 'Nota emitida.');
+        }
+    }
+
+    public function editarCadastroDaNota(string $tipo): void
+    {
+        abort_unless($this->formularioAberto && $this->aba === 'notas' && ! $this->resumoNota && in_array($tipo, ['tomadores', 'servicos'], true), 422);
+        $empresa = $this->empresa();
+        $registro = $tipo === 'tomadores'
+            ? Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail($this->nota['tomador_id'] ?? 0)
+            : Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($this->nota['servico_id'] ?? 0);
+        $this->cadastroNota = $tipo;
+        $this->editandoId = $registro->id;
+        $this->form = $registro->only($registro->getFillable());
+        $this->retemIssqn = filled($this->form['inscricao_municipal'] ?? null);
+    }
+
+    public function fecharCadastroDaNota(): void
+    {
+        $this->cadastroNota = '';
+        $this->editandoId = null;
+        $this->form = [];
+        $this->resetValidation();
+    }
+
+    public function salvarCadastroDaNota(): void
+    {
+        abort_unless($this->aba === 'notas' && $this->formularioAberto && ! $this->resumoNota && in_array($this->cadastroNota, ['tomadores', 'servicos'], true), 422);
+        $service = app(PreparacaoNfse::class);
+        $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
+        if ($this->cadastroNota === 'tomadores') {
+            $service->salvarTomador($this->empresa()->id, $this->editandoId, $dados);
+        } else {
+            $service->salvarServico($this->empresa()->id, $this->editandoId, $dados);
+        }
+        $this->fecharCadastroDaNota();
     }
 
     public function render()
@@ -438,6 +555,8 @@ class CentralEmissao extends Component
         $opcoesNacional = $opcoesNbs = $opcoesMunicipais = $opcoesTomador = $opcoesServico = $codigosMunicipais = [];
         $descricaoNacional = $descricaoNbs = null;
         $catalogoErro = false;
+        $notaSalva = $empresa && $this->notaId ? Nota::daEmpresa($empresa)->findOrFail($this->notaId) : null;
+        $classificacoesNota = $indicadoresNota = collect();
         if ($empresa) {
             $configuracao = Configuracao::daEmpresa($empresa)->first();
             if ($this->aba === 'notas') {
@@ -463,7 +582,7 @@ class CentralEmissao extends Component
                 })->orderBy('nome')->paginate(20);
             }
         }
-        if ($empresa && $this->formularioAberto && $this->aba === 'servicos') {
+        if ($empresa && $this->formularioAberto && ($this->aba === 'servicos' || $this->cadastroNota === 'servicos')) {
             try {
                 $catalogo = app(CatalogoServicosNfse::class);
                 $descricaoNacional = $catalogo->descricao('nacional', (string) ($this->form['codigo_tributacao_nacional'] ?? ''));
@@ -485,8 +604,22 @@ class CentralEmissao extends Component
         }
         $localEmitente = $empresa ? app(MunicipiosIbge::class)->rotuloCadastro($empresa->codigo_municipio_ibge, $empresa->municipio, $empresa->uf) : '';
         $paisEmitente = $empresa ? 'Brasil' : '';
+        if ($empresa && $this->aba === 'notas' && $this->formularioAberto && ! $this->resumoNota) {
+            $mes = substr($this->nota['competencia'] ?? '', 0, 7);
+            if (preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes)) {
+                $catalogo = app(\App\Services\Nfse\CatalogoTributarioNfse::class);
+                if ($v = $catalogo->atual()) {
+                    $classificacoesNota = $catalogo->consulta($v->id, $mes)->get();
+                }
+                $indicadores = app(\App\Services\Nfse\CatalogoIndicadoresNfse::class);
+                if ($v = $indicadores->atual()) {
+                    $indicadoresNota = $indicadores->consulta($v->id, $mes)->get();
+                }
+            }
+        }
+
         return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'tomadores', 'servicos', 'configuracao',
-            'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente'))
+            'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente'))
             ->layout($this->layout);
     }
 

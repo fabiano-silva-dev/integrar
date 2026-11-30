@@ -1,0 +1,141 @@
+<?php
+
+namespace App\Services\Nfse;
+
+use App\Models\Nfse\Nota;
+use App\Rules\MunicipioIbge;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class NotaPortalNfse
+{
+    public const CAMPOS_MONETARIOS = ['irrf', 'csll', 'inss', 'bc_pis_cofins'];
+
+    public const CAMPOS_PERCENTUAIS = ['aliquota_iss', 'aliquota_pis', 'aliquota_cofins', 'percentual_federal', 'percentual_estadual', 'percentual_municipal'];
+
+    public function validarTributacao(array $dados, bool $completa = false): array
+    {
+        $regras = [
+            'municipio_prestacao' => ['nullable', new MunicipioIbge],
+            'regApTribSN' => 'nullable|in:1,2,3', 'ibscbs' => 'nullable|in:0,1',
+            'ind_op' => 'nullable|digits:6', 'cst' => 'nullable|digits:3', 'cclass_trib' => 'nullable|digits:6',
+            'iss_retido' => 'nullable|in:0,2,3', 'regime_especial' => 'nullable|in:0,1,2,3,4,5,6',
+            'pis_cofins_situacao' => 'nullable|regex:/^\d{2}$/D', 'pis_cofins_retencao' => 'nullable|in:0,3,4,5,6,7,8,9',
+        ];
+        foreach (self::CAMPOS_MONETARIOS as $campo) {
+            $regras[$campo] = ['nullable', 'regex:/^\d{1,13}(\.\d{1,2})?$/D'];
+        }
+        foreach (self::CAMPOS_PERCENTUAIS as $campo) {
+            $regras[$campo] = ['nullable', 'numeric', 'between:0,100', 'regex:/^\d{1,3}(\.\d{1,2})?$/D'];
+        }
+        $dados = array_map(fn ($v) => $v === '' ? null : $v, $dados);
+        if ($completa) {
+            foreach (['municipio_prestacao', 'ibscbs', 'iss_retido', 'regime_especial', 'percentual_federal', 'percentual_estadual', 'percentual_municipal'] as $campo) {
+                $regras[$campo] = array_merge(['required'], is_array($regras[$campo]) ? $regras[$campo] : explode('|', $regras[$campo]));
+            }
+            if (($dados['ibscbs'] ?? null) === '1') {
+                foreach (['ind_op', 'cst', 'cclass_trib'] as $campo) {
+                    $regras[$campo] = 'required|'.$regras[$campo];
+                }
+            }
+        }
+        $v = Validator::make($dados, $regras, [], [
+            'ibscbs' => 'preenchimento de IBS/CBS', 'iss_retido' => 'retenção do ISS', 'regime_especial' => 'regime especial',
+            'municipio_prestacao' => 'município de prestação', 'percentual_federal' => 'percentual federal',
+            'percentual_estadual' => 'percentual estadual', 'percentual_municipal' => 'percentual municipal',
+        ])->validate();
+        if (filled($v['cclass_trib'] ?? null) && substr($v['cclass_trib'], 0, 3) !== ($v['cst'] ?? null)) {
+            throw ValidationException::withMessages(['tributacao' => 'CST e classificação tributária devem corresponder.']);
+        }
+
+        return $v;
+    }
+
+    public function executar(int $empresaId, int $notaId, string $acao, int $versao): Nota
+    {
+        abort_unless(in_array($acao, ['salvar', 'emitir'], true), 422);
+        $empresa = app(AcessoEmissaoNfse::class)->empresa($empresaId);
+        $nota = Nota::daEmpresa($empresa)->findOrFail($notaId);
+        $tributacao = $this->validarTributacao($nota->snapshot['tributacao'] ?? [], true);
+        $tributacao['municipio_nome'] = app(MunicipiosIbge::class)->rotulo($tributacao['municipio_prestacao']);
+        $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
+        $operacao = (string) Str::uuid();
+        $nota = DB::transaction(function () use ($empresa, $notaId, $versao, $acao, $operacao) {
+            $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
+            $p = $n->portal ?? [];
+            if ($n->status !== 'rascunho' || $n->lote_id !== null || (int) $n->versao !== $versao
+                || in_array($p['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)) {
+                throw ValidationException::withMessages(['nota' => 'Esta nota mudou ou já está em processamento. Abra novamente para conferir.']);
+            }
+            if ($acao === 'emitir' && (($p['estado'] ?? '') !== 'salva' || ($p['versao'] ?? null) !== $versao || empty($p['idr']) || empty($p['hash']))) {
+                throw ValidationException::withMessages(['nota' => 'Salve a nota e confira o resumo antes de emitir.']);
+            }
+            $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir'];
+            $n->save();
+
+            return $n;
+        });
+        $p = $nota->portal;
+        $entrada = ['access' => $entrada, 'action' => $acao, 'draftId' => $p['idr'] ?? null, 'expectedHash' => $p['hash'] ?? null,
+            'note' => ['competencia' => $nota->competencia->toDateString(), 'descricao' => $nota->descricao, 'valor' => $nota->valor,
+                'snapshot' => $nota->snapshot, 'tributacao' => $tributacao]];
+        $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao) {
+            DB::transaction(function () use ($empresa, $notaId, $operacao, $evento) {
+                $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
+                if (($n->portal['operacao'] ?? '') !== $operacao) {
+                    return;
+                }
+                $p = $n->portal;
+                if ($evento['event'] === 'draft') {
+                    $p['idr'] = $evento['id'];
+                } elseif ($evento['event'] === 'issuing') {
+                    $p['tentativa_emissao'] = true;
+                }
+                $n->portal = $p;
+                $n->save();
+            });
+        });
+        unset($entrada);
+
+        return DB::transaction(function () use ($empresa, $notaId, $operacao, $versao, $acao, $resultado) {
+            $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
+            if (($n->portal['operacao'] ?? '') !== $operacao) {
+                return $n;
+            }
+            $ok = ($resultado['ok'] ?? false) === true;
+            $p = $n->portal;
+            if ($acao === 'emitir') {
+                $p['tentativa_emissao'] = ($resultado['attempted'] ?? true) !== false;
+            }
+            $p['estado'] = $ok ? ($acao === 'emitir' ? 'emitida' : 'salva') : (! empty($p['tentativa_emissao']) || (($resultado['started'] ?? false) && empty($p['idr'])) ? 'incerta' : 'erro');
+            $p['versao'] = $versao;
+            $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED'], true) ? $resultado['code'] : 'UNAVAILABLE';
+            $p['mensagem'] = trim(mb_substr((string) ($resultado['message'] ?? ''), 0, 1500));
+            if (! $ok && $p['mensagem'] === '') {
+                $p['mensagem'] = match ($p['codigo']) {
+                    'MANUAL_REQUIRED' => 'O portal exige uma verificação ou assinatura manual. Abra a nota no portal para continuar.',
+                    'LOGIN_REJECTED' => 'O portal recusou o acesso salvo. Confira as credenciais da empresa.',
+                    'REPRESENTATION_NOT_CONFIRMED', 'IDENTITY_MISMATCH' => 'O portal não confirmou a representação da empresa selecionada.',
+                    'SUMMARY_CHANGED' => 'Os dados foram alterados no portal. Confira o resumo antes de emitir.',
+                    default => 'Confira os dados e tente salvar novamente.',
+                };
+            }
+            if ($ok && is_string($resultado['hash'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $resultado['hash'])) {
+                $p['hash'] = $resultado['hash'];
+                $p['resumo'] = mb_substr((string) ($resultado['summary'] ?? ''), 0, 50000);
+            }
+            if ($ok && $acao === 'emitir' && preg_match('/^[A-Za-z0-9]{50}$/D', $resultado['key'] ?? '')) {
+                $p['chave'] = $resultado['key'];
+                $n->status = 'emitida';
+            } elseif ($ok && $acao === 'emitir') {
+                $p['estado'] = 'incerta';
+            }
+            $n->portal = $p;
+            $n->save();
+
+            return $n;
+        });
+    }
+}

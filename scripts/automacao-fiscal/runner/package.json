@@ -18,7 +18,7 @@
     "test:all": "tsx --test tests/**/*.test.ts",
     "test:browser": "tsx --test tests/fake-mode.test.ts tests/timeout.test.ts tests/mtls.test.ts",
     "format": "prettier --write .",
-    "test:nfse-web": "tsx --test tests/nfse-web-access.browser.test.ts"
+    "test:nfse-web": "tsx --test tests/nfse-web-access.browser.test.ts tests/nfse-note.browser.test.ts"
   },
   "dependencies": {
     "playwright": "1.61.1",

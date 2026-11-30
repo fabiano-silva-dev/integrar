@@ -22,10 +22,15 @@ class NfsePreparacaoTenantTest extends TestCase
     use DatabaseTransactions;
 
     private Empresa $empresa;
+
     private Empresa $outraEmpresa;
+
     private Empresa $empresaOutroEscritorio;
+
     private User $admin;
+
     private User $operador;
+
     private PreparacaoNfse $service;
 
     protected function setUp(): void
@@ -56,6 +61,7 @@ class NfsePreparacaoTenantTest extends TestCase
     {
         $tomador = $this->tomador($this->empresa->id);
         $servico = $this->service->salvarServico($this->empresa->id, null, ['codigo' => 'S1', 'nome' => 'Serviço teste', 'descricao' => 'Serviço teste', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+
         return ['tomador_id' => $tomador->id, 'servico_id' => $servico->id, 'competencia' => '2026-11-01', 'descricao' => 'Serviço teste', 'valor' => '123.45'];
     }
 
@@ -224,7 +230,6 @@ class NfsePreparacaoTenantTest extends TestCase
         app(\App\Services\Nfse\CatalogoMunicipalNfse::class)->importar($this->empresa->id, '17.14.01.123|Complemento fictício');
     }
 
-
     public function test_cadastros_iniciam_na_listagem_e_voltam_apos_salvar_ou_cancelar(): void
     {
         $tomador = $this->tomador($this->empresa->id);
@@ -329,12 +334,21 @@ class NfsePreparacaoTenantTest extends TestCase
             ->assertHasNoErrors();
     }
 
-    public function test_nota_avulsa_inicia_na_listagem_e_fecha_apos_gravar_rascunho(): void
+    public function test_nota_avulsa_permanece_aberta_com_resumo_e_edita_a_mesma_nota(): void
     {
         $this->habilitar();
         $dados = $this->dadosNota();
         session(['empresa_selecionada_id' => $this->empresa->id]);
-        Livewire::test(CentralEmissao::class)->assertSee('Notas de serviço')
+        $this->partialMock(\App\Services\Nfse\NotaPortalNfse::class, function ($mock) {
+            $mock->shouldReceive('executar')->twice()->andReturnUsing(function ($empresaId, $notaId, $acao, $versao) {
+                $nota = Nota::query()->findOrFail($notaId);
+                $nota->portal = ['estado' => 'salva', 'versao' => $versao, 'idr' => 'rascunho-teste-1234', 'hash' => str_repeat('a', 64), 'resumo' => 'Resumo conferido no portal'];
+                $nota->save();
+
+                return $nota;
+            });
+        });
+        $tela = Livewire::test(CentralEmissao::class)->assertSee('Notas de serviço')
             ->assertSet('formularioAberto', false)->assertDontSee('wire:submit="salvarNota"', false)
             ->set('competencia', '2026-11')->call('novaNota')
             ->assertSet('formularioAberto', true)
@@ -342,7 +356,14 @@ class NfsePreparacaoTenantTest extends TestCase
             ->set('nota.tomador_id', $dados['tomador_id'])
             ->set('nota.servico_id', $dados['servico_id'])->set('nota.valor', '123.45')
             ->set('nota.competencia', '2026-11-01')->call('salvarNota')->assertHasNoErrors()
-            ->assertSet('formularioAberto', false)->assertSee('Rascunho — não transmitida');
+            ->assertSet('formularioAberto', true)->assertSet('resumoNota', true)
+            ->assertSee('Salvo.')->assertSee('Emitir nota')->assertSee('Resumo conferido no portal');
+        $id = $tela->get('notaId');
+        $tela->call('editarSecaoNota', 'valores')->assertSet('resumoNota', false)
+            ->set('nota.valor', '150.00')->call('salvarNota')->assertHasNoErrors()
+            ->assertSet('notaId', $id)->assertSet('formularioAberto', true)->assertSet('resumoNota', true);
+        $this->assertSame('150.00', Nota::findOrFail($id)->valor);
+        $this->assertSame(1, Nota::where('empresa_id', $this->empresa->id)->count());
+        $tela->call('voltarListagem')->call('abrirNota', $id)->assertSet('nota.valor', '150.00')->assertSet('resumoNota', true);
     }
-
 }

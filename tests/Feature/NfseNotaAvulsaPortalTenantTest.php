@@ -1,0 +1,146 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Empresa;
+use App\Models\EmpresasOperadora;
+use App\Models\Nfse\Nota;
+use App\Models\User;
+use App\Services\Nfse\ConferenciaNfse;
+use App\Services\Nfse\NotaPortalNfse;
+use App\Services\Nfse\PortalWebNfseRunner;
+use App\Services\Nfse\PreparacaoNfse;
+use App\Services\Nfse\ValidacaoPortalNfse;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Tests\TestCase;
+
+class NfseNotaAvulsaPortalTenantTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private Empresa $empresa;
+
+    private Nota $nota;
+
+    private array $dados;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $op = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'ativo' => true]);
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $op->id, 'role' => 'admin', 'ativo' => true]));
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true]);
+        $tomador = $preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Cliente fictício', 'ativo' => true]);
+        $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => '1', 'nome' => 'Serviço fictício', 'descricao' => 'Serviço fictício', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        $this->dados = ['tomador_id' => $tomador->id, 'servico_id' => $servico->id, 'competencia' => '2026-11-29', 'descricao' => 'Serviço fictício', 'valor' => '10.00',
+            'tributacao' => ['municipio_prestacao' => '4308003', 'ibscbs' => '1', 'ind_op' => '100301', 'cst' => '200', 'cclass_trib' => '200052',
+                'iss_retido' => '0', 'regime_especial' => '0', 'percentual_federal' => '1.00', 'percentual_estadual' => '0.00', 'percentual_municipal' => '2.00']];
+        $this->nota = $preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), $this->dados);
+        $this->mock(ValidacaoPortalNfse::class)->shouldReceive('entradaParaNota')->andReturn(['fixture' => true]);
+    }
+
+    private function pronta(): void
+    {
+        $this->nota->portal = ['idr' => 'rascunho-fixture-123', 'estado' => 'salva', 'versao' => (int) $this->nota->versao,
+            'hash' => str_repeat('a', 64), 'resumo' => 'Resumo aprovado'];
+        $this->nota->save();
+    }
+
+    public function test_salvar_confirma_rascunho_externo_e_preserva_identificador(): void
+    {
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturnUsing(function ($entrada, $evento) {
+            $this->assertSame('salvar', $entrada['action']);
+            $this->assertNull($entrada['draftId']);
+            $this->assertSame('200052', $entrada['note']['tributacao']['cclass_trib']);
+            $evento(['event' => 'draft', 'id' => 'rascunho-fixture-123']);
+
+            return ['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'hash' => str_repeat('a', 64), 'summary' => 'Resumo do portal'];
+        });
+        $n = app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'salvar', (int) $this->nota->versao);
+        $this->assertSame('salva', $n->portal['estado']);
+        $this->assertSame('rascunho-fixture-123', $n->portal['idr']);
+        $this->assertSame('Resumo do portal', $n->portal['resumo']);
+        $this->assertSame('rascunho', $n->status);
+    }
+
+    public function test_emitir_sem_resumo_salvo_nao_chama_o_portal(): void
+    {
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        $this->expectException(ValidationException::class);
+        app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+    }
+
+    public function test_emissao_sem_resposta_fica_incerta_e_nao_pode_ser_repetida(): void
+    {
+        $this->pronta();
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturnUsing(function ($entrada, $evento) {
+            $this->assertSame('emitir', $entrada['action']);
+            $this->assertSame('rascunho-fixture-123', $entrada['draftId']);
+            $this->assertSame(str_repeat('a', 64), $entrada['expectedHash']);
+            $evento(['event' => 'issuing']);
+
+            return ['ok' => false, 'code' => 'UNAVAILABLE'];
+        });
+        $service = app(NotaPortalNfse::class);
+        $n = $service->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+        $this->assertSame('incerta', $n->portal['estado']);
+        $this->expectException(ValidationException::class);
+        $service->executar($this->empresa->id, $n->id, 'emitir', (int) $n->versao);
+    }
+
+    public function test_resumo_alterado_antes_do_envio_permanece_editavel(): void
+    {
+        $this->pronta();
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturn(['ok' => false, 'code' => 'SUMMARY_CHANGED', 'attempted' => false]);
+        $n = app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+        $this->assertSame('erro', $n->portal['estado']);
+        $this->assertFalse($n->portal['tentativa_emissao']);
+    }
+
+    public function test_processo_sem_retorno_nao_libera_nova_tentativa_de_emissao(): void
+    {
+        $this->pronta();
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturn(['ok' => false, 'code' => 'UNAVAILABLE']);
+        $n = app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+        $this->assertSame('incerta', $n->portal['estado']);
+        $this->assertTrue($n->portal['tentativa_emissao']);
+        $this->expectException(ValidationException::class);
+        app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+    }
+
+    public function test_editar_mesma_nota_invalida_resumo_anterior_e_detecta_versao_antiga(): void
+    {
+        $this->pronta();
+        $dados = [...$this->dados, 'valor' => '20.00'];
+        $n = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, $this->nota->intencao, $dados, $this->nota->id, (int) $this->nota->versao);
+        $this->assertSame($this->nota->id, $n->id);
+        $this->assertSame('20.00', $n->valor);
+        $this->assertArrayNotHasKey('hash', $n->portal);
+        $this->assertArrayNotHasKey('resumo', $n->portal);
+        $this->assertSame('rascunho-fixture-123', $n->portal['idr']);
+        $this->expectException(ValidationException::class);
+        app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, $this->nota->intencao, $dados, $this->nota->id, (int) $this->nota->versao);
+    }
+
+    public function test_conferencia_preserva_tributacao_individual_ao_editar_e_preparar_lote(): void
+    {
+        $conf = app(ConferenciaNfse::class);
+        $conf->editar($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], ['valor' => '25.00']);
+        $n = $this->nota->fresh();
+        $this->assertSame('200052', $n->snapshot['tributacao']['cclass_trib']);
+        $lote = $conf->prepararLote($this->empresa->id, '2026-11', [$n->id => $n->versao], '');
+        $this->assertSame('200052', $lote->snapshot[0]['snapshot']['tributacao']['cclass_trib']);
+    }
+
+    public function test_edicao_nao_aceita_nota_de_outra_empresa(): void
+    {
+        $outra = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'ativo' => true]);
+        app(PreparacaoNfse::class)->salvarConfiguracao($outra->id, ['habilitado_preparo' => true]);
+        $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
+        app(PreparacaoNfse::class)->salvarRascunho($outra->id, $this->nota->intencao, $this->dados, $this->nota->id, (int) $this->nota->versao);
+    }
+}

@@ -3,8 +3,8 @@
 namespace App\Services\Nfse;
 
 use App\Models\Empresa;
-use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\ConferenciaEvento;
+use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Servico;
@@ -27,6 +27,7 @@ class ConferenciaNfse
         $empresa = $this->preparo->empresa($empresaId);
         Validator::make(['mes' => $mes], ['mes' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D']])->validate();
         $inicio = CarbonImmutable::createFromFormat('!Y-m', $mes);
+
         return Nota::daEmpresa($empresa)->whereBetween('competencia', [$inicio->toDateString(), $inicio->endOfMonth()->toDateString()]);
     }
 
@@ -35,9 +36,11 @@ class ConferenciaNfse
         Validator::make(['ids' => array_keys($versoes), 'versoes' => array_values($versoes)], ['ids' => 'required|array|min:1|max:'.self::LIMITE, 'ids.*' => 'required|integer|min:1', 'versoes.*' => 'required|integer|min:1'])->validate();
         $query = $this->consulta($empresaId, $mes)->whereIn('id', array_keys($versoes))->orderBy('id');
         $notas = ($bloquear ? $query->lockForUpdate() : $query)->get();
-        if ($notas->count() !== count($versoes) || $notas->contains(fn ($n) => $n->status !== 'rascunho' || $n->lote_id !== null || (int) $n->versao !== (int) $versoes[$n->id])) {
+        if ($notas->count() !== count($versoes) || $notas->contains(fn ($n) => $n->status !== 'rascunho' || $n->lote_id !== null || (int) $n->versao !== (int) $versoes[$n->id]
+            || in_array($n->portal['estado'] ?? '', ['salvando', 'emitindo', 'incerta', 'emitida'], true))) {
             $this->falhar('A seleção mudou ou contém notas indisponíveis. Selecione novamente.');
         }
+
         return $notas;
     }
 
@@ -97,6 +100,7 @@ class ConferenciaNfse
         if (($bloquear ? $query->lockForUpdate() : $query)->first(['id'])) {
             $alertas[] = 'Possível duplicidade na competência';
         }
+
         return $alertas;
     }
 
@@ -105,6 +109,7 @@ class ConferenciaNfse
         $inicio = CarbonImmutable::parse($nota->competencia)->startOfMonth()->subMonth();
         $valores = Nota::daEmpresa($empresa)->where('status', '!=', 'descartada')->whereBetween('competencia', [$inicio->toDateString(), $inicio->endOfMonth()->toDateString()])
             ->where('tomador_id', $nota->tomador_id)->where('servico_id', $nota->servico_id)->limit(2)->get(['valor']);
+
         return $valores->count() === 1 ? $valores->first()->valor : null;
     }
 
@@ -137,6 +142,7 @@ class ConferenciaNfse
                 $nota->lote_id = $lote->id;
                 $this->salvarEvento($empresa, $nota, 'preparar_lote', $antes);
             }
+
             return $lote;
         });
     }
@@ -169,12 +175,14 @@ class ConferenciaNfse
         foreach ($notas as $nota) {
             $centavos += (int) str_replace('.', '', $nota->valor);
         }
+
         return intdiv($centavos, 100).'.'.str_pad((string) ($centavos % 100), 2, '0', STR_PAD_LEFT);
     }
 
     public static function formatarValor(string $valor): string
     {
         [$inteiro, $decimal] = array_pad(explode('.', $valor, 2), 2, '00');
+
         return preg_replace('/\B(?=(\d{3})+(?!\d))/', '.', $inteiro).','.str_pad($decimal, 2, '0');
     }
 
@@ -185,6 +193,7 @@ class ConferenciaNfse
         if ($exigirHabilitacao && ! Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->lockForUpdate()->first(['id'])) {
             $this->falhar('Preparação desabilitada para esta empresa.');
         }
+
         return $empresa;
     }
 
@@ -192,7 +201,12 @@ class ConferenciaNfse
     {
         $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($nota->tomador_id);
         $servico = Servico::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($nota->servico_id);
-        return $this->preparo->snapshot($empresa, $tomador, $servico);
+        $snapshot = $this->preparo->snapshot($empresa, $tomador, $servico);
+        if (isset($nota->snapshot['tributacao'])) {
+            $snapshot['tributacao'] = $nota->snapshot['tributacao'];
+        }
+
+        return $snapshot;
     }
 
     private static function ordenarSnapshot(array $snapshot): array
@@ -203,6 +217,7 @@ class ConferenciaNfse
                 $valor = self::ordenarSnapshot($valor);
             }
         }
+
         return $snapshot;
     }
 

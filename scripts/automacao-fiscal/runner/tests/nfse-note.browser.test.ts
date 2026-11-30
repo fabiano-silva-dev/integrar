@@ -1,0 +1,290 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { chromium } from 'playwright';
+import {
+    issuePortalNote,
+    NoteFailure,
+    readSummary,
+    savePortalNote,
+    summaryHash,
+    type PortalNote,
+} from '../src/portals/nfse-emissor/NotaPortal.js';
+
+const access = {
+    mode: 'senha_propria' as const,
+    companyDocument: '12345678000190',
+    loginDocument: '12345678000190',
+    password: 'fixture',
+};
+const root = 'https://www.nfse.gov.br/EmissorNacional';
+const key = '1'.repeat(50);
+const header = '<header>12.345.678/0001-90</header>';
+const html = `${header}<main id="main-content"><h2>Resumo</h2><dl><dt>Valor</dt><dd>10,00</dd></dl><button id="btnProsseguir" value="DPS" onclick="location.href='${root}/DPS/NFSe/Index?idr=fixture-123'">Emitir NFS-e</button></main>`;
+const issued = `${header}<main id="main-content"><h2>Identificação da NFS-e</h2><p>Chave de acesso: ${key}</p><a href="${root}/Notas/Download/NFSe/${key}">XML</a><section id="nfse">12.345.678/0001-90 Situação da NFS-e: 100 - NFS-e Gerada</section></main>`;
+
+test('salva novo rascunho, confirma troca de etapa e reabre o resumo sem emitir', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    const input = (id: string, value = '') => `<input id="${id}" value="${value}">`;
+    const select = (id: string, value: string) =>
+        `<select id="${id}"><option value="${value}">${value}</option></select>`;
+    const radio = (name: string, value: string, checked = true) =>
+        `<label><input style="display:none" type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''}>${value}</label>`;
+    const next = (step: string) =>
+        `<button onclick="setTimeout(()=>document.querySelector('#warning').style.display='block',25)">Avançar</button><div id="warning" class="jconfirm-box" style="display:none">Os dados já informados para os passos subsequentes serão perdidos. Deseja continuar?<button onclick="location.href='${root}/DPS/${step}?idr=fixture-123'">Sim</button></div>`;
+    const note: PortalNote = {
+        competencia: '2026-11-29',
+        descricao: 'Serviço da fixture',
+        valor: '10.00',
+        snapshot: {
+            prestador: { cnpj: access.companyDocument, codigo_municipio_ibge: '4308003' },
+            tomador: { documento: '52998224725', nome: 'Cliente fictício' },
+            servico: {
+                codigo_tributacao_nacional: '171901',
+                codigo_tributacao_municipal: '001',
+                nbs: '113022100',
+            },
+        },
+        tributacao: {
+            ibscbs: '1',
+            regApTribSN: '1',
+            municipio_prestacao: '4308003',
+            municipio_nome: 'Faxinal do Soturno/RS',
+            ind_op: '100301',
+            cst: '200',
+            cclass_trib: '200052',
+            regime_especial: '0',
+            iss_retido: '0',
+            percentual_federal: '1.00',
+            percentual_estadual: '0.00',
+            percentual_municipal: '2.00',
+        },
+    };
+    const people = [
+        radio('PreencherInfoIBSCBS', '1'),
+        input('DataCompetencia'),
+        radio('TipoEmitente', '1'),
+        select('Prestador_EnderecoNacional_CodigoMunicipio', '4308003'),
+        select('Prestador_InscricaoMunicipal', '0004485'),
+        select('SimplesNacional_RegimeApuracaoTributosSN', '1'),
+        radio('EhCompraGovernamental', '0'),
+        radio('Tomador.LocalDomicilio', '1'),
+        input('Tomador_Inscricao', '52998224725'),
+        input('Tomador_Nome', 'Cliente fictício'),
+        input('Tomador_Telefone'),
+        input('Tomador_Email'),
+        input('Tomador_InscricaoMunicipal'),
+        '<input type="checkbox" id="Tomador_InformarEndereco">',
+        radio('DestinatarioEhOAdquirente', '1'),
+        radio('Intermediario.LocalDomicilio', '0'),
+        next('Servico'),
+    ].join('');
+    const citySearch = `<select id="LocalPrestacao_CodigoMunicipioPrestacao"><option value=""></option></select>
+        <span role="combobox" aria-labelledby="select2-LocalPrestacao_CodigoMunicipioPrestacao-container" onclick="document.querySelector('#city-search').style.display='block'">Município</span>
+        <div id="city-search" class="select2-container--open" style="display:none"><input class="select2-search__field" oninput="document.querySelector('#city-results').style.display='block'">
+        <ul id="city-results" style="display:none"><li role="option" class="select2-results__option" onclick="throw new Error('Município errado')">Faxinal dos Guedes/SC</li>
+        <li role="option" class="select2-results__option" onclick="document.querySelector('#LocalPrestacao_CodigoMunicipioPrestacao').add(new Option('Faxinal do Soturno/RS','4308003',true,true));document.querySelector('#city-search').style.display='none'">Faxinal do Soturno/RS</li></ul></div>`;
+    const service = [
+        select('LocalPrestacao_CodigoPaisPrestacao', 'BR'),
+        citySearch,
+        select('ServicoPrestado_CodigoTributacaoNacional', '17.19.01'),
+        select('ServicoPrestado_CodigoComplementarMunicipal', '001'),
+        radio('ServicoPrestado.HaExportacaoImunidadeNaoIncidencia', '0', false),
+        select('ServicoPrestado_CodigoNBS', '113022100'),
+        select('ServicoPrestado_CodigoIndOp', '100301'),
+        '<textarea id="ServicoPrestado_Descricao"></textarea>',
+        next('Tributacao'),
+    ].join('');
+    const tax = [
+        input('Valores_ValorServico'),
+        select('ISSQN_RegimeEspecial', '0'),
+        radio('ISSQN.HaRetencao', '0'),
+        select('ValorTributos_CodigoSituacaoTributaria', '200'),
+        select('ValorTributos_CodigoClassificacaoTributaria', '200052'),
+        radio('ValorTributos.TipoValorTributos', '2'),
+        ...['Federal', 'Estadual', 'Municipal'].map((k) =>
+            input('ValorTributos_PercentualTotal' + k),
+        ),
+        next('EmitirNFSe'),
+    ].join('');
+    try {
+        const page = await browser.newPage();
+        let issued = 0;
+        await page.route('**/*', async (route) => {
+            const url = new URL(route.request().url());
+            if (route.request().method() === 'POST') issued++;
+            const body = url.pathname.endsWith('/Pessoas')
+                ? people
+                : url.pathname.endsWith('/Servico')
+                  ? service
+                  : url.pathname.endsWith('/Tributacao')
+                    ? tax
+                    : '<p>52998224725 29/11/2026 10,00 Serviço da fixture</p><button id="btnProsseguir" onclick="fetch(location.href,{method:\'POST\'})">Emitir NFS-e</button>';
+            await route.fulfill({
+                status: 200,
+                contentType: 'text/html; charset=utf-8',
+                body: `${header}<main id="main-content">${body}</main>`,
+            });
+        });
+        const ids: string[] = [];
+        const result = await savePortalNote(page, access, note, null, (id) => ids.push(id));
+        assert.equal(result.id, 'fixture-123');
+        assert.deepEqual(ids, ['fixture-123']);
+        assert.equal(result.hash, summaryHash(result.summary));
+        assert.equal(issued, 0);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('emite uma única vez somente depois de conferir o resumo salvo', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    try {
+        const page = await browser.newPage();
+        let posts = 0;
+        await page.route('**/*', async (route) => {
+            if (new URL(route.request().url()).pathname.endsWith('/NFSe/Index')) posts++;
+            await route.fulfill({
+                status: 200,
+                contentType: 'text/html',
+                body: /\/(?:DPS\/NFSe|Notas\/Visualizar)\/Index/.test(route.request().url())
+                    ? issued
+                    : html,
+            });
+        });
+        await page.goto(`${root}/DPS/EmitirNFSe?idr=fixture-123`);
+        const hash = summaryHash(await readSummary(page));
+        let attempts = 0;
+        assert.equal(
+            await issuePortalNote(page, access, 'fixture-123', hash, () => {
+                attempts++;
+            }),
+            key,
+        );
+        assert.equal(posts, 1);
+        assert.equal(attempts, 1);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('alteração no portal impede emissão antes de qualquer envio', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    try {
+        const page = await browser.newPage();
+        let posts = 0;
+        await page.route('**/*', async (route) => {
+            if (new URL(route.request().url()).pathname.endsWith('/NFSe/Index')) posts++;
+            await route.fulfill({
+                status: 200,
+                contentType: 'text/html',
+                body: /\/(?:DPS\/NFSe|Notas\/Visualizar)\/Index/.test(route.request().url())
+                    ? issued
+                    : html,
+            });
+        });
+        await assert.rejects(
+            issuePortalNote(page, access, 'fixture-123', 'a'.repeat(64), () => {
+                throw new Error('não deve tentar');
+            }),
+            (error) => error instanceof NoteFailure && error.code === 'SUMMARY_CHANGED',
+        );
+        assert.equal(posts, 0);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('perfil de outra empresa impede a emissão', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    try {
+        const page = await browser.newPage();
+        let posts = 0;
+        await page.route('**/*', async (route) => {
+            if (new URL(route.request().url()).pathname.endsWith('/NFSe/Index')) posts++;
+            await route.fulfill({
+                status: 200,
+                contentType: 'text/html',
+                body: html.replace('12.345.678/0001-90', '98.765.432/0001-00'),
+            });
+        });
+        await assert.rejects(
+            issuePortalNote(page, access, 'fixture-123', 'a'.repeat(64), () => {}),
+        );
+        assert.equal(posts, 0);
+    } finally {
+        await browser.close();
+    }
+});
+
+for (const correctCompany of [true, false]) {
+    test(`representação ${correctCompany ? 'confirma o emitente e emite uma vez' : 'divergente bloqueia a emissão'}`, async () => {
+        const browser = await chromium.launch({
+            headless: true,
+            args: ['--disable-dev-shm-usage'],
+        });
+        const represented = {
+            ...access,
+            mode: 'senha_representante' as const,
+            loginDocument: '52998224725',
+        };
+        const representedHeader =
+            '<header>CNPJ: 12.345.678/0001-90 Representado por: 529.982.247-25</header>';
+        const noticeCompany = correctCompany ? '12.345.678/0001-90' : '98.765.432/0001-00';
+        const modal = `<div class="jconfirm-box" style="display:none">529.982.247-25 representa ${noticeCompany}. Esta NFS-e será gerada tendo a empresa como emitente. Deseja confirmar a emissão?<button onclick="location.href='${root}/DPS/NFSe/Index?idr=fixture-123'">Sim</button></div>`;
+        const summary = `${representedHeader}<main id="main-content">Resumo aprovado<button value="DPS" id="btnProsseguir" onclick="document.querySelector('.jconfirm-box').style.display='block'">Emitir NFS-e</button></main>${modal}`;
+        try {
+            const page = await browser.newPage();
+            let emissions = 0;
+            await page.route('**/*', async (route) => {
+                const isResult = /\/(?:DPS\/NFSe|Notas\/Visualizar)\/Index/.test(
+                    route.request().url(),
+                );
+                if (new URL(route.request().url()).pathname.endsWith('/NFSe/Index')) emissions++;
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'text/html; charset=utf-8',
+                    body: isResult ? issued.replace(header, representedHeader) : summary,
+                });
+            });
+            await page.goto(`${root}/DPS/EmitirNFSe?idr=fixture-123`);
+            const hash = summaryHash(await readSummary(page));
+            if (correctCompany)
+                assert.equal(
+                    await issuePortalNote(page, represented, 'fixture-123', hash, () => {}),
+                    key,
+                );
+            else
+                await assert.rejects(
+                    issuePortalNote(page, represented, 'fixture-123', hash, () => {}),
+                    (error) => error instanceof NoteFailure && error.code === 'IDENTITY_MISMATCH',
+                );
+            assert.equal(emissions, correctCompany ? 1 : 0);
+        } finally {
+            await browser.close();
+        }
+    });
+}
+
+test('assinador externo é identificado antes de qualquer tentativa de emissão', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    try {
+        const page = await browser.newPage();
+        await page.route('**/*', (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'text/html; charset=utf-8',
+                body: html.replace('value="DPS"', 'value="AssinaturaDps"'),
+            }),
+        );
+        await page.goto(`${root}/DPS/EmitirNFSe?idr=fixture-123`);
+        const hash = summaryHash(await readSummary(page));
+        await assert.rejects(
+            issuePortalNote(page, access, 'fixture-123', hash, () => {
+                throw new Error('não deve enviar');
+            }),
+            (error) => error instanceof NoteFailure && error.code === 'MANUAL_REQUIRED',
+        );
+    } finally {
+        await browser.close();
+    }
+});

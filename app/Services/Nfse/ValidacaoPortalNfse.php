@@ -18,6 +18,26 @@ class ValidacaoPortalNfse
 {
     public function __construct(private AcessoEmissaoNfse $acessos, private PortalWebNfseRunner $runner, private CertificadoDigitalService $certificados) {}
 
+    public function entradaParaNota(int $empresaId): array
+    {
+        $empresa = $this->acessos->empresa($empresaId);
+        [$a, $c] = $this->resolver($empresa, auth()->id());
+        $entrada = ['mode' => $a->modo, 'companyDocument' => $a->documento_prestador,
+            'loginDocument' => $c ? preg_replace('/\D/', '', (string) $c->documento_titular) : $a->usuario_criptografado];
+        if ($c) {
+            $pem = $this->certificados->extrairPem($c);
+            $fingerprint = openssl_x509_fingerprint($pem['cert'], 'sha256');
+            if (! $fingerprint || strtolower(str_replace(':', '', $c->fingerprint)) !== strtolower(str_replace(':', '', $fingerprint))) {
+                $this->falhar('Certificado divergente do cadastro.');
+            }
+            $entrada['certificate'] = $pem;
+        } else {
+            $entrada['password'] = $a->senha_criptografada;
+        }
+
+        return $entrada;
+    }
+
     public function solicitar(int $empresaId): ValidacaoPortal
     {
         $empresa = $this->acessos->empresa($empresaId);
@@ -26,6 +46,7 @@ class ValidacaoPortalNfse
             $this->falhar('Limite de testes atingido. Aguarde um minuto.');
         }
         RateLimiter::hit($limite, 60);
+
         return DB::transaction(function () use ($empresa) {
             $empresa = Empresa::query()->whereKey($empresa->id)->lockForUpdate()->firstOrFail();
             [$a, $c] = $this->resolver($empresa, auth()->id());
@@ -40,6 +61,7 @@ class ValidacaoPortalNfse
             $r = ValidacaoPortal::create(['empresa_operadora_id' => $empresa->empresa_operadora_id, 'empresa_id' => $empresa->id,
                 'acesso_id' => $a->id, 'usuario_id' => auth()->id(), 'modo' => $a->modo, 'config_hash' => $this->hash($a, $c), 'status' => 'pendente', 'diagnostico_tecnico' => ['etapa' => 'fila', 'codigo' => 'AGUARDANDO_WORKER']]);
             ValidarAcessoPortalNfseJob::dispatch((int) $empresa->empresa_operadora_id, $empresa->id, $r->id)->afterCommit();
+
             return $r;
         });
     }
@@ -62,6 +84,7 @@ class ValidacaoPortalNfse
             [$a, $c] = $this->resolver($empresa, $r->usuario_id);
             if ($r->created_at->lt(now()->subMinutes(5)) || ! hash_equals($r->config_hash, $this->hash($a, $c))) {
                 $query()->update(['status' => 'config_alterada', 'concluida_em' => now(), 'diagnostico_tecnico' => LogTesteAcessoNfse::json(['etapa' => 'validar_configuracao', 'codigo' => 'CONFIG_ALTERADA', 'duracao_ms' => LogTesteAcessoNfse::duracao($inicio)])]);
+
                 return;
             }
             $log = ['etapa' => 'preparar_credencial'];
@@ -130,6 +153,7 @@ class ValidacaoPortalNfse
         if ($lock) {
             $q->lockForUpdate();
         }
+
         return $q->firstOrFail();
     }
 
@@ -164,6 +188,7 @@ class ValidacaoPortalNfse
         if (! preg_match('/^(?:\d{11}|\d{14})$/D', (string) $login) || ($representante === ($login === $a->documento_prestador))) {
             $this->falhar('O titular do acesso não corresponde à modalidade selecionada.');
         }
+
         return [$a, $c];
     }
 

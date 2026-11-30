@@ -3,6 +3,7 @@
 namespace App\Services\Nfse;
 
 use App\Models\Empresa;
+use App\Models\Nfse\ConferenciaEvento;
 use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Servico;
@@ -22,13 +23,15 @@ class PreparacaoNfse
     {
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
         $operadora = OperadoraContext::requireId();
-        Validator::make(['empresa_id' => $id], ['empresa_id' => ['required', new EmpresaDoEscritorio()]])->validate();
+        Validator::make(['empresa_id' => $id], ['empresa_id' => ['required', new EmpresaDoEscritorio]])->validate();
+
         return Empresa::query()->where('empresa_operadora_id', $operadora)->where('ativo', true)->findOrFail($id);
     }
 
     public function podeConfigurar(): bool
     {
         $user = auth()->user();
+
         return $user !== null && $user->podeAcessarSistema() && ($user->isEscritorioAdmin() || $user->isGerente());
     }
 
@@ -41,9 +44,11 @@ class PreparacaoNfse
             'regime_tributario' => 'nullable|in:mei,simples_nacional,normal',
             'serie_dps' => 'nullable|regex:/^[0-9]{1,5}$/',
         ])->validate();
+
         return DB::transaction(function () use ($empresa, $validos) {
             $this->bloquearEmpresa($empresa);
             $registro = Configuracao::daEmpresa($empresa)->first() ?? new Configuracao;
+
             return $this->persistir($registro, $empresa, $validos);
         });
     }
@@ -57,11 +62,12 @@ class PreparacaoNfse
         $dados['telefone'] = preg_replace('/\D/', '', (string) ($dados['telefone'] ?? '')) ?: null;
         $dados['cep'] = preg_replace('/\D/', '', (string) ($dados['cep'] ?? '')) ?: null;
         $dados['uf'] = strtoupper(trim((string) ($dados['uf'] ?? ''))) ?: null;
+
         return DB::transaction(function () use ($empresa, $id, $dados) {
             $this->bloquearEmpresa($empresa);
             $registro = $id ? Tomador::daEmpresa($empresa)->findOrFail($id) : new Tomador;
             $validos = Validator::make($dados, [
-                'documento' => ['required', 'regex:/^(\d{11}|\d{14})$/', new CnpjOuCpfValido(), $this->unico('nfse_tomadores', 'documento', $empresa, $id)],
+                'documento' => ['required', 'regex:/^(\d{11}|\d{14})$/', new CnpjOuCpfValido, $this->unico('nfse_tomadores', 'documento', $empresa, $id)],
                 'nome' => 'required|string|max:255', 'email' => 'nullable|email|max:255', 'telefone' => ['nullable', 'regex:/^\d{10,11}$/'],
                 'codigo_externo' => ['nullable', 'string', 'max:100', $this->unico('nfse_tomadores', 'codigo_externo', $empresa, $id)],
                 'cep' => 'nullable|digits:8', 'logradouro' => 'nullable|string|max:255', 'numero' => 'nullable|string|max:30',
@@ -76,6 +82,7 @@ class PreparacaoNfse
                 'telefone.regex' => 'Informe o telefone com DDD.',
                 'cep.digits' => 'Informe o CEP com 8 dígitos.',
             ])->validate();
+
             return $this->persistir($registro, $empresa, $validos);
         });
     }
@@ -84,6 +91,7 @@ class PreparacaoNfse
     {
         $empresa = $this->empresa($empresaId);
         $dados['codigo'] = trim((string) ($dados['codigo'] ?? ''));
+
         return DB::transaction(function () use ($empresa, $id, $dados) {
             $this->bloquearEmpresa($empresa);
             $registro = $id ? Servico::daEmpresa($empresa)->findOrFail($id) : new Servico;
@@ -103,35 +111,64 @@ class PreparacaoNfse
                     throw ValidationException::withMessages(['codigo_tributacao_municipal' => 'O código municipal não corresponde ao código nacional neste município.']);
                 }
             }
+
             return $this->persistir($registro, $empresa, $validos);
         });
     }
 
-    public function salvarRascunho(int $empresaId, string $intencao, array $dados): Nota
+    public function salvarRascunho(int $empresaId, string $intencao, array $dados, ?int $notaId = null, ?int $versao = null): Nota
     {
         $empresa = $this->empresa($empresaId);
         $validos = Validator::make(array_merge($dados, ['intencao' => $intencao]), [
             'intencao' => 'required|uuid', 'tomador_id' => 'required|integer', 'servico_id' => 'required|integer',
             'competencia' => 'required|date_format:Y-m-d', 'descricao' => 'required|string|max:2000',
             'valor' => ['required', 'regex:/^\d{1,13}(\.\d{1,2})?$/', 'numeric', 'gt:0'],
+            'tributacao' => 'sometimes|array',
         ])->validate();
-        return DB::transaction(function () use ($empresa, $intencao, $validos) {
+        if (isset($validos['tributacao'])) {
+            $validos['tributacao'] = app(NotaPortalNfse::class)->validarTributacao($validos['tributacao']);
+        }
+
+        return DB::transaction(function () use ($empresa, $intencao, $validos, $notaId, $versao) {
             $this->bloquearEmpresa($empresa);
             $empresa->refresh();
             if (! Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists()) {
                 throw ValidationException::withMessages(['nota.valor' => 'Habilite a preparação de NFS-e nas configurações da empresa.']);
             }
-            $existente = Nota::daEmpresa($empresa)->where('intencao', $intencao)->first();
-            if ($existente) {
+            $existente = Nota::daEmpresa($empresa)->where('intencao', $intencao)->lockForUpdate()->first();
+            if ($existente && $notaId === null) {
                 return $existente; // Uma intenção não pode criar duas notas.
+            }
+            $registro = $notaId ? Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId) : new Nota;
+            if ($notaId && ($registro->intencao !== $intencao || $registro->status !== 'rascunho' || $registro->lote_id !== null
+                || (int) $registro->versao !== $versao || in_array($registro->portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true))) {
+                throw ValidationException::withMessages(['nota' => 'A nota foi alterada ou está em processamento. Abra novamente para conferir.']);
             }
             $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail($validos['tomador_id']);
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($validos['servico_id']);
-            $registro = new Nota;
-            return $this->persistir($registro, $empresa, array_merge($validos, [
+            $antes = $registro->exists ? $registro->toArray() : null;
+            $tributacao = $validos['tributacao'] ?? $registro->snapshot['tributacao'] ?? null;
+            unset($validos['tributacao']);
+            $snapshot = $this->snapshot($empresa, $tomador, $servico);
+            if ($tributacao !== null) {
+                $snapshot['tributacao'] = $tributacao;
+            }
+            if ($registro->exists) {
+                $registro->versao = (int) $registro->versao + 1;
+                if ($registro->portal) {
+                    $registro->portal = array_diff_key([...$registro->portal, 'estado' => 'alterada'], array_flip(['resumo', 'hash', 'versao']));
+                }
+            }
+            $registro = $this->persistir($registro, $empresa, array_merge($validos, [
                 'intencao' => $intencao, 'usuario_id' => auth()->id(), 'status' => 'rascunho',
-                'snapshot' => $this->snapshot($empresa, $tomador, $servico),
+                'snapshot' => $snapshot,
             ]));
+            if ($antes !== null) {
+                $this->persistir(new ConferenciaEvento, $empresa, ['nota_id' => $registro->id, 'usuario_id' => auth()->id(),
+                    'acao' => 'editar_avulsa', 'antes' => $antes, 'depois' => $registro->toArray()]);
+            }
+
+            return $registro->refresh();
         });
     }
 
@@ -153,6 +190,7 @@ class PreparacaoNfse
     private function unico(string $tabela, string $campo, Empresa $empresa, ?int $id): mixed
     {
         $rule = Rule::unique($tabela, $campo)->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('empresa_id', $empresa->id);
+
         return $id ? $rule->ignore($id) : $rule;
     }
 
@@ -162,6 +200,7 @@ class PreparacaoNfse
         $registro->empresa_id = $empresa->id;
         $registro->empresa_operadora_id = $empresa->empresa_operadora_id;
         $registro->save();
+
         return $registro;
     }
 }
