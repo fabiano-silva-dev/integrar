@@ -12,6 +12,19 @@
             <div class="mt-4 border border-gray-200 rounded-md bg-gray-50 p-3">
                 <strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}
             </div>
+            @if($aba === 'tomadores' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+                <div @if($progressoEnderecos && !$progressoEnderecos['finalizado']) wire:poll.3s="atualizarProgressoEnderecos" @endif>
+                    @if($progressoEnderecos)
+                        @php($c = $progressoEnderecos['contagem'])
+                        <div class="mt-4 border rounded-lg p-3 text-sm">
+                            <strong>{{ $progressoEnderecos['finalizado'] ? 'Busca de endereços finalizada' : 'Buscando endereços nas NFS-e' }}</strong>
+                            <p>{{ $progressoEnderecos['processados'] }} de {{ $progressoEnderecos['total'] }} tomador(es) processados.</p>
+                            <p>Completos: {{ ($c['completo'] ?? 0) + ($c['ja_completo'] ?? 0) }} · Parciais: {{ $c['parcial'] ?? 0 }} · Sem nota: {{ $c['sem_nota'] ?? 0 }} · Sem identidade confirmada: {{ $c['sem_identidade'] ?? 0 }} · XML sem endereço: {{ $c['xml_sem_endereco'] ?? 0 }} · Divergências: {{ $c['divergencia'] ?? 0 }} · Download pendente: {{ $c['download_pendente'] ?? 0 }} · Falhas: {{ $progressoEnderecos['falhas'] + ($c['sem_permissao'] ?? 0) }}</p>
+                            <progress class="w-full" value="{{ $progressoEnderecos['processados'] }}" max="{{ $progressoEnderecos['total'] }}"></progress>
+                        </div>
+                    @endif
+                </div>
+            @endif
             @if (session('nfse_mensagem') && ! $errors->any())
                 <p role="status" class="mt-4 text-sm text-gray-800">{{ session('nfse_mensagem') }}</p>
             @endif
@@ -72,6 +85,9 @@
                 <form wire:submit="salvarCadastro" class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                     @if($aba === 'tomadores')
                         @include('livewire.nfse.partials.form-tomador')
+                        @if($editandoId && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+                            <div class="md:col-span-3"><button type="button" wire:click="buscarEnderecosXml({{ $editandoId }})" wire:loading.attr="disabled" @disabled($progressoEnderecos && !$progressoEnderecos['finalizado']) class="border border-gray-300 text-blue-700 px-4 py-2 rounded-lg">Buscar endereço nas NFS-e</button></div>
+                        @endif
                     @else
                         @include('livewire.nfse.partials.form-servico')
                     @endif
@@ -90,10 +106,16 @@
                     <h2 class="text-xl font-bold text-gray-800">{{ $aba === 'tomadores' ? 'Tomadores cadastrados' : 'Serviços cadastrados' }}</h2>
                     <button type="button" wire:click="novoCadastro" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $aba === 'tomadores' ? '+ Novo tomador' : '+ Novo serviço' }}</button>
                 </div>
+                @if($aba === 'tomadores' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+                    <div class="flex flex-wrap items-center gap-3 mt-3">
+                        <label class="text-sm"><input type="checkbox" wire:model.live="somenteEnderecoIncompleto"> Endereço incompleto</label>
+                        <button type="button" wire:click="buscarEnderecosXml" wire:loading.attr="disabled" @disabled($progressoEnderecos && !$progressoEnderecos['finalizado']) class="border border-gray-300 text-blue-700 px-4 py-2 rounded-lg">Completar endereços via NFS-e</button>
+                    </div>
+                @endif
                 <div class="mt-3"><input type="search" wire:model.live.debounce.300ms="busca" placeholder="Pesquisar por nome ou código/documento" aria-label="Pesquisar cadastros" class="w-full rounded-md border-gray-300"></div>
                 <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Nome</th><th class="text-left p-3">{{ $aba === 'tomadores' ? 'CPF/CNPJ' : 'Código' }}</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
                     @forelse ($registros as $registro)
-                        <tr wire:key="{{ $aba }}-{{ $registro->id }}"><td class="p-3">{{ $registro->nome }}</td><td class="p-3">{{ $aba === 'tomadores' ? \App\Rules\CnpjOuCpfValido::format($registro->documento) : $registro->codigo }}</td><td class="p-3">{{ $registro->ativo ? 'Ativo' : 'Inativo' }}</td><td class="p-3"><button type="button" wire:click="editar({{ $registro->id }})" class="text-blue-600">Editar</button>@if($aba === 'servicos' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa()) <button type="button" wire:click="abrirTributacaoServico({{ $registro->id }})" class="text-blue-600">Tributação</button>@endif</td></tr>
+                        <tr wire:key="{{ $aba }}-{{ $registro->id }}"><td class="p-3">{{ $registro->nome }}</td><td class="p-3">{{ $aba === 'tomadores' ? \App\Rules\CnpjOuCpfValido::format($registro->documento) : $registro->codigo }}</td><td class="p-3">{{ $registro->ativo ? 'Ativo' : 'Inativo' }} @if($aba === 'tomadores')<p class="text-sm text-gray-600">{{ $registro->enderecoIncompleto() ? 'Endereço incompleto' : 'Endereço completo' }}</p>@endif</td><td class="p-3"><button type="button" wire:click="editar({{ $registro->id }})" class="text-blue-600">Editar</button> @if($aba === 'tomadores' && $registro->enderecoIncompleto() && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())<button type="button" wire:click="buscarEnderecosXml({{ $registro->id }})" wire:loading.attr="disabled" @disabled($progressoEnderecos && !$progressoEnderecos['finalizado']) class="text-blue-600">Buscar endereço</button>@endif @if($aba === 'servicos' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa()) <button type="button" wire:click="abrirTributacaoServico({{ $registro->id }})" class="text-blue-600">Tributação</button>@endif</td></tr>
                     @empty <tr><td colspan="4" class="p-3 text-gray-600">Nenhum cadastro encontrado.</td></tr> @endforelse
                 </tbody></table></div>
                 {{ $registros->links() }}

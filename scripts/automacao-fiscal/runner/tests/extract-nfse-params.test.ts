@@ -178,3 +178,12 @@ describe('parseNfseListHtml', () => {
     );
   });
 });
+
+
+it('extrai CPF sem máscara da contraparte e preserva o nome', () => {
+  const key = '1'.repeat(50);
+  const html = '<table><tr><td>22/10/2026</td><td>52998224725 - Pessoa Teste</td><td>10/2026</td><td>Santa Maria/RS</td><td>10,00</td><td><a href="/EmissorNacional/Notas/Visualizar/Index/' + key + '">Nota</a></td></tr></table>';
+  const item = parseNfseListHtml(html)[0];
+  assert.equal(item?.cnpjContraparte, '52998224725');
+  assert.equal(item?.nomeContraparte, 'Pessoa Teste');
+});

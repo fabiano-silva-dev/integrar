@@ -31,7 +31,8 @@ class ExportadorListagemFiscalService
         ?string $tipoListagem,
         ?string $dataInicio,
         ?string $dataFim,
-        string $formato
+        string $formato,
+        ?string $tomador = null
     ): StreamedResponse {
         abort_unless(in_array($formato, ['xls', 'pdf'], true), 404);
 
@@ -49,6 +50,7 @@ class ExportadorListagemFiscalService
         $query = app(AnaliseFiscalService::class)
             ->queryDocumentos($empresaId, $portalId, $competencia, $tipoListagem, $dataInicio, $dataFim)
             ->where('documentos_fiscais.empresa_operadora_id', $operadoraId);
+        if ($ehNfse) app(AnaliseFiscalService::class)->filtrarTomador($query, $tomador);
         $quantidade = (clone $query)->count();
 
         abort_if($quantidade === 0, 422, 'Não há documentos no período informado para exportar.');

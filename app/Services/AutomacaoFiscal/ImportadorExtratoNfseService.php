@@ -147,11 +147,23 @@ class ImportadorExtratoNfseService
                     'origem' => 'nfse_nacional_extrato_txt',
                 ];
 
+                // Preservar CPF/CNPJ conhecido quando uma consulta posterior omitir a contraparte.
+                if ($existente) {
+                    foreach (['cnpj_emitente', 'cnpj_destinatario'] as $campo) {
+                        $digitos = preg_replace('/\D/', '', (string) ($payload[$campo] ?? ''));
+                        if (! in_array(strlen($digitos), [11, 14], true) && filled($existente->{$campo})) {
+                            $payload[$campo] = $existente->{$campo};
+                        }
+                    }
+                }
+
                 if (! $existente) {
                     $criado = DocumentoFiscal::create($payload);
                     $novos++;
                     $idsParaXml[] = (int) $criado->id;
-                } elseif ($existente->hash_registro !== $hash) {
+                } elseif ($existente->hash_registro !== $hash
+                    || $existente->cnpj_destinatario !== $payload['cnpj_destinatario']
+                    || $existente->cnpj_emitente !== $payload['cnpj_emitente']) {
                     $existente->update($payload);
                     $atualizados++;
                     if (! $existente->temXmlPersistido()) {

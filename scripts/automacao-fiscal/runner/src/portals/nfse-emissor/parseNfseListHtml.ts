@@ -169,7 +169,7 @@ export function numeroFromChave(chave: string): number | null {
 
 function parseContraparte(raw: string): { cnpj?: string | undefined; nome?: string | undefined } {
   const text = collapseText(raw);
-  const cnpjMatch = text.match(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14}|\d{3}\.\d{3}\.\d{3}-\d{2}/);
+  const cnpjMatch = text.match(/(?<!\d)(?:\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{14}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{11})(?!\d)/);
   const cnpj = cnpjMatch?.[0];
   let nome = text;
   if (cnpj) {

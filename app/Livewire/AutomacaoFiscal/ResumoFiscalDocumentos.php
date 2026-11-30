@@ -34,6 +34,12 @@ class ResumoFiscalDocumentos extends Component
     public string $filtro_competencia_ano = '';
     public string $filtro_data_inicio = '';
     public string $filtro_data_fim = '';
+    public string $filtro_tomador = '';
+
+    public function updatedFiltroTomador(): void
+    {
+        $this->resetPage();
+    }
 
     public ?int $analiseEmpresaId = null;
     public ?int $analisePortalId = null;
@@ -162,6 +168,7 @@ class ResumoFiscalDocumentos extends Component
         $this->analiseEhNfse = $dados['eh_nfse'];
         $this->resumo = $dados['resumo'];
         $this->aba = 'documentos';
+        $this->filtro_tomador = '';
         $this->filtro_data_inicio = '';
         $this->filtro_data_fim = '';
         $this->resetPage();
@@ -229,7 +236,8 @@ class ResumoFiscalDocumentos extends Component
             $this->analiseTipoListagem,
             $this->filtro_data_inicio ?: null,
             $this->filtro_data_fim ?: null,
-            $formato
+            $formato,
+            $this->analiseEhNfse ? $this->filtro_tomador : null
         );
     }
 
@@ -494,6 +502,9 @@ class ResumoFiscalDocumentos extends Component
                     $this->filtro_data_inicio ?: null,
                     $this->filtro_data_fim ?: null
                 );
+            if ($this->analiseEhNfse) {
+                app(AnaliseFiscalService::class)->filtrarTomador($queryDocumentos, $this->filtro_tomador);
+            }
             $totaisDocumentosFiltrados = (clone $queryDocumentos)
                 ->selectRaw('COUNT(*) as quantidade, COALESCE(SUM(valor_total), 0) as valor_total')
                 ->first();

@@ -344,6 +344,9 @@
                                            class="rounded-md border-gray-300 text-sm shadow-sm focus:border-indigo-500 focus:ring-indigo-500" />
                                     @error('filtro_data_fim') <p class="mt-1 text-xs text-red-600">{{ $message }}</p> @enderror
                                 </div>
+                                @if($analiseEhNfse)
+                                    <div><label for="filtro_tomador" class="block text-xs font-semibold text-slate-600 mb-1">Tomador</label><input id="filtro_tomador" type="search" wire:model.live.debounce.300ms="filtro_tomador" placeholder="Nome ou CPF/CNPJ" class="border-gray-300 rounded-md"></div>
+                                @endif
                                 @if ($filtro_data_inicio || $filtro_data_fim)
                                     <button type="button" wire:click="limparDatasDocumentos"
                                             class="h-9 text-sm font-medium text-indigo-600 hover:text-indigo-800">Limpar datas</button>
@@ -425,7 +428,7 @@
                                                 <td class="px-3 py-2 whitespace-nowrap text-gray-700">{{ \App\Services\AutomacaoFiscal\ExtratoNfeEcacRsParser::labelModelo($doc->modelo) ?? $doc->modelo }}</td>
                                             @endunless
                                             <td class="px-3 py-2 text-gray-800 max-w-[16rem] truncate" title="{{ $nomeEmitente }}">{{ $nomeEmitente }}</td>
-                                            <td class="px-3 py-2 text-gray-800 max-w-[16rem] truncate" title="{{ $nomeDestinatario }}">{{ $nomeDestinatario }}</td>
+                                            <td class="px-3 py-2 text-gray-800 max-w-[16rem]" title="{{ $nomeDestinatario }}"><div class="truncate">{{ $nomeDestinatario }}</div>@if($analiseEhNfse)<div class="text-xs text-gray-500">{{ \App\Rules\CnpjOuCpfValido::format($doc->cnpj_destinatario) ?: 'CPF/CNPJ não informado' }}</div>@endif</td>
                                             <td class="px-3 py-2 text-right whitespace-nowrap tabular-nums text-gray-900">{{ number_format((float)$doc->valor_total, 2, ',', '.') }}</td>
                                             @unless ($analiseEhNfse)
                                                 <td class="px-3 py-2 text-right whitespace-nowrap tabular-nums text-gray-700">{{ number_format((float)$doc->valor_icms, 2, ',', '.') }}</td>

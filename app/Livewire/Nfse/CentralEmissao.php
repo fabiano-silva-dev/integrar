@@ -53,6 +53,84 @@ class CentralEmissao extends Component
 
     public string $busca = '';
 
+    public bool $somenteEnderecoIncompleto = false;
+
+    #[Locked]
+    public array $progressoEnderecos = [];
+
+    public function updatedSomenteEnderecoIncompleto(): void
+    {
+        $this->resetPage();
+    }
+
+    private function chaveEnderecos(Empresa $empresa): string
+    {
+        return 'nfse:enderecos:'.$empresa->empresa_operadora_id.':'.$empresa->id.':'.auth()->id();
+    }
+
+    public function buscarEnderecosXml(?int $tomadorId = null): void
+    {
+        abort_unless($this->aba === 'tomadores' && app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $empresa = $this->empresa();
+        $chave = $this->chaveEnderecos($empresa);
+        \Illuminate\Support\Facades\Cache::lock($chave.':lock', 30)->block(3, function () use ($empresa, $chave, $tomadorId) {
+            $atual = \Illuminate\Support\Facades\Cache::get($chave);
+            if ($atual && ($batch = \Illuminate\Support\Facades\Bus::findBatch($atual['batch'])) && ! $batch->finished() && ! $batch->cancelled() && $batch->pendingJobs > $batch->failedJobs) {
+                session()->flash('nfse_mensagem', 'Já existe uma busca de endereços em andamento.');
+                return;
+            }
+            $query = Tomador::daEmpresa($empresa)->enderecoIncompleto();
+            if ($tomadorId !== null) {
+                Tomador::daEmpresa($empresa)->findOrFail($tomadorId);
+                $query->whereKey($tomadorId);
+            }
+            $ids = $query->orderBy('id')->pluck('id')->all();
+            if ($ids === []) {
+                session()->flash('nfse_mensagem', 'Nenhum tomador com endereço incompleto.');
+                return;
+            }
+            $jobs = array_map(fn ($id) => new \App\Jobs\Nfse\CompletarEnderecoTomadorJob(
+                (int) $empresa->empresa_operadora_id, (int) $empresa->id, (int) auth()->id(), (int) $id
+            ), $ids);
+            $batch = \Illuminate\Support\Facades\Bus::batch($jobs)->name('Completar endereços NFS-e')
+                ->allowFailures()->onConnection('database')->onQueue('automacoes')->dispatch();
+            \Illuminate\Support\Facades\Cache::put($chave, ['batch' => $batch->id, 'ids' => $ids], now()->addDays(2));
+            $this->progressoEnderecos = [];
+            session()->flash('nfse_mensagem', count($ids).' tomador(es) encaminhado(s) para consulta.');
+        });
+        $this->atualizarProgressoEnderecos();
+    }
+
+    public function atualizarProgressoEnderecos(): void
+    {
+        abort_unless($this->aba === 'tomadores' && app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $empresa = $this->empresa();
+        $dados = \Illuminate\Support\Facades\Cache::get($this->chaveEnderecos($empresa));
+        $batch = $dados ? \Illuminate\Support\Facades\Bus::findBatch($dados['batch']) : null;
+        if (! $batch) {
+            $this->progressoEnderecos = [];
+            return;
+        }
+        $chaves = array_map(fn ($id) => \App\Jobs\Nfse\CompletarEnderecoTomadorJob::chave($batch->id, (int) $id), $dados['ids']);
+        $resultados = \Illuminate\Support\Facades\Cache::many($chaves);
+        $contagem = array_count_values(array_filter($resultados, 'is_string'));
+        $finalizado = $batch->finished() || $batch->cancelled() || $batch->pendingJobs <= $batch->failedJobs;
+        $anterior = $this->progressoEnderecos;
+        $this->progressoEnderecos = ['total' => $batch->totalJobs, 'processados' => min($batch->totalJobs, $batch->processedJobs() + $batch->failedJobs),
+            'finalizado' => $finalizado, 'contagem' => $contagem, 'falhas' => $batch->failedJobs];
+        if ($finalizado && ! ($anterior['finalizado'] ?? false) && $this->editandoId && $this->formularioAberto
+            && count($dados['ids']) === 1 && (int) $dados['ids'][0] === $this->editandoId) {
+            $registro = Tomador::daEmpresa($empresa)->find($this->editandoId);
+            if ($registro) {
+                foreach (array_merge(Tomador::CAMPOS_ENDERECO, ['complemento']) as $campo) {
+                    if (blank($this->form[$campo] ?? null) && filled($registro->{$campo})) {
+                        $this->form[$campo] = $campo === 'cep' ? $this->formatarCep($registro->cep) : $registro->{$campo};
+                    }
+                }
+            }
+        }
+    }
+
     public string $buscaNacional = '';
 
     public string $buscaNbs = '';
@@ -123,6 +201,9 @@ class CentralEmissao extends Component
         $this->empresa();
         abort_unless(in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true), 404);
         $this->aba = $aba;
+        $this->somenteEnderecoIncompleto = false;
+        $this->progressoEnderecos = [];
+        if ($aba === 'tomadores' && app(PreparacaoNfse::class)->podeConfigurarEmpresa()) $this->atualizarProgressoEnderecos();
         $this->situacaoInicial = 'rascunho';
         $this->busca = '';
         $this->resetPage();
@@ -719,6 +800,7 @@ class CentralEmissao extends Component
                 $registros = $query->paginate(20);
             } elseif (in_array($this->aba, ['tomadores', 'servicos'], true)) {
                 $query = $this->aba === 'tomadores' ? Tomador::daEmpresa($empresa) : Servico::daEmpresa($empresa);
+                if ($this->aba === 'tomadores' && $this->somenteEnderecoIncompleto) $query->enderecoIncompleto();
                 $registros = $query->where(function ($q) {
                     $q->where('nome', 'like', '%'.$this->busca.'%');
                     $q->orWhere($this->aba === 'tomadores' ? 'documento' : 'codigo', 'like', '%'.$this->busca.'%');

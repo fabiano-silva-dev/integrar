@@ -247,6 +247,19 @@ class AnaliseFiscalService
         ];
     }
 
+    public function filtrarTomador(\Illuminate\Database\Eloquent\Builder $query, ?string $busca): void
+    {
+        $busca = trim((string) $busca);
+        if ($busca === '') return;
+        $query->where(function ($q) use ($busca) {
+            $q->where('nome_destinatario', 'like', '%'.$busca.'%');
+            if (preg_match('/^[\d.\-\/\s]+$/D', $busca)) {
+                $digits = preg_replace('/\D/', '', $busca);
+                if ($digits !== '') $q->orWhereRaw("REPLACE(REPLACE(REPLACE(cnpj_destinatario, '.', ''), '/', ''), '-', '') LIKE ?", ['%'.$digits.'%']);
+            }
+        });
+    }
+
     public function queryDocumentos(
         int $empresaId,
         int $portalId,

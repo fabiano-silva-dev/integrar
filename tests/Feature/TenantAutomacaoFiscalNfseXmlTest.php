@@ -281,6 +281,34 @@ class TenantAutomacaoFiscalNfseXmlTest extends TestCase
         ]);
     }
 
+    public function test_completa_endereco_por_xml_local_localizando_nome_sem_cpf_na_listagem(): void
+    {
+        $doc = $this->documentoComAcessoPortal();
+        $tomador = new \App\Models\Nfse\Tomador(['documento' => '52998224725', 'nome' => 'Pessoa Teste', 'ativo' => true, 'numero' => '10']);
+        $tomador->empresa_operadora_id = $this->operadora->id;
+        $tomador->empresa_id = $this->empresa->id;
+        $tomador->save();
+        $doc->update(['entrada_saida' => 'S', 'nome_destinatario' => 'Pessoa Teste']);
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$doc->chave_acesso.'"><emit><CNPJ>16679526000180</CNPJ></emit><DPS><infDPS><tpAmb>1</tpAmb><toma><CPF>52998224725</CPF><end><endNac><cMun>4308003</cMun><CEP>97220000</CEP></endNac><xLgr>Rua Teste</xLgr><nro>10</nro><xBairro>Centro</xBairro></end></toma></infDPS></DPS></infNFSe></NFSe>';
+        app(NfseXmlDownloadService::class)->persistirXml($doc, $xml, 'portal-nacional-nfse');
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class, fn ($mock) => $mock->shouldNotReceive('baixarXml'));
+        $ret = app(\App\Services\Nfse\CompletarEnderecoTomadorNfse::class)->processar($this->operadora->id, $this->empresa->id, $this->user->id, $tomador->id);
+        $this->assertSame('completo', $ret);
+        $this->assertSame('97220000', $tomador->fresh()->cep);
+        $this->assertSame('10', $tomador->fresh()->numero);
+        $this->assertSame('52998224725', preg_replace('/\D/', '', $doc->fresh()->cnpj_destinatario));
+    }
+
+    public function test_endereco_xml_recusa_homonimo_e_ambiente_homologacao(): void
+    {
+        $chave = '43080031216679526000180000000000001726066074736113';
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$chave.'"><emit><CNPJ>16679526000180</CNPJ></emit><DPS><infDPS><tpAmb>1</tpAmb><toma><CPF>52998224725</CPF><end><endNac><cMun>4308003</cMun><CEP>97220000</CEP></endNac><xLgr>Rua Teste</xLgr><nro>10</nro><xBairro>Centro</xBairro></end></toma></infDPS></DPS></infNFSe></NFSe>';
+        $service = app(\App\Services\Nfse\CompletarEnderecoTomadorNfse::class);
+        $this->assertNull($service->extrair($xml, $chave, '11144477735', '16679526000180'));
+        $this->assertNull($service->extrair($xml, $chave, '52998224725', '95591764000105'));
+        $this->assertNull($service->extrair(str_replace('<tpAmb>1', '<tpAmb>2', $xml), $chave, '52998224725', '16679526000180'));
+    }
+
     private function criarIntegracaoComCertificado(): CertificadoDigital
     {
         $path = OperadoraStorage::put(
