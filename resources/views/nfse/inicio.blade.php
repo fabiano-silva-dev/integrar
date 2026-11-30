@@ -12,7 +12,7 @@
                 <h2 class="text-xl font-bold">Selecione a empresa emissora</h2>
                 <p class="mt-2 text-gray-600">Escolha uma empresa no seletor para iniciar a emissão de NFS-e.</p>
                 @if ($contexto)
-                    <button type="button" class="mt-4 text-blue-700 font-semibold" x-data @click="$dispatch('destacar-seletor-empresa')">Selecionar empresa</button>
+                    <button type="button" class="mt-4 text-blue-700 font-semibold" x-data @click="sidebarMobileOpen = true; $nextTick(() => $dispatch('destacar-seletor-empresa'))">Selecionar empresa</button>
                     <a class="block mt-4 text-blue-700" href="{{ route('nfse.empresas', ['novo' => 1]) }}">Cadastrar empresa emissora</a>
                 @else
                     <p class="mt-2 text-gray-600">Selecione primeiro o escritório.</p>
