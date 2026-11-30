@@ -177,20 +177,15 @@ trait MenuTrait
             ],
             [
                 'id' => 'nfse-emissao',
-                'name' => 'Emissão de NFS-e',
+                'name' => 'Central de Emissão de NFS-e',
                 'icon' => 'document',
                 'items' => [
                     [
-                        'name' => 'Visão geral',
-                        'url' => route('nfse.painel'),
-                        'icon' => 'table',
-                        'active' => request()->routeIs('nfse.painel'),
-                    ],
-                    [
-                        'name' => 'Central de emissão',
-                        'url' => route('nfse.central'),
+                        'name' => 'Central de Emissão de NFS-e',
+                        'url' => route('nfse.inicio'),
                         'icon' => 'document',
-                        'active' => request()->routeIs('nfse.central'),
+                        'active' => request()->routeIs('nfse.*'),
+                        'nova_aba' => true,
                     ],
                 ],
             ],
