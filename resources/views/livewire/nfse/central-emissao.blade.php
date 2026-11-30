@@ -1,21 +1,16 @@
 <div class="mx-auto {{ $aba === 'importar' ? 'w-full max-w-none p-2 md:p-3' : 'max-w-7xl p-6' }}">
     @include('livewire.nfse.partials.mascara-moeda')
     <div class="bg-white rounded-lg shadow-md {{ $aba === 'importar' ? 'p-3 md:p-4' : 'p-6' }}">
-        <div class="flex flex-wrap justify-between items-center gap-2"><h1 class="text-2xl font-bold text-gray-800">Emissão de NFS-e</h1><a href="{{ route('nfse.painel') }}" class="text-blue-600">Visão geral do escritório</a></div>
+        <div class="flex flex-wrap justify-between items-center gap-2"><h1 class="text-2xl font-bold text-gray-800">{{ ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'][$aba] ?? 'Emissão de NFS-e' }}</h1><a href="{{ route('nfse.painel') }}" class="text-blue-600">Visão geral do escritório</a></div>
         <p class="text-gray-600 mt-1">Prepare a nota, confira os dados e emita.</p>
         @if($empresa && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
             <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-600 text-sm">Perfis tributários da empresa e dos serviços</a>
         @endif
         @if (!$empresa)
-            <p class="mt-4 border border-gray-200 rounded-md bg-gray-50 p-3">Selecione o escritório e a empresa prestadora no cabeçalho.</p>
+            <p class="mt-4 border border-gray-200 rounded-md bg-gray-50 p-3">Selecione o escritório e a empresa emissora no menu lateral.</p>
         @else
             <div class="mt-4 border border-gray-200 rounded-md bg-gray-50 p-3">
                 <strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}
-            </div>
-            <div class="flex flex-wrap gap-2 mt-4 border-b border-gray-200 pb-3">
-                @foreach (['notas' => 'Central de emissão', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'] as $chave => $rotulo)
-                    <button type="button" wire:click="mudarAba('{{ $chave }}')" class="px-4 py-2 rounded-lg {{ $aba === $chave ? 'bg-blue-600 text-white' : 'bg-gray-50 text-gray-700' }}">{{ $rotulo }}</button>
-                @endforeach
             </div>
             @if (session('nfse_mensagem') && ! $errors->any())
                 <p role="status" class="mt-4 text-sm text-gray-800">{{ session('nfse_mensagem') }}</p>
