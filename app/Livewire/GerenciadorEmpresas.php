@@ -33,6 +33,9 @@ class GerenciadorEmpresas extends Component
 
     protected $layout = 'components.layouts.app';
 
+    #[\Livewire\Attributes\Locked]
+    public bool $contextoNfse = false;
+
     public $nome = '';
     public $razao_social = '';
     public $nome_fantasia = '';
@@ -129,7 +132,8 @@ class GerenciadorEmpresas extends Component
         $this->limparFormulario();
         $this->modalCadastroAberto = false;
         $this->limparCertificado();
-        if (request()->routeIs('nfse.empresas') && request()->boolean('novo')) {
+        $this->contextoNfse = request()->routeIs('nfse.empresas');
+        if ($this->contextoNfse && request()->boolean('novo')) {
             $this->novaEmpresa();
             return;
         }
