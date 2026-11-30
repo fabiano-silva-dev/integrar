@@ -12,6 +12,8 @@ Route::get('/', function () {
 
 // Rotas protegidas por autenticação
 Route::middleware(['auth'])->group(function () {
+    Route::view('/nfse/inicio', 'nfse.inicio')->name('nfse.inicio');
+    Route::get('/nfse/empresas', App\Livewire\GerenciadorEmpresas::class)->name('nfse.empresas');
     Route::get('/nfse', App\Livewire\Nfse\CentralEmissao::class)->name('nfse.central');
     Route::get('/nfse/visao-geral', App\Livewire\Nfse\Painel::class)->name('nfse.painel');
     Route::get('/nfse/acessos', App\Livewire\Nfse\Acessos::class)->name('nfse.acessos');
