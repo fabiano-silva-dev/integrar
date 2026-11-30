@@ -103,7 +103,7 @@ jobs:
       - name: Autenticação Web NFS-e e isolamento entre empresas
         run: php artisan test --filter=NfseValidacaoPortalTenantTest
       - name: Testes PHP
-        run: php artisan test --exclude-filter='Tests\\Feature\\Auth\\|Tests\\Feature\\ProfileTest|Tests\\Feature\\ExampleTest'
+        run: php artisan test
 
   frontend:
     runs-on: ubuntu-latest

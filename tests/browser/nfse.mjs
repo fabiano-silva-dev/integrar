@@ -42,7 +42,8 @@ try {
     // O teste não solicita login ao portal: credenciais acima são exclusivamente fictícias.
 
     await page.goto(base + '/nfse');
-    await ui(() => page.getByRole('button', { name: 'Tomadores', exact: true }).click());
+    await page.locator('aside nav').getByRole('link', { name: 'Tomadores', exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get('aba') === 'tomadores');
     await ui(() => page.getByRole('button', { name: '+ Novo tomador', exact: true }).click());
     await page.locator('[wire\\:model\\.blur="form.documento"]').fill('11144477735');
     await field('form.nome').fill('Tomador fictício B');
@@ -52,7 +53,8 @@ try {
     await field('form.nome').fill('Tomador fictício B revisado');
     await ui(() => page.getByRole('button', { name: 'Salvar', exact: true }).click());
     await screen('tomador-cadastrado-editado');
-    await ui(() => page.getByRole('button', { name: 'Serviços', exact: true }).click());
+    await page.locator('aside nav').getByRole('link', { name: 'Serviços', exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get('aba') === 'servicos');
     await ui(() => page.getByRole('button', { name: '+ Novo serviço', exact: true }).click());
     await field('form.nome').fill('Serviço fictício B');
     await field('form.descricao').fill('Descrição fictícia para testar códigos fiscais.');
@@ -88,7 +90,7 @@ try {
     await page.getByLabel('Valor (R$)', { exact: true }).fill('45000');
     await screen('nota-tributacao-automatica');
     await ui(() => page.getByRole('button', { name: 'Salvar rascunho', exact: true }).click());
-    await page.getByText('Rascunho salvo localmente', { exact: true }).waitFor();
+    await page.getByText('Rascunho salvo no IntegraExpert. Ainda não conferido no portal.', { exact: true }).waitFor();
     await screen('rascunho-local');
     await ui(() => page.getByRole('button', { name: 'Editar competência e valor', exact: true }).click());
     assert.equal(await page.getByLabel('Valor (R$)', { exact: true }).inputValue(), '450,00');
@@ -97,7 +99,8 @@ try {
     await ui(() => page.getByRole('button', { name: 'Voltar à listagem', exact: true }).click());
     await screen('central-estados');
 
-    await ui(() => page.getByRole('button', { name: 'Importar planilha', exact: true }).click());
+    await page.locator('aside nav').getByRole('link', { name: 'Importar planilha', exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get('aba') === 'importar');
     await page.locator('input[type="file"]').setInputFiles(path.join(dir, 'planilha.xlsx'));
     await page.getByText('Mapeamento de colunas', { exact: true }).waitFor();
     await ui(() => field('config.coluna_servico').selectOption('2'));
@@ -109,7 +112,8 @@ try {
     await page.getByText('1 rascunhos gerados. Nenhuma nota transmitida.', { exact: true }).waitFor();
     await screen('importacao-parcial');
 
-    await ui(() => page.getByRole('button', { name: 'Recorrências', exact: true }).click());
+    await page.locator('aside nav').getByRole('link', { name: 'Recorrências', exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get('aba') === 'recorrencias');
     await ui(() => page.getByRole('button', { name: '+ Novo contrato', exact: true }).click());
     await field('form.referencia').fill('RECORRENCIA-FICTICIA');
     await ui(() => page.getByPlaceholder('Busque pelo nome ou documento', { exact: true }).fill('fictício'));
@@ -128,7 +132,8 @@ try {
     await screen('recorrencia-gerada');
     assert(await page.getByRole('button', { name: 'Gerar rascunhos aptos', exact: true }).isDisabled());
 
-    await ui(() => page.getByRole('button', { name: 'Conferência e lotes', exact: true }).click());
+    await page.locator('aside nav').getByRole('link', { name: 'Conferência e lotes', exact: true }).click();
+    await page.waitForURL(url => url.searchParams.get('aba') === 'conferencia');
     await ui(() => page.getByRole('button', { name: 'Selecionar todos os rascunhos do filtro (até 200)', exact: true }).click());
     await ui(() => page.getByRole('button', { name: 'Preparar lote', exact: true }).click());
     await page.getByText('Preparado — não transmitido', { exact: true }).waitFor();

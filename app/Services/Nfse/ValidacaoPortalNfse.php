@@ -20,7 +20,8 @@ class ValidacaoPortalNfse
 
     public function entradaParaNota(int $empresaId): array
     {
-        $empresa = $this->acessos->empresa($empresaId);
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $empresa = $this->acessos->empresaIndividual($empresaId);
         [$a, $c] = $this->resolver($empresa, auth()->id());
         $entrada = ['mode' => $a->modo, 'companyDocument' => $a->documento_prestador,
             'loginDocument' => $c ? preg_replace('/\D/', '', (string) $c->documento_titular) : $a->usuario_criptografado];
@@ -40,7 +41,7 @@ class ValidacaoPortalNfse
 
     public function solicitar(int $empresaId): ValidacaoPortal
     {
-        $empresa = $this->acessos->empresa($empresaId);
+        $empresa = $this->acessos->empresaIndividual($empresaId);
         $limite = 'nfse-portal:'.$empresa->empresa_operadora_id;
         if (RateLimiter::tooManyAttempts($limite, 5)) {
             $this->falhar('Limite de testes atingido. Aguarde um minuto.');
@@ -160,7 +161,7 @@ class ValidacaoPortalNfse
     private function resolver(Empresa $empresa, int $usuarioId): array
     {
         $u = User::find($usuarioId);
-        if (! $u || ! $u->podeAcessarSistema() || ! ($u->isSuperAdmin() || $u->isEscritorioAdmin() || $u->isGerente())
+        if (! $u || ! $u->podeAcessarSistema() || ! in_array($u->role, ['operador', 'admin', 'gerente', 'super_admin'], true)
             || (! $u->isSuperAdmin() && (int) $u->empresa_operadora_id !== (int) $empresa->empresa_operadora_id)
             || ! EmpresasOperadora::whereKey($empresa->empresa_operadora_id)->where('ativo', true)->exists()) {
             $this->falhar('Permissão para testar acesso indisponível.');

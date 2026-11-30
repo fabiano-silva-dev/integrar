@@ -6,6 +6,7 @@ use App\Livewire\Nfse\CentralEmissao;
 use App\Models\Empresa;
 use App\Models\EmpresasOperadora;
 use App\Models\Nfse\Nota;
+use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\Tomador;
 use App\Models\User;
 use App\Services\Nfse\PreparacaoNfse;
@@ -88,11 +89,12 @@ class NfsePreparacaoTenantTest extends TestCase
         $this->service->salvarTomador($this->empresa->id, $tomador->id, ['documento' => $tomador->documento, 'nome' => 'Alterado', 'ativo' => true]);
     }
 
-    public function test_operador_nao_habilita_preparo(): void
+    public function test_operador_habilita_preparo_sem_permissao_administrativa(): void
     {
         $this->actingAs($this->operador);
-        $this->expectException(HttpException::class);
         $this->habilitar();
+        $this->assertTrue((bool) Configuracao::daEmpresa($this->empresa)->value('habilitado_preparo'));
+        $this->assertFalse($this->service->podeConfigurar());
     }
 
     public function test_rascunho_exige_habilitacao(): void

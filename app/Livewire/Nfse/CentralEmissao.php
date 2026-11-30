@@ -503,7 +503,7 @@ class CentralEmissao extends Component
         $this->resetValidation();
         session()->forget('nfse_mensagem');
         try {
-            if ($conferir && $preparo->podeConfigurar()) {
+            if ($conferir && $preparo->podeEmitir()) {
                 $tributacao = $portal->validarTributacao($this->nota['tributacao'] ?? [], true);
                 if (filled($this->nota['servico_id'] ?? null) && filled($this->nota['competencia'] ?? null)) {
                     app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, (int) $this->nota['servico_id'], (string) $this->nota['competencia'], $tributacao);
@@ -512,7 +512,7 @@ class CentralEmissao extends Component
             }
             $registro = $preparo->salvarRascunho($empresa->id, $this->intencao, $this->nota, $this->notaId, $this->notaVersao);
             $this->carregarNota($registro);
-            if (! $conferir || ! $preparo->podeConfigurar()) {
+            if (! $conferir || ! $preparo->podeEmitir()) {
                 session()->flash('nfse_mensagem', 'Rascunho salvo no IntegraExpert. Ainda não conferido no portal.');
 
                 return;

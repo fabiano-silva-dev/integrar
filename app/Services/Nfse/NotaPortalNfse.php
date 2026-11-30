@@ -75,7 +75,8 @@ class NotaPortalNfse
     public function executar(int $empresaId, int $notaId, string $acao, int $versao): Nota
     {
         abort_unless(in_array($acao, ['salvar', 'emitir'], true), 422);
-        $empresa = app(AcessoEmissaoNfse::class)->empresa($empresaId);
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
         $nota = Nota::daEmpresa($empresa)->findOrFail($notaId);
         $tributacao = $this->validarTributacao($nota->snapshot['tributacao'] ?? [], true);
         app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacao);

@@ -37,7 +37,7 @@ class PerfisTributariosNfse
 
     public function cadastrar(int $empresaId, ?int $servicoId, string $vigencia, array $dados, ?int $versaoRevisada = null, ?int $versaoIndopRevisada = null, bool $separarEscopos = false, bool $somenteEmpresa = false): PerfilTributario
     {
-        $empresa = $this->acessos->empresa($empresaId);
+        $empresa = $this->acessos->empresaIndividual($empresaId);
         $somenteEmpresa = $separarEscopos && $somenteEmpresa && $servicoId === null;
         Validator::make(['vigencia' => $vigencia], ['vigencia' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D']])->validate();
         if ($separarEscopos && $servicoId !== null) {
@@ -138,6 +138,7 @@ class PerfisTributariosNfse
             $perfil->empresa_operadora_id = $empresa->empresa_operadora_id;
             $perfil->empresa_id = $empresa->id;
             $perfil->save();
+            app(HistoricoNfse::class)->registrar($empresa, 'criar_perfil', 'perfil_tributario', $perfil->id, ['vigencia' => $data, 'escopo' => $escopo, 'dados' => $perfil->dados]);
 
             return $perfil;
         });
@@ -261,7 +262,7 @@ class PerfisTributariosNfse
 
     public function vigente(Empresa $empresa, Nota $nota): ?PerfilTributario
     {
-        $empresa = $this->acessos->empresa($empresa->id);
+        $empresa = $this->acessos->empresaIndividual($empresa->id);
         abort_unless((int) $nota->empresa_id === $empresa->id && (int) $nota->empresa_operadora_id === (int) $empresa->empresa_operadora_id, 403);
         $base = PerfilTributario::daEmpresa($empresa)->where('vigencia', '<=', $nota->competencia->toDateString());
         // Um perfil específico, mesmo incompleto/incompatível, nunca cai silenciosamente no geral.

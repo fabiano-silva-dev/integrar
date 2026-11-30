@@ -6,7 +6,7 @@
     @php
         $portal = $notaSalva->portal ?? [];
         $editavel = $notaSalva->status === 'rascunho' && !$notaSalva->lote_id && !in_array($portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true);
-        $podeEmitir = $editavel && ($portal['estado'] ?? '') === 'salva' && ($portal['versao'] ?? null) === $notaVersao && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar();
+        $podeEmitir = $editavel && ($portal['estado'] ?? '') === 'salva' && ($portal['versao'] ?? null) === $notaVersao && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir();
     @endphp
     <div class="mt-4 space-y-4">
         <p role="status" class="font-semibold text-gray-700">{{ $notaSalva->situacaoOperacional() }}</p>

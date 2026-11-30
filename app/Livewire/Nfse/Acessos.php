@@ -16,6 +16,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class Acessos extends Component
 {
+    use \Livewire\WithFileUploads;
+
+    public $arquivoCertificado = null;
+
     protected $layout = 'components.layouts.app';
     #[Locked]
     public ?int $empresaId = null;
@@ -27,9 +31,9 @@ class Acessos extends Component
 
     public function mount(): void
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
         if ($id = session('empresa_selecionada_id')) {
-            $empresa = app(AcessoEmissaoNfse::class)->empresa((int) $id);
+            $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id);
             $this->empresaId = $empresa->id;
             $r = AcessoEmissao::daEmpresa($empresa)->first(['modo', 'canal', 'certificado_digital_id', 'procuracao_ate']);
             if ($r) {
@@ -54,7 +58,7 @@ class Acessos extends Component
 
     public function salvar(#[\SensitiveParameter] string $login = '', #[\SensitiveParameter] string $senha = ''): bool
     {
-        abort_unless($this->empresaId, 422);
+        abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
         $salvo = app(AcessoEmissaoNfse::class)->salvar($this->empresaId, [
             'modo' => $this->modo, 'canal' => $this->canal, 'certificado_digital_id' => $this->certificadoId ?: null,
             'login' => $login, 'senha' => $senha, 'procuracao_ate' => $this->procuracaoAte ?: null,
@@ -65,16 +69,45 @@ class Acessos extends Component
         return true;
     }
 
+    private function empresaAtual(): \App\Models\Empresa
+    {
+        abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
+        return app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId);
+    }
+
+    public function enviarCertificado(#[\SensitiveParameter] string $senha): void
+    {
+        $empresa = $this->empresaAtual();
+        abort_unless($this->modo === 'certificado_proprio' || ($this->modo === 'certificado_representante' && app(PreparacaoNfse::class)->podeConfigurar()), 403);
+        $this->validate(['arquivoCertificado' => 'required|file|extensions:pfx,p12|max:5120']);
+        $service = app(\App\Services\AutomacaoFiscal\CertificadoDigitalService::class);
+        try {
+            $metadados = $service->extrairMetadados(file_get_contents($this->arquivoCertificado->getRealPath()), $senha);
+            if ($this->modo === 'certificado_proprio' && preg_replace('/\D/', '', (string) $metadados['documento_titular']) !== preg_replace('/\D/', '', (string) $empresa->cnpj)) {
+                $this->addError('arquivoCertificado', 'O certificado deve pertencer à empresa selecionada.');
+                return;
+            }
+            $certificado = $service->armazenar($this->arquivoCertificado, $senha, 'A1 '.$empresa->nome, (int) $empresa->empresa_operadora_id, $this->modo === 'certificado_proprio' ? $empresa->id : null);
+            $this->certificadoId = $certificado->id;
+            app(\App\Services\Nfse\HistoricoNfse::class)->registrar($empresa, 'cadastrar_certificado', 'certificado', $certificado->id, $certificado->only(['nome', 'valido_ate', 'documento_titular']));
+            $this->arquivoCertificado = null;
+            session()->flash('nfse_acesso_mensagem', 'Certificado cadastrado. Salve a configuração de acesso.');
+        } catch (\RuntimeException $e) {
+            $this->addError('arquivoCertificado', 'Não foi possível validar o certificado. Confira o arquivo, a senha e a validade.');
+        }
+    }
+
     public function testarPortal(): void
     {
-        abort_unless($this->empresaId, 422);
+        abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
         app(ValidacaoPortalNfse::class)->solicitar($this->empresaId);
         session()->flash('nfse_acesso_mensagem', 'Teste de acesso solicitado. Aguarde o resultado abaixo.');
     }
 
     public function diagnosticar(string $ambiente, string $chave): void
     {
-        abort_unless($this->empresaId, 422);
+        abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         $registro = app(DiagnosticoApiNfse::class)->executar($this->empresaId, $ambiente, trim($chave));
         session()->flash('nfse_acesso_mensagem', match ($registro->status) {
             'consulta_confirmada' => 'Consulta confirmada para o prestador. Não comprova autorização de emissão.',
@@ -86,9 +119,9 @@ class Acessos extends Component
 
     public function baixarLog(string $tipo, int $id): StreamedResponse
     {
-        abort_unless($this->empresaId, 422);
+        abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
         abort_unless((int) session('empresa_selecionada_id') === $this->empresaId, 403);
-        $empresa = app(AcessoEmissaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId);
         $registro = match ($tipo) {
             'portal' => ValidacaoPortal::daEmpresa($empresa)->find($id),
             'api' => DiagnosticoAcesso::daEmpresa($empresa)->find($id),
@@ -103,8 +136,8 @@ class Acessos extends Component
 
     public function render()
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
-        $empresa = $this->empresaId ? app(AcessoEmissaoNfse::class)->empresa($this->empresaId) : null;
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $empresa = $this->empresaId ? app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId) : null;
         $certificados = $empresa ? app(AcessoEmissaoNfse::class)->certificados($empresa, $this->modo)->orderBy('nome')->get(['id', 'nome', 'valido_ate']) : collect();
         $status = $empresa ? AcessoEmissao::daEmpresa($empresa)->first() : null;
         $mesmoModo = $status && $status->modo === $this->modo && $status->documento_prestador === preg_replace('/\D/', '', (string) $empresa->cnpj);

@@ -99,6 +99,17 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->nota->save();
     }
 
+    public function test_operador_emite_apenas_com_resumo_revisado_em_transporte_simulado(): void
+    {
+        auth()->user()->update(['role' => 'operador']);
+        $this->assertTrue(app(PreparacaoNfse::class)->podeEmitir());
+        $this->assertFalse(app(PreparacaoNfse::class)->podeConfigurar());
+        $this->pronta();
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturn(['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'issued' => true, 'key' => str_repeat('1', 50)]);
+        $nota = app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'emitir', (int) $this->nota->versao);
+        $this->assertSame('emitida', $nota->portal['estado']);
+    }
+
     public function test_salvar_confirma_rascunho_externo_e_preserva_identificador(): void
     {
         $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturnUsing(function ($entrada, $evento) {

@@ -17,6 +17,14 @@
                     <p class="text-amber-800 font-medium">Nenhuma configuração cadastrada para este prestador.</p>
                 @endif
             </div>
+            @if(str_starts_with($modo, 'certificado_') && ($modo === 'certificado_proprio' || app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar()))
+                <details class="mt-4 border rounded-lg p-4"><summary class="cursor-pointer font-semibold">Cadastrar certificado A1</summary>
+                    <form class="mt-3 space-y-3" x-on:submit.prevent="const senha=$refs.senhaA1.value; $refs.senhaA1.value=''; $wire.enviarCertificado(senha)">
+                        <x-zona-upload input-id="nfse-certificado-upload" wire:model="arquivoCertificado" accept=".pfx,.p12" formato="PFX ou P12 · até 5 MB" :nome-arquivo="$arquivoCertificado?->getClientOriginalName()" />
+                        @if($arquivoCertificado)<label class="block text-sm">Senha do certificado<input x-ref="senhaA1" type="password" autocomplete="new-password" required class="block w-full rounded-md border-gray-300"></label><button class="bg-indigo-600 text-white rounded-lg px-4 py-2" wire:loading.attr="disabled">Cadastrar certificado</button>@endif
+                    </form>
+                </details>
+            @endif
             <form wire:key="acesso-form-{{ $modo }}-{{ (int)$credenciaisSalvas }}" x-data="{ trocar: false }" x-on:submit.prevent="const u=$refs.login?.disabled ? '' : ($refs.login?.value || ''); const p=$refs.senha?.disabled ? '' : ($refs.senha?.value || ''); if($refs.login) $refs.login.value=''; if($refs.senha) $refs.senha.value=''; $wire.salvar(u,p).then(ok => { if(ok === true) trocar=false })" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4" autocomplete="off">
                 <label class="block text-sm">Modalidade de acesso<select wire:model.live="modo" class="w-full rounded-md border-gray-300"><option value="certificado_proprio">Certificado A1 da empresa</option><option value="certificado_representante">Certificado A1 do contador/escritório (representação)</option><option value="senha_propria">Usuário e senha do prestador</option><option value="senha_representante">Usuário e senha do representante</option></select></label>
                 <label class="block text-sm">Canal de acesso<select wire:model.live="canal" class="w-full rounded-md border-gray-300">@if(str_starts_with($modo,'certificado_'))<option value="api">API nacional</option>@endif<option value="portal">Emissor Web</option></select></label>
@@ -76,7 +84,7 @@
             <div class="mt-6 border-t pt-4">
                 <h2 class="text-lg font-bold">Diagnóstico de acesso à API (somente consulta)</h2>
                 <p class="text-sm text-gray-600">Usa a configuração já salva. Informe uma chave de NFS-e conhecida, emitida pelo prestador selecionado, no ambiente correspondente. O teste não emite, cancela ou importa documentos; não comprova poderes de emissão.</p>
-                @if(config('automacao_fiscal.nfse_diagnostico_api_enabled', false) && $acessoPronto && $status?->canal === 'api')
+                @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar() && config('automacao_fiscal.nfse_diagnostico_api_enabled', false) && $acessoPronto && $status?->canal === 'api')
                     <form x-data="{}" x-on:submit.prevent="const a=$refs.ambiente.value; const k=$refs.chave.value; if(confirm('Consultar uma NFS-e existente no ambiente selecionado, sem emitir documentos?')) { $refs.chave.value=''; $wire.diagnosticar(a,k) }" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
                         <label class="text-sm">Ambiente<select x-ref="ambiente" class="w-full rounded-md border-gray-300"><option value="restrita">Produção restrita (testes)</option><option value="producao">Produção (somente leitura)</option></select></label>
                         <label class="text-sm">Chave de acesso<input x-ref="chave" required pattern="[0-9]{50}" maxlength="50" inputmode="numeric" class="w-full rounded-md border-gray-300"></label>

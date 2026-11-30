@@ -2,7 +2,7 @@
     <div class="bg-white rounded-lg shadow-md p-6">
         <div class="flex flex-wrap justify-between gap-3">
             <h1 class="text-2xl font-bold">Perfis tributários de NFS-e</h1>
-            <a href="{{ route('nfse.homologacao') }}" class="text-blue-600">Homologação</a>
+            @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())<a href="{{ route('nfse.homologacao') }}" class="text-blue-600">Homologação</a>@endif
         </div>
         <p class="mt-2 text-gray-600">Cadastre primeiro o perfil da empresa (regime e apuração). Depois, cadastre as regras por serviço. A emissão pelo portal combina os dados vigentes do prestador e do serviço; sem regra específica utiliza os padrões declarados no perfil geral.</p>
         <p class="mt-3 bg-amber-50 border border-amber-300 rounded-md p-3 text-sm text-amber-900">Cadastro declaratório. Não há cálculo automático, validação oficial de CST/cClassTrib ou emissão de produção. Casos fora do gerador simplificado permanecem bloqueados.</p>
@@ -129,7 +129,7 @@
             @forelse($perfis as $p)
                 @php($impedimentos = app(\App\Services\Nfse\PerfisTributariosNfse::class)->impedimentos($p,$cfg))
                 <div wire:key="perfil-{{ $p->id }}" class="border-b p-3 text-sm">
-                    <div class="flex flex-wrap justify-between gap-2"><strong>#{{ $p->id }} · {{ $p->servico_id ? ($servicos->firstWhere('id',$p->servico_id)?->nome ?? 'Serviço #'.$p->servico_id) : 'Padrão da empresa' }} · {{ $p->vigencia->format('m/Y') }}</strong><button type="button" wire:click="copiar({{ $p->id }})" class="text-blue-600">Copiar para nova vigência</button></div>
+                    <div class="flex flex-wrap justify-between gap-2"><strong>#{{ $p->id }} · {{ $p->servico_id ? ($servicos->firstWhere('id',$p->servico_id)?->nome ?? 'Serviço #'.$p->servico_id) : 'Padrão da empresa' }} · {{ $p->vigencia->format('m/Y') }}</strong>@if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeGerenciarPerfis())<button type="button" wire:click="copiar({{ $p->id }})" class="text-blue-600">Copiar para nova vigência</button>@endif</div>
                     <p>{{ $p->dados['regime'] }} @if(isset($p->dados['iss'])) · ISS {{ $p->dados['iss'] }} · IBS/CBS {{ $p->dados['ibscbs'] }} @else · Perfil exclusivo do prestador @endif @if(filled($p->dados['cst'] ?? null)) · CST {{ $p->dados['cst'] }} / {{ $p->dados['cclass_trib'] }} @endif</p>
                     @if($ref = $referencias->get($p->classificacao_catalogo_id))
                         <p class="text-gray-600">Referência registrada: {{ $ref->versao }} ({{ $ref->fonte }}, {{ $ref->publicada_em }}) — {{ $ref->descricao }}</p>

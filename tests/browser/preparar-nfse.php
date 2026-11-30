@@ -21,9 +21,18 @@ $s = $prep->salvarServico($emp->id, null, ['codigo' => '1', 'nome' => 'Consultor
 $perfis = app(App\Services\Nfse\PerfisTributariosNfse::class);
 $perfis->cadastrar($emp->id, null, '2026-11', ['regime' => 'normal', 'regime_especial' => 'nao', 'fundamento' => 'Cenário sintético sem validade fiscal.'], null, null, true, true);
 $perfis->cadastrar($emp->id, $s->id, '2026-11', ['municipio_prestacao' => '4316907', 'iss' => 'tributado', 'iss_retido' => 'nao', 'deducoes_beneficios' => 'nao', 'retencoes' => array_fill_keys(['irrf', 'pis', 'cofins', 'csll', 'inss'], 'nao'), 'ibscbs' => 'dispensado', 'percentuais_tributos' => ['pTotTribFed' => '1.00', 'pTotTribEst' => '0.00', 'pTotTribMun' => '2.00'], 'fundamento' => 'Cenário sintético sem validade fiscal.'], null, null, true);
+$usuarios = [];
+foreach (['operador', 'gerente', 'super_admin'] as $papel) {
+    $usuarios[$papel] = App\Models\User::factory()->create(['name' => ucfirst($papel).' de homologação', 'email' => $papel.'-'.Illuminate\Support\Str::uuid().'@example.test', 'password' => Illuminate\Support\Facades\Hash::make('HomologacaoLocal2026!'), 'role' => $papel, 'empresa_operadora_id' => $papel === 'super_admin' ? null : $op->id]);
+}
+$key = openssl_pkey_new(['private_key_bits' => 2048]);
+$csr = openssl_csr_new(['commonName' => 'Prestador ficticio A:11222333000181'], $key);
+$cert = openssl_csr_sign($csr, null, $key, 10);
+openssl_pkcs12_export($cert, $pfx, $key, 'SenhaFicticiaA1');
+file_put_contents($destino.'/certificado-ficticio.pfx', $pfx);
 $book = new PhpOffice\PhpSpreadsheet\Spreadsheet;
 $book->getActiveSheet()->fromArray([['CPF', 'Valor', 'Servico', 'Descricao'], ['52998224725', 610.25, '1', 'Importação fictícia A'], ['', 25, '1', 'Linha incompleta']]);
 (new PhpOffice\PhpSpreadsheet\Writer\Xlsx($book))->save($destino.'/planilha.xlsx');
 $book->disconnectWorksheets();
-file_put_contents($destino.'/fixtures.json', json_encode(['email' => $user->email, 'empresa' => $emp->id, 'outra_empresa' => $emp2->id, 'servico' => $s->id, 'tomador' => $t->id], JSON_THROW_ON_ERROR));
+file_put_contents($destino.'/fixtures.json', json_encode(['email' => $user->email, 'empresa' => $emp->id, 'outra_empresa' => $emp2->id, 'servico' => $s->id, 'tomador' => $t->id, 'operadora' => $op->id, 'operador_email' => $usuarios['operador']->email, 'gerente_email' => $usuarios['gerente']->email, 'super_admin_email' => $usuarios['super_admin']->email, 'perfil' => App\Models\Nfse\PerfilTributario::daEmpresa($emp)->where('escopo', 'empresa')->value('id')], JSON_THROW_ON_ERROR));
 echo "Dados fictícios preparados para o navegador.\n";

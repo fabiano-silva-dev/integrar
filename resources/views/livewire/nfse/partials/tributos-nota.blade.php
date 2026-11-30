@@ -4,7 +4,7 @@
         @if(filled($nota['servico_id'] ?? null))
             <button type="button" wire:click="aplicarPerfilNota" wire:confirm="Recarregar os parâmetros do perfil e substituir as alterações tributárias desta nota?" class="text-blue-600 text-sm">Recarregar perfil tributário</button>
         @endif
-        @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
+        @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
             <a href="{{ route('nfse.perfis-tributarios') }}" target="_blank" rel="noopener" class="text-blue-600 text-sm">Configurar perfis tributários</a>
         @endif
     </div>

@@ -37,6 +37,26 @@
             </div>
         @else
             <p class="mt-2 text-gray-600">{{ $empresa->razao_social ?: $empresa->nome }} · {{ $empresa->cnpj }}</p>
+            @php
+                $mes = request()->query('mes', now()->format('Y-m'));
+                $mes = is_string($mes) && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes) ? $mes : now()->format('Y-m');
+                $inicioNfse = app(\App\Services\Nfse\InicioNfse::class)->dados($empresa->id, $mes);
+            @endphp
+            <form method="get" class="mt-4 flex items-end gap-3"><label class="text-sm font-semibold">Competência<input type="month" name="mes" value="{{ $mes }}" class="block rounded-md border-gray-300"></label><button class="bg-indigo-600 text-white rounded-lg px-4 py-2">Atualizar indicadores</button></form>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+                @foreach($inicioNfse['indicadores'] as $rotulo => $quantidade)
+                    <div class="bg-white rounded-xl border p-4"><p class="text-sm text-gray-600">{{ $rotulo }}</p><strong class="text-2xl text-gray-900">{{ $quantidade }}</strong></div>
+                @endforeach
+            </div>
+            <section class="bg-white rounded-xl border p-5 mt-5">
+                <h2 class="font-bold text-lg">Preparação da empresa emissora</h2>
+                <ol class="mt-3 space-y-2">
+                    @foreach($inicioNfse['etapas'] as [$rotulo, $concluida, $url])
+                        <li><a class="text-indigo-700" href="{{ $url }}">{{ $loop->iteration }}. {{ $rotulo }}</a><span class="text-sm text-gray-600"> · {{ $concluida ? 'Conferido no cadastro' : 'Revisar' }}</span></li>
+                    @endforeach
+                </ol>
+                <p class="text-sm text-gray-600 mt-3">Revise os perfis de cada serviço antes de emitir. A preparação cadastral não comprova autorização fiscal.</p>
+            </section>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-4">
                 @foreach ($atalhos as $aba => $rotulo)
                     <a href="{{ route('nfse.central', ['aba' => $aba]) }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">
@@ -44,7 +64,7 @@
                         <h2 class="mt-4 font-semibold text-gray-900">{{ $rotulo }}</h2>
                     </a>
                 @endforeach
-                @if (app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
+                @if (app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
                     <a href="{{ route('nfse.empresas', ['empresa' => $empresa->id, 'aba' => 'nfse']) }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">Configurações fiscais</a>
                     <a href="{{ route('nfse.acessos') }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">Certificados e acessos</a>
                 @endif

@@ -21,6 +21,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->web(append: [
             \App\Http\Middleware\SetOperadoraContext::class,
+            \App\Http\Middleware\SelecionarEmpresaNfse::class,
         ]);
         
         // Registrar o middleware de proxy

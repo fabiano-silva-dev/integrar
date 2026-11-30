@@ -103,11 +103,14 @@ class NfseAcessoSimulacaoTenantTest extends TestCase
         $this->acesso->salvar($this->empresa->id, ['modo' => 'certificado_representante', 'canal' => 'portal', 'certificado_digital_id' => $cert->id]);
     }
 
-    public function test_operador_nao_configura_credenciais(): void
+    public function test_operador_configura_credenciais_protegidas(): void
     {
         $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]));
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
-        $this->acesso->salvar($this->empresa->id, ['modo' => 'senha_propria', 'canal' => 'portal']);
+        $r = $this->acesso->salvar($this->empresa->id, ['modo' => 'senha_propria', 'canal' => 'portal', 'login' => '11222333000181', 'senha' => 'Ficticia123']);
+        $this->assertSame('pendente', $r->status_validacao);
+        $this->assertNotSame('Ficticia123', $r->getRawOriginal('senha_criptografada'));
+        $this->assertArrayNotHasKey('senha_criptografada', $r->toArray());
+        $this->assertFalse(app(PreparacaoNfse::class)->podeConfigurar());
     }
 
     public function test_simulacao_mista_idempotente_e_sem_mudar_notas(): void

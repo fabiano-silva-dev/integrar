@@ -54,6 +54,23 @@ class NfseValidacaoPortalTenantTest extends TestCase
         $this->service->processar((int) $this->empresa->empresa_operadora_id, $this->empresa->id, $r->id);
     }
 
+    public function test_worker_aceita_operador_e_revalida_atividade_antes_do_acesso(): void
+    {
+        $this->admin->update(['role' => 'operador']);
+        $this->salvar();
+        $r = $this->service->solicitar($this->empresa->id);
+        $this->runner->shouldReceive('testar')->once()->andReturn(['code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true, 'representationConfirmed' => false]);
+        $this->processar($r);
+        $this->assertSame('confirmada', $r->refresh()->status);
+        $this->actingAs($this->admin);
+        $this->salvar();
+        $r2 = $this->service->solicitar($this->empresa->id);
+        $this->admin->update(['ativo' => false]);
+        $this->processar($r2);
+        $this->assertSame('config_alterada', $r2->refresh()->status);
+        $this->assertSame('CONFIG_INVALIDA', $r2->diagnostico_tecnico['codigo']);
+    }
+
     public function test_senha_propria_teste_em_fila_sem_segredos_e_idempotente(): void
     {
         $this->salvar();

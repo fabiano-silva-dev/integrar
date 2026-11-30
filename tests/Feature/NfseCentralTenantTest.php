@@ -1,0 +1,276 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Livewire\GerenciadorEmpresas;
+use App\Livewire\Nfse\Acessos;
+use App\Livewire\Nfse\GestaoPerfis;
+use App\Livewire\Nfse\PerfisTributarios;
+use App\Models\Empresa;
+use App\Models\EmpresasOperadora;
+use App\Models\Nfse\Atividade;
+use App\Models\Nfse\PerfilTributario;
+use App\Models\User;
+use App\Services\Nfse\AcessoEmissaoNfse;
+use App\Services\Nfse\GestaoPerfisNfse;
+use App\Services\Nfse\InicioNfse;
+use App\Services\Nfse\PerfisTributariosNfse;
+use App\Services\Nfse\PreparacaoNfse;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+class NfseCentralTenantTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private Empresa $empresa;
+
+    private Empresa $destino;
+
+    private Empresa $externa;
+
+    private User $admin;
+
+    private User $operador;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $op = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'cnpj' => '11.222.333/0001-81', 'ativo' => true]);
+        $this->destino = Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'ativo' => true]);
+        $this->externa = Empresa::factory()->create(['empresa_operadora_id' => EmpresasOperadora::factory()->create(['ativo' => true])->id, 'ativo' => true]);
+        $this->admin = User::factory()->admin()->create(['empresa_operadora_id' => $op->id]);
+        $this->operador = User::factory()->create(['empresa_operadora_id' => $op->id, 'role' => 'operador']);
+        $this->actingAs($this->admin)->withSession(['empresa_selecionada_id' => $this->empresa->id]);
+    }
+
+    private function perfil(Empresa $empresa, string $vigencia = '2026-11', string $fundamento = 'Origem sintética'): PerfilTributario
+    {
+        return app(PerfisTributariosNfse::class)->cadastrar($empresa->id, null, $vigencia, ['regime' => 'normal', 'regime_especial' => 'nao', 'fundamento' => $fundamento], separarEscopos: true, somenteEmpresa: true);
+    }
+
+    public function test_operador_configura_empresa_e_perfil_individual(): void
+    {
+        $this->actingAs($this->operador);
+        $cfg = app(PreparacaoNfse::class)->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'normal', 'serie_dps' => '1']);
+        $this->assertTrue($cfg->habilitado_preparo);
+        $this->assertSame($this->operador->id, $this->perfil($this->empresa)->usuario_id);
+        $this->get('/nfse/acessos')->assertOk();
+        $this->get('/nfse/perfis-tributarios')->assertOk();
+        $this->get('/nfse/gerenciamento-perfis')->assertForbidden();
+        $this->get('/nfse/homologacao')->assertForbidden();
+        $this->get('/nfse/simulacoes')->assertForbidden();
+        $this->get('/nfse/fila-homologacao')->assertForbidden();
+        $this->get('/configuracoes/nfse')->assertForbidden();
+    }
+
+    public function test_operador_nao_chama_duplicacao_diretamente(): void
+    {
+        $p = $this->perfil($this->empresa);
+        $this->actingAs($this->operador);
+        Livewire::test(PerfisTributarios::class)->call('copiar', $p->id)->assertForbidden();
+        $this->assertSame(1, PerfilTributario::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_operador_nao_monta_componente_administrativo(): void
+    {
+        $this->actingAs($this->operador);
+        Livewire::test(GestaoPerfis::class)->assertForbidden();
+    }
+
+    public function test_gerente_mantem_acesso_administrativo_existente_sem_gestao_coletiva(): void
+    {
+        $this->actingAs(User::factory()->gerente()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id]));
+        $this->get('/nfse/homologacao')->assertOk();
+        $this->get('/nfse/perfis-tributarios')->assertOk();
+        $this->get('/nfse/gerenciamento-perfis')->assertForbidden();
+    }
+
+    public function test_super_admin_exige_escritorio_para_gestao(): void
+    {
+        $this->actingAs(User::factory()->superAdmin()->create());
+        $this->get('/nfse/gerenciamento-perfis')->assertForbidden();
+        $this->withSession(['operadora_context_id' => $this->empresa->empresa_operadora_id]);
+        $this->get('/nfse/gerenciamento-perfis')->assertOk();
+        $this->get('/nfse/homologacao')->assertOk();
+        $this->get('/configuracoes/nfse')->assertOk();
+    }
+
+    public function test_sem_selecao_apresenta_seletor_em_todas_as_entradas_operacionais(): void
+    {
+        session()->forget('empresa_selecionada_id');
+        foreach (['/nfse', '/nfse/acessos', '/nfse/perfis-tributarios'] as $url) {
+            $this->get($url)->assertRedirect(route('nfse.inicio'));
+        }
+        $this->get('/nfse/inicio')->assertOk()->assertSee('Selecione a empresa emissora')->assertSee('Cadastrar empresa emissora');
+        $this->get('/nfse/empresas?novo=1')->assertOk();
+    }
+
+    public function test_acesso_de_aba_antiga_nao_salva_na_empresa_anterior_nem_na_nova(): void
+    {
+        $tela = Livewire::test(Acessos::class)->set('modo', 'senha_propria')->set('canal', 'portal');
+        session(['empresa_selecionada_id' => $this->destino->id]);
+        $tela->call('salvar', '11222333000181', 'Ficticia123')->assertForbidden();
+        $this->assertDatabaseMissing('nfse_acessos_emissao', ['empresa_id' => $this->empresa->id]);
+        $this->assertDatabaseMissing('nfse_acessos_emissao', ['empresa_id' => $this->destino->id]);
+    }
+
+    public function test_perfil_de_aba_antiga_nao_abre_formulario(): void
+    {
+        $tela = Livewire::test(PerfisTributarios::class);
+        session(['empresa_selecionada_id' => $this->destino->id]);
+        $tela->call('novoPerfil')->assertForbidden();
+    }
+
+    public function test_empresa_de_outro_escritorio_nao_pode_ser_configurada(): void
+    {
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        app(PreparacaoNfse::class)->salvarConfiguracao($this->externa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'normal']);
+    }
+
+    public function test_copia_e_mesclagem_criam_nova_versao_com_previa_e_historico(): void
+    {
+        $origem = $this->perfil($this->empresa);
+        $base = $this->perfil($this->destino, fundamento: 'Base sintética');
+        $antes = $base->refresh()->getRawOriginal();
+        $gestao = app(GestaoPerfisNfse::class);
+        $previa = $gestao->previa($this->empresa->id, $origem->id, $this->destino->id, null, '2026-12', 'mesclar', $base->id);
+        $this->assertSame('Base sintética', $previa['antes']['fundamento']);
+        $this->assertSame('Origem sintética', $previa['depois']['fundamento']);
+        $novo = $gestao->executar($previa, $gestao->hash($previa));
+        $this->assertSame($this->destino->id, $novo->empresa_id);
+        $this->assertSame('Origem sintética', $novo->dados['fundamento']);
+        $this->assertSame($antes, $base->refresh()->getRawOriginal());
+        $this->assertSame(2, PerfilTributario::daEmpresa($this->destino)->count());
+        $this->assertDatabaseHas('nfse_atividades', ['acao' => 'mesclar_perfil', 'registro_id' => $novo->id, 'empresa_id' => $this->destino->id]);
+        $copy = $gestao->previa($this->empresa->id, $origem->id, $this->destino->id, null, '2027-01', 'copiar', null);
+        $this->assertSame($this->destino->id, $gestao->executar($copy, $gestao->hash($copy))->empresa_id);
+        $dup = $gestao->previa($this->empresa->id, $origem->id, $this->empresa->id, null, '2027-01', 'duplicar', null);
+        $this->assertSame($this->empresa->id, $gestao->executar($dup, $gestao->hash($dup))->empresa_id);
+    }
+
+    public function test_gestao_bloqueia_cruzamento_de_escritorios(): void
+    {
+        $origem = $this->perfil($this->empresa);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        app(GestaoPerfisNfse::class)->previa($this->empresa->id, $origem->id, $this->externa->id, null, '2026-12', 'copiar', null);
+    }
+
+    public function test_previa_alterada_nao_pode_ser_confirmada(): void
+    {
+        $origem = $this->perfil($this->empresa);
+        $gestao = app(GestaoPerfisNfse::class);
+        $previa = $gestao->previa($this->empresa->id, $origem->id, $this->destino->id, null, '2026-12', 'copiar', null);
+        $hash = $gestao->hash($previa);
+        $origem->update(['dados' => [...$origem->dados, 'fundamento' => 'Alterado após prévia']]);
+        try {
+            $gestao->executar($previa, $hash);
+            $this->fail('A prévia obsoleta foi aceita.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(409, $e->getStatusCode());
+        }
+        $this->assertSame(0, PerfilTributario::daEmpresa($this->destino)->count());
+    }
+
+    public function test_historico_de_credenciais_nao_contem_segredos(): void
+    {
+        app(AcessoEmissaoNfse::class)->salvar($this->empresa->id, ['modo' => 'senha_propria', 'canal' => 'portal', 'login' => '11222333000181', 'senha' => 'SegredoSintetico2026']);
+        $json = Atividade::daEmpresa($this->empresa)->where('acao', 'salvar_acesso')->firstOrFail()->toJson();
+        $this->assertStringNotContainsString('SegredoSintetico2026', $json);
+        $this->assertStringNotContainsString('11222333000181', $json);
+        $this->assertStringNotContainsString('criptografad', $json);
+    }
+
+    public function test_indicadores_reais_sao_isolados_por_empresa_e_competencia(): void
+    {
+        $dados = app(InicioNfse::class)->dados($this->empresa->id, '2026-11');
+        $this->assertSame(0, $dados['indicadores']['Rascunhos']);
+        $preparo = app(PreparacaoNfse::class);
+        foreach ([$this->empresa, $this->destino] as $e) {
+            $preparo->salvarConfiguracao($e->id, ['habilitado_preparo' => true]);
+            $t = $preparo->salvarTomador($e->id, null, ['documento' => '52998224725', 'nome' => 'Tomador sintético', 'ativo' => true]);
+            $s = $preparo->salvarServico($e->id, null, ['codigo' => '1', 'nome' => 'Serviço sintético', 'descricao' => 'Serviço sintético', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+            $preparo->salvarRascunho($e->id, (string) \Illuminate\Support\Str::uuid(), ['tomador_id' => $t->id, 'servico_id' => $s->id, 'competencia' => '2026-11-01', 'descricao' => 'Rascunho sintético', 'valor' => '10.00']);
+        }
+        $this->assertSame(1, app(InicioNfse::class)->dados($this->empresa->id, '2026-11')['indicadores']['Rascunhos']);
+        $this->assertSame(0, app(InicioNfse::class)->dados($this->empresa->id, '2026-12')['indicadores']['Rascunhos']);
+        $this->assertCount(5, $dados['etapas']);
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Preparação da empresa emissora')->assertSee('Emitidas no portal');
+    }
+
+    public function test_operador_cadastra_sem_selecao_e_seleciona_automaticamente(): void
+    {
+        $this->actingAs($this->operador);
+        session()->forget('empresa_selecionada_id');
+        Livewire::test(CadastroEmissoraParaTeste::class)->set('razao_social', 'Prestador sintético novo')->set('cnpj', '00.000.000/0001-91')->call('salvar')->assertHasNoErrors();
+        $empresa = Empresa::query()->where('cnpj', '00.000.000/0001-91')->firstOrFail();
+        $this->assertSame($empresa->id, session('empresa_selecionada_id'));
+        $this->assertSame($this->empresa->empresa_operadora_id, $empresa->empresa_operadora_id);
+    }
+
+    private function pfx(string $documento): \Illuminate\Http\UploadedFile
+    {
+        $key = openssl_pkey_new(['private_key_bits' => 2048]);
+        $csr = openssl_csr_new(['commonName' => 'Sintetico:'.$documento], $key);
+        $cert = openssl_csr_sign($csr, null, $key, 2);
+        openssl_pkcs12_export($cert, $pfx, $key, 'SenhaSintetica');
+
+        return \Illuminate\Http\UploadedFile::fake()->createWithContent('teste.pfx', $pfx);
+    }
+
+    public function test_operador_cadastra_a1_proprio_sem_expor_senha(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->actingAs($this->operador);
+        Livewire::test(Acessos::class)->set('arquivoCertificado', $this->pfx('11222333000181'))
+            ->call('enviarCertificado', 'SenhaSintetica')->assertHasNoErrors()->assertSet('arquivoCertificado', null);
+        $cert = \App\Models\CertificadoDigital::query()->where('empresa_id', $this->empresa->id)->firstOrFail();
+        $this->assertSame((int) $this->empresa->empresa_operadora_id, (int) $cert->empresa_operadora_id);
+        $this->assertNotSame('SenhaSintetica', $cert->getRawOriginal('senha_criptografada'));
+        $this->assertStringNotContainsString('SenhaSintetica', Atividade::daEmpresa($this->empresa)->get()->toJson());
+        \Illuminate\Support\Facades\Storage::assertExists($cert->arquivo_path);
+    }
+
+    public function test_certificado_de_outro_titular_e_formato_invalido_nao_sao_armazenados(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->actingAs($this->operador);
+        Livewire::test(Acessos::class)->set('arquivoCertificado', $this->pfx('00000000000191'))
+            ->call('enviarCertificado', 'SenhaSintetica')->assertHasErrors(['arquivoCertificado']);
+        Livewire::test(Acessos::class)->set('arquivoCertificado', \Illuminate\Http\UploadedFile::fake()->createWithContent('arquivo.txt', 'invalido'))
+            ->call('enviarCertificado', 'SenhaSintetica')->assertHasErrors(['arquivoCertificado']);
+        $this->assertSame(0, \App\Models\CertificadoDigital::query()->where('empresa_id', $this->empresa->id)->count());
+        $this->assertSame([], \Illuminate\Support\Facades\Storage::allFiles());
+    }
+
+    public function test_operador_nao_substitui_certificado_compartilhado_do_escritorio(): void
+    {
+        $this->actingAs($this->operador);
+        Livewire::test(Acessos::class)->set('modo', 'certificado_representante')->call('enviarCertificado', 'SenhaSintetica')->assertForbidden();
+    }
+
+    public function test_cnpj_legado_sem_formatacao_nao_e_duplicado(): void
+    {
+        $this->empresa->update(['cnpj' => '11222333000181']);
+        Livewire::test(GerenciadorEmpresas::class)->set('razao_social', 'Duplicada')->set('cnpj', '11.222.333/0001-81')->call('salvar')->assertHasErrors(['cnpj']);
+        $this->assertSame(2, Empresa::query()->count());
+    }
+
+    public function test_cnpj_duplicado_no_escritorio_nao_cria_nova_empresa(): void
+    {
+        Livewire::test(GerenciadorEmpresas::class)->set('razao_social', 'Duplicada')->set('cnpj', '11222333000181')->call('salvar')->assertHasErrors(['cnpj' => 'Este CNPJ já está cadastrado neste escritório. Selecione a empresa existente.']);
+        $this->assertSame(1, Empresa::query()->where('cnpj', $this->empresa->cnpj)->count());
+    }
+}
+
+class CadastroEmissoraParaTeste extends GerenciadorEmpresas
+{
+    public function mount(): void
+    {
+        parent::mount();
+        $this->contextoNfse = true;
+        $this->novaEmpresa();
+    }
+}

@@ -32,12 +32,33 @@ class PreparacaoNfse
     {
         $user = auth()->user();
 
-        return $user !== null && $user->podeAcessarSistema() && ($user->isEscritorioAdmin() || $user->isGerente());
+        return $user !== null && $user->podeAcessarSistema() && ($user->isSuperAdmin() || $user->isEscritorioAdmin() || $user->isGerente());
+    }
+
+    public function podeConfigurarEmpresa(): bool
+    {
+        $user = auth()->user();
+
+        return $user !== null && $user->podeAcessarSistema()
+            && in_array($user->role, ['operador', 'gerente', 'admin', 'super_admin'], true);
+    }
+
+    public function podeEmitir(): bool
+    {
+        return $this->podeConfigurarEmpresa();
+    }
+
+    public function podeGerenciarPerfis(): bool
+    {
+        $user = auth()->user();
+
+        return $user !== null && $user->podeAcessarSistema()
+            && ($user->isEscritorioAdmin() || $user->isSuperAdmin());
     }
 
     public function salvarConfiguracao(int $empresaId, array $dados): Configuracao
     {
-        abort_unless($this->podeConfigurar(), 403);
+        abort_unless($this->podeConfigurarEmpresa(), 403);
         $empresa = $this->empresa($empresaId);
         $validos = Validator::make($dados, [
             'habilitado_preparo' => 'required|boolean',
@@ -206,10 +227,14 @@ class PreparacaoNfse
 
     private function persistir(Model $registro, Empresa $empresa, array $dados): Model
     {
+        $antes = $registro->exists ? $registro->toArray() : [];
         $registro->fill($dados);
         $registro->empresa_id = $empresa->id;
         $registro->empresa_operadora_id = $empresa->empresa_operadora_id;
         $registro->save();
+        if ($registro instanceof Configuracao || $registro instanceof Tomador || $registro instanceof Servico) {
+            app(HistoricoNfse::class)->registrar($empresa, 'salvar_cadastro', $registro->getTable(), $registro->id, ['antes' => $antes, 'depois' => $registro->toArray()]);
+        }
 
         return $registro;
     }

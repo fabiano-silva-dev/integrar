@@ -2,7 +2,7 @@
     $contextoNfse = \App\Services\OperadoraContext::id();
     $empresasNfse = $contextoNfse ? $empresas->filter(fn ($e) => (int) $e->empresa_operadora_id === (int) $contextoNfse && $e->ativo) : collect();
     $empresaNfse = $empresasNfse->firstWhere('id', session('empresa_selecionada_id'));
-    $podeConfigurarNfse = app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar();
+    $podeConfigurarNfse = app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa();
     $adminNfse = auth()->user()?->isEscritorioAdmin() || auth()->user()?->isGerente() || auth()->user()?->isSuperAdmin();
     $abaNfse = request()->query('aba', 'notas');
     $itensNfse = [
@@ -28,8 +28,12 @@
     }
     // Mantém o acesso à visão geral já disponível para usuários operacionais.
     $itensNfse['Acompanhamento'] = [['Visão geral do escritório', route('nfse.painel'), request()->routeIs('nfse.painel')]];
+    if (app(\App\Services\Nfse\PreparacaoNfse::class)->podeGerenciarPerfis()) {
+        $itensNfse['Gestão'] = [['Gerenciamento de perfis', route('nfse.gestao-perfis'), request()->routeIs('nfse.gestao-perfis')], ['Histórico de atividades', route('nfse.historico'), request()->routeIs('nfse.historico')]];
+    }
     if ($adminNfse) {
         $itensNfse['Administração'] = [
+            ['Permissões de usuários', route('nfse.usuarios'), request()->routeIs('nfse.usuarios')],
             ['Simulações', route('nfse.simulacoes'), request()->routeIs('nfse.simulacoes')],
             ['Homologação', route('nfse.homologacao'), request()->routeIs('nfse.homologacao')],
             ['Fila de homologação', route('nfse.fila-homologacao'), request()->routeIs('nfse.fila-homologacao')],
@@ -44,7 +48,15 @@
     </div>
     <div class="p-3 border-b border-gray-700">
         <p class="text-xs font-semibold text-gray-300 mb-2">EMPRESA EMISSORA</p>
-        @include('partials.seletor-contexto-pill', ['empresas' => $empresasNfse, 'empresaAtual' => $empresaNfse, 'operadoras' => $operadoras])
+        @if(auth()->user()?->isSuperAdmin())
+            <label class="block text-xs text-gray-300">Escritório<select aria-label="Escritório da NFS-e" class="block w-full rounded-md border-gray-600 bg-gray-800 text-white text-sm mb-2" onchange="window.location.href='{{ route('trocar-operadora', ['id' => '__ID__']) }}'.replace('__ID__', this.value || '0')+'?redirect='+encodeURIComponent('{{ route('nfse.inicio') }}')"><option value="">Selecione o escritório</option>@foreach($operadoras as $op)<option value="{{ $op->id }}" @selected((int)$contextoNfse === (int)$op->id)>{{ $op->nome_fantasia ?: $op->razao_social }}</option>@endforeach</select></label>
+        @endif
+        <label class="sr-only" for="nfse-empresa-emissora">Empresa emissora</label>
+        <select id="nfse-empresa-emissora" class="block w-full min-w-0 rounded-md border-gray-600 bg-gray-800 text-white text-sm" onchange="if(this.value) window.location.href='{{ route('trocar-empresa', ['id' => '__ID__']) }}'.replace('__ID__', this.value)+'?redirect='+encodeURIComponent('{{ route('nfse.inicio') }}')">
+            <option value="">Selecione a empresa</option>
+            @foreach($empresasNfse as $e)<option value="{{ $e->id }}" @selected((int)session('empresa_selecionada_id') === (int)$e->id)>{{ $e->razao_social ?: $e->nome }} · {{ $e->cnpj }}</option>@endforeach
+        </select>
+        @if($empresaNfse)<p class="mt-2 text-xs text-gray-300 break-words">{{ $empresaNfse->razao_social ?: $empresaNfse->nome }}<br>{{ $empresaNfse->cnpj }}</p>@endif
         @if ($contextoNfse)
             <a href="{{ route('nfse.empresas', ['novo' => 1]) }}" class="block mt-2 text-sm text-white">+ Cadastrar empresa emissora</a>
         @endif

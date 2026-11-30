@@ -59,10 +59,10 @@ class PerfisTributarios extends Component
 
     public function mount(): void
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
         $this->vigencia = now()->format('Y-m');
         if ($id = session('empresa_selecionada_id')) {
-            $this->empresaId = app(AcessoEmissaoNfse::class)->empresa((int) $id)->id;
+            $this->empresaId = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id)->id;
 
         }
     }
@@ -226,6 +226,7 @@ class PerfisTributarios extends Component
 
     public function copiar(int $id): void
     {
+        abort_unless(app(PreparacaoNfse::class)->podeGerenciarPerfis(), 403);
         $empresa = $this->empresa();
         $perfil = PerfilTributario::daEmpresa($empresa)->findOrFail($id);
         $this->novoPerfil();
@@ -263,12 +264,12 @@ class PerfisTributarios extends Component
     {
         abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
 
-        return app(AcessoEmissaoNfse::class)->empresa($this->empresaId);
+        return app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId);
     }
 
     public function render()
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
         $empresa = $this->empresaId ? $this->empresa() : null;
         $servicos = collect();
         $perfis = null;

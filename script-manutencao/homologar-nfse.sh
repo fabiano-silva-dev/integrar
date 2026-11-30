@@ -18,7 +18,7 @@ python3 -m pip install -r scripts/requirements.txt --break-system-packages
 php artisan migrate --path=database/migrations/2025_07_06_220835_create_empresas_table.php --force
 php artisan migrate --force
 mkdir -p storage/framework/testing
-php artisan test --filter='Nfse|MunicipiosIbge' --log-junit=storage/framework/testing/nfse-php.xml
+php artisan test --log-junit=storage/framework/testing/nfse-php.xml
 node --test tests/browser/nfse-moeda.test.cjs
 npm --prefix scripts/automacao-fiscal/runner ci
 npm --prefix scripts/automacao-fiscal/runner run typecheck
@@ -33,3 +33,5 @@ APP_ENV=homologacao php artisan serve --no-reload --host=127.0.0.1 --port=8093 >
 nfse_server_pid=$!
 trap 'kill "$nfse_server_pid" 2>/dev/null || true' EXIT
 node tests/browser/nfse.mjs
+
+node tests/browser/central-nfse.mjs

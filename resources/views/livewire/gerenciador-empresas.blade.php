@@ -68,7 +68,7 @@
                     <div class="flex flex-wrap gap-2 mb-6 border-b border-gray-200 pb-3">
                         @foreach (array_filter([
                             'cadastro' => 'Dados cadastrais',
-                            'nfse' => app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar() ? 'Nota de Serviço (NFS-e)' : null,
+                            'nfse' => app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa() ? 'Nota de Serviço (NFS-e)' : null,
                             'integracoes' => 'Integrações',
                             'certificados' => 'Certificados',
                             'agendamentos' => 'Agendamentos',

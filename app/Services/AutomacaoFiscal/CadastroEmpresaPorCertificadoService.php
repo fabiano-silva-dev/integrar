@@ -61,7 +61,7 @@ class CadastroEmpresaPorCertificadoService
 
             $empresa = Empresa::query()
                 ->where('empresa_operadora_id', $operadoraId)
-                ->where('cnpj', $cnpj)
+                ->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', ''), ' ', '') = ?", [$documento])
                 ->first();
 
             $criado = false;

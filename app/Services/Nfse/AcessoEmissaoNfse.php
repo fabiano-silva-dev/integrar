@@ -26,10 +26,19 @@ class AcessoEmissaoNfse
         return $empresa;
     }
 
+    public function empresaIndividual(int $id): Empresa
+    {
+        abort_unless($this->preparo->podeConfigurarEmpresa(), 403);
+        $empresa = $this->preparo->empresa($id);
+        abort_unless(EmpresasOperadora::query()->whereKey($empresa->empresa_operadora_id)->where('ativo', true)->exists(), 403);
+
+        return $empresa;
+    }
+
     public function certificados(Empresa $empresa, string $modo): Builder
     {
         // Não utiliza certificados de outro cliente nem troca automaticamente o titular.
-        $empresa = $this->empresa($empresa->id);
+        $empresa = $this->empresaIndividual($empresa->id);
         $q = CertificadoDigital::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
             ->where('ativo', true)->where('tipo', 'A1')->where('valido_de', '<=', now())->where('valido_ate', '>', now());
         return match ($modo) {
@@ -41,7 +50,7 @@ class AcessoEmissaoNfse
 
     public function salvar(int $empresaId, #[\SensitiveParameter] array $dados): AcessoEmissao
     {
-        $empresa = $this->empresa($empresaId);
+        $empresa = $this->empresaIndividual($empresaId);
         $v = Validator::make($dados, [
             'modo' => 'required|in:'.implode(',', self::MODOS),
             'canal' => 'required|in:api,portal',
@@ -96,6 +105,7 @@ class AcessoEmissaoNfse
             $r->empresa_id = $empresa->id;
             $r->empresa_operadora_id = $empresa->empresa_operadora_id;
             $r->save();
+            app(HistoricoNfse::class)->registrar($empresa, 'salvar_acesso', 'acesso_emissao', $r->id, $r->only(['modo', 'canal', 'certificado_digital_id', 'procuracao_ate', 'status_validacao']));
             return $r;
         });
     }

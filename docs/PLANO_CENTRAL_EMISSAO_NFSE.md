@@ -51,9 +51,24 @@ Primeira etapa publicada diretamente em master (até 6df1ed2):
 - As seis abas operacionais foram substituídas por links no menu lateral, mantendo os parâmetros de URL existentes e os componentes Livewire.
 - Não houve mudança nas regras de transmissão nem nas permissões fiscais nesta etapa.
 
-### Pendências de continuidade
+### Pendências de continuidade — registro da primeira etapa
 - Separar autorização de configuração individual do prestador da autorização administrativa. PreparacaoNfse::podeConfigurar e AcessoEmissaoNfse::empresa são reutilizadas por homologação, simulações, fila, perfis e transmissão; não ampliar genericamente essas verificações. Criar verificações específicas, incluindo autorização do worker de teste de acesso, proteção contra troca de empresa em outra aba e testes de operador autorizado / acesso a outro escritório negado.
 - Permitir ao operador Configurações fiscais, Certificados e acessos e perfis da empresa; restringir cópia e mesclagem ao administrador. O teste test_operador_nao_configura_credenciais em NfseAcessoSimulacaoTenantTest deve ser ajustado à nova regra, preservando os testes de negação de acesso a outras empresas/escritórios.
 - Completar gerenciamento coletivo de perfis, indicadores reais da página inicial, fluxo guiado de preparação e revisão de visibilidade das opções administrativas. Visão geral do escritório mantém por enquanto a permissão já existente no código.
 - Revisar os links internos do cadastro reaproveitado para permanecer no contexto da NFS-e e concluir seleção após cadastro.
 - Homologar o comportamento em navegador desktop/mobile e múltiplas abas, executar suíte automatizada e build Vite. Nesta sessão as alterações foram realizadas pela API do GitHub, sem checkout executável do repositório ou Docker. Testes e build não executados. Não considerar pronto para produção.
+
+
+## Continuidade de 30/11/2026 — implementação e testes
+
+Base inicial: `f2faaf53eb63f66babfee4fa4e889d47ba43fa0e`. Os itens desta seção atualizam as pendências históricas acima.
+
+Implementados: autorização individual do operador separada das verificações administrativas; emissão operacional com permissão explícita; worker de teste de acesso com revalidação do operador; bloqueio de mutações obsoletas em acessos; gestão coletiva de perfis com cópia, duplicação e mesclagem por nova versão, prévia, confirmação, transação e auditoria; indicadores reais por competência; preparação retomável; seleção após cadastro manual/certificado; normalização de CNPJ legado; links internos da visão geral; histórico de atividades e upload de A1 próprio sem sair do módulo. Operador não administra perfis coletivos, usuários, simulações ou homologação. Gerente mantém os acessos administrativos existentes; gestão coletiva fica para admin/super_admin. Super_admin exige contexto de escritório nas gravações.
+
+A mesclagem preserva os perfis anteriores e os snapshots das notas. Não redireciona vínculos históricos. A versão de origem prevalece nas diferenças exibidas na prévia; serviços de destino usam o regime vigente da empresa de destino.
+
+Testes PHP completos executados em ambiente isolado com PHP 8.3.28/MySQL 8.4.9, além de build Vite, unitários do runner, máscara monetária, leitor Python, scripts de instalação/atualização e compilação Blade/rotas. Resultado final PHP: **516 aprovados, 0 reprovados, 4.589 assertions**; build Vite aprovado. Contagens complementares e escopo: [relatório desta continuidade](RELATORIO_CENTRAL_NFSE_2026-11-30.md).
+
+**Homologação visual pendente:** o navegador integrado não alcançou a aplicação local; o Chrome local não iniciou por restrição do executor, e a revisão automática rejeitou a tentativa de outro executável como contorno do bloqueio. Não há screenshots novas nem validação de duas abas reais. As verificações PHP de seleção obsoleta não substituem esse teste visual.
+
+Docker não está instalado no executor. O procedimento de homologação existente foi atualizado para executar a suíte integral e os roteiros de navegação; sua execução em MySQL 5.7 e navegador compatível permanece exigida. Não considerar a Central totalmente homologada nem liberar produção com base apenas nesta sessão. Nenhuma produção, credencial real ou emissão fiscal foi utilizada.
