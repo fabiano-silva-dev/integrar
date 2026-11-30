@@ -11,6 +11,19 @@ use Illuminate\Validation\ValidationException;
 
 class NotaPortalNfse
 {
+    public const ROTULOS_TRIBUTARIOS = [
+        'municipio_prestacao' => 'município da prestação', 'regApTribSN' => 'apuração pelo Simples Nacional',
+        'ibscbs' => 'preenchimento de IBS/CBS', 'ind_op' => 'indicador da operação (cIndOp)',
+        'cst' => 'CST de IBS/CBS', 'cclass_trib' => 'classificação tributária (cClassTrib)',
+        'iss_retido' => 'retenção do ISS', 'regime_especial' => 'regime especial de tributação',
+        'aliquota_iss' => 'alíquota do ISS', 'irrf' => 'IRRF retido', 'csll' => 'contribuições sociais retidas',
+        'inss' => 'contribuição previdenciária retida', 'bc_pis_cofins' => 'base do PIS/COFINS',
+        'aliquota_pis' => 'alíquota do PIS', 'aliquota_cofins' => 'alíquota da COFINS',
+        'pis_cofins_situacao' => 'CST do PIS/COFINS', 'pis_cofins_retencao' => 'retenção do PIS/COFINS/CSLL',
+        'percentual_federal' => 'percentual aproximado federal', 'percentual_estadual' => 'percentual aproximado estadual',
+        'percentual_municipal' => 'percentual aproximado municipal',
+    ];
+
     public const CAMPOS_MONETARIOS = ['irrf', 'csll', 'inss', 'bc_pis_cofins'];
 
     public const CAMPOS_PERCENTUAIS = ['aliquota_iss', 'aliquota_pis', 'aliquota_cofins', 'percentual_federal', 'percentual_estadual', 'percentual_municipal'];
@@ -41,11 +54,14 @@ class NotaPortalNfse
                 }
             }
         }
-        $v = Validator::make($dados, $regras, [], [
-            'ibscbs' => 'preenchimento de IBS/CBS', 'iss_retido' => 'retenção do ISS', 'regime_especial' => 'regime especial',
-            'municipio_prestacao' => 'município de prestação', 'percentual_federal' => 'percentual federal',
-            'percentual_estadual' => 'percentual estadual', 'percentual_municipal' => 'percentual municipal',
-        ])->validate();
+        $v = Validator::make($dados, $regras, [
+            'required' => 'Informe :attribute.',
+            'in' => 'Selecione uma opção válida para :attribute.',
+            'digits' => 'O campo :attribute deve ter :digits dígitos.',
+            'regex' => 'Informe :attribute no formato válido.',
+            'numeric' => 'Informe um número válido para :attribute.',
+            'between' => 'O campo :attribute deve estar entre :min e :max.',
+        ], self::ROTULOS_TRIBUTARIOS)->validate();
         if (filled($v['cclass_trib'] ?? null) && substr($v['cclass_trib'], 0, 3) !== ($v['cst'] ?? null)) {
             throw ValidationException::withMessages(['tributacao' => 'CST e classificação tributária devem corresponder.']);
         }
@@ -59,6 +75,7 @@ class NotaPortalNfse
         $empresa = app(AcessoEmissaoNfse::class)->empresa($empresaId);
         $nota = Nota::daEmpresa($empresa)->findOrFail($notaId);
         $tributacao = $this->validarTributacao($nota->snapshot['tributacao'] ?? [], true);
+        app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, $nota->servico_id, $nota->competencia->toDateString(), $tributacao);
         $tributacao['municipio_nome'] = app(MunicipiosIbge::class)->rotulo($tributacao['municipio_prestacao']);
         $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
         $operacao = (string) Str::uuid();

@@ -16,6 +16,8 @@ use App\Services\Nfse\ConsultaDocumentoNfse;
 use App\Services\Nfse\MunicipiosIbge;
 use App\Services\Nfse\NotaPortalNfse;
 use App\Services\Nfse\PreparacaoNfse;
+use App\Services\Nfse\PerfisTributariosNfse;
+use Illuminate\Validation\ValidationException;
 use App\Services\OperadoraContext;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
@@ -379,6 +381,7 @@ class CentralEmissao extends Component
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         $this->nota['servico_id'] = '';
+        $this->nota['tributacao'] = $this->tributacaoVazia();
         $this->buscaServico = '';
     }
 
@@ -394,6 +397,7 @@ class CentralEmissao extends Component
         $this->nota['servico_id'] = $servico->id;
         $this->nota['descricao'] = $servico->descricao;
         $this->nota['valor'] = $servico->valor_padrao ?? '';
+        $this->aplicarPerfilNota();
     }
 
     public function importarTabelaMunicipal(): void
@@ -436,9 +440,7 @@ class CentralEmissao extends Component
         $data = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->competencia) && $this->competencia !== now()->format('Y-m')
             ? $this->competencia.'-01' : now()->toDateString();
         $this->nota = ['tomador_id' => '', 'servico_id' => '', 'competencia' => $data, 'descricao' => '', 'valor' => '',
-            'tributacao' => array_fill_keys(['regApTribSN', 'ibscbs', 'ind_op', 'cst', 'cclass_trib', 'iss_retido', 'regime_especial',
-                'aliquota_iss', 'irrf', 'csll', 'inss', 'bc_pis_cofins', 'aliquota_pis', 'aliquota_cofins', 'pis_cofins_situacao', 'pis_cofins_retencao',
-                'percentual_federal', 'percentual_estadual', 'percentual_municipal'], '') + ['municipio_prestacao' => $empresa->codigo_municipio_ibge ?? '']];
+            'tributacao' => $this->tributacaoVazia()];
         $this->resetValidation();
     }
 
@@ -451,21 +453,83 @@ class CentralEmissao extends Component
         $this->preencherServicoNota((int) $id);
     }
 
+    private function tributacaoVazia(): array
+    {
+        return array_replace(array_fill_keys(array_keys(NotaPortalNfse::ROTULOS_TRIBUTARIOS), ''), [
+            'municipio_prestacao' => $this->empresa()->codigo_municipio_ibge ?? '',
+        ]);
+    }
+
+    public function aplicarPerfilNota(): void
+    {
+        abort_unless($this->formularioAberto && $this->aba === 'notas' && ! $this->resumoNota, 422);
+        $empresa = $this->empresa();
+        $this->nota['tributacao'] = array_replace($this->tributacaoVazia(), filled($this->nota['servico_id'] ?? null)
+            ? app(PerfisTributariosNfse::class)->dadosParaNota($empresa, (int) $this->nota['servico_id'], (string) ($this->nota['competencia'] ?? ''))
+            : []);
+        $this->resetValidation();
+    }
+
+    public function updatedNotaCompetencia(): void
+    {
+        // A vigência muda os parâmetros. Não reaproveitar a tributação de outro período.
+        if ($this->formularioAberto && ! $this->resumoNota && filled($this->nota['servico_id'] ?? null)) {
+            $this->aplicarPerfilNota();
+        }
+    }
+
     public function updatedNotaTributacaoCclassTrib($codigo): void
     {
         $this->nota['tributacao']['cst'] = preg_match('/^\d{6}$/D', (string) $codigo) ? substr((string) $codigo, 0, 3) : '';
     }
 
+    public function salvarRascunhoNota(): void
+    {
+        $this->persistirNota(false);
+    }
+
     public function salvarNota(): void
+    {
+        $this->persistirNota(true);
+    }
+
+    private function persistirNota(bool $conferir): void
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         $empresa = $this->empresa();
-        $registro = app(PreparacaoNfse::class)->salvarRascunho($empresa->id, $this->intencao, $this->nota, $this->notaId, $this->notaVersao);
-        $this->carregarNota($registro);
-        session()->flash('nfse_mensagem', 'Salvo.');
-        if (app(PreparacaoNfse::class)->podeConfigurar()) {
-            $registro = app(NotaPortalNfse::class)->executar($empresa->id, $registro->id, 'salvar', (int) $registro->versao);
+        $preparo = app(PreparacaoNfse::class);
+        $portal = app(NotaPortalNfse::class);
+        $this->resetValidation();
+        session()->forget('nfse_mensagem');
+        try {
+            if ($conferir && $preparo->podeConfigurar()) {
+                $tributacao = $portal->validarTributacao($this->nota['tributacao'] ?? [], true);
+                if (filled($this->nota['servico_id'] ?? null) && filled($this->nota['competencia'] ?? null)) {
+                    app(PerfisTributariosNfse::class)->validarContextoPortal($empresa, (int) $this->nota['servico_id'], (string) $this->nota['competencia'], $tributacao);
+                }
+                $this->nota['tributacao'] = $tributacao;
+            }
+            $registro = $preparo->salvarRascunho($empresa->id, $this->intencao, $this->nota, $this->notaId, $this->notaVersao);
             $this->carregarNota($registro);
+            if (! $conferir || ! $preparo->podeConfigurar()) {
+                session()->flash('nfse_mensagem', 'Rascunho salvo no IntegraExpert. Ainda não conferido no portal.');
+
+                return;
+            }
+            $registro = $portal->executar($empresa->id, $registro->id, 'salvar', (int) $registro->versao);
+            $this->carregarNota($registro);
+            if (($registro->portal['estado'] ?? '') === 'salva') {
+                session()->flash('nfse_mensagem', 'Dados conferidos no portal. Revise o resumo antes de emitir.');
+            }
+        } catch (ValidationException $e) {
+            $this->resumoNota = false;
+            $this->secaoNota = 'todas';
+            foreach ($e->errors() as $campo => $mensagens) {
+                $chave = in_array($campo, array_keys(NotaPortalNfse::ROTULOS_TRIBUTARIOS), true) ? 'nota.tributacao.'.$campo : $campo;
+                foreach ($mensagens as $mensagem) {
+                    $this->addError($chave, $mensagem);
+                }
+            }
         }
     }
 
@@ -485,7 +549,7 @@ class CentralEmissao extends Component
         $this->intencao = $registro->intencao;
         $this->nota = $registro->only(['tomador_id', 'servico_id', 'descricao', 'valor']);
         $this->nota['competencia'] = $registro->competencia->toDateString();
-        $this->nota['tributacao'] = $registro->snapshot['tributacao'] ?? [];
+        $this->nota['tributacao'] = array_replace($this->tributacaoVazia(), $registro->snapshot['tributacao'] ?? []);
         $this->formularioAberto = true;
         $this->resumoNota = true;
         $this->secaoNota = 'todas';
@@ -562,9 +626,9 @@ class CentralEmissao extends Component
             if ($this->aba === 'notas') {
                 if ($this->formularioAberto) {
                     $tomadores = Tomador::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'documento']);
-                    $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']);
+                    $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'codigo']);
                     $opcoesTomador = ComboboxNfse::filtrar($tomadores, $this->buscaTomador, fn ($t) => $t->id, fn ($t) => $t->nome, fn ($t) => $t->documento);
-                    $opcoesServico = ComboboxNfse::filtrar($servicos, $this->buscaServico, fn ($s) => $s->id, fn ($s) => $s->nome);
+                    $opcoesServico = ComboboxNfse::filtrar($servicos, $this->buscaServico, fn ($s) => $s->id, fn ($s) => $s->codigo.' — '.$s->nome);
                 }
                 $query = Nota::daEmpresa($empresa)->latest('id');
                 if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $this->competencia)) {

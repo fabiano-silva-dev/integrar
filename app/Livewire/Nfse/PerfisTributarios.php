@@ -34,6 +34,8 @@ class PerfisTributarios extends Component
     public string $vigencia = '';
     public bool $confirmado = false;
 
+    public bool $padraoServicos = false;
+
     public string $buscaClassificacao = '';
 
     public string $buscaIndicador = '';
@@ -47,7 +49,8 @@ class PerfisTributarios extends Component
     public array $form = [
         'regime' => '', 'regApTribSN' => null, 'municipio_prestacao' => '',
         'iss' => '', 'iss_retido' => '', 'aliquota_iss' => null,
-        'regime_especial' => '', 'deducoes_beneficios' => '',
+        'regime_especial' => '', 'regime_especial_codigo' => null, 'deducoes_beneficios' => '',
+        'pis_cofins_situacao' => null, 'aliquota_pis' => null, 'aliquota_cofins' => null,
         'retencoes' => ['irrf' => '', 'pis' => '', 'cofins' => '', 'csll' => '', 'inss' => ''],
         'ibscbs' => '', 'cst' => null, 'cclass_trib' => null, 'ind_op' => null,
         'percentuais_tributos' => ['pTotTribFed' => '', 'pTotTribEst' => '', 'pTotTribMun' => ''],
@@ -76,7 +79,7 @@ class PerfisTributarios extends Component
     public function voltarListagem(): void
     {
         $this->formularioAberto = false;
-        $this->reset('form', 'servicoId', 'confirmado', 'buscaClassificacao', 'buscaIndicador', 'versaoRevisada', 'versaoIndopRevisada');
+        $this->reset('form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'versaoRevisada', 'versaoIndopRevisada');
         $this->resetValidation();
     }
 
@@ -230,6 +233,7 @@ class PerfisTributarios extends Component
         $this->versaoRevisada = null;
         $this->versaoIndopRevisada = null;
         $this->servicoId = $perfil->servico_id === null ? '' : (string) $perfil->servico_id;
+        $this->padraoServicos = $perfil->servico_id === null && isset($perfil->dados['iss']);
         $this->vigencia = $perfil->vigencia->copy()->addMonthNoOverflow()->format('Y-m');
         $this->confirmado = false;
         $this->resetValidation();
@@ -241,7 +245,7 @@ class PerfisTributarios extends Component
         abort_unless($this->formularioAberto, 422);
         $this->validate(['confirmado' => 'accepted', 'servicoId' => 'nullable|integer|min:1']);
         $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
-        app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada);
+        app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada, true, $this->servicoId === '' && ! $this->padraoServicos);
         $this->voltarListagem();
         $this->resetPage();
         session()->flash('nfse_perfil_mensagem', 'Nova versão registrada. O cadastro não comprova enquadramento fiscal nem autorização de emissão.');

@@ -148,6 +148,10 @@ class PreparacaoNfse
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($validos['servico_id']);
             $antes = $registro->exists ? $registro->toArray() : null;
             $tributacao = $validos['tributacao'] ?? $registro->snapshot['tributacao'] ?? null;
+            if ($tributacao === null && ! $registro->exists) {
+                $tributacao = app(PerfisTributariosNfse::class)->dadosParaNota($empresa, $servico->id, $validos['competencia']);
+                $tributacao = $tributacao ? app(NotaPortalNfse::class)->validarTributacao($tributacao) : null;
+            }
             unset($validos['tributacao']);
             $snapshot = $this->snapshot($empresa, $tomador, $servico);
             if ($tributacao !== null) {

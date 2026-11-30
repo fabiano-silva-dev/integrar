@@ -4,7 +4,7 @@
             <h1 class="text-2xl font-bold">Perfis tributários de NFS-e</h1>
             <a href="{{ route('nfse.homologacao') }}" class="text-blue-600">Homologação</a>
         </div>
-        <p class="mt-2 text-gray-600">Cadastre a regra geral da empresa e, quando necessário, uma regra completa por serviço. A versão vigente na competência da nota é utilizada na preparação da DPS, independentemente de sua origem.</p>
+        <p class="mt-2 text-gray-600">Cadastre primeiro o perfil da empresa (regime e apuração). Depois, cadastre as regras por serviço. A emissão pelo portal combina os dados vigentes do prestador e do serviço; sem regra específica utiliza os padrões declarados no perfil geral.</p>
         <p class="mt-3 bg-amber-50 border border-amber-300 rounded-md p-3 text-sm text-amber-900">Cadastro declaratório. Não há cálculo automático, validação oficial de CST/cClassTrib ou emissão de produção. Casos fora do gerador simplificado permanecem bloqueados.</p>
         @if(session('nfse_perfil_mensagem'))<p role="status" class="mt-3">{{ session('nfse_perfil_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
@@ -19,22 +19,45 @@
             </div>
             <form wire:submit="salvar" class="mt-4 space-y-5">
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <label class="text-sm">Aplicação<select wire:model="servicoId" class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
+                    <label class="text-sm">Aplicação<select wire:model.live="servicoId" class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
                     <label class="text-sm">Vigência a partir de<input type="month" wire:model.live="vigencia" required class="block w-full rounded-md border-gray-300"></label>
+                    @if($servicoId === '')
                     <label class="text-sm">Regime tributário<select wire:model.live="form.regime" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="mei">MEI</option><option value="simples_nacional">Simples Nacional</option><option value="normal">Regime normal</option></select></label>
-                    @if($form['regime']==='simples_nacional')<label class="text-sm md:col-span-3">Regime de apuração no Simples Nacional<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $rotulo }}</option>@endforeach</select></label>@endif
-                    <livewire:nfse.seletor-municipio wire:model="form.municipio_prestacao" wire:key="municipio-perfil" />
+                    @if($form['regime']==='simples_nacional')<label class="text-sm md:col-span-3">Regime de apuração no Simples Nacional<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endforeach</select></label>@endif
+                    @else
+                        <p class="text-sm text-gray-600 md:col-span-3">Regime, apuração e regime especial serão recuperados do perfil vigente da empresa.</p>
+                    @endif
                 </div>
+                                    @if($servicoId === '')
+                        <label class="text-sm">Regime especial<select wire:model.live="form.regime_especial" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">0 — Nenhum</option><option value="sim">Possui regime especial</option><option value="indefinido">A definir</option></select></label>
+                        @if($form['regime_especial'] === 'sim')
+                            <label class="text-sm">Código do regime especial<select wire:model="form.regime_especial_codigo" class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_ESPECIAIS as $codigo => $rotulo)@if($codigo != 0)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endif @endforeach</select></label>
+                        @endif
+                    @endif
+
+                @if($servicoId === '')
+                    <label class="block text-sm"><input type="checkbox" wire:model.live="padraoServicos"> Também cadastrar regras padrão para os serviços sem perfil específico</label>
+                @endif
+                @if($servicoId !== '' || $padraoServicos)
+                <h2 class="font-bold border-t pt-4">Regras do serviço</h2>
+                <livewire:nfse.seletor-municipio wire:model="form.municipio_prestacao" wire:key="municipio-perfil" />
                 <h2 class="font-bold border-t pt-4">ISS e retenções</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <label class="text-sm">Tratamento do ISS<select wire:model="form.iss" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(['tributado'=>'Tributado','imune'=>'Imune','isento'=>'Isento','nao_incidente'=>'Não incidente','exportacao'=>'Exportação','suspenso'=>'Suspenso','outro'=>'Outro / revisar'] as $v=>$l)<option value="{{ $v }}">{{ $l }}</option>@endforeach</select></label>
                     <label class="text-sm">Retenção de ISS<select wire:model="form.iss_retido" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não retido</option><option value="tomador">Tomador</option><option value="intermediario">Intermediário</option><option value="indefinido">A definir</option></select></label>
                     <label class="text-sm">Alíquota ISS (%) — se aplicável<input wire:model="form.aliquota_iss" placeholder="Ex.: 2.00" pattern="[0-9]{1,3}\.[0-9]{2}" class="block w-full rounded-md border-gray-300"></label>
-                    @foreach(['regime_especial'=>'Regime especial','deducoes_beneficios'=>'Deduções ou benefícios'] as $campo=>$label)
+                    @foreach(['deducoes_beneficios'=>'Deduções ou benefícios'] as $campo=>$label)
                         <label class="text-sm">{{ $label }}<select wire:model="form.{{ $campo }}" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não</option><option value="sim">Sim</option><option value="indefinido">A definir</option></select></label>
                     @endforeach
                     @foreach(\App\Services\Nfse\PerfisTributariosNfse::RETENCOES as $campo)
                         <label class="text-sm">{{ strtoupper($campo) }} retido<select wire:model="form.retencoes.{{ $campo }}" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não</option><option value="sim">Sim</option><option value="indefinido">A definir</option></select></label>
+                    @endforeach
+                </div>
+                <h2 class="font-bold border-t pt-4">PIS e COFINS do serviço</h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <label class="text-sm">CST PIS/COFINS<select wire:model="form.pis_cofins_situacao" class="block w-full rounded-md border-gray-300"><option value="">Não configurado</option><option value="01">01 — Alíquota básica</option><option value="02">02 — Alíquota diferenciada</option><option value="04">04 — Revenda monofásica</option><option value="05">05 — Substituição tributária</option><option value="06">06 — Alíquota zero</option><option value="07">07 — Isenta</option><option value="08">08 — Sem incidência</option><option value="09">09 — Suspensa</option><option value="49">49 — Outras operações de saída</option></select></label>
+                    @foreach(['aliquota_pis' => 'PIS (%)', 'aliquota_cofins' => 'COFINS (%)'] as $campo => $rotulo)
+                        <label class="text-sm">{{ $rotulo }}<input wire:model="form.{{ $campo }}" placeholder="Ex.: 0.65" class="block w-full rounded-md border-gray-300"></label>
                     @endforeach
                 </div>
                 <h2 class="font-bold border-t pt-4">Reforma Tributária — IBS/CBS</h2>
@@ -45,15 +68,15 @@
                     $fecharClassificacao = true;
                     if (! $classificacaoEscolhida && blank($form['cclass_trib'] ?? null)) {
                         if (mb_strlen(trim($buscaClassificacao)) >= 2 || filled($form['cst'] ?? null)) {
-                            $opcoesComboClassificacao = $opcoesClasse->map(fn ($classe) => ['valor' => $classe->cclass_trib, 'titulo' => $classe->descricao, 'detalhe' => $classe->descricao_cst])->all();
+                            $opcoesComboClassificacao = $opcoesClasse->map(fn ($classe) => ['valor' => $classe->cclass_trib, 'titulo' => $classe->cclass_trib.' — '.$classe->descricao, 'detalhe' => $classe->cst.' — '.$classe->descricao_cst])->all();
                         } else {
-                            $opcoesComboClassificacao = $tipos->map(fn ($tipo) => ['valor' => $tipo->cst, 'titulo' => $tipo->descricao_cst, 'detalhe' => ''])->all();
+                            $opcoesComboClassificacao = $tipos->map(fn ($tipo) => ['valor' => $tipo->cst, 'titulo' => $tipo->cst.' — '.$tipo->descricao_cst, 'detalhe' => ''])->all();
                             $metodoClassificacao = 'escolherTipo';
                             $fecharClassificacao = false;
                         }
                     }
-                    $opcoesComboIndicador = $indicadores->map(fn ($indicador) => ['valor' => $indicador->codigo, 'titulo' => (string) \Illuminate\Support\Str::of($indicador->descricao)->before(' | ')->replace(["\r", "\n"], ' '), 'detalhe' => ''])->all();
-                    $rotuloIndicador = $indicadorEscolhido ? (string) \Illuminate\Support\Str::of($indicadorEscolhido->descricao)->before(' | ')->replace(["\r", "\n"], ' ') : '';
+                    $opcoesComboIndicador = $indicadores->map(fn ($indicador) => ['valor' => $indicador->codigo, 'titulo' => $indicador->codigo.' — '.(string) \Illuminate\Support\Str::of($indicador->descricao)->before(' | ')->replace(["\r", "\n"], ' '), 'detalhe' => ''])->all();
+                    $rotuloIndicador = $indicadorEscolhido ? $indicadorEscolhido->codigo.' — '.(string) \Illuminate\Support\Str::of($indicadorEscolhido->descricao)->before(' | ')->replace(["\r", "\n"], ' ') : '';
                 @endphp
                 <div>
                     <p class="text-sm font-medium">Classificação tributária</p>
@@ -65,11 +88,11 @@
                     @else
                         @if(filled($form['cst'] ?? null) && ! $classificacaoEscolhida)
                             <div class="mt-1 flex items-center justify-between">
-                                <span class="text-sm text-gray-600">{{ $opcoesClasse->first()->descricao_cst ?? '' }}</span>
+                                <span class="text-sm text-gray-600">{{ $form['cst'] }} — {{ $opcoesClasse->first()->descricao_cst ?? '' }}</span>
                                 <button type="button" wire:click="limparClassificacao" class="text-blue-700 text-sm">Voltar</button>
                             </div>
                         @endif
-                        <x-nfse.combobox :selecionado="(bool) $classificacaoEscolhida" :rotulo="$classificacaoEscolhida->descricao ?? ''" busca-model="buscaClassificacao" :busca-valor="$buscaClassificacao" :resultados="$opcoesComboClassificacao" :selecionar-method="$metodoClassificacao" limpar-method="limparClassificacao" :fechar="$fecharClassificacao" placeholder="Busque pela situação, por exemplo imunidade" vazio="Nenhuma situação encontrada." :sem-resultados="! $classificacaoEscolhida && $opcoesComboClassificacao === []" />
+                        <x-nfse.combobox :selecionado="(bool) $classificacaoEscolhida" :rotulo="$classificacaoEscolhida ? $classificacaoEscolhida->cclass_trib.' — '.$classificacaoEscolhida->descricao : ''" busca-model="buscaClassificacao" :busca-valor="$buscaClassificacao" :resultados="$opcoesComboClassificacao" :selecionar-method="$metodoClassificacao" limpar-method="limparClassificacao" :fechar="$fecharClassificacao" placeholder="Busque pela situação, por exemplo imunidade" vazio="Nenhuma situação encontrada." :sem-resultados="! $classificacaoEscolhida && $opcoesComboClassificacao === []" />
                     @endif
                 </div>
                 <div>
@@ -89,6 +112,7 @@
                         <label class="text-sm">{{ $label }} (%)<input wire:model="form.percentuais_tributos.{{ $campo }}" required placeholder="0.00" pattern="[0-9]{1,3}\.[0-9]{2}" class="block w-full rounded-md border-gray-300"></label>
                     @endforeach
                 </div>
+                @endif
                 <label class="block text-sm">Fundamento e orientações do responsável fiscal<textarea wire:model="form.fundamento" required rows="3" maxlength="2000" class="block w-full rounded-md border-gray-300" placeholder="Regra, referência normativa, aplicabilidade e ressalvas."></textarea></label>
                 <label class="block text-sm"><input type="checkbox" wire:model="confirmado" required> Confirmei os dados e a vigência. Sei que o cadastro não constitui validação fiscal e que uma nova versão não sobrescreve o histórico.</label>
                 <div class="flex flex-wrap gap-2">
@@ -101,12 +125,12 @@
                 <h2 class="font-bold text-xl">Histórico de versões</h2>
                 <button type="button" wire:click="novoPerfil" class="bg-blue-600 text-white px-4 py-2 rounded-lg">+ Novo perfil tributário</button>
             </div>
-            <p class="text-sm text-gray-600">A última versão do serviço na competência prevalece sobre o padrão da empresa. Copie uma versão para registrar outra vigência.</p>
+            <p class="text-sm text-gray-600">Na emissão pelo portal, a versão do serviço determina suas regras e a versão da empresa determina o regime do prestador. Copie uma versão para registrar outra vigência.</p>
             @forelse($perfis as $p)
                 @php($impedimentos = app(\App\Services\Nfse\PerfisTributariosNfse::class)->impedimentos($p,$cfg))
                 <div wire:key="perfil-{{ $p->id }}" class="border-b p-3 text-sm">
                     <div class="flex flex-wrap justify-between gap-2"><strong>#{{ $p->id }} · {{ $p->servico_id ? ($servicos->firstWhere('id',$p->servico_id)?->nome ?? 'Serviço #'.$p->servico_id) : 'Padrão da empresa' }} · {{ $p->vigencia->format('m/Y') }}</strong><button type="button" wire:click="copiar({{ $p->id }})" class="text-blue-600">Copiar para nova vigência</button></div>
-                    <p>{{ $p->dados['regime'] }} · ISS {{ $p->dados['iss'] }} · IBS/CBS {{ $p->dados['ibscbs'] }} @if($p->dados['cst']) · CST {{ $p->dados['cst'] }} / {{ $p->dados['cclass_trib'] }} @endif</p>
+                    <p>{{ $p->dados['regime'] }} @if(isset($p->dados['iss'])) · ISS {{ $p->dados['iss'] }} · IBS/CBS {{ $p->dados['ibscbs'] }} @else · Perfil exclusivo do prestador @endif @if(filled($p->dados['cst'] ?? null)) · CST {{ $p->dados['cst'] }} / {{ $p->dados['cclass_trib'] }} @endif</p>
                     @if($ref = $referencias->get($p->classificacao_catalogo_id))
                         <p class="text-gray-600">Referência registrada: {{ $ref->versao }} ({{ $ref->fonte }}, {{ $ref->publicada_em }}) — {{ $ref->descricao }}</p>
                     @elseif(filled($p->dados['cclass_trib'] ?? null))
@@ -118,7 +142,7 @@
                         <p class="text-amber-900">Indicador declarado sem vínculo a edição do catálogo.</p>
                     @endif
                     <p class="text-gray-600 whitespace-pre-wrap">{{ $p->dados['fundamento'] }}</p>
-                    @if($impedimentos)<p class="text-red-700">Impedimentos atuais: {{ implode(' ', $impedimentos) }}</p>@else<p class="text-gray-600">Compatível com o recorte local, sujeito à conferência e homologação.</p>@endif
+                    @if($impedimentos && isset($p->dados['iss']))<p class="text-red-700">Impedimentos da DPS de homologação: {{ implode(' ', $impedimentos) }}</p>@elseif(isset($p->dados['iss']))<p class="text-gray-600">Compatível com o recorte local, sujeito à conferência e homologação.</p>@endif
                 </div>
             @empty<p class="mt-3 text-gray-600">Nenhum perfil cadastrado.</p>@endforelse
             {{ $perfis->links() }}

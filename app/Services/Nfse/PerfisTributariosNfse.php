@@ -15,6 +15,15 @@ use Illuminate\Validation\ValidationException;
 /** Configuração declarada pelo responsável fiscal, não motor de cálculo ou enquadramento. */
 class PerfisTributariosNfse
 {
+    // Dados do prestador não devem ser substituídos pelo perfil de um serviço.
+    public const CAMPOS_EMPRESA = ['regime', 'regApTribSN', 'regime_especial', 'regime_especial_codigo'];
+
+    public const REGIMES_ESPECIAIS = [
+        '0' => 'Nenhum', '1' => 'Ato cooperado', '2' => 'Estimativa',
+        '3' => 'Microempresa municipal', '4' => 'Notário ou registrador',
+        '5' => 'Profissional autônomo', '6' => 'Sociedade de profissionais',
+    ];
+
     public const RETENCOES = ['irrf', 'pis', 'cofins', 'csll', 'inss'];
 
     /** Códigos oficiais de regApTribSN (TSRegimeApuracaoSimpNac). */
@@ -26,10 +35,19 @@ class PerfisTributariosNfse
 
     public function __construct(private AcessoEmissaoNfse $acessos) {}
 
-    public function cadastrar(int $empresaId, ?int $servicoId, string $vigencia, array $dados, ?int $versaoRevisada = null, ?int $versaoIndopRevisada = null): PerfilTributario
+    public function cadastrar(int $empresaId, ?int $servicoId, string $vigencia, array $dados, ?int $versaoRevisada = null, ?int $versaoIndopRevisada = null, bool $separarEscopos = false, bool $somenteEmpresa = false): PerfilTributario
     {
         $empresa = $this->acessos->empresa($empresaId);
-        $v = Validator::make([...$dados, 'vigencia' => $vigencia], [
+        $somenteEmpresa = $separarEscopos && $somenteEmpresa && $servicoId === null;
+        Validator::make(['vigencia' => $vigencia], ['vigencia' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D']])->validate();
+        if ($separarEscopos && $servicoId !== null) {
+            $geral = $this->perfilEmpresa($empresa, $vigencia.'-01');
+            if (! $geral) {
+                $this->falhar('Cadastre primeiro o perfil tributário da empresa com vigência aplicável ao serviço.');
+            }
+            $dados = array_replace(array_diff_key($dados, array_flip(self::CAMPOS_EMPRESA)), array_intersect_key($geral->dados, array_flip(self::CAMPOS_EMPRESA)));
+        }
+        $regras = [
             'vigencia' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D'],
             'regime' => 'required|in:mei,simples_nacional,normal',
             'regApTribSN' => 'nullable|required_if:regime,simples_nacional|prohibited_unless:regime,simples_nacional|in:1,2,3',
@@ -39,6 +57,10 @@ class PerfisTributariosNfse
             'aliquota_iss' => $this->percentual(false),
             'regime_especial' => 'required|in:nao,sim,indefinido',
             'deducoes_beneficios' => 'required|in:nao,sim,indefinido',
+            'regime_especial_codigo' => 'nullable|in:1,2,3,4,5,6'.($separarEscopos ? '|required_if:regime_especial,sim' : ''),
+            'pis_cofins_situacao' => 'nullable|in:01,02,04,05,06,07,08,09,49',
+            'aliquota_pis' => $this->percentual(false),
+            'aliquota_cofins' => $this->percentual(false),
             'retencoes' => 'required|array:'.implode(',', self::RETENCOES),
             'retencoes.*' => 'required|in:nao,sim,indefinido',
             'ibscbs' => 'required|in:dispensado,exigido,indefinido',
@@ -50,11 +72,18 @@ class PerfisTributariosNfse
             'percentuais_tributos.pTotTribEst' => $this->percentual(true),
             'percentuais_tributos.pTotTribMun' => $this->percentual(true),
             'fundamento' => 'required|string|max:2000',
-        ])->validate();
-        foreach (self::RETENCOES as $campo) {
+        ];
+        if ($somenteEmpresa) {
+            $regras = array_intersect_key($regras, array_flip([...self::CAMPOS_EMPRESA, 'vigencia', 'fundamento']));
+        }
+        $v = Validator::make([...$dados, 'vigencia' => $vigencia], $regras)->validate();
+        foreach ($somenteEmpresa ? [] : self::RETENCOES as $campo) {
             if (! array_key_exists($campo, $v['retencoes'])) {
                 $this->falhar('Informe a situação de todas as retenções federais.');
             }
+        }
+        if (($v['regime_especial'] ?? null) !== 'sim') {
+            $v['regime_especial_codigo'] = null;
         }
         $v['cst'] = $v['cst'] ?? null;
         $v['cclass_trib'] = $v['cclass_trib'] ?? null;
@@ -114,6 +143,112 @@ class PerfisTributariosNfse
         });
     }
 
+    private function perfilEmpresa(Empresa $empresa, string $data): ?PerfilTributario
+    {
+        return PerfilTributario::daEmpresa($empresa)->where('escopo', 'empresa')->whereNull('servico_id')
+            ->where('vigencia', '<=', $data)->latest('vigencia')->first();
+    }
+
+    /**
+     * Resolve parâmetros declarados, sem presumir enquadramento nem calcular retenções.
+     * O perfil específico substitui as regras do serviço, mas não o regime do prestador.
+     */
+    public function dadosParaNota(Empresa $empresa, int $servicoId, string $competencia): array
+    {
+        $empresa = app(PreparacaoNfse::class)->empresa($empresa->id);
+        if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/D', $competencia)) {
+            return [];
+        }
+        Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($servicoId);
+        [$geral, $especifico] = $this->perfisAplicaveis($empresa, $servicoId, $competencia);
+        $servico = ($especifico ?? $geral)?->dados ?? [];
+        // Perfis antigos completos continuam disponíveis quando não há perfil geral.
+        $prestador = ($geral ?? $especifico)?->dados ?? [];
+        $cfg = Configuracao::daEmpresa($empresa)->first();
+        if (! $servico || ! $prestador || ($cfg?->regime_tributario && $cfg->regime_tributario !== ($prestador['regime'] ?? null))) {
+            return [];
+        }
+        $ibscbs = match ($servico['ibscbs'] ?? null) {
+            'exigido' => '1', 'dispensado' => '0', default => null,
+        };
+        $regime = match ($prestador['regime_especial'] ?? null) {
+            'nao' => '0', 'sim' => $prestador['regime_especial_codigo'] ?? null, default => null,
+        };
+        $percentuais = $servico['percentuais_tributos'] ?? [];
+        return array_filter([
+            'municipio_prestacao' => $servico['municipio_prestacao'] ?? null,
+            'regApTribSN' => ($prestador['regime'] ?? null) === 'simples_nacional' ? ($prestador['regApTribSN'] ?? null) : null,
+            'regime_especial' => $regime,
+            'iss_retido' => match ($servico['iss_retido'] ?? null) {
+                'nao' => '0', 'tomador' => '2', 'intermediario' => '3', default => null,
+            },
+            'aliquota_iss' => $servico['aliquota_iss'] ?? null,
+            'ibscbs' => $ibscbs,
+            'cst' => $ibscbs === '1' ? ($servico['cst'] ?? null) : null,
+            'cclass_trib' => $ibscbs === '1' ? ($servico['cclass_trib'] ?? null) : null,
+            'ind_op' => $ibscbs === '1' ? ($servico['ind_op'] ?? null) : null,
+            'pis_cofins_situacao' => $servico['pis_cofins_situacao'] ?? null,
+            'aliquota_pis' => $servico['aliquota_pis'] ?? null,
+            'aliquota_cofins' => $servico['aliquota_cofins'] ?? null,
+            'percentual_federal' => $percentuais['pTotTribFed'] ?? null,
+            'percentual_estadual' => $percentuais['pTotTribEst'] ?? null,
+            'percentual_municipal' => $percentuais['pTotTribMun'] ?? null,
+        ], fn ($v) => $v !== null && $v !== '');
+    }
+
+    private function perfisAplicaveis(Empresa $empresa, int $servicoId, string $competencia): array
+    {
+        return [
+            $this->perfilEmpresa($empresa, $competencia),
+            PerfilTributario::daEmpresa($empresa)->where('escopo', 'servico:'.$servicoId)
+                ->where('servico_id', $servicoId)->where('vigencia', '<=', $competencia)->latest('vigencia')->first(),
+        ];
+    }
+
+    /** O robô atual não representa todos os tratamentos fiscais ou calcula retenções. */
+    public function validarContextoPortal(Empresa $empresa, int $servicoId, string $competencia, array $tributacao): void
+    {
+        $empresa = app(PreparacaoNfse::class)->empresa($empresa->id);
+        Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($servicoId);
+        [$geral, $especifico] = $this->perfisAplicaveis($empresa, $servicoId, $competencia);
+        $prestador = ($geral ?? $especifico)?->dados ?? [];
+        $d = ($especifico ?? $geral)?->dados ?? [];
+        $cfg = Configuracao::daEmpresa($empresa)->first();
+        $erros = [];
+        if ($prestador && $cfg?->regime_tributario && $cfg->regime_tributario !== ($prestador['regime'] ?? null)) {
+            $erros['perfil_tributario'] = 'O regime do perfil diverge do cadastro da empresa. Revise o perfil tributário.';
+        }
+        if ($geral && ! $especifico && ! isset($d['iss'])) {
+            $erros['perfil_tributario'] = 'Cadastre as regras tributárias deste serviço ou os padrões de serviços no perfil da empresa.';
+        }
+        if (isset($d['iss']) && $d['iss'] !== 'tributado') {
+            $erros['perfil_tributario'] = 'O tratamento do ISS deste serviço exige conferência e emissão manual no portal. A automação ainda não representa este tratamento.';
+        }
+        if (isset($d['deducoes_beneficios']) && $d['deducoes_beneficios'] !== 'nao') {
+            $erros['deducoes_beneficios'] = 'Deduções ou benefícios exigem revisão manual; o preenchimento automático do portal ainda não os contempla.';
+        }
+        foreach (['irrf' => ['irrf'], 'inss' => ['inss'], 'csll' => ['csll']] as $campo => $tipos) {
+            foreach ($tipos as $tipo) {
+                if (in_array($d['retencoes'][$tipo] ?? null, ['sim', 'indefinido'], true) && blank($tributacao[$campo] ?? null)) {
+                    $erros[$campo] = 'Confira '.NotaPortalNfse::ROTULOS_TRIBUTARIOS[$campo].' para esta operação e informe o valor aplicável.';
+                }
+            }
+        }
+        if (in_array($d['retencoes']['pis'] ?? null, ['sim', 'indefinido'], true)
+            || in_array($d['retencoes']['cofins'] ?? null, ['sim', 'indefinido'], true)
+            || in_array($d['retencoes']['csll'] ?? null, ['sim', 'indefinido'], true)) {
+            if (blank($tributacao['pis_cofins_retencao'] ?? null)) {
+                $erros['pis_cofins_retencao'] = 'Confira a retenção de PIS/COFINS/CSLL para esta operação.';
+            }
+        }
+        if ($cfg?->regime_tributario === 'simples_nacional' && blank($tributacao['regApTribSN'] ?? null)) {
+            $erros['regApTribSN'] = 'Informe a apuração pelo Simples Nacional.';
+        }
+        if ($erros) {
+            throw ValidationException::withMessages($erros);
+        }
+    }
+
     public function vigente(Empresa $empresa, Nota $nota): ?PerfilTributario
     {
         $empresa = $this->acessos->empresa($empresa->id);
@@ -154,9 +289,9 @@ class PerfisTributariosNfse
         $d = $perfil->dados;
 
         return [
-            'municipio_prestacao' => (string) $d['municipio_prestacao'],
+            'municipio_prestacao' => (string) ($d['municipio_prestacao'] ?? ''),
             'regApTribSN' => isset($d['regApTribSN']) ? (string) $d['regApTribSN'] : null,
-            'percentuais_tributos' => $d['percentuais_tributos'],
+            'percentuais_tributos' => $d['percentuais_tributos'] ?? ['pTotTribFed' => '', 'pTotTribEst' => '', 'pTotTribMun' => ''],
             'escopo_confirmado' => false, 'ibscbs_nao_exigido' => false,
         ];
     }

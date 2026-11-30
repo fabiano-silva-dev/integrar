@@ -3,6 +3,9 @@
     <div class="bg-white rounded-lg shadow-md {{ $aba === 'importar' ? 'p-3 md:p-4' : 'p-6' }}">
         <div class="flex flex-wrap justify-between items-center gap-2"><h1 class="text-2xl font-bold text-gray-800">Emissão de NFS-e</h1><a href="{{ route('nfse.painel') }}" class="text-blue-600">Visão geral do escritório</a></div>
         <p class="text-gray-600 mt-1">Prepare a nota, confira os dados e emita.</p>
+        @if($empresa && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
+            <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-600 text-sm">Perfis tributários da empresa e dos serviços</a>
+        @endif
         @if (!$empresa)
             <p class="mt-4 border border-gray-200 rounded-md bg-gray-50 p-3">Selecione o escritório e a empresa prestadora no cabeçalho.</p>
         @else
@@ -14,7 +17,7 @@
                     <button type="button" wire:click="mudarAba('{{ $chave }}')" class="px-4 py-2 rounded-lg {{ $aba === $chave ? 'bg-blue-600 text-white' : 'bg-gray-50 text-gray-700' }}">{{ $rotulo }}</button>
                 @endforeach
             </div>
-            @if (session('nfse_mensagem'))
+            @if (session('nfse_mensagem') && ! $errors->any())
                 <p role="status" class="mt-4 text-sm text-gray-800">{{ session('nfse_mensagem') }}</p>
             @endif
             @if ($errors->any())
@@ -36,7 +39,7 @@
                 <div class="mt-3"><label class="text-sm">Competência <input type="month" wire:model.live="competencia" class="rounded-md border-gray-300"></label></div>
                 <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Tomador</th><th class="text-left p-3">Serviço</th><th class="text-left p-3">Competência</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
                     @forelse ($registros as $registro)
-                        <tr wire:key="nota-{{ $registro->id }}"><td class="p-3">{{ data_get($registro->snapshot, 'tomador.nome') }}<p class="text-gray-600">{{ data_get($registro->snapshot, 'tomador.documento') }}</p></td><td class="p-3">{{ data_get($registro->snapshot, 'servico.nome') }}<p class="text-gray-600">{{ $registro->descricao }}</p></td><td class="p-3">{{ $registro->competencia->format('d/m/Y') }}</td><td class="p-3 text-right">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td><td class="p-3">{{ match($registro->status) {'rascunho'=>'Salva','em_lote'=>'Lote #'.$registro->lote_id.' preparado','descartada'=>'Descartada',default=>$registro->status} }} @if ($registro->recorrencia_id)<p class="text-gray-600">Recorrência #{{ $registro->recorrencia_id }}</p>@endif @if ($registro->importacao_id)<p class="text-gray-600">Planilha #{{ $registro->importacao_id }} · linha {{ $registro->linha_importacao }}</p>@endif</td><td class="p-3">@if(!$registro->importacao_id && !$registro->recorrencia_id)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-600">Abrir</button>@endif</td></tr>
+                        <tr wire:key="nota-{{ $registro->id }}"><td class="p-3">{{ data_get($registro->snapshot, 'tomador.nome') }}<p class="text-gray-600">{{ data_get($registro->snapshot, 'tomador.documento') }}</p></td><td class="p-3">{{ data_get($registro->snapshot, 'servico.nome') }}<p class="text-gray-600">{{ $registro->descricao }}</p></td><td class="p-3">{{ $registro->competencia->format('d/m/Y') }}</td><td class="p-3 text-right">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td><td class="p-3">{{ match($registro->status) {'rascunho'=> (($registro->portal['estado'] ?? '') === 'salva' ? 'Conferida no portal' : 'Rascunho'),'em_lote'=>'Lote #'.$registro->lote_id.' preparado','descartada'=>'Descartada',default=>$registro->status} }} @if ($registro->recorrencia_id)<p class="text-gray-600">Recorrência #{{ $registro->recorrencia_id }}</p>@endif @if ($registro->importacao_id)<p class="text-gray-600">Planilha #{{ $registro->importacao_id }} · linha {{ $registro->linha_importacao }}</p>@endif</td><td class="p-3">@if(!$registro->importacao_id && !$registro->recorrencia_id)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-600">Abrir</button>@endif</td></tr>
                     @empty <tr><td colspan="6" class="p-3 text-gray-600">Nenhuma nota nesta competência.</td></tr> @endforelse
                 </tbody></table></div>
                 {{ $registros->links() }}

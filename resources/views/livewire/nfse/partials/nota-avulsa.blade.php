@@ -25,7 +25,21 @@
                 <div class="flex items-center justify-between gap-3"><h3 class="font-semibold">Serviço</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('servico')" class="text-blue-600 text-sm">Editar serviço</button>@endif</div>
                 <p class="mt-2">{{ data_get($notaSalva->snapshot, 'servico.nome') }}</p>
                 <p class="whitespace-pre-wrap text-sm text-gray-600">{{ $notaSalva->descricao }}</p>
-                <p class="text-sm text-gray-600">Código {{ data_get($notaSalva->snapshot, 'servico.codigo_tributacao_nacional') }} · Complemento {{ data_get($notaSalva->snapshot, 'servico.codigo_tributacao_municipal') ?: 'Não informado' }} · NBS {{ data_get($notaSalva->snapshot, 'servico.nbs') ?: 'Não informada' }}</p>
+                @php
+                    $codNacional = (string) data_get($notaSalva->snapshot, 'servico.codigo_tributacao_nacional');
+                    $codNbs = (string) data_get($notaSalva->snapshot, 'servico.nbs');
+                    $descNacional = $descNbs = null;
+                    try {
+                        $catalogoServico = app(\App\Services\Nfse\CatalogoServicosNfse::class);
+                        $descNacional = $catalogoServico->descricao('nacional', $codNacional);
+                        $descNbs = $codNbs !== '' ? $catalogoServico->descricao('nbs', $codNbs) : null;
+                    } catch (\RuntimeException $e) {
+                        // O código do snapshot permanece visível mesmo sem catálogo.
+                    }
+                @endphp
+                <p class="text-sm text-gray-600">Código nacional: {{ $codNacional }} @if($descNacional) — {{ $descNacional }} @endif</p>
+                <p class="text-sm text-gray-600">Complemento: {{ data_get($notaSalva->snapshot, 'servico.codigo_tributacao_municipal') ?: 'Não informado' }}</p>
+                <p class="text-sm text-gray-600">NBS: {{ $codNbs ?: 'Não informada' }} @if($descNbs) — {{ $descNbs }} @endif</p>
             </div>
         </div>
         <div class="flex flex-wrap gap-3">
@@ -34,15 +48,22 @@
                 <button type="button" wire:click="editarSecaoNota('tributos')" class="text-blue-600 text-sm">Editar tributos</button>
             @endif
         </div>
+        <details class="border border-gray-200 rounded-lg p-4" @if($errors->any()) open @endif>
+            <summary class="cursor-pointer font-semibold text-gray-800">Tributação da nota</summary>
+            <div class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-4">
+                @foreach(\App\Services\Nfse\NotaPortalNfse::ROTULOS_TRIBUTARIOS as $campo => $rotulo)
+                    @php($valorTributo = data_get($notaSalva->snapshot, 'tributacao.'.$campo))
+                    @if($valorTributo !== null && $valorTributo !== '')
+                        <div class="text-sm"><span class="text-gray-600">{{ ucfirst($rotulo) }}</span><p>{{ $valorTributo }}</p></div>
+                    @endif
+                @endforeach
+            </div>
+            @if(! $podeEmitir && $editavel)<p class="mt-3 text-sm text-gray-600">Confira a tributação e os demais dados antes de enviar ao portal.</p>@endif
+        </details>
         @if(filled($portal['resumo'] ?? null))
             <div class="border border-gray-200 rounded-lg p-4">
                 <h3 class="font-semibold text-gray-800">Resumo para conferência</h3>
                 <div class="mt-3 whitespace-pre-line text-sm text-gray-700">{{ $portal['resumo'] }}</div>
-            </div>
-        @else
-            <div class="border border-gray-200 rounded-lg p-4">
-                <h3 class="font-semibold text-gray-800">Tributos</h3>
-                <p class="mt-2 text-sm text-gray-600">{{ data_get($notaSalva->snapshot, 'tributacao.ibscbs') === '1' ? 'IBS/CBS: CST '.data_get($notaSalva->snapshot, 'tributacao.cst').' · Classificação '.data_get($notaSalva->snapshot, 'tributacao.cclass_trib') : 'Confira a tributação antes de emitir.' }}</p>
             </div>
         @endif
         @if(($portal['estado'] ?? '') === 'erro')
@@ -60,7 +81,7 @@
         @else
             <div class="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4">
                 <button type="button" wire:click="emitirNota" wire:confirm="Confirma a emissão desta nota com os dados apresentados no resumo?" wire:loading.attr="disabled" @disabled(!$podeEmitir) class="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">Emitir nota</button>
-                @if($editavel && !$podeEmitir)<button type="button" wire:click="editarSecaoNota('tributos')" class="text-blue-600 text-sm">Conferir dados para emissão</button>@endif
+                @if($editavel && !$podeEmitir)<button type="button" wire:click="editarSecaoNota('todas')" class="text-blue-600 text-sm">Conferir dados para emissão</button>@endif
                 @if(filled($portal['idr'] ?? null))<a href="https://www.nfse.gov.br/EmissorNacional/DPS/EmitirNFSe?idr={{ urlencode($portal['idr']) }}" target="_blank" rel="noopener noreferrer" class="text-blue-600 text-sm">Conferir no portal</a>@endif
                 <span wire:loading wire:target="emitirNota" role="status" class="text-sm text-gray-600">Emitindo nota…</span>
             </div>
@@ -79,21 +100,25 @@
             @if(in_array($secaoNota, ['todas', 'servico'], true))
                 <div class="block text-sm md:col-span-2">Serviço
                     @php $servicoNota = $servicos->firstWhere('id', (int) ($nota['servico_id'] ?? 0)); @endphp
-                    <x-nfse.combobox :selecionado="filled($nota['servico_id'] ?? null)" :rotulo="$servicoNota->nome ?? ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServicoNota" limpar-method="limparServicoNota" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($nota['servico_id'] ?? null) && $opcoesServico === []" />
+                    <x-nfse.combobox :selecionado="filled($nota['servico_id'] ?? null)" :rotulo="$servicoNota ? $servicoNota->codigo.' — '.$servicoNota->nome : ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServicoNota" limpar-method="limparServicoNota" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($nota['servico_id'] ?? null) && $opcoesServico === []" />
                     @if($servicoNota)<button type="button" wire:click="editarCadastroDaNota('servicos')" class="mt-2 text-blue-600">Editar cadastro do serviço</button>@endif
                 </div>
                 <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="nota.descricao" rows="3" required class="w-full rounded-md border-gray-300"></textarea></label>
             @endif
             @if(in_array($secaoNota, ['todas', 'valores'], true))
-                <label class="block text-sm">Competência fiscal<input type="date" wire:model="nota.competencia" required class="w-full rounded-md border-gray-300"></label>
+                <label class="block text-sm">Competência fiscal<input type="date" wire:model.live="nota.competencia" required class="w-full rounded-md border-gray-300"></label>
                 <label class="block text-sm">Valor (R$)<x-nfse.input-moeda wire:model="nota.valor" required class="w-full rounded-md border-gray-300" /></label>
             @endif
         </div>
         @if(in_array($secaoNota, ['todas', 'tributos'], true))
-            @include('livewire.nfse.partials.tributos-nota')
+            <details class="border border-gray-200 rounded-lg p-4" wire:key="tributos-form-{{ $notaId ?? $intencao }}-{{ $secaoNota }}" @if($secaoNota === 'tributos' || $errors->any()) open @endif>
+                <summary class="cursor-pointer font-semibold text-gray-800">Tributação — visualizar e editar</summary>
+                @include('livewire.nfse.partials.tributos-nota')
+            </details>
         @endif
         <div class="flex flex-wrap items-center gap-3">
-            <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar</button>
+            <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Conferir para emissão</button>
+            <button type="button" wire:click="salvarRascunhoNota" wire:loading.attr="disabled" class="px-4 py-2 rounded-lg bg-gray-50">Salvar rascunho</button>
             <button type="button" wire:click="{{ $notaId ? 'abrirNota('.$notaId.')' : 'voltarListagem' }}" class="px-4 py-2 rounded-lg bg-gray-50">Cancelar</button>
             <span wire:loading wire:target="salvarNota" role="status" class="text-sm text-gray-600">Salvando nota e preparando o resumo…</span>
         </div>

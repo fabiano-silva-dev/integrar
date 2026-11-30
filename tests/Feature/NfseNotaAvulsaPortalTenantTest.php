@@ -43,6 +43,54 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->mock(ValidacaoPortalNfse::class)->shouldReceive('entradaParaNota')->andReturn(['fixture' => true]);
     }
 
+    public function test_perfil_do_servico_usa_regime_vigente_da_empresa_e_preenche_importacoes(): void
+    {
+        $perfil = function (?int $servicoId, string $vigencia, array $dados) {
+            $p = new \App\Models\Nfse\PerfilTributario([
+                'escopo' => $servicoId === null ? 'empresa' : 'servico:'.$servicoId,
+                'servico_id' => $servicoId, 'vigencia' => $vigencia, 'dados' => $dados,
+                'usuario_id' => auth()->id(),
+            ]);
+            $p->empresa_id = $this->empresa->id;
+            $p->empresa_operadora_id = $this->empresa->empresa_operadora_id;
+            $p->save();
+        };
+        $perfil(null, '2026-11-01', ['regime' => 'normal', 'regime_especial' => 'nao']);
+        $perfil($this->nota->servico_id, '2026-11-01', [
+            'regime' => 'normal', 'regime_especial' => 'sim', 'regime_especial_codigo' => '6',
+            'municipio_prestacao' => '4308003', 'iss_retido' => 'nao', 'ibscbs' => 'exigido',
+            'cst' => '200', 'cclass_trib' => '200052', 'ind_op' => '100301',
+            'percentuais_tributos' => ['pTotTribFed' => '1.00', 'pTotTribEst' => '0.00', 'pTotTribMun' => '2.00'],
+        ]);
+        $dados = $this->dados;
+        unset($dados['tributacao']);
+        $nota = app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), $dados);
+        $this->assertSame('0', $nota->snapshot['tributacao']['regime_especial']);
+        $this->assertSame('200052', $nota->snapshot['tributacao']['cclass_trib']);
+        $this->assertSame('0.00', $nota->snapshot['tributacao']['percentual_estadual']);
+        $this->assertArrayNotHasKey('irrf', $nota->snapshot['tributacao']);
+    }
+
+    public function test_perfil_exclusivo_da_empresa_nao_exige_regras_de_servico(): void
+    {
+        $perfil = app(\App\Services\Nfse\PerfisTributariosNfse::class)->cadastrar($this->empresa->id, null, '2026-11', [
+            'regime' => 'normal', 'regime_especial' => 'nao', 'fundamento' => 'Configuração de teste',
+        ], null, null, true, true);
+        $this->assertSame('normal', $perfil->dados['regime']);
+        $this->assertArrayNotHasKey('iss', $perfil->dados);
+    }
+
+    public function test_tributos_incompletos_exibem_mensagens_em_portugues(): void
+    {
+        try {
+            app(NotaPortalNfse::class)->validarTributacao(['ibscbs' => '1'], true);
+            $this->fail('A validação deveria impedir o envio incompleto.');
+        } catch (ValidationException $e) {
+            $this->assertSame('Informe indicador da operação (cIndOp).', $e->errors()['ind_op'][0]);
+            $this->assertSame('Informe classificação tributária (cClassTrib).', $e->errors()['cclass_trib'][0]);
+        }
+    }
+
     private function pronta(): void
     {
         $this->nota->portal = ['idr' => 'rascunho-fixture-123', 'estado' => 'salva', 'versao' => (int) $this->nota->versao,
