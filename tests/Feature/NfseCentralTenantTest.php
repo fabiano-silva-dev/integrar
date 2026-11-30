@@ -295,17 +295,6 @@ class NfseCentralTenantTest extends TestCase
         $this->assertDatabaseHas('nfse_atividades', ['acao' => 'editar_perfil', 'registro_id' => $perfil->id, 'empresa_id' => $this->empresa->id]);
     }
 
-}
-
-class CadastroEmissoraParaTeste extends GerenciadorEmpresas
-{
-    public function mount(): void
-    {
-        parent::mount();
-        $this->contextoNfse = true;
-        $this->novaEmpresa();
-    }
-
     public function test_tributacao_embutida_abre_apenas_servico_selecionado(): void
     {
         $preparo = app(PreparacaoNfse::class);
@@ -326,14 +315,14 @@ class CadastroEmissoraParaTeste extends GerenciadorEmpresas
         Livewire::test(PerfisTributarios::class, ['servicoFixoId' => $servico->id, 'empresaEsperadaId' => $this->empresa->id])->assertNotFound();
     }
 
-    public function test_nbs_da_tributacao_atualiza_o_mesmo_cadastro_do_servico(): void
+    public function test_nbs_da_tributacao_fica_pendente_ate_salvar_perfil(): void
     {
         $servico = app(PreparacaoNfse::class)->salvarServico($this->empresa->id, null, ['codigo' => 'NBS1', 'nome' => 'Serviço jurídico', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
         $this->actingAs($this->operador);
         Livewire::test(PerfisTributarios::class, ['servicoFixoId' => $servico->id, 'empresaEsperadaId' => $this->empresa->id])
             ->call('novoPerfil')->call('alterarNbs')->set('buscaNbs', '113019000')
-            ->call('escolherNbs', '113019000')->call('salvarNbs')->assertHasNoErrors();
-        $this->assertSame('113019000', $servico->refresh()->nbs);
+            ->call('escolherNbs', '113019000')->call('salvarNbs')->assertHasNoErrors()->assertSet('nbsPendente', '113019000');
+        $this->assertNull($servico->refresh()->nbs);
     }
 
     public function test_cst_200_exibe_rotulo_geral_e_filtra_classificacao(): void
@@ -350,5 +339,46 @@ class CadastroEmissoraParaTeste extends GerenciadorEmpresas
             ->call('escolherClassificacao', '200052')->assertSet('form.cst', '200')
             ->assertSee('30,00%')->call('limparClassificacao')->assertSet('form.cst', '200')
             ->call('escolherClassificacao', '000001')->assertStatus(422);
+    }
+
+    public function test_tributacao_servico_grava_e_reabre_configuracao_com_nbs_na_mesma_transacao(): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-11-30 12:00:00'));
+        $this->perfil($this->empresa);
+        $servico = app(PreparacaoNfse::class)->salvarServico($this->empresa->id, null, ['codigo'=>'TRIB3','nome'=>'Serviço teste','descricao'=>'Serviço','codigo_tributacao_nacional'=>'170101','ativo'=>true]);
+        $params = ['servicoFixoId'=>$servico->id, 'empresaEsperadaId'=>$this->empresa->id];
+        $componente = Livewire::test(PerfisTributarios::class, $params)
+            ->assertSet('formularioAberto', true)->assertSee('Tributação do serviço ainda não cadastrada')
+            ->call('alterarNbs')->call('escolherNbs', '113019000')->call('salvarNbs')
+            ->call('salvar')->assertHasErrors(['iss','ibscbs'])
+            ->assertSee('Não foi possível salvar a tributação');
+        $this->assertNull($servico->fresh()->nbs);
+        $this->assertSame(0, PerfilTributario::daEmpresa($this->empresa)->where('servico_id', $servico->id)->count());
+        $componente->set('form.municipio_prestacao','4316907')->set('form.iss','tributado')
+            ->set('form.iss_retido','nao')->set('form.deducoes_beneficios','nao')
+            ->set('form.retencoes',array_fill_keys(PerfisTributariosNfse::RETENCOES,'nao'))
+            ->set('form.ibscbs','dispensado')->set('form.percentuais_tributos',['pTotTribFed'=>'1,25','pTotTribEst'=>'0','pTotTribMun'=>'2,00'])
+            ->call('salvar')->assertHasNoErrors()->assertSee('Tributação salva com sucesso');
+        $p = PerfilTributario::daEmpresa($this->empresa)->where('servico_id',$servico->id)->sole();
+        $this->assertSame('113019000',$servico->fresh()->nbs);
+        $this->assertSame('0.00',$p->dados['percentuais_tributos']['pTotTribEst']);
+        Livewire::test(PerfisTributarios::class,$params)->assertSet('perfilEditandoId',$p->id)
+            ->assertSet('form.iss','tributado')->assertSet('form.ibscbs','dispensado')
+            ->assertSet('form.percentuais_tributos.pTotTribFed','1.25')
+            ->set('form.percentuais_tributos.pTotTribFed','1,50')->call('salvar')->assertHasNoErrors();
+        $this->assertSame(1, PerfilTributario::daEmpresa($this->empresa)->where('servico_id',$servico->id)->count());
+        $this->assertSame('1.50', $p->fresh()->dados['percentuais_tributos']['pTotTribFed']);
+        $this->assertSame('1.50',app(PerfisTributariosNfse::class)->dadosParaNota($this->empresa,$servico->id,'2026-11-30')['percentual_federal']);
+    }
+}
+
+
+class CadastroEmissoraParaTeste extends GerenciadorEmpresas
+{
+    public function mount(): void
+    {
+        parent::mount();
+        $this->contextoNfse = true;
+        $this->novaEmpresa();
     }
 }

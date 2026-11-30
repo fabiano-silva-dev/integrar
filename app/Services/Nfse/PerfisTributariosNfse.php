@@ -76,12 +76,33 @@ class PerfisTributariosNfse
             'percentuais_tributos.pTotTribFed' => $this->percentual(true),
             'percentuais_tributos.pTotTribEst' => $this->percentual(true),
             'percentuais_tributos.pTotTribMun' => $this->percentual(true),
-            'fundamento' => 'required|string|max:2000',
+            'fundamento' => ($separarEscopos ? 'nullable' : 'required').'|string|max:2000',
         ];
         if ($somenteEmpresa) {
             $regras = array_intersect_key($regras, array_flip([...self::CAMPOS_EMPRESA, 'vigencia', 'fundamento']));
         }
-        $v = Validator::make([...$dados, 'vigencia' => $vigencia], $regras)->validate();
+        $rotulos = [
+            'vigencia' => 'vigência', 'regime' => 'regime tributário', 'regApTribSN' => 'regime de apuração do Simples Nacional',
+            'municipio_prestacao' => 'município da prestação', 'iss' => 'tributação do ISSQN', 'iss_retido' => 'retenção do ISS',
+            'aliquota_iss' => 'alíquota do ISS', 'regime_especial' => 'regime especial', 'regime_especial_codigo' => 'código do regime especial',
+            'deducoes_beneficios' => 'deduções ou benefícios', 'pis_cofins_situacao' => 'CST do PIS/COFINS',
+            'aliquota_pis' => 'alíquota do PIS', 'aliquota_cofins' => 'alíquota da COFINS',
+            'ibscbs' => 'preenchimento do IBS/CBS', 'cst' => 'CST do IBS/CBS', 'cclass_trib' => 'classificação tributária (cClassTrib)',
+            'ind_op' => 'indicador da operação (cIndOp)', 'fundamento' => 'orientações fiscais',
+            'percentuais_tributos.pTotTribFed' => 'percentual aproximado federal',
+            'percentuais_tributos.pTotTribEst' => 'percentual aproximado estadual',
+            'percentuais_tributos.pTotTribMun' => 'percentual aproximado municipal',
+        ];
+        foreach (self::RETENCOES as $campo) {
+            $rotulos['retencoes.'.$campo] = 'retenção de '.strtoupper($campo);
+        }
+        $v = Validator::make([...$dados, 'vigencia' => $vigencia], $regras, [
+            'required' => 'Informe :attribute.', 'required_if' => 'Informe :attribute.',
+            'in' => 'Selecione uma opção válida para :attribute.',
+            'regex' => 'Confira o formato de :attribute.',
+            'max.numeric' => 'O valor de :attribute não pode superar :max.',
+        ], $rotulos)->validate();
+        $v['fundamento'] = $v['fundamento'] ?? '';
         foreach ($somenteEmpresa ? [] : self::RETENCOES as $campo) {
             if (! array_key_exists($campo, $v['retencoes'])) {
                 $this->falhar('Informe a situação de todas as retenções federais.');

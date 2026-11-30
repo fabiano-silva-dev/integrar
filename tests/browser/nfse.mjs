@@ -79,8 +79,7 @@ try {
     await ui(() => field('vigencia').fill('2026-12'));
     await ui(() => field('form.regime_especial').selectOption('nao'));
     await field('form.fundamento').fill('Nova vigência sintética. Sem validade fiscal.');
-    await ui(() => page.locator('[wire\\:click="confirmarRevisao"]').check());
-    await ui(() => page.getByRole('button', { name: 'Registrar versão tributária', exact: true }).click());
+    await ui(() => page.getByRole('button', { name: 'Salvar tributação', exact: true }).click());
     await page.getByText('Histórico de versões', { exact: true }).waitFor();
     await screen('perfis-vigencias');
 

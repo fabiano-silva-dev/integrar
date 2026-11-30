@@ -10,7 +10,7 @@
         @else
             <p class="mt-2 text-gray-600">Cadastre primeiro o perfil da empresa (regime e apuração). Depois, cadastre as regras por serviço. A emissão pelo portal combina os dados vigentes do prestador e do serviço; sem regra específica utiliza os padrões declarados no perfil geral.</p>
         @endif
-        <p class="mt-3 bg-amber-50 border border-amber-300 rounded-md p-3 text-sm text-amber-900">Cadastro declaratório. Não há cálculo automático, validação oficial de CST/cClassTrib ou emissão de produção. Casos fora do gerador simplificado permanecem bloqueados.</p>
+        <p class="mt-3 bg-amber-50 border border-amber-300 rounded-md p-3 text-sm text-amber-900">Informe as regras fiscais aplicáveis. O sistema utiliza estas informações na preparação das notas; a autorização depende do Portal Nacional.</p>
         @if(session('nfse_perfil_mensagem') && ! $errors->any())<p role="status" class="mt-3">{{ session('nfse_perfil_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if(!$empresa)
@@ -19,10 +19,30 @@
             <p class="mt-4"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}</p>
             @if($formularioAberto)
             <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
-                <h2 class="font-bold text-xl">{{ $perfilEditandoId ? 'Editar perfil do mês' : 'Nova versão tributária' }}</h2>
-                <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
+                <h2 class="font-bold text-xl">{{ $servicoFixoId !== null ? 'Configuração tributária do serviço' : ($perfilEditandoId ? 'Editar perfil do mês' : 'Nova versão tributária') }}</h2>
+                <button type="button" wire:click="voltarListagem" wire:confirm="Sair da configuração? Alterações não salvas serão perdidas." class="text-blue-700">{{ $servicoFixoId !== null ? 'Histórico de alterações e vigências' : 'Voltar à listagem' }}</button>
             </div>
-            <form wire:submit="salvar" class="mt-4 space-y-5">
+            @if($servicoId !== '')
+                <div class="border border-gray-200 rounded-md p-3 text-sm space-y-2">
+                    @if($perfilServicoVigente)
+                        <p class="text-green-700 font-medium">Tributação cadastrada · perfil #{{ $perfilServicoVigente->id }} · vigência {{ $perfilServicoVigente->vigencia->format('m/Y') }}</p>
+                        @if(!$perfilEditandoId)<p>Revise os dados carregados. Ao salvar, será registrada a vigência selecionada.</p>@endif
+                    @elseif(isset($perfilGeral?->dados['iss']))
+                        <p class="text-amber-900">Sem configuração específica. Atualmente são aplicadas as regras padrão da empresa.</p>
+                    @else
+                        <p class="text-red-700 font-medium">Tributação do serviço ainda não cadastrada.</p>
+                    @endif
+                    <p class="font-medium">Configurações herdadas da empresa</p>
+                    @if($perfilGeral)
+                        <p>Regime: {{ ['normal'=>'Regime normal','simples_nacional'=>'Simples Nacional','mei'=>'MEI'][$perfilGeral->dados['regime'] ?? ''] ?? 'Não definido' }} · perfil #{{ $perfilGeral->id }} · vigência {{ $perfilGeral->vigencia->format('m/Y') }}</p>
+                        @if(isset($perfilGeral->dados['regApTribSN']))<p>Apuração: {{ \App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN[$perfilGeral->dados['regApTribSN']] ?? 'Não definida' }}</p>@endif
+                        <p>Regime especial: {{ ['nao'=>'Nenhum','sim'=>'Possui regime especial','indefinido'=>'A definir'][$perfilGeral->dados['regime_especial'] ?? ''] ?? 'Não definido' }}</p>
+                    @else
+                        <p class="text-red-700">Cadastre o regime e a apuração da empresa antes de salvar o serviço. <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-700">Configurar empresa</a></p>
+                    @endif
+                </div>
+            @endif
+            <form wire:submit="salvar" novalidate class="mt-4 space-y-5">
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @if($servicoFixoId === null)
                         <label class="text-sm">Aplicação<select wire:model.live="servicoId" @disabled($perfilEditandoId !== null) class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
@@ -31,16 +51,16 @@
                     @endif
                     <label class="text-sm">Vigência a partir de<input type="month" wire:model.live="vigencia" required @disabled($perfilEditandoId !== null) class="block w-full rounded-md border-gray-300"></label>
                     @if($servicoId === '')
-                    <label class="text-sm">Regime tributário<select wire:model.live="form.regime" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="mei">MEI</option><option value="simples_nacional">Simples Nacional</option><option value="normal">Regime normal</option></select></label>
-                    @if($form['regime']==='simples_nacional')<label class="text-sm md:col-span-3">Regime de apuração no Simples Nacional<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endforeach</select></label>@endif
+                    <label class="text-sm">Regime tributário<select wire:model.live="form.regime" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="mei">MEI</option><option value="simples_nacional">Simples Nacional</option><option value="normal">Regime normal</option></select>@error('regime')<span class="text-red-700">{{ $message }}</span>@enderror</label>
+                    @if($form['regime']==='simples_nacional')<label class="text-sm md:col-span-3">Regime de apuração no Simples Nacional<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endforeach</select>@error('regApTribSN')<span class="text-red-700">{{ $message }}</span>@enderror</label>@endif
                     @else
-                        <p class="text-sm text-gray-600 md:col-span-3">Regime, apuração e regime especial serão recuperados do perfil vigente da empresa.</p>
+                        <p class="text-sm text-gray-600 md:col-span-3">Os dados do prestador são recuperados automaticamente do perfil da empresa.</p>
                     @endif
                 </div>
                                     @if($servicoId === '')
-                        <label class="text-sm">Regime especial<select wire:model.live="form.regime_especial" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">0 — Nenhum</option><option value="sim">Possui regime especial</option><option value="indefinido">A definir</option></select></label>
+                        <label class="text-sm">Regime especial<select wire:model.live="form.regime_especial" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">0 — Nenhum</option><option value="sim">Possui regime especial</option><option value="indefinido">A definir</option></select>@error('regime_especial')<span class="text-red-700">{{ $message }}</span>@enderror</label>
                         @if($form['regime_especial'] === 'sim')
-                            <label class="text-sm">Código do regime especial<select wire:model="form.regime_especial_codigo" class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_ESPECIAIS as $codigo => $rotulo)@if($codigo != 0)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endif @endforeach</select></label>
+                            <label class="text-sm">Código do regime especial<select wire:model="form.regime_especial_codigo" class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_ESPECIAIS as $codigo => $rotulo)@if($codigo != 0)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endif @endforeach</select>@error('regime_especial_codigo')<span class="text-red-700">{{ $message }}</span>@enderror</label>
                         @endif
                     @endif
 
@@ -50,31 +70,32 @@
                 @if($servicoId !== '' || $padraoServicos)
                 <h2 class="font-bold border-t pt-4">Regras do serviço</h2>
                 <livewire:nfse.seletor-municipio wire:model="form.municipio_prestacao" wire:key="municipio-perfil" />
+                @error('municipio_prestacao')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
                  <p class="text-sm text-gray-600">Por padrão, utiliza o município da empresa emissora. Altere somente quando o serviço for prestado em outro município.</p>
                 <h2 class="font-bold border-t pt-4">Tributação Municipal — ISSQN</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <label class="text-sm">Tributação do ISSQN<select wire:model="form.iss" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(['tributado'=>'1 — Operação tributável','imune'=>'Imune','isento'=>'Isento','nao_incidente'=>'Não incidente','exportacao'=>'Exportação','suspenso'=>'Suspenso','outro'=>'Outro / revisar'] as $v=>$l)<option value="{{ $v }}">{{ $l }}</option>@endforeach</select></label>
-                    <label class="text-sm">Retenção de ISS<select wire:model="form.iss_retido" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não retido</option><option value="tomador">Tomador</option><option value="intermediario">Intermediário</option><option value="indefinido">A definir</option></select></label>
-                    <label class="text-sm">Alíquota ISS (%) — se aplicável<x-nfse.input-moeda wire:model="form.aliquota_iss" placeholder="Ex.: 2,00" class="block w-full rounded-md border-gray-300" /></label>
+                    <label class="text-sm">Tributação do ISSQN<select wire:model="form.iss" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(['tributado'=>'1 — Operação tributável','imune'=>'Imune','isento'=>'Isento','nao_incidente'=>'Não incidente','exportacao'=>'Exportação','suspenso'=>'Suspenso','outro'=>'Outro / revisar'] as $v=>$l)<option value="{{ $v }}">{{ $l }}</option>@endforeach</select>@error('iss')<span class="text-red-700">{{ $message }}</span>@enderror</label>
+                    <label class="text-sm">Retenção de ISS<select wire:model="form.iss_retido" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não retido</option><option value="tomador">Tomador</option><option value="intermediario">Intermediário</option><option value="indefinido">A definir</option></select>@error('iss_retido')<span class="text-red-700">{{ $message }}</span>@enderror</label>
+                    <label class="text-sm">Alíquota ISS (%) — se aplicável<input type="text" inputmode="decimal" wire:model="form.aliquota_iss" placeholder="Ex.: 2,00" class="block w-full rounded-md border-gray-300" />@error('aliquota_iss')<span class="text-red-700">{{ $message }}</span>@enderror</label>
                     @foreach(['deducoes_beneficios'=>'Deduções ou benefícios'] as $campo=>$label)
-                        <label class="text-sm">{{ $label }}<select wire:model="form.{{ $campo }}" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não</option><option value="sim">Sim</option><option value="indefinido">A definir</option></select></label>
+                        <label class="text-sm">{{ $label }}<select wire:model="form.{{ $campo }}" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não</option><option value="sim">Sim</option><option value="indefinido">A definir</option></select>@error($campo)<span class="text-red-700">{{ $message }}</span>@enderror</label>
                     @endforeach
                 </div>
                 <h2 class="font-bold border-t pt-4">Tributação Federal — retenções</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @foreach(\App\Services\Nfse\PerfisTributariosNfse::RETENCOES as $campo)
-                        <label class="text-sm">{{ strtoupper($campo) }} retido<select wire:model="form.retencoes.{{ $campo }}" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não</option><option value="sim">Sim</option><option value="indefinido">A definir</option></select></label>
+                        <label class="text-sm">{{ strtoupper($campo) }} retido<select wire:model="form.retencoes.{{ $campo }}" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="nao">Não</option><option value="sim">Sim</option><option value="indefinido">A definir</option></select>@error('retencoes.'.$campo)<span class="text-red-700">{{ $message }}</span>@enderror</label>
                     @endforeach
                 </div>
                 <h2 class="font-bold border-t pt-4">PIS e COFINS do serviço</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <label class="text-sm">CST PIS/COFINS<select wire:model="form.pis_cofins_situacao" class="block w-full rounded-md border-gray-300"><option value="">Não configurado</option><option value="01">01 — Alíquota básica</option><option value="02">02 — Alíquota diferenciada</option><option value="04">04 — Revenda monofásica</option><option value="05">05 — Substituição tributária</option><option value="06">06 — Alíquota zero</option><option value="07">07 — Isenta</option><option value="08">08 — Sem incidência</option><option value="09">09 — Suspensa</option><option value="49">49 — Outras operações de saída</option></select></label>
+                    <label class="text-sm">CST PIS/COFINS<select wire:model="form.pis_cofins_situacao" class="block w-full rounded-md border-gray-300"><option value="">Não configurado</option><option value="01">01 — Alíquota básica</option><option value="02">02 — Alíquota diferenciada</option><option value="04">04 — Revenda monofásica</option><option value="05">05 — Substituição tributária</option><option value="06">06 — Alíquota zero</option><option value="07">07 — Isenta</option><option value="08">08 — Sem incidência</option><option value="09">09 — Suspensa</option><option value="49">49 — Outras operações de saída</option></select>@error('pis_cofins_situacao')<span class="text-red-700">{{ $message }}</span>@enderror</label>
                     @foreach(['aliquota_pis' => 'PIS (%)', 'aliquota_cofins' => 'COFINS (%)'] as $campo => $rotulo)
-                        <label class="text-sm">{{ $rotulo }}<x-nfse.input-moeda wire:model="form.{{ $campo }}" placeholder="Ex.: 0,65" class="block w-full rounded-md border-gray-300" /></label>
+                        <label class="text-sm">{{ $rotulo }}<input type="text" inputmode="decimal" wire:model="form.{{ $campo }}" placeholder="Ex.: 0,65" class="block w-full rounded-md border-gray-300" />@error($campo)<span class="text-red-700">{{ $message }}</span>@enderror</label>
                     @endforeach
                 </div>
                 <h2 class="font-bold border-t pt-4">Reforma Tributária — IBS/CBS</h2>
-                <label class="block text-sm max-w-xl">Preenchimento do grupo IBS/CBS<select wire:model.live="form.ibscbs" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="dispensado">Dispensado conforme regra aplicável</option><option value="exigido">Exigido</option><option value="indefinido">A definir</option></select></label>
+                <label class="block text-sm max-w-xl">Preenchimento do grupo IBS/CBS<select wire:model.live="form.ibscbs" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="dispensado">Dispensado conforme regra aplicável</option><option value="exigido">Exigido</option><option value="indefinido">A definir</option></select>@error('ibscbs')<span class="text-red-700">{{ $message }}</span>@enderror</label>
                 @php
                     $opcoesComboClassificacao = $opcoesClasse->map(fn ($classe) => ['valor' => $classe->cclass_trib, 'titulo' => $classe->cclass_trib.' — '.$classe->descricao, 'detalhe' => $classe->descricao_cst])->all();
                     $opcoesComboIndicador = $indicadores->map(fn ($indicador) => ['valor' => $indicador->codigo, 'titulo' => $indicador->codigo.' — '.\App\Services\Nfse\CatalogoIndicadoresNfse::rotuloOperacao($indicador->descricao), 'detalhe' => ''])->all();
@@ -115,16 +136,16 @@
                         @elseif($alterandoNbs)
                             <x-nfse.combobox :selecionado="filled($nbsPendente)" :rotulo="$nbsPendente ? $nbsPendente.' — '.$descricaoNbsPendente : ''" busca-model="buscaNbs" :busca-valor="$buscaNbs" :resultados="$opcoesNbs" selecionar-method="escolherNbs" limpar-method="limparNbsPendente" :largo="true" placeholder="Busque qualquer NBS pelo código ou descrição" vazio="Nenhuma NBS encontrada." :sem-resultados="$opcoesNbs === []" />
                             <div class="flex flex-wrap gap-2 mt-2">
-                                <button type="button" wire:click="salvarNbs" @disabled(!$nbsPendente) wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">Salvar NBS no serviço</button>
+                                <button type="button" wire:click="salvarNbs" @disabled(!$nbsPendente) wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">Usar esta NBS</button>
                                 <button type="button" wire:click="cancelarNbs" class="text-blue-700">Cancelar alteração</button>
                             </div>
                         @else
                             <div class="flex items-center gap-3 border border-gray-300 rounded-md p-3">
-                                <span class="flex-1 text-sm">{{ $servicoNbs->nbs ? $servicoNbs->nbs.' — '.($descricaoNbs ?? 'Código não localizado no catálogo') : 'NBS não configurada' }}</span>
+                                <span class="flex-1 text-sm">{{ $nbsPendente ? $nbsPendente.' — '.($descricaoNbsPendente ?? '').' (será salva com a tributação)' : ($servicoNbs->nbs ? $servicoNbs->nbs.' — '.($descricaoNbs ?? 'Código não localizado no catálogo') : 'NBS não configurada') }}</span>
                                 @if($servicoNbs->ativo)<button type="button" wire:click="alterarNbs" class="text-blue-700 text-sm">Selecionar / alterar NBS</button>@endif
                             </div>
                         @endif
-                        <p class="text-sm text-gray-600">A NBS pertence ao cadastro do serviço, não à versão do perfil. Notas anteriores preservam seus dados.</p>
+                        <p class="text-sm text-gray-600">A NBS será gravada junto com a tributação. Ela pertence ao cadastro do serviço; notas anteriores preservam seus dados.</p>
                     </div>
                 @endif
                 <div>
@@ -142,22 +163,31 @@
                 <h2 class="font-bold border-t pt-4">Percentuais aproximados de tributos (não são alíquotas de retenção)</h2>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @foreach(['pTotTribFed'=>'Federal','pTotTribEst'=>'Estadual','pTotTribMun'=>'Municipal'] as $campo=>$label)
-                        <label class="text-sm">{{ $label }} (%)<x-nfse.input-moeda wire:model="form.percentuais_tributos.{{ $campo }}" required placeholder="0,00" class="block w-full rounded-md border-gray-300" /></label>
+                        <label class="text-sm">{{ $label }} (%)<input type="text" inputmode="decimal" wire:model="form.percentuais_tributos.{{ $campo }}" placeholder="Informe o percentual" class="block w-full rounded-md border-gray-300" />@error('percentuais_tributos.'.$campo)<span class="text-red-700">{{ $message }}</span>@enderror</label>
                     @endforeach
                 </div>
                 @endif
-                <label class="block text-sm">Fundamento e orientações do responsável fiscal<textarea wire:model="form.fundamento" required rows="3" maxlength="2000" class="block w-full rounded-md border-gray-300" placeholder="Regra, referência normativa, aplicabilidade e ressalvas."></textarea></label>
-                <label class="block text-sm"><input type="checkbox" wire:click="confirmarRevisao" @checked($confirmado) required> Confirmei os dados e a vigência. {{ $perfilEditandoId ? 'As alterações serão registradas no histórico. Notas já emitidas não serão alteradas.' : 'Uma nova vigência não sobrescreve o histórico.' }}</label>
+                <label class="block text-sm">Orientações do responsável fiscal (opcional)<textarea wire:model="form.fundamento" rows="3" maxlength="2000" class="block w-full rounded-md border-gray-300" placeholder="Regra, referência normativa, aplicabilidade e ressalvas."></textarea></label>
+                @if($errors->any())
+                    <div role="alert" class="border border-red-300 rounded-md p-3 text-red-700">
+                        <strong>Não foi possível salvar a tributação. Confira:</strong>
+                        @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
+                        <p>Os dados preenchidos foram mantidos. Nenhuma alteração parcial foi gravada.</p>
+                    </div>
+                @endif
+                <p class="text-sm text-gray-600">Ao salvar, você confirma os dados e a vigência informada. As alterações são registradas no histórico e não modificam notas já emitidas.</p>
                 <div class="flex flex-wrap gap-2">
-                    <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">{{ $perfilEditandoId ? 'Salvar alterações' : 'Registrar versão tributária' }}</button>
-                    <button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-md">Cancelar</button>
+                    <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">Salvar tributação</button>
+                    <button type="button" wire:click="{{ $servicoFixoId !== null ? 'abrirConfiguracaoAtual' : 'voltarListagem' }}" wire:confirm="Descartar alterações não salvas?" class="bg-gray-50 px-4 py-2 rounded-md">Cancelar</button>
                 </div>
             </form>
+            @if(session('nfse_perfil_mensagem') && ! $errors->any())<p role="status" class="text-green-700 mt-3">{{ session('nfse_perfil_mensagem') }}</p>@endif
             @else
             <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
                 <h2 class="font-bold text-xl">Histórico de versões</h2>
-                @if($servicoFixoId === null || $servicoFixo?->ativo)<button type="button" wire:click="novoPerfil" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $servicoFixoId !== null ? '+ Configurar tributação / nova vigência' : '+ Novo perfil tributário' }}</button>@else<p class="text-sm text-gray-600">Ative o serviço para registrar nova vigência.</p>@endif
+                @if($servicoFixoId === null || $servicoFixo?->ativo)<button type="button" wire:click="novoPerfil" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $servicoFixoId !== null ? 'Voltar à tributação atual' : '+ Novo perfil tributário' }}</button>@else<p class="text-sm text-gray-600">Ative o serviço para registrar nova vigência.</p>@endif
             </div>
+            @if($servicoFixoId === null)<button type="button" wire:click="abrirConfiguracaoAtual" class="text-blue-700">Configurar perfil atual da empresa</button>@endif
             <p class="text-sm text-gray-600">Na emissão pelo portal, a versão do serviço determina suas regras e a versão da empresa determina o regime do prestador. Edite o perfil do mês atual para corrigir dados ou copie uma versão para registrar outra vigência.</p>
             @forelse($perfis as $p)
                 @php($impedimentos = app(\App\Services\Nfse\PerfisTributariosNfse::class)->impedimentos($p,$cfg))

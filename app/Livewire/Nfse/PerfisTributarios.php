@@ -11,6 +11,9 @@ use App\Services\Nfse\CatalogoTributarioNfse;
 use App\Services\Nfse\CatalogoIndicadoresNfse;
 use App\Services\Nfse\CatalogoServicosNfse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use App\Models\Nfse\Lote;
+use App\Models\Nfse\Nota;
 use App\Services\Nfse\PerfisTributariosNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Support\Collection;
@@ -89,10 +92,51 @@ class PerfisTributarios extends Component
             abort_unless($empresaEsperadaId && $this->empresaId === $empresaEsperadaId, 403);
             $this->servicoFixoId = Servico::daEmpresa($this->empresa())->findOrFail($servicoFixoId)->id;
             $this->servicoId = (string) $this->servicoFixoId;
+            if (Servico::daEmpresa($this->empresa())->whereKey($this->servicoFixoId)->where('ativo', true)->exists()) {
+                $this->abrirConfiguracaoAtual();
+            }
         }
     }
 
+    public function abrirConfiguracaoAtual(): void
+    {
+        $empresa = $this->empresa();
+        $mes = now()->format('Y-m');
+        $escopo = $this->servicoFixoId === null ? 'empresa' : 'servico:'.$this->servicoFixoId;
+        $perfil = PerfilTributario::daEmpresa($empresa)->where('escopo', $escopo)
+            ->where('servico_id', $this->servicoFixoId)->where('vigencia', '<=', $mes.'-01')
+            ->latest('vigencia')->first();
+        if ($perfil && $perfil->vigencia->format('Y-m') === $mes) {
+            $this->editarPerfil($perfil->id);
+            return;
+        }
+        $this->iniciarNovoPerfil();
+        if (! $perfil && $this->servicoFixoId !== null) {
+            $geral = PerfilTributario::daEmpresa($empresa)->where('escopo', 'empresa')->whereNull('servico_id')
+                ->where('vigencia', '<=', $mes.'-01')->latest('vigencia')->first();
+            if (isset($geral?->dados['iss'])) {
+                $perfil = $geral;
+            }
+        }
+        if ($perfil) {
+            $this->form = array_replace_recursive($this->form, array_intersect_key($perfil->dados, $this->form));
+            $this->padraoServicos = $this->servicoFixoId === null && isset($perfil->dados['iss']);
+            $this->versaoRevisada = $this->versaoCatalogo();
+            $this->versaoIndopRevisada = $this->versaoIndicador();
+        }
+        $this->form['municipio_prestacao'] = $this->form['municipio_prestacao'] ?: (app(PerfisTributariosNfse::class)->municipioEmitente($empresa) ?? '');
+    }
+
     public function novoPerfil(): void
+    {
+        if ($this->servicoFixoId !== null) {
+            $this->abrirConfiguracaoAtual();
+            return;
+        }
+        $this->iniciarNovoPerfil();
+    }
+
+    private function iniciarNovoPerfil(): void
     {
         $empresa = $this->empresa();
         $this->voltarListagem();
@@ -226,8 +270,10 @@ class PerfisTributarios extends Component
     public function alterarNbs(): void
     {
         $servico = $this->servicoParaNbs();
-        $this->nbsAnterior = $servico->nbs ?: null;
-        $this->nbsPendente = null;
+        if ($this->nbsPendente === null) {
+            $this->nbsAnterior = $servico->nbs ?: null;
+        }
+
         $this->buscaNbs = '';
         $this->alterandoNbs = true;
         $this->confirmado = false;
@@ -257,12 +303,12 @@ class PerfisTributarios extends Component
 
     public function salvarNbs(): void
     {
-        $servico = $this->servicoParaNbs();
+        $this->servicoParaNbs();
         abort_unless($this->alterandoNbs && filled($this->nbsPendente), 422);
-        app(PreparacaoNfse::class)->salvarNbsServico($this->empresaId, $servico->id, $this->nbsPendente, $this->nbsAnterior);
-        $this->cancelarNbs();
-        $this->confirmado = false;
-        session()->flash('nfse_perfil_mensagem', 'NBS atualizada no cadastro do serviço.');
+        // A seleção somente é persistida junto com a tributação.
+        $this->alterandoNbs = false;
+        $this->buscaNbs = '';
+        $this->resetValidation('nbs');
     }
 
     private function aplicarClassificacao(object $item): void
@@ -336,7 +382,7 @@ class PerfisTributarios extends Component
         $perfil = PerfilTributario::daEmpresa($empresa)
             ->when($this->servicoFixoId !== null, fn ($q) => $q->where('servico_id', $this->servicoFixoId))
             ->findOrFail($id);
-        $this->novoPerfil();
+        $this->iniciarNovoPerfil();
         $this->form = array_replace($this->form, array_intersect_key($perfil->dados, $this->form));
         $this->versaoRevisada = null;
         $this->versaoIndopRevisada = null;
@@ -347,22 +393,71 @@ class PerfisTributarios extends Component
         $this->resetValidation();
     }
 
+    private function percentualDigitado($valor): ?string
+    {
+        if ($valor === null || trim((string) $valor) === '') {
+            return null;
+        }
+        $valor = trim((string) $valor);
+        // Aceita tanto 0,00 como 0.00 e inteiros; não presume zero quando vazio.
+        if (preg_match('/^\d{1,3}(?:[,.]\d{1,2})?$/D', $valor)) {
+            [$inteiro, $decimal] = array_pad(explode('.', str_replace(',', '.', $valor), 2), 2, '');
+            return (string) (int) $inteiro.'.'.str_pad($decimal, 2, '0');
+        }
+        return $valor;
+    }
+
     public function salvar(): void
     {
         $empresa = $this->empresa();
         abort_unless($this->formularioAberto, 422);
         abort_unless($this->servicoFixoId === null || $this->servicoId === (string) $this->servicoFixoId, 403);
-        $this->validate(['confirmado' => 'accepted', 'servicoId' => 'nullable|integer|min:1']);
-        if ($this->alterandoNbs) {
-            $this->addError('nbs', 'Salve ou cancele a alteração da NBS antes de registrar a versão tributária.');
+        $this->resetValidation();
+        $this->validate(['servicoId' => 'nullable|integer|min:1']);
+        if ($this->alterandoNbs && blank($this->nbsPendente)) {
+            $this->addError('nbs', 'Selecione a NBS ou cancele sua alteração antes de salvar.');
             return;
         }
         $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
+        foreach (['aliquota_iss', 'aliquota_pis', 'aliquota_cofins'] as $campo) {
+            $dados[$campo] = $this->percentualDigitado($dados[$campo] ?? null);
+        }
+        foreach (['pTotTribFed', 'pTotTribEst', 'pTotTribMun'] as $campo) {
+            $dados['percentuais_tributos'][$campo] = $this->percentualDigitado($dados['percentuais_tributos'][$campo] ?? null);
+        }
         $editando = $this->perfilEditandoId !== null;
-        app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $this->servicoId === '' ? null : (int) $this->servicoId, $this->vigencia, $dados, $this->versaoRevisada, $this->versaoIndopRevisada, true, $this->servicoId === '' && ! $this->padraoServicos, $this->perfilEditandoId, $this->revisaoOriginal);
-        $this->voltarListagem();
+        $servicoId = $this->servicoId === '' ? null : (int) $this->servicoId;
+        try {
+            $perfil = DB::transaction(function () use ($empresa, $servicoId, $dados) {
+                Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+                    ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+                if (Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists()
+                    || Nota::daEmpresa($empresa)->whereIn('portal->estado', ['salvando', 'emitindo'])->exists()) {
+                    throw ValidationException::withMessages(['perfil_tributario' => 'Há notas em processamento. Aguarde a conclusão antes de alterar a tributação.']);
+                }
+                $perfil = app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $servicoId, $this->vigencia, $dados,
+                    $this->versaoRevisada, $this->versaoIndopRevisada, true, $servicoId === null && ! $this->padraoServicos,
+                    $this->perfilEditandoId, $this->revisaoOriginal);
+                if ($servicoId !== null && filled($this->nbsPendente)) {
+                    app(PreparacaoNfse::class)->salvarNbsServico($empresa->id, $servicoId, $this->nbsPendente, $this->nbsAnterior);
+                }
+                return $perfil->refresh();
+            });
+        } catch (ValidationException $e) {
+            // Não limpar o formulário nem esconder erros de validação após a tentativa de gravação.
+            $this->setErrorBag($e->validator->errors());
+            return;
+        }
+        $mesSalvo = $perfil->vigencia->format('m/Y');
+        $idSalvo = $perfil->id;
+        if ($this->servicoFixoId !== null && $perfil->vigencia->format('Y-m') === now()->format('Y-m')) {
+            $this->editarPerfil($idSalvo);
+        } else {
+            $this->voltarListagem();
+        }
         $this->resetPage($this->servicoFixoId === null ? 'page' : 'perfisServicoPage');
-        session()->flash('nfse_perfil_mensagem', $editando ? 'Perfil do mês atualizado com sucesso. Atualize os dados das notas pendentes antes da emissão.' : 'Nova versão registrada. O cadastro não comprova enquadramento fiscal nem autorização de emissão.');
+        session()->flash('nfse_perfil_mensagem', ($editando ? 'Perfil do mês atualizado com sucesso' : 'Tributação salva com sucesso')
+            .' — registro #'.$idSalvo.' · vigência '.$mesSalvo.'. Atualize os dados das notas pendentes antes da emissão.');
     }
 
     public function confirmarRevisao(): void
@@ -393,6 +488,7 @@ class PerfisTributarios extends Component
         $opcoesNbs = [];
         $descricaoNbs = $descricaoNbsPendente = null;
         $erroCatalogoNbs = false;
+        $perfilGeral = $perfilServicoVigente = null;
         if ($empresa) {
             $servicos = Servico::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'codigo', 'ativo', 'nbs', 'codigo_tributacao_nacional']);
             $servicoFixo = $this->servicoFixoId !== null ? $servicos->firstWhere('id', $this->servicoFixoId) : null;
@@ -401,6 +497,13 @@ class PerfisTributarios extends Component
                 ->when($this->servicoFixoId !== null, fn ($q) => $q->where('servico_id', $this->servicoFixoId))
                 ->orderByDesc('vigencia')->orderByDesc('id')->paginate(20, ['*'], $this->servicoFixoId === null ? 'page' : 'perfisServicoPage');
             $cfg = Configuracao::daEmpresa($empresa)->first();
+            $mesConsulta = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->vigencia) ? $this->vigencia : now()->format('Y-m');
+            $perfilGeral = PerfilTributario::daEmpresa($empresa)->where('escopo', 'empresa')->whereNull('servico_id')
+                ->where('vigencia', '<=', $mesConsulta.'-01')->latest('vigencia')->first();
+            if ($this->servicoId !== '') {
+                $perfilServicoVigente = PerfilTributario::daEmpresa($empresa)->where('escopo', 'servico:'.$this->servicoId)
+                    ->where('servico_id', (int) $this->servicoId)->where('vigencia', '<=', $mesConsulta.'-01')->latest('vigencia')->first();
+            }
             if ($this->formularioAberto) {
                 $vigentes = $this->classificacoesVigentes();
                 $tipos = $vigentes->unique('cst')->values();
@@ -417,8 +520,10 @@ class PerfisTributarios extends Component
                     try {
                         $catalogoNbs = app(CatalogoServicosNfse::class);
                         $descricaoNbs = $catalogoNbs->descricao('nbs', (string) $servicoNbs->nbs);
-                        if ($this->alterandoNbs) {
+                        if (filled($this->nbsPendente)) {
                             $descricaoNbsPendente = $catalogoNbs->descricao('nbs', (string) $this->nbsPendente);
+                        }
+                        if ($this->alterandoNbs) {
                             $listaNbs = trim($this->buscaNbs) === ''
                                 ? $catalogoNbs->buscarNbsDoNacional((string) $servicoNbs->codigo_tributacao_nacional, '')
                                 : $catalogoNbs->buscar('nbs', $this->buscaNbs);
@@ -448,7 +553,7 @@ class PerfisTributarios extends Component
         return view('livewire.nfse.perfis-tributarios', compact(
             'empresa', 'servicos', 'servicoFixo', 'perfis', 'cfg', 'tipos', 'opcoesClasse',
             'classificacaoEscolhida', 'indicadores', 'indicadorEscolhido',
-            'referencias', 'referenciasIndop', 'servicoNbs', 'opcoesNbs', 'descricaoNbs', 'descricaoNbsPendente', 'erroCatalogoNbs'
+            'referencias', 'referenciasIndop', 'servicoNbs', 'opcoesNbs', 'descricaoNbs', 'descricaoNbsPendente', 'erroCatalogoNbs', 'perfilGeral', 'perfilServicoVigente'
         ))->layout($this->layout);
     }
 }
