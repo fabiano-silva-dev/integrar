@@ -29,7 +29,12 @@ class CompletarEnderecoTomadorJob implements ShouldQueue
     public function handle(CompletarEnderecoTomadorNfse $service): void
     {
         if ($this->batch()?->cancelled()) return;
-        $resultado = $service->processar($this->operadoraId, $this->empresaId, $this->usuarioId, $this->tomadorId);
+        $informar = function (string $etapa, string $mensagem): void {
+            if ($this->batchId) Cache::put(self::chave($this->batchId, $this->tomadorId).':etapa',
+                ['id' => $this->tomadorId, 'etapa' => $etapa, 'mensagem' => $mensagem, 'at' => now()->timestamp], now()->addDays(2));
+        };
+        $informar('iniciando', 'Worker iniciou a busca.');
+        $resultado = $service->processar($this->operadoraId, $this->empresaId, $this->usuarioId, $this->tomadorId, $informar);
         if ($this->batchId) Cache::put(self::chave($this->batchId, $this->tomadorId), $resultado, now()->addDays(2));
     }
 

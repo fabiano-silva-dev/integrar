@@ -58,6 +58,20 @@ class CentralEmissao extends Component
     #[Locked]
     public array $progressoEnderecos = [];
 
+    #[Locked]
+    public bool $modalEnderecosAberto = false;
+
+    public function fecharModalEnderecos(): void
+    {
+        $this->modalEnderecosAberto = false;
+    }
+
+    public function abrirModalEnderecos(): void
+    {
+        $this->atualizarProgressoEnderecos();
+        $this->modalEnderecosAberto = $this->progressoEnderecos !== [];
+    }
+
     public function updatedSomenteEnderecoIncompleto(): void
     {
         $this->resetPage();
@@ -98,7 +112,7 @@ class CentralEmissao extends Component
             $this->progressoEnderecos = [];
             session()->flash('nfse_mensagem', count($ids).' tomador(es) encaminhado(s) para consulta.');
         });
-        $this->atualizarProgressoEnderecos();
+        $this->abrirModalEnderecos();
     }
 
     public function atualizarProgressoEnderecos(): void
@@ -116,8 +130,28 @@ class CentralEmissao extends Component
         $contagem = array_count_values(array_filter($resultados, 'is_string'));
         $finalizado = $batch->finished() || $batch->cancelled() || $batch->pendingJobs <= $batch->failedJobs;
         $anterior = $this->progressoEnderecos;
+        $etapas = [];
+        $idsPendentes = [];
+        foreach ($dados['ids'] as $id) {
+            if (! is_string($resultados[\App\Jobs\Nfse\CompletarEnderecoTomadorJob::chave($batch->id, (int) $id)] ?? null)) {
+                $idsPendentes[] = (int) $id;
+            }
+        }
+        if ($idsPendentes !== []) {
+            $chavesEtapas = array_map(fn ($id) => \App\Jobs\Nfse\CompletarEnderecoTomadorJob::chave($batch->id, $id).':etapa', $idsPendentes);
+            foreach (\Illuminate\Support\Facades\Cache::many($chavesEtapas) as $evento) {
+                if (is_array($evento)) $etapas[] = $evento;
+            }
+            usort($etapas, fn ($a, $b) => $b['at'] <=> $a['at']);
+        }
+        $ativos = count($etapas);
+        $etapas = array_slice($etapas, 0, 10);
+        $nomes = Tomador::daEmpresa($empresa)->whereIn('id', array_column($etapas, 'id'))->pluck('nome', 'id');
+        foreach ($etapas as &$evento) $evento['nome'] = $nomes[$evento['id']] ?? 'Tomador';
+        unset($evento);
         $this->progressoEnderecos = ['total' => $batch->totalJobs, 'processados' => min($batch->totalJobs, $batch->processedJobs() + $batch->failedJobs),
-            'finalizado' => $finalizado, 'contagem' => $contagem, 'falhas' => $batch->failedJobs];
+            'finalizado' => $finalizado, 'contagem' => $contagem, 'falhas' => $batch->failedJobs,
+            'ativos' => $ativos, 'etapas' => $etapas, 'cancelado' => $batch->cancelled()];
         if ($finalizado && ! ($anterior['finalizado'] ?? false) && $this->editandoId && $this->formularioAberto
             && count($dados['ids']) === 1 && (int) $dados['ids'][0] === $this->editandoId) {
             $registro = Tomador::daEmpresa($empresa)->find($this->editandoId);
@@ -201,6 +235,7 @@ class CentralEmissao extends Component
         $this->empresa();
         abort_unless(in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true), 404);
         $this->aba = $aba;
+        $this->modalEnderecosAberto = false;
         $this->somenteEnderecoIncompleto = false;
         $this->progressoEnderecos = [];
         if ($aba === 'tomadores' && app(PreparacaoNfse::class)->podeConfigurarEmpresa()) $this->atualizarProgressoEnderecos();

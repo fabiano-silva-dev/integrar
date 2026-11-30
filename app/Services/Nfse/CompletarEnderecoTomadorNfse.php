@@ -21,8 +21,9 @@ class CompletarEnderecoTomadorNfse
 
     public function __construct(private NfseXmlDownloadService $xmls, private MunicipiosIbge $municipios) {}
 
-    public function processar(int $operadora, int $empresaId, int $usuarioId, int $tomadorId): string
+    public function processar(int $operadora, int $empresaId, int $usuarioId, int $tomadorId, ?callable $onProgress = null): string
     {
+        $informar = $onProgress ?? static function (string $etapa, string $mensagem): void {};
         $usuario = User::find($usuarioId);
         if (! $usuario || ! $usuario->podeAcessarSistema() || ! in_array($usuario->role, ['operador', 'gerente', 'admin', 'super_admin'], true)
             || (! $usuario->isSuperAdmin() && (int) $usuario->empresa_operadora_id !== $operadora)
@@ -35,6 +36,7 @@ class CompletarEnderecoTomadorNfse
         $documento = self::digitos($tomador->documento);
         if (Validator::make(['doc' => $documento], ['doc' => ['required', new CnpjOuCpfValido]])->fails()) return 'sem_identidade';
         $formatado = CnpjOuCpfValido::format($documento);
+        $informar('pesquisando', 'Pesquisando notas emitidas pelo CPF/CNPJ ou nome no banco de dados.');
         $notas = DocumentoFiscal::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadora)
             ->where('empresa_id', $empresaId)->where('tipo_documento', 'nfse')->where('entrada_saida', 'S')
             ->where(function ($q) use ($documento, $formatado, $tomador) {
@@ -51,6 +53,7 @@ class CompletarEnderecoTomadorNfse
             $encontrou = true;
             try {
                 if ($nota->temXmlPersistido()) {
+                    $informar('xml_local', 'Nota localizada; lendo XML já armazenado.');
                     $xml = Storage::get($nota->xml_storage_path);
                 } else {
                     if ($downloads >= 3) {
@@ -58,9 +61,19 @@ class CompletarEnderecoTomadorNfse
                         continue;
                     }
                     $downloads++;
-                    $xml = $this->xmls->baixar($nota, null, false, $usuarioId)['xml'];
+                    $informar('download', 'Nota localizada; solicitando download do XML (tentativa '.$downloads.' de 3).');
+                    $xml = $this->xmls->baixar($nota, static function (array $evento) use ($informar): void {
+                        $mensagem = match ($evento['eventType'] ?? '') {
+                            'AUTHENTICATION_CONFIRMED' => 'Identidade da empresa confirmada no portal.',
+                            'ROLE_SELECTION_CONFIRMED' => 'Representação da empresa confirmada.',
+                            'RUN_FINISHED' => 'XML recebido.',
+                            default => 'Consultando o serviço de download do XML.',
+                        };
+                        $informar('download', $mensagem);
+                    }, false, $usuarioId)['xml'];
                 }
                 if (! is_string($xml)) continue;
+                $informar('validando', 'Conferindo chave, CPF/CNPJ e endereço do tomador no XML.');
                 $endereco = $this->extrair($xml, (string) $nota->chave_acesso, $documento, self::digitos($empresa->cnpj));
                 if ($endereco === null) continue;
                 $confirmou = true;
@@ -91,6 +104,7 @@ class CompletarEnderecoTomadorNfse
         if ($melhor === [] || ! $notaMelhor) {
             return $divergencia ? 'divergencia' : ($falhouDownload ? 'download_pendente' : ($confirmou ? 'xml_sem_endereco' : ($encontrou ? 'sem_identidade' : 'sem_nota')));
         }
+        $informar('atualizando', 'Preenchendo os campos faltantes e registrando o histórico.');
         return DB::transaction(function () use ($empresa, $operadora, $empresaId, $usuarioId, $tomador, $documento, $melhor, $notaMelhor) {
             $usuario = User::find($usuarioId);
             if (! $usuario || ! $usuario->podeAcessarSistema() || ! in_array($usuario->role, ['operador', 'gerente', 'admin', 'super_admin'], true)
