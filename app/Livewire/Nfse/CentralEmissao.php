@@ -15,6 +15,7 @@ use App\Services\Nfse\ConsultaCepNfse;
 use App\Services\Nfse\ConsultaDocumentoNfse;
 use App\Services\Nfse\MunicipiosIbge;
 use App\Services\Nfse\NotaPortalNfse;
+use App\Services\Nfse\AndamentoNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\PerfisTributariosNfse;
 use Illuminate\Validation\ValidationException;
@@ -533,9 +534,23 @@ class CentralEmissao extends Component
         $this->persistirNota(false);
     }
 
+    private function andamentoNota(string $etapa): void
+    {
+        if ($this->empresaId) {
+            AndamentoNfse::informar($this->empresaId, $this->getId(), AndamentoNfse::ETAPAS_NOTA[$etapa] ?? 'Processando a nota');
+        }
+    }
+
     public function salvarNota(): void
     {
-        $this->persistirNota(true);
+        $this->andamentoNota('conferir_nota');
+        try {
+            $this->persistirNota(true);
+        } finally {
+            if ($this->empresaId) {
+                AndamentoNfse::limpar($this->empresaId, $this->getId());
+            }
+        }
     }
 
     private function persistirNota(bool $conferir): void
@@ -566,7 +581,7 @@ class CentralEmissao extends Component
 
                 return;
             }
-            $registro = $portal->executar($empresa->id, $registro->id, 'salvar', (int) $registro->versao);
+            $registro = $portal->executar($empresa->id, $registro->id, 'salvar', (int) $registro->versao, progresso: fn ($etapa) => $this->andamentoNota($etapa));
             $this->carregarNota($registro);
             if (($registro->portal['estado'] ?? '') === 'salva') {
                 session()->flash('nfse_mensagem', 'Dados conferidos no portal. Revise o resumo antes de emitir.');
@@ -627,7 +642,12 @@ class CentralEmissao extends Component
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas' && $this->resumoNota && $this->notaId, 422);
         session()->forget('nfse_mensagem');
-        $registro = app(NotaPortalNfse::class)->executar($this->empresa()->id, $this->notaId, 'emitir', $this->notaVersao);
+        $this->andamentoNota('conferir_nota');
+        try {
+            $registro = app(NotaPortalNfse::class)->executar($this->empresa()->id, $this->notaId, 'emitir', $this->notaVersao, progresso: fn ($etapa) => $this->andamentoNota($etapa));
+        } finally {
+            AndamentoNfse::limpar($this->empresaId, $this->getId());
+        }
         $this->carregarNota($registro);
         if ($registro->status === 'emitida') {
             session()->flash('nfse_mensagem', 'Nota emitida.');

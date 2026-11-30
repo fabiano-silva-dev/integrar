@@ -73,7 +73,7 @@ class NotaPortalNfse
         return $v;
     }
 
-    public function executar(int $empresaId, int $notaId, string $acao, int $versao, ?int $loteId = null, ?string $tokenLote = null): Nota
+    public function executar(int $empresaId, int $notaId, string $acao, int $versao, ?int $loteId = null, ?string $tokenLote = null, ?callable $progresso = null): Nota
     {
         abort_unless(in_array($acao, ['salvar', 'emitir'], true), 422);
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
@@ -162,16 +162,27 @@ class NotaPortalNfse
                 'nota' => ['competencia' => $n->competencia->toDateString(), 'descricao' => $n->descricao, 'valor' => $n->valor,
                     'snapshot' => $n->snapshot, 'tributacao' => $tributacao]];
             $p['acesso_hash'] = $acessoHash;
-            $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir'];
+            $n->portal = [...$p, 'estado' => $acao === 'emitir' ? 'emitindo' : 'salvando', 'progresso' => 'acessar_portal', 'operacao' => $operacao, 'tentativa_emissao' => $acao === 'emitir'];
             $n->save();
 
             return $n;
         });
         $p = $nota->portal;
+        if ($progresso) {
+            $progresso('acessar_portal');
+        }
         $entrada = ['access' => $entrada, 'action' => $acao, 'draftId' => $p['idr'] ?? null, 'expectedHash' => $p['hash'] ?? null,
             'note' => $p['dados_envio']['nota']];
-        $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao) {
-            DB::transaction(function () use ($empresa, $notaId, $operacao, $evento) {
+        $passo = 0;
+        $resultado = app(PortalWebNfseRunner::class)->executarNota($entrada, function (array $evento) use ($empresa, $notaId, $operacao, $progresso, &$passo) {
+            $etapa = null;
+            if (($evento['event'] ?? '') === 'started') {
+                // O emissor informa estes quatro momentos reais, nesta ordem.
+                $etapa = ['pessoas', 'servico', 'tributacao', 'resumo'][min($passo++, 3)];
+            } elseif (($evento['event'] ?? '') === 'issuing') {
+                $etapa = 'enviar';
+            }
+            DB::transaction(function () use ($empresa, $notaId, $operacao, $evento, $etapa) {
                 $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
                 if (($n->portal['operacao'] ?? '') !== $operacao) {
                     return;
@@ -182,10 +193,19 @@ class NotaPortalNfse
                 } elseif ($evento['event'] === 'issuing') {
                     $p['tentativa_emissao'] = true;
                 }
+                if ($etapa !== null) {
+                    $p['progresso'] = $etapa;
+                }
                 $n->portal = $p;
                 $n->save();
             });
+            if ($etapa !== null && $progresso) {
+                $progresso($etapa);
+            }
         });
+        if ($progresso) {
+            $progresso($acao === 'emitir' ? 'confirmar' : 'resumo');
+        }
         unset($entrada);
 
         return DB::transaction(function () use ($empresa, $notaId, $operacao, $versao, $acao, $resultado) {
@@ -199,6 +219,7 @@ class NotaPortalNfse
                 $p['tentativa_emissao'] = ($resultado['attempted'] ?? true) !== false;
             }
             $p['estado'] = $ok ? ($acao === 'emitir' ? 'emitida' : 'salva') : (! empty($p['tentativa_emissao']) || (($resultado['started'] ?? false) && empty($p['idr'])) ? 'incerta' : 'erro');
+            unset($p['progresso']);
             $p['versao'] = $versao;
             $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED'], true) ? $resultado['code'] : 'UNAVAILABLE';
             $p['mensagem'] = trim(mb_substr((string) ($resultado['message'] ?? ''), 0, 1500));

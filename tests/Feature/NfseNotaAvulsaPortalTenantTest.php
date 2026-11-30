@@ -400,4 +400,35 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
             ->call('visualizarLote', $lote->id)->call('visualizarNota', $this->nota->id, $lote->id)
             ->assertSee('Tributação da nota')->assertSee('200052')->assertSee('Cliente fictício')->assertSee('Dados técnicos encaminhados ao robô');
     }
+
+    public function test_andamento_da_nota_usa_etapas_reais_do_portal(): void
+    {
+        $etapas = [];
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturnUsing(function ($entrada, $evento) {
+            foreach (['pessoas', 'servico', 'tributacao', 'resumo'] as $etapa) {
+                $evento(['event' => 'started']);
+                $this->assertSame($etapa, $this->nota->fresh()->portal['progresso']);
+            }
+            $evento(['event' => 'draft', 'id' => 'rascunho-fixture-123']);
+            return ['ok' => true, 'code' => 'ACCESS_CONFIRMED', 'hash' => str_repeat('a', 64), 'summary' => 'Resumo'];
+        });
+        $nota = app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'salvar', (int) $this->nota->versao,
+            progresso: function ($etapa) use (&$etapas) { $etapas[] = $etapa; });
+        $this->assertSame(['acessar_portal', 'pessoas', 'servico', 'tributacao', 'resumo', 'resumo'], $etapas);
+        $this->assertArrayNotHasKey('progresso', $nota->portal);
+        $this->assertSame('salva', $nota->portal['estado']);
+    }
+
+    public function test_andamento_de_importacao_nao_expoe_outro_usuario(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $token = 'teste-andamento-123';
+        \App\Services\Nfse\AndamentoNfse::informar($this->empresa->id, $token, 'Consultando endereços', 2, 10);
+        $url = route('nfse.andamento', ['empresa' => $this->empresa->id, 'token' => $token]);
+        $this->getJson($url)->assertOk()->assertJsonPath('etapa', 'Consultando endereços')->assertJsonPath('concluidos', 2);
+        \App\Services\Nfse\AndamentoNfse::limpar($this->empresa->id, $token);
+        \App\Services\Nfse\AndamentoNfse::informar($this->empresa->id, $token, 'Lendo arquivo');
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'admin', 'ativo' => true]));
+        $this->getJson($url)->assertOk()->assertExactJson([]);
+    }
 }

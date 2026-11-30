@@ -41,6 +41,7 @@ class PortalWebNfseRunner
                         $evento($linha);
                     } elseif (($linha['event'] ?? '') === 'started') {
                         $resultado['started'] = true;
+                        $evento($linha);
                     } elseif (($linha['event'] ?? '') === 'issuing') {
                         $evento($linha);
                     } elseif (($linha['event'] ?? '') === 'result') {

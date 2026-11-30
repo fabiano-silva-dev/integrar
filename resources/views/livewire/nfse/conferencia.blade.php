@@ -1,4 +1,42 @@
 <div class="mt-6">
+    <div wire:loading.flex wire:target="emitirLote" role="dialog" aria-modal="true" aria-label="Preparando emissão" class="fixed inset-0 z-50 items-center justify-center bg-black/40 p-4">
+        <div class="bg-white rounded-lg shadow-md p-6 w-full max-w-lg space-y-3">
+            <h3 class="text-xl font-bold">Preparando emissão das notas</h3>
+            <p role="status">Conferindo os dados e organizando as notas para envio.</p>
+            <p class="text-sm text-gray-600">Aguarde. O processamento será iniciado em seguida.</p>
+        </div>
+    </div>
+    @if($loteAndamento)
+        @php
+            $contagemAndamento = collect($loteAndamento->emissao['itens'] ?? [])->countBy('status');
+            $finalizadas = ($contagemAndamento['emitida'] ?? 0) + ($contagemAndamento['erro'] ?? 0) + ($contagemAndamento['incerta'] ?? 0) + ($contagemAndamento['liberada'] ?? 0);
+            $emAndamento = $loteAndamento->status === 'emitindo';
+            $etapaAtual = $notaAndamento?->portal['progresso'] ?? null;
+            $textoEtapa = $notaAndamento ? (\App\Services\Nfse\AndamentoNfse::ETAPAS_NOTA[$etapaAtual] ?? 'Conferindo as informações da nota') : 'Aguardando o processamento das próximas notas';
+        @endphp
+        <div wire:key="andamento-lote-{{ $loteAndamento->id }}" @if($emAndamento) wire:poll.2s @endif role="dialog" aria-modal="true" aria-label="Acompanhar emissão" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div class="bg-white rounded-lg shadow-md p-6 w-full max-w-lg space-y-4">
+                <div class="flex items-center justify-between gap-3">
+                    <h3 class="text-xl font-bold">{{ $emAndamento ? 'Emitindo notas fiscais' : ($loteAndamento->status === 'concluido' ? 'Emissão concluída' : 'Processamento finalizado — confira o resultado') }}</h3>
+                    <button type="button" wire:click="fecharAndamentoLote" class="text-blue-700">{{ $emAndamento ? 'Minimizar' : 'Fechar' }}</button>
+                </div>
+                <p class="text-sm text-gray-600">Lote #{{ $loteAndamento->id }} · {{ $finalizadas }} de {{ $loteAndamento->quantidade }} notas analisadas</p>
+                <progress class="w-full" value="{{ $finalizadas }}" max="{{ max(1, $loteAndamento->quantidade) }}"></progress>
+                @if($emAndamento)
+                    <p class="font-medium" role="status" aria-live="polite">{{ $textoEtapa }}</p>
+                    @if($notaAndamento)<p class="text-sm">{{ data_get($notaAndamento->snapshot, 'tomador.nome') }}</p>@endif
+                @endif
+                <div class="grid grid-cols-2 gap-3 text-sm">
+                    <div class="bg-gray-50 rounded-md p-3"><strong>{{ $contagemAndamento['emitida'] ?? 0 }}</strong> emitidas</div>
+                    <div class="bg-gray-50 rounded-md p-3"><strong>{{ $contagemAndamento['erro'] ?? 0 }}</strong> com pendências</div>
+                    <div class="bg-gray-50 rounded-md p-3"><strong>{{ $contagemAndamento['incerta'] ?? 0 }}</strong> a confirmar</div>
+                    <div class="bg-gray-50 rounded-md p-3"><strong>{{ $contagemAndamento['pendente'] ?? 0 }}</strong> aguardando</div>
+                </div>
+                <p class="text-sm text-gray-600">{{ $emAndamento ? 'Você pode minimizar esta janela. A emissão continuará.' : 'Confira as notas e eventuais pendências no lote. Notas sem confirmação não devem ser reenviadas.' }}</p>
+                @unless($emAndamento)<button type="button" wire:click="conferirAndamentoLote" class="text-blue-700">Conferir resultado</button>@endunless
+            </div>
+        </div>
+    @endif
     <h2 class="text-xl font-bold text-gray-800">Conferência e lotes</h2>
     <p class="text-sm text-gray-600 mt-1">Revise rascunhos de todas as origens. Após preparar o lote, utilize Emitir notas do lote na lista abaixo para iniciar a emissão real.</p>
     @if(session('nfse_conferencia_mensagem') && ! $errors->any())<p role="status" class="mt-3 text-gray-800">{{ session('nfse_conferencia_mensagem') }}</p>@endif
@@ -92,7 +130,8 @@
                     @if($lote->emissao)<p class="text-sm">{{ $contagem['emitida'] ?? 0 }} emitidas · {{ $contagem['erro'] ?? 0 }} erros · {{ $contagem['incerta'] ?? 0 }} a confirmar · {{ $contagem['liberada'] ?? 0 }} liberadas</p>@endif
                 </td>
                 <td class="p-3 space-y-2">
-                    @if($lote->status === 'emitindo')<span wire:poll.5s class="text-sm">Atualizando andamento...</span>@endif
+                    @if($lote->status === 'emitindo' && !$loteAndamento)<span wire:poll.5s class="text-sm">Atualizando andamento...</span>@endif
+                    @if(in_array($lote->status, ['emitindo','concluido','com_pendencias','interrompido'],true))<button type="button" wire:click="acompanharLote({{ $lote->id }})" class="text-blue-600">Acompanhar emissão</button>@endif
                     <button type="button" wire:click="visualizarLote({{ $lote->id }})" class="text-blue-600">Visualizar notas</button>
                     @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir() && ($lote->status === 'preparado' || (in_array($lote->status,['com_pendencias','interrompido'],true) && (($contagem['erro'] ?? 0) + ($contagem['pendente'] ?? 0) > 0))))
                         <button type="button" wire:click="emitirLote({{ $lote->id }})" wire:confirm="Confirma a emissão REAL das NFS-e disponíveis deste lote? Os parâmetros faltantes serão completados pelo perfil vigente; notas importadas ou recorrentes receberão os parâmetros atuais do serviço e perfil. Notas com resultado incerto não serão reenviadas." wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">{{ $lote->status === 'preparado' ? 'Emitir notas do lote' : 'Reprocessar pendências seguras' }}</button>

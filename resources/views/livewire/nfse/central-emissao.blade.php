@@ -21,6 +21,7 @@
                 </div>
             @endif
             @if ($aba === 'notas')
+                @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresa->id, 'alvos'=>'salvarNota,emitirNota', 'titulo'=>'Processando nota fiscal', 'inicial'=>'Conferindo as informações da nota', 'orientacao'=>'Aguarde a resposta do Portal Nacional. Não envie novamente enquanto a operação estiver em andamento.'])
                 @if($formularioAberto)
                     @include('livewire.nfse.partials.nota-avulsa')
                 @else

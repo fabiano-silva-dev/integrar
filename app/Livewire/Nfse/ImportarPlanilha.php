@@ -7,6 +7,7 @@ use App\Models\Nfse\LayoutImportacao;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Services\Nfse\EnderecoImportacaoNfse;
+use App\Services\Nfse\AndamentoNfse;
 use App\Services\Nfse\ImportacaoPlanilha;
 use App\Services\Nfse\LeitorPlanilha;
 use App\Services\Nfse\MapeamentoIaPlanilhaNfse;
@@ -104,6 +105,16 @@ class ImportarPlanilha extends Component
             ? $mesInicial.'-01' : now()->toDateString();
     }
 
+    private function informarAndamento(string $etapa, ?int $concluidos = null, ?int $total = null): void
+    {
+        AndamentoNfse::informar($this->empresaId, $this->getId(), $etapa, $concluidos, $total);
+    }
+
+    public function dehydrate(): void
+    {
+        AndamentoNfse::limpar($this->empresaId, $this->getId());
+    }
+
     public function updated(string $nome): void
     {
         if (str_starts_with($nome, 'edicaoEndereco.')) {
@@ -163,6 +174,7 @@ class ImportarPlanilha extends Component
 
     private function carregarArquivo(): void
     {
+        $this->informarAndamento('Lendo o arquivo selecionado');
         $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
         $this->resetValidation();
         $this->tipoArquivo = strtolower($this->arquivo->getClientOriginalExtension());
@@ -211,6 +223,7 @@ class ImportarPlanilha extends Component
 
     public function detectarColunas(?int $aba = null): void
     {
+        $this->informarAndamento('Identificando as colunas da planilha');
         $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
         $this->resetValidation();
         abort_if($this->layoutId, 422);
@@ -262,6 +275,7 @@ class ImportarPlanilha extends Component
 
     private function aplicarMapeamento(array $r, bool $refazer = false): bool
     {
+        $this->informarAndamento('Identificando clientes, valores e serviços');
         abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
         $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
         $resultado = app(MapeamentoIaPlanilhaNfse::class)->sugerir((int) $empresa->empresa_operadora_id, $r, $refazer);
@@ -310,6 +324,7 @@ class ImportarPlanilha extends Component
 
     private function reconhecerEnderecos(array $r): void
     {
+        $this->informarAndamento('Separando os endereços da planilha');
         $this->enderecos = $this->enderecosProcessados = [];
         foreach ($r['linhas'] as $numero => $linha) {
             $entrada = $this->entradaEndereco($linha);
@@ -361,6 +376,7 @@ class ImportarPlanilha extends Component
         if (! $lote) {
             return;
         }
+        $this->informarAndamento('Consultando endereços, cidades e CEPs', count($this->enderecosProcessados), count($this->enderecos));
         $resultados = app(EnderecoImportacaoNfse::class)->completar((int) $empresa->empresa_operadora_id, $lote);
         foreach ($resultados as $numero => $e) {
             $this->enderecos[$numero] = $e;
@@ -610,6 +626,7 @@ class ImportarPlanilha extends Component
 
     public function lerCabecalho(): void
     {
+        $this->informarAndamento('Lendo as informações da planilha');
         $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
         abort_if($this->layoutId, 422);
         $this->limparLeitura(false);
@@ -619,6 +636,7 @@ class ImportarPlanilha extends Component
 
     public function conferir(): void
     {
+        $this->informarAndamento('Conferindo clientes, serviços e valores');
         $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
         abort_unless($this->colunas && $this->linhaEdicao === null, 422, 'Conclua a edição e leia a planilha.');
         if (count($this->enderecosProcessados) < count($this->enderecos)) {
@@ -643,6 +661,7 @@ class ImportarPlanilha extends Component
 
     public function cadastrarTomadores(): void
     {
+        $this->informarAndamento('Cadastrando os novos clientes');
         $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
         abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
         if ($this->linhaEdicao !== null || ! isset($this->previa['conferencia'])) {
@@ -656,6 +675,7 @@ class ImportarPlanilha extends Component
 
     public function importar(): void
     {
+        $this->informarAndamento('Salvando a planilha e gerando as notas pendentes');
         abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
         $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
         if ($this->linhaEdicao !== null || ! isset($this->previa['conferencia'])) {

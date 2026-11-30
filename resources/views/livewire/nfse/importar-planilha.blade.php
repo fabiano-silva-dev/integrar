@@ -1,4 +1,22 @@
 <div class="mt-6 space-y-4">
+    @if(count($enderecosProcessados) >= count($enderecos) || $linhaEdicao !== null)
+        @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresaId, 'alvos'=>'arquivo,_finishUpload,detectarColunas,lerCabecalho,layoutId,config.aba,refazerMapeamentoIa,tentarNovamenteEnderecos,conferir,cadastrarTomadores,importar,localizarCepEdicao,consultarCepEdicao', 'titulo'=>'Processando planilha', 'inicial'=>'Recebendo e conferindo as informações', 'orientacao'=>'Aguarde. A planilha ficará disponível para conferência assim que esta etapa terminar.'])
+    @else
+        <div x-data="{ aberto: true }" class="mt-3" wire:key="andamento-enderecos-{{ $uploadVersao }}">
+            <button type="button" x-show="!aberto" @click="aberto = true" class="text-blue-700">Acompanhar processamento de endereços</button>
+            <div x-show="aberto" role="dialog" aria-modal="true" aria-label="Processando planilha" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+                <div class="bg-white rounded-lg shadow-md p-6 w-full max-w-lg space-y-3">
+                    <h3 class="text-xl font-bold">Processando planilha</h3>
+                    <p class="text-sm text-gray-600">Arquivo lido e colunas identificadas.</p>
+                    <p class="font-medium" role="status" aria-live="polite">Consultando cidades, endereços e CEPs</p>
+                    <progress class="w-full" value="{{ count($enderecosProcessados) }}" max="{{ count($enderecos) }}"></progress>
+                    <p class="text-sm">{{ count($enderecosProcessados) }} de {{ count($enderecos) }} endereços analisados</p>
+                    <p class="text-sm text-gray-600">Os endereços que precisarem de ajustes serão destacados ao final.</p>
+                    <button type="button" @click="aberto = false" class="text-blue-700">Minimizar e acompanhar na tela</button>
+                </div>
+            </div>
+        </div>
+    @endif
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-center">
         <div>
             <h2 class="text-2xl font-bold text-gray-800">Importar planilha de serviços</h2>
