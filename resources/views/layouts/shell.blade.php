@@ -1,4 +1,5 @@
 @php
+    $moduloNfse = request()->routeIs('nfse.*', 'configuracoes.nfse');
     $menuData = \App\Http\Controllers\MenuController::getMenuData();
     $menuItems = $menuData['menuItems'];
     $userData = $menuData['userData'];
@@ -20,9 +21,13 @@
     }"
     class="min-h-screen bg-gray-100"
 >
-    @include('layouts.sidebar', compact('menuItems', 'userData', 'operadoraAtual'))
+    @if ($moduloNfse)
+        @include('layouts.sidebar-nfse')
+    @else
+        @include('layouts.sidebar', compact('menuItems', 'userData', 'operadoraAtual'))
+    @endif
 
-    <div class="flex min-h-screen flex-col lg:pl-24">
+    <div class="flex min-h-screen flex-col {{ $moduloNfse ? 'lg:pl-64' : 'lg:pl-24' }}">
         <div class="sticky top-0 z-20">
             @include('layouts.topbar', compact('userData', 'empresas', 'empresaAtual', 'operadoras'))
             @include('partials.aviso-servicos-desenvolvimento')
