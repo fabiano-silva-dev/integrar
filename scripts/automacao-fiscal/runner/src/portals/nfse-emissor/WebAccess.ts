@@ -289,11 +289,11 @@ export async function testWebAccess(
     input = parsed.data;
     let stage: NonNullable<WebAccessResult['stage']> = 'iniciar_navegador';
     let stageStarted = performance.now();
-    const nextStage = (next: NonNullable<WebAccessResult['stage']>): void => {
+    const nextStage = (next: NonNullable<WebAccessResult['stage']>): NonNullable<WebAccessResult['stage']> => {
         const now = performance.now();
         metric(stage, Math.round(now - stageStarted));
-        stage = next;
         stageStarted = now;
+        return next;
     };
     const browser = await chromium
         .launch({ headless: true, args: ['--disable-dev-shm-usage'] })
@@ -366,10 +366,10 @@ export async function testWebAccess(
         let page = await context.newPage();
         page.setDefaultTimeout(8000);
         page.setDefaultNavigationTimeout(20_000);
-        nextStage('abrir_portal');
+        stage = nextStage('abrir_portal');
         await page.goto(LOGIN, { waitUntil: 'domcontentloaded' });
         await manual(page);
-        nextStage('autenticar');
+        stage = nextStage('autenticar');
         if (input.mode.startsWith('senha_')) {
             const field = page.locator('input#Inscricao[name="Inscricao"]');
             const password = page.locator('input#Senha[name="Senha"][type="password"]');
@@ -395,16 +395,16 @@ export async function testWebAccess(
                 await page.waitForLoadState('domcontentloaded');
             }
         }
-        nextStage('confirmar_identidade');
+        stage = nextStage('confirmar_identidade');
         await assertLogin(page, input);
         const represented = input.mode.endsWith('_representante');
         if (represented) {
-            nextStage('selecionar_representacao');
+            stage = nextStage('selecionar_representacao');
             await represent(page, input);
         }
         if (operation) {
             await assertCompanyIdentity(page, input);
-            nextStage('concluido');
+            stage = nextStage('concluido');
             await operation(page);
         }
         return {
