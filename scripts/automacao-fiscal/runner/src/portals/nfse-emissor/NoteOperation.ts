@@ -51,7 +51,7 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
         } catch { /* Métricas auxiliares, sem registrar URL ou dados. */ }
     };
     let attempted = false;
-    let result: NoteEvent | null = null;
+    let result: (NoteEvent & Pick<NoteResult, 'event' | 'ok' | 'code'>) | null = null;
     let failure: string | null = null;
     let message = '';
     let stage = 'acesso';
@@ -205,7 +205,7 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
         timingsMs,
         counters,
         operationMs: Math.round(performance.now() - operationStarted),
-    } as NoteResult;
+    };
 }
 
 export async function runWebNote(input: NoteInput, send: (event: NoteEvent) => void, fixture?: (context: BrowserContext) => Promise<void>): Promise<void> {
