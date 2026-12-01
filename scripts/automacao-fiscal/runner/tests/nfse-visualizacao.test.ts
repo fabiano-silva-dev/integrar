@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { camposDaVisualizacao } from '../src/portals/nfse-emissor/parseVisualizacaoNfse.js';
+import { camposDaVisualizacao, dadosDanfseDaVisualizacao } from '../src/portals/nfse-emissor/parseVisualizacaoNfse.js';
 
 const chave = '1'.repeat(50);
 
@@ -30,4 +30,19 @@ test('rejeita visualização sem a chave ou sem o endereço do tomador', () => {
     );
     assert.equal(camposDaVisualizacao(html, chave), null);
     assert.equal(camposDaVisualizacao(html.replaceAll(chave, '2'.repeat(50)), chave), null);
+});
+
+test('DANFSe conserva valores exibidos e não exige endereço do tomador', () => {
+    const grupo = (r: string, v: string) => '<label><span>' + r + '</span></label><span class="form-control-static">' + v + '</span>';
+    const html = pagina(grupo('CPF', '529.982.247-25')) +
+        '<h3 class="panel-title">Tributação IBS/CBS</h3>' +
+        grupo('cClassTrib', '200052') + grupo('Valor IBS', 'R$ 0,56') + grupo('Valor CBS', 'R$ 5,04');
+    const ret = dadosDanfseDaVisualizacao(html, chave);
+    assert.equal(ret?.emitenteDocumento, '11222333000181');
+    assert.deepEqual(ret?.secoes.find(s => s.titulo === 'Tributação IBS/CBS')?.campos, [
+        { rotulo: 'cClassTrib', valor: '200052' },
+        { rotulo: 'Valor IBS', valor: 'R$ 0,56' },
+        { rotulo: 'Valor CBS', valor: 'R$ 5,04' },
+    ]);
+    assert.equal(dadosDanfseDaVisualizacao(html, '2'.repeat(50)), null);
 });

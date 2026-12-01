@@ -172,7 +172,7 @@
                             @if($n->status === 'emitida' && preg_match('/^[A-Za-z0-9]{50}$/D', $n->portal['chave'] ?? ''))
                                 <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $n->portal['chave'] }}" class="text-blue-600">Visualizar no portal</a>
                                 <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $n->portal['chave'] }}" class="text-blue-600">XML</a>
-                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/DANFSe/{{ $n->portal['chave'] }}" class="text-blue-600">PDF</a>
+                                <a target="_blank" rel="noopener" href="{{ route('nfse.notas.danfse', ['empresa' => $n->empresa_id, 'nota' => $n->id]) }}" class="text-blue-600">PDF</a>
                             @endif
                         </td>
                     </tr>

@@ -15,6 +15,8 @@ Route::middleware(['auth'])->group(function () {
     Route::view('/nfse/inicio', 'nfse.inicio')->name('nfse.inicio');
     Route::get('/nfse/empresas', App\Livewire\GerenciadorEmpresas::class)->name('nfse.empresas');
     Route::get('/nfse', App\Livewire\Nfse\CentralEmissao::class)->name('nfse.central');
+    Route::get('/nfse/notas/{empresa}/{nota}/danfse', App\Http\Controllers\Nfse\DanfseVisualizacaoController::class)
+        ->whereNumber(['empresa', 'nota'])->middleware('throttle:10,1')->name('nfse.notas.danfse');
     Route::get('/nfse/andamento/{empresa}/{token}', function (int $empresa, string $token) {
         return response()->json(\App\Services\Nfse\AndamentoNfse::consultar($empresa, $token))->header('Cache-Control', 'no-store');
     })->whereNumber('empresa')->where('token', '[A-Za-z0-9_-]{8,80}')->name('nfse.andamento');

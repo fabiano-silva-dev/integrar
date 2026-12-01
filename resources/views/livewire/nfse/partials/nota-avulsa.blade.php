@@ -81,7 +81,7 @@
             <p role="status" class="text-green-700">Nota emitida.</p>
             <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600">Abrir nota no portal</a>
             <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600">Baixar XML</a>
-            <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/DANFSe/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600">Baixar PDF</a>
+            <a href="{{ route('nfse.notas.danfse', ['empresa' => $notaSalva->empresa_id, 'nota' => $notaSalva->id]) }}" target="_blank" rel="noopener noreferrer" class="text-blue-600">Baixar PDF</a>
         @else
             <div class="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4">
                 <button type="button" wire:click="emitirNota" wire:confirm="Confirma a emissão desta nota com os dados apresentados no resumo?" wire:loading.attr="disabled" @disabled(!$podeEmitir) class="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">Emitir nota</button>

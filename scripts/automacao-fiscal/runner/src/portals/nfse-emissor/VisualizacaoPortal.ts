@@ -1,6 +1,6 @@
 import type { BrowserContext } from 'playwright';
 import { AccessFailure, assertCompanyIdentity, testWebAccess, type WebAccessInput } from './WebAccess.js';
-import { camposDaVisualizacao, type CamposNotaVisualizada } from './parseVisualizacaoNfse.js';
+import { camposDaVisualizacao, dadosDanfseDaVisualizacao, type CamposNotaVisualizada, type SecaoDanfse } from './parseVisualizacaoNfse.js';
 
 const origin = 'https://www.nfse.gov.br';
 
@@ -8,11 +8,12 @@ export async function lerVisualizacaoPortal(
     access: WebAccessInput,
     chave: string,
     fixture?: (context: BrowserContext) => Promise<void>,
+    danfse = false,
 ) {
     if (!/^\d{50}$/.test(chave)) {
         return { code: 'INVALID_INPUT' as const, identityConfirmed: false, representationConfirmed: false };
     }
-    const leitura: { campos: CamposNotaVisualizada | null } = { campos: null };
+    const leitura: { campos: CamposNotaVisualizada | null; dados: { emitenteDocumento: string; secoes: SecaoDanfse[] } | null } = { campos: null, dados: null };
     const result = await testWebAccess(
         access,
         fixture,
@@ -25,24 +26,28 @@ export async function lerVisualizacaoPortal(
             }
             await assertCompanyIdentity(page, access);
             const html = await page.content();
-            const lidos = camposDaVisualizacao(html, chave);
+            const lidos = danfse ? dadosDanfseDaVisualizacao(html, chave) : camposDaVisualizacao(html, chave);
             if (!lidos) throw new AccessFailure('LAYOUT_CHANGED');
             if (lidos.emitenteDocumento !== access.companyDocument) throw new AccessFailure('IDENTITY_MISMATCH');
             await assertCompanyIdentity(page, access);
-            leitura.campos = lidos;
+            if ('secoes' in lidos) leitura.dados = lidos;
+            else leitura.campos = lidos;
         },
         false,
         true,
     );
     const campos = leitura.campos;
+    const dados = leitura.dados;
     if (
         result.code !== 'ACCESS_CONFIRMED' ||
         !result.identityConfirmed ||
         result.representationConfirmed !== access.mode.endsWith('_representante') ||
-        campos === null
+        (danfse ? dados === null : campos === null)
     ) {
         return { ...result, code: result.code === 'ACCESS_CONFIRMED' ? 'LAYOUT_CHANGED' : result.code };
     }
+    if (danfse && dados) return { ...result, chave, ...dados };
+    if (!campos) return { ...result, code: 'LAYOUT_CHANGED' as const };
     return {
         ...result,
         emitenteDocumento: campos.emitenteDocumento,

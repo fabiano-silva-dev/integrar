@@ -75,3 +75,32 @@ export function camposDaVisualizacao(html: string, chave: string): CamposNotaVis
     if (!emitenteDocumento || !tomadorDocumento || !endereco) return null;
     return { emitenteDocumento, tomadorDocumento, endereco };
 }
+
+export type SecaoDanfse = { titulo: string; campos: { rotulo: string; valor: string }[] };
+
+/** Conserva os rótulos e valores do documento visualizado, sem inferir valores fiscais. */
+export function dadosDanfseDaVisualizacao(html: string, chave: string): {
+    emitenteDocumento: string;
+    secoes: SecaoDanfse[];
+} | null {
+    if (!/^\d{50}$/.test(chave) || !html || html.length > 2_000_000 || !html.includes(chave)) return null;
+    const blocos = paineis(html);
+    const emitente = campos(blocos.get('Emitente') ?? '');
+    const emitenteDocumento = documento(emitente, ['CNPJ', 'CPF', 'CPF/CNPJ']);
+    if (!emitenteDocumento) return null;
+    const secoes: SecaoDanfse[] = [];
+    // Metadados da nota podem aparecer antes dos painéis de pessoas.
+    const inicio = html.search(/<h3\b[^>]*panel-title[^>]*>/i);
+    const cabecalho = inicio > 0 ? campos(html.slice(0, inicio)) : new Map<string, string>();
+    const meta = [...cabecalho.entries()].filter(([r]) =>
+        /chave|n[úu]mero|compet[êe]ncia|emiss[ãa]o|situa[çc][ãa]o|finalidade|ambiente|s[ée]rie|DPS/i.test(r));
+    if (meta.length) secoes.push({ titulo: 'Identificação da NFS-e', campos: meta.map(([rotulo, valor]) => ({ rotulo, valor })) });
+    for (const [titulo, corpo] of blocos) {
+        if (!/nota|nfs.?e|dps|emitente|prestador|fornecedor|tomador|adquirente|destinat[áa]rio|intermedi[áa]rio|servi[çc]o|tribut|iss|ibs|cbs|valor|reten|informa[çc]|observa|apura|identifica|dados gerais|total|compet[êe]ncia/i.test(titulo)) continue;
+        const itens = [...campos(corpo).entries()].map(([rotulo, valor]) => ({ rotulo, valor }));
+        if (itens.length) secoes.push({ titulo, campos: itens });
+    }
+    if (secoes.length > 50 || secoes.some(s => s.campos.length > 150 ||
+        s.titulo.length > 250 || s.campos.some(c => c.rotulo.length > 250 || c.valor.length > 20000))) return null;
+    return { emitenteDocumento, secoes };
+}

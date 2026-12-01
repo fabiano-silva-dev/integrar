@@ -1,0 +1,37 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Services\Nfse\DanfseVisualizacao;
+use RuntimeException;
+use Tests\TestCase;
+
+class NfseDanfseVisualizacaoTest extends TestCase
+{
+    public function test_gera_pdf_com_campos_do_portal_sem_xml(): void
+    {
+        $secoes = [
+            ['titulo' => 'Identificação da NFS-e', 'campos' => [
+                ['rotulo' => 'Número da NFS-e', 'valor' => '36'],
+                ['rotulo' => 'Data da emissão', 'valor' => '30/11/2026 17:14:39'],
+            ]],
+            ['titulo' => 'Serviço prestado', 'campos' => [
+                ['rotulo' => 'Descrição do serviço', 'valor' => 'Serviço de teste'],
+                ['rotulo' => 'Valor do serviço', 'valor' => 'R$ 800,00'],
+            ]],
+            ['titulo' => 'Tributação IBS/CBS', 'campos' => [
+                ['rotulo' => 'Valor IBS', 'valor' => 'R$ 0,56'],
+                ['rotulo' => 'Valor CBS', 'valor' => 'R$ 5,04'],
+            ]],
+        ];
+        $this->assertStringStartsWith('%PDF', (new DanfseVisualizacao)->gerar(str_repeat('1', 50), $secoes));
+    }
+
+    public function test_rejeita_visualizacao_incompleta(): void
+    {
+        $this->expectException(RuntimeException::class);
+        (new DanfseVisualizacao)->gerar(str_repeat('1', 50), [
+            ['titulo' => 'Emitente', 'campos' => [['rotulo' => 'CNPJ', 'valor' => '11222333000181']]],
+        ]);
+    }
+}
