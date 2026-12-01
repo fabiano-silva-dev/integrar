@@ -24,6 +24,7 @@ export async function runNoteSession(
     let issueAllowed = false;
     let completed = false;
     const started = performance.now();
+    const accessTimingsMs: Record<string, number> = {};
     const access = await testWebAccess(first.access, fixture, async (page) => {
         let input = first;
         let prepared: { input: NoteInput; draftId: string | null; hash: unknown } | null = null;
@@ -74,7 +75,7 @@ export async function runNoteSession(
                     reusable = false;
                 }
             }
-            send({ ...result, durationMs: Math.round(performance.now() - operationStarted),
+            send({ ...result, ...(reused ? {} : { accessTimingsMs }), durationMs: Math.round(performance.now() - operationStarted),
                 sessionReused: reused, sessionReusable: reusable });
             completed = true;
             if (!reusable) return;
@@ -90,8 +91,9 @@ export async function runNoteSession(
             }
             input = parsed.data;
         }
-    }, () => issueAllowed, false, timeoutMs);
+    }, () => issueAllowed, false, timeoutMs,
+    (stage, duration) => { accessTimingsMs[stage] = duration; });
     if (!completed)
         send({ event: 'result', ok: false, code: access.code, stage: access.stage, attempted: false,
-            durationMs: Math.round(performance.now() - started), sessionReused: false, sessionReusable: false });
+            durationMs: Math.round(performance.now() - started), sessionReused: false, sessionReusable: false, accessTimingsMs });
 }
