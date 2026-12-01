@@ -279,12 +279,25 @@ class NotaPortalNfse
                 }
                 $consultas[] = ['rota' => $consulta['route'], 'metodo' => $consulta['method'], 'resultado' => $consulta['status']];
             }
+            // Aceitar apenas métricas numéricas e chaves conhecidas; nunca URLs ou dados fiscais.
+            $metricas = [];
+            foreach (['timingsMs' => ['abrir_nota','pessoas','cep','servico','tributacao','resumo','transmissao','confirmacao'],
+                'accessTimingsMs' => ['iniciar_navegador','abrir_portal','autenticar','confirmar_identidade','selecionar_representacao'],
+                'counters' => ['requests','navigations','cepQueries']] as $grupo => $chaves) {
+                foreach ($chaves as $chave) {
+                    $valor = $resultado[$grupo][$chave] ?? null;
+                    if (is_int($valor) && $valor >= 0 && $valor <= 1000000) $metricas[$grupo][$chave] = $valor;
+                }
+            }
+            if (is_int($resultado['operationMs'] ?? null) && $resultado['operationMs'] >= 0 && $resultado['operationMs'] <= 1000000) {
+                $metricas['operationMs'] = $resultado['operationMs'];
+            }
             $captura = ! $ok && DiagnosticoEmissaoNfse::guardarCaptura($empresa,$n,$operacao,$resultado['screenshot'] ?? null);
             DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'resultado',[
                 'estado'=>$p['estado'], 'codigo'=>$p['codigo'], 'mensagem'=>$p['mensagem'],
                 'etapa'=>$p['etapa'], 'campo'=>$p['campo'], 'captura'=>$captura, 'consultas'=>$consultas,
                 'tentativa_emissao'=>$p['tentativa_emissao'] ?? null,
-                'duracao_ms'=>$duracaoMs, 'sessao_reutilizada'=>$p['sessao_reutilizada'],
+                'duracao_ms'=>$duracaoMs, 'sessao_reutilizada'=>$p['sessao_reutilizada'], 'metricas'=>$metricas,
             ]);
             $p['diagnostico_registrado'] = true;
             $n->portal = $p;
