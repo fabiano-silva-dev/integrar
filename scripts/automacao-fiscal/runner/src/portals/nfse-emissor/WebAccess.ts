@@ -281,6 +281,7 @@ export async function testWebAccess(
     allowIssue: boolean | (() => boolean) = false,
     readOnly = false,
     operationTimeoutMs = 135_000,
+    metric: (stage: string, durationMs: number) => void = () => {},
 ): Promise<WebAccessResult> {
     const parsed = webAccessSchema.safeParse(input);
     if (!parsed.success)
@@ -292,6 +293,13 @@ export async function testWebAccess(
         };
     input = parsed.data;
     let stage: NonNullable<WebAccessResult['stage']> = 'iniciar_navegador';
+    let stageStarted = performance.now();
+    const nextStage = (next: NonNullable<WebAccessResult['stage']>): void => {
+        const now = performance.now();
+        metric(stage, Math.round(now - stageStarted));
+        stage = next;
+        stageStarted = now;
+    };
     const browser = await chromium
         .launch({ headless: true, args: ['--disable-dev-shm-usage'] })
         .catch(() => null);
@@ -363,10 +371,10 @@ export async function testWebAccess(
         let page = await context.newPage();
         page.setDefaultTimeout(8000);
         page.setDefaultNavigationTimeout(20_000);
-        stage = 'abrir_portal';
+        nextStage('abrir_portal');
         await page.goto(LOGIN, { waitUntil: 'domcontentloaded' });
         await manual(page);
-        stage = 'autenticar';
+        nextStage('autenticar');
         if (input.mode.startsWith('senha_')) {
             const field = page.locator('input#Inscricao[name="Inscricao"]');
             const password = page.locator('input#Senha[name="Senha"][type="password"]');
@@ -392,15 +400,16 @@ export async function testWebAccess(
                 await page.waitForLoadState('domcontentloaded');
             }
         }
-        stage = 'confirmar_identidade';
+        nextStage('confirmar_identidade');
         await assertLogin(page, input);
         const represented = input.mode.endsWith('_representante');
         if (represented) {
-            stage = 'selecionar_representacao';
+            nextStage('selecionar_representacao');
             await represent(page, input);
         }
         if (operation) {
             await assertCompanyIdentity(page, input);
+            nextStage('concluido');
             await operation(page);
         }
         return {
@@ -410,6 +419,7 @@ export async function testWebAccess(
             stage: 'concluido',
         };
     } catch (error) {
+        if (stage !== 'concluido') metric(stage, Math.round(performance.now() - stageStarted));
         return {
             code: error instanceof AccessFailure ? error.code : 'UNAVAILABLE',
             identityConfirmed: false,
