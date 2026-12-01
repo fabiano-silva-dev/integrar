@@ -74,31 +74,36 @@ async function waitForPeopleUpdate(page: Page): Promise<void> {
     await assertMunicipalitiesAvailable(page);
 }
 
-async function radio(page: Page, name: string, value: string): Promise<void> {
+async function radio(page: Page, name: string, value: string): Promise<boolean> {
     const field = page.locator(`input[type="radio"][name="${name}"][value="${value}"]`);
     if (!(await field.count())) throw new NoteFailure('LAYOUT_CHANGED');
     if (await field.isDisabled()) {
         if (!(await field.isChecked())) throw new NoteFailure('PORTAL_REJECTED', name);
-    } else await checkField(field, true);
+        return false;
+    }
+    return checkField(field, true);
 }
-async function checkField(field: Locator, checked: boolean): Promise<void> {
-    if ((await field.isChecked()) === checked) return;
+async function checkField(field: Locator, checked: boolean): Promise<boolean> {
+    if ((await field.isChecked()) === checked) return false;
     const parent = field.locator('..');
     if ((await parent.evaluate((e) => e.tagName)) === 'LABEL') await parent.click();
     else await field.setChecked(checked, { force: true });
     if ((await field.isChecked()) !== checked) throw new NoteFailure('PORTAL_REJECTED');
+    return true;
 }
-async function select(page: Page, id: string, value: string): Promise<void> {
+async function select(page: Page, id: string, value: string): Promise<boolean> {
     const field = page.locator(`select#${id}`);
     if (!(await field.count())) throw new NoteFailure('LAYOUT_CHANGED');
-    if ((await field.inputValue()) === value) return;
+    const current = await field.inputValue();
+    if (current === value) return false;
     if (await field.isDisabled()) {
         if ((await field.inputValue()) !== value) throw new NoteFailure('PORTAL_REJECTED', id);
-        return;
+        return false;
     }
     // Chosen usa selects ocultos, mas mantém o evento change do controle original.
     await field.selectOption(value, { force: true });
     if ((await field.inputValue()) !== value) throw new NoteFailure('PORTAL_REJECTED', id);
+    return true;
 }
 // O Indicador Municipal pode ser bloqueado e vazio para o prestador identificado pelo portal.
 export async function selectProviderMunicipalRegistration(
@@ -146,20 +151,22 @@ export async function selectProviderMunicipalRegistration(
     if (options.length === 1) await select(page, id, options[0]!);
 }
 
-async function fill(page: Page, id: string, value: string): Promise<void> {
+async function fill(page: Page, id: string, value: string): Promise<boolean> {
     const field = page.locator(`#${id}`);
     if (!(await field.count()) || !(await field.isVisible())) {
         if (value !== '') throw new NoteFailure('PORTAL_REJECTED', id);
-        return;
+        return false;
     }
-    if ((await field.inputValue()) === value) return;
+    const current = await field.inputValue();
+    if (current === value) return false;
     if (!(await field.isEditable())) {
-        if (digits(await field.inputValue()) !== digits(value))
+        if (digits(current) !== digits(value))
             throw new NoteFailure('PORTAL_REJECTED', id);
-        return;
+        return false;
     }
     await field.fill(value);
     await field.press('Tab');
+    return true;
 }
 
 export async function fillReceiverAddress(
@@ -250,7 +257,6 @@ async function advance(page: Page, step: string): Promise<void> {
 async function selectSearch(page: Page, id: string, value: string, query: string): Promise<void> {
     const field = page.locator(`select#${id}`);
     if (
-        (await field.locator('option').all()).length &&
         (await field.locator(`option[value="${value}"]`).count())
     ) {
         await select(page, id, value);
@@ -311,19 +317,16 @@ export async function savePortalNote(
     if (id) checkpoint(id);
     progress('pessoas');
     await waitForPeopleUpdate(page);
-    await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!);
-    await waitForPeopleUpdate(page);
-    await fill(page, 'DataCompetencia', note.competencia.split('-').reverse().join('/'));
-    await waitForPeopleUpdate(page);
-    await radio(page, 'TipoEmitente', '1');
-    await waitForPeopleUpdate(page);
-    if (note.snapshot.prestador.codigo_municipio_ibge)
-        await select(
+    if (await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!)) await waitForPeopleUpdate(page);
+    if (await fill(page, 'DataCompetencia', note.competencia.split('-').reverse().join('/')))
+        await waitForPeopleUpdate(page);
+    if (await radio(page, 'TipoEmitente', '1')) await waitForPeopleUpdate(page);
+    if (note.snapshot.prestador.codigo_municipio_ibge && await select(
             page,
             'Prestador_EnderecoNacional_CodigoMunicipio',
             note.snapshot.prestador.codigo_municipio_ibge,
-        );
-    await waitForPeopleUpdate(page);
+        )) await waitForPeopleUpdate(page);
+    await assertMunicipalitiesAvailable(page);
     await selectProviderMunicipalRegistration(page, note.snapshot.prestador.inscricao_municipal);
     if (tax.regApTribSN)
         await select(page, 'SimplesNacional_RegimeApuracaoTributosSN', tax.regApTribSN);
@@ -414,15 +417,15 @@ export async function savePortalNote(
     for (const [key, field] of Object.entries(fields))
         if (tax[key]) await fill(page, field, money(tax[key]!));
     if (tax.ibscbs === '1') {
-        await select(page, 'ValorTributos_CodigoSituacaoTributaria', tax.cst!);
-        await page.waitForLoadState('networkidle');
+        if (await select(page, 'ValorTributos_CodigoSituacaoTributaria', tax.cst!))
+            await page.waitForLoadState('networkidle');
         await page
             .locator(
                 `#ValorTributos_CodigoClassificacaoTributaria option[value="${tax.cclass_trib}"]`,
             )
             .waitFor({ state: 'attached', timeout: 10000 });
-        await select(page, 'ValorTributos_CodigoClassificacaoTributaria', tax.cclass_trib!);
-        await page.waitForLoadState('networkidle');
+        if (await select(page, 'ValorTributos_CodigoClassificacaoTributaria', tax.cclass_trib!))
+            await page.waitForLoadState('networkidle');
     }
     await radio(page, 'ValorTributos.TipoValorTributos', '2');
     for (const [key, field] of [
@@ -536,7 +539,10 @@ export async function issuePortalNote(
     if (url.origin !== 'https://www.nfse.gov.br') throw new NoteFailure('LAYOUT_CHANGED');
     const key = url.pathname.match(/\/([A-Za-z0-9]{50})$/)?.[1];
     if (!key) throw new NoteFailure('LAYOUT_CHANGED');
-    await page.goto(`${ROOT}/Notas/Visualizar/Index/${key}`, { waitUntil: 'domcontentloaded' });
+    const proofPage = `${ROOT}/Notas/Visualizar/Index/${key}`;
+    // Só dispensar a navegação quando o portal já abriu o documento oficial desta chave.
+    if (new URL(page.url()).origin + new URL(page.url()).pathname !== proofPage)
+        await page.goto(proofPage, { waitUntil: 'domcontentloaded' });
     await assertCompanyIdentity(page, access);
     const proof = await page.locator('#nfse').innerText();
     if (!digits(proof).includes(access.companyDocument) || !/100\s*-\s*NFS-e Gerada/i.test(proof))
