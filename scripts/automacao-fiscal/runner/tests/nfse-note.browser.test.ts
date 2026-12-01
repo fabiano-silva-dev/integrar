@@ -253,8 +253,8 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
                 return;
             }
             if (url.pathname.endsWith('/EmitirNFSe')) summaries++;
-            const tampered = mode === 'summary_changed' && summaries >= 3 ? 'Resumo alterado' : '';
-            const pageHeader = ((mode === 'identity_changed' && summaries >= 3) || (mode === 'batch_identity' && summaries >= 3 && url.pathname.endsWith('/Pessoas'))) ? header.replace('12.345.678/0001-90', '98.765.432/0001-00') : header;
+            const tampered = mode === 'summary_changed' && summaries >= 2 ? 'Resumo alterado' : '';
+            const pageHeader = ((mode === 'identity_changed' && summaries >= 2) || (mode === 'batch_identity' && summaries >= 2 && url.pathname.endsWith('/Pessoas'))) ? header.replace('12.345.678/0001-90', '98.765.432/0001-00') : header;
             const body = url.pathname.endsWith('/Pessoas')
                 ? people
                 : url.pathname.endsWith('/Servico')
@@ -338,6 +338,9 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
             assert.equal(results[0]?.ok, true);
             assert.equal(results[0]?.sessionReused, false);
             assert.equal(typeof results[0]?.durationMs, 'number');
+            assert.equal(typeof (results[0]?.timingsMs as Record<string, unknown>)?.pessoas, 'number');
+            assert.equal(typeof (results[0]?.accessTimingsMs as Record<string, unknown>)?.autenticar, 'number');
+            assert.equal((results[0]?.counters as Record<string, unknown>)?.cepQueries, completeAddress ? 1 : 0);
             if (mode === 'single_save' || mode === 'cancelled') {
                 assert.equal(results.length, 1);
                 assert.equal(issued, 0);
@@ -359,6 +362,7 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
         assert.deepEqual(ids, ['fixture-123']);
         assert.equal(result.hash, summaryHash(result.summary));
         assert.equal(issued, 0);
+        assert.equal(summaries, 1, 'GET do resumo já confirmado pelo servidor não deve ser repetido');
         assert.equal(await page.evaluate(() => sessionStorage.getItem('addressChecked')), String(completeAddress));
         assert.equal(cepQueries, completeAddress ? 1 : 0);
         assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('addressAtAdvance') ?? '[]')),
