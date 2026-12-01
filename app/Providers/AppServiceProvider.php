@@ -19,6 +19,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        if ($this->app->runningInConsole()) {
+            \Illuminate\Support\Facades\Queue::looping(fn ($e) => \App\Services\MonitorFila::sinalizar($e->connectionName, (string) $e->queue));
+            \Illuminate\Support\Facades\Queue::before(fn ($e) => \App\Services\MonitorFila::sinalizar($e->connectionName, $e->job->getQueue(), true, (int) ($e->job->timeout() ?? 900)));
+            \Illuminate\Support\Facades\Queue::after(fn ($e) => \App\Services\MonitorFila::sinalizar($e->connectionName, $e->job->getQueue()));
+            \Illuminate\Support\Facades\Queue::exceptionOccurred(fn ($e) => \App\Services\MonitorFila::sinalizar($e->connectionName, $e->job->getQueue()));
+        }
         // Detecta se está atrás de um proxy HTTPS
         if (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') {
             \URL::forceScheme('https');

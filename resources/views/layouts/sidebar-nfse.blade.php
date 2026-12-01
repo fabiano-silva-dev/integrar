@@ -33,6 +33,7 @@
     }
     if ($adminNfse) {
         $itensNfse['Administração'] = [
+            ['Fila de processamento', route('nfse.fila-processamento'), request()->routeIs('nfse.fila-processamento')],
             ['Permissões de usuários', route('nfse.usuarios'), request()->routeIs('nfse.usuarios')],
             ['Simulações', route('nfse.simulacoes'), request()->routeIs('nfse.simulacoes')],
             ['Homologação', route('nfse.homologacao'), request()->routeIs('nfse.homologacao')],

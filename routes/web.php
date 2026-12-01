@@ -28,6 +28,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/fila-homologacao', App\Livewire\Nfse\FilaHomologacao::class)->name('nfse.fila-homologacao');
     Route::get('/nfse/usuarios', App\Livewire\GerenciadorUsuarios::class)->name('nfse.usuarios');
     Route::get('/nfse/historico', App\Livewire\Nfse\Historico::class)->name('nfse.historico');
+    Route::get('/nfse/fila-processamento', App\Livewire\Nfse\FilaProcessamento::class)->name('nfse.fila-processamento');
     Route::get('/nfse/gerenciamento-perfis', App\Livewire\Nfse\GestaoPerfis::class)->name('nfse.gestao-perfis');
     Route::get('/nfse/perfis-tributarios', App\Livewire\Nfse\PerfisTributarios::class)->name('nfse.perfis-tributarios');
     Route::get('/configuracoes/nfse', App\Livewire\Nfse\OpcoesHomologacao::class)->name('configuracoes.nfse');

@@ -66,7 +66,10 @@
                                             </div>
                                         </div>
                                     </div>
-                                    <div class="px-5 py-4 border-t border-gray-100 flex justify-end bg-white shrink-0">
+                                    <div class="px-5 py-4 border-t border-gray-100 flex items-center justify-between gap-3 bg-white shrink-0">
+                                        @if(auth()->user()?->isSuperAdmin() || auth()->user()?->isEscritorioAdmin() || auth()->user()?->isGerente())
+                                            <a href="{{ route('nfse.fila-processamento') }}" class="text-sm font-medium text-indigo-700 hover:text-indigo-900">Ver fila de processamento</a>
+                                        @else<span></span>@endif
                                         <button type="button" wire:click="fecharModalEnderecos" class="bg-gray-100 px-4 py-2 rounded-lg text-sm font-medium">{{ $finalizado ? 'Fechar' : 'Minimizar' }}</button>
                                     </div>
                                 </div>

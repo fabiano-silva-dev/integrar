@@ -205,6 +205,10 @@ class EmissaoLoteNfse
                 || collect($e['itens'])->contains(fn ($i) => $i['status'] === 'processando')) {
                 return null;
             }
+            if (! empty($e['parar_solicitado'])) {
+                $lote->update(['status'=>'interrompido']);
+                return null;
+            }
             $e['itens'][$notaId]['status'] = 'processando';
             $e['itens'][$notaId]['job_origem'] = $notaInicial;
             $lote->update(['emissao' => $e]);
@@ -271,6 +275,11 @@ class EmissaoLoteNfse
             $e['itens'][$notaId] = $resultado + ['versao' => $e['itens'][$notaId]['versao'], 'finalizado_em' => now()->toDateTimeString()];
             $proxima = $this->proxima($e);
             if ($proxima !== null) {
+                if (! empty($e['parar_solicitado'])) {
+                    $e['fim'] = now()->toDateTimeString();
+                    $lote->update(['emissao'=>$e, 'status'=>'interrompido']);
+                    return null;
+                }
                 $lote->update(['emissao' => $e]);
                 // Reservar até 300s de portal e margem para concluir outra nota antes do timeout da fila.
                 if ($continuar()) {
