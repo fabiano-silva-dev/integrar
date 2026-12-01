@@ -177,6 +177,8 @@ export async function fillReceiverAddress(
     const cepId = prefix + 'CEP';
     const cep = digits(receiver.cep ?? '');
     const field = page.locator('#' + cepId);
+    const loading = page.locator('#modalLoading');
+    let observedLoading = false;
     try {
         // O change do CEP consulta o portal e sobrescreve logradouro e bairro.
         // Registrar a espera antes do evento e também consultar em rascunhos já preenchidos.
@@ -189,13 +191,17 @@ export async function fillReceiverAddress(
                 if (digits(await field.inputValue()) === cep)
                     await field.dispatchEvent('change');
                 else await fill(page, cepId, receiver.cep ?? '');
+                observedLoading = await loading.isVisible();
             })(),
         ]);
         if (!response.ok() || await response.finished())
             throw new NoteFailure('PORTAL_REJECTED', cepId);
-        // A resposta HTTP pode chegar antes de o callback do portal atualizar o formulário.
-        await page.waitForLoadState('networkidle', { timeout: 15000 });
-        await page.locator('#modalLoading').waitFor({ state: 'hidden', timeout: 15000 });
+        // A resposta HTTP pode chegar antes de o callback atualizar o formulário.
+        // Quando o modal da própria consulta foi observado, aguardar seu fechamento.
+        // Sem essa evidência, preservar a espera conservadora anterior.
+        if (!observedLoading) await page.waitForLoadState('networkidle', { timeout: 15000 });
+        await loading.waitFor({ state: 'hidden', timeout: 15000 });
+        if (digits(await field.inputValue()) !== cep) throw new NoteFailure('PORTAL_REJECTED', cepId);
     } catch {
         throw new NoteFailure('PORTAL_REJECTED', cepId);
     }
@@ -302,6 +308,7 @@ export async function savePortalNote(
     draftId: string | null,
     checkpoint: (id: string) => void,
     progress: (stage: string) => void = () => {},
+    metric: (stage: string, durationMs: number) => void = () => {},
 ): Promise<{ id: string; summary: string; hash: string }> {
     const tax = note.tributacao;
     const receiver = note.snapshot.tomador;
@@ -354,7 +361,11 @@ export async function savePortalNote(
         /^[1-9]\d{6}$/.test(receiver.codigo_municipio_ibge?.trim() ?? '') &&
         Boolean(receiver.uf?.trim() && receiver.logradouro?.trim() && receiver.numero?.trim() && receiver.bairro?.trim());
     await checkField(page.locator('#Tomador_InformarEndereco[type="checkbox"]'), address);
-    if (address) await fillReceiverAddress(page, receiver);
+    if (address) {
+        const started = performance.now();
+        try { await fillReceiverAddress(page, receiver); }
+        finally { metric('cep', Math.round(performance.now() - started)); }
+    }
     if (tax.ibscbs === '1') await radio(page, 'DestinatarioEhOAdquirente', '1');
     await radio(page, 'Intermediario.LocalDomicilio', '0');
     await assertCompanyIdentity(page, access);
@@ -470,6 +481,7 @@ export async function issuePortalNote(
     draftId: string,
     expectedHash: string,
     beforeIssue: () => void,
+    progress: (stage: string) => void = () => {},
 ): Promise<string> {
     await page.goto(`${ROOT}/DPS/EmitirNFSe?idr=${encodeURIComponent(draftId)}`, {
         waitUntil: 'domcontentloaded',
@@ -539,6 +551,7 @@ export async function issuePortalNote(
     if (url.origin !== 'https://www.nfse.gov.br') throw new NoteFailure('LAYOUT_CHANGED');
     const key = url.pathname.match(/\/([A-Za-z0-9]{50})$/)?.[1];
     if (!key) throw new NoteFailure('LAYOUT_CHANGED');
+    progress('confirmacao');
     const proofPage = `${ROOT}/Notas/Visualizar/Index/${key}`;
     // Só dispensar a navegação quando o portal já abriu o documento oficial desta chave.
     if (new URL(page.url()).origin + new URL(page.url()).pathname !== proofPage)
