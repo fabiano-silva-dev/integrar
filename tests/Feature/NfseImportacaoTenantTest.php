@@ -93,7 +93,7 @@ class NfseImportacaoTenantTest extends TestCase
 
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
-            ->set('competencia', '2026-11')->set('situacaoNota', 'pendencias')
+            ->call('selecionarPeriodoNotas', 'mensal')->set('competencia', '2026-11')->set('situacaoNota', 'pendencias')
             ->call('visualizarNota', $nota->id)->assertSet('notaConsultaId', $nota->id)
             ->assertSee('Detalhes do registro #'.$nota->id)->assertSet('notaId', null)
             ->call('limparFiltrosNotas')->assertSet('notaConsultaId', null);
@@ -104,6 +104,7 @@ class NfseImportacaoTenantTest extends TestCase
 
     public function test_navegacao_mensal_e_periodo_personalizado_da_listagem(): void
     {
+        $this->travelTo(\Carbon\Carbon::parse('2026-12-01 10:00:00'));
         $importacao = $this->importarPrimeiro();
         $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
         $nota->competencia = '2026-11-30';
@@ -119,6 +120,12 @@ class NfseImportacaoTenantTest extends TestCase
 
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->assertSet('modoPeriodoNota', 'personalizado')
+            ->assertSet('situacaoNota', 'emitidas')
+            ->assertSet('dataInicialNota', '2026-11-01')->assertSet('dataFinalNota', '2026-12-01')
+            ->assertSee('0 nota(s) encontrada(s)')
+            ->set('situacaoNota', '')
+            ->call('selecionarPeriodoNotas', 'mensal')
             ->set('competencia', '2026-12')
             ->set('origemNota', 'planilha')
             ->call('navegarCompetencia', 1)->assertSet('competencia', '2027-01')
@@ -126,7 +133,7 @@ class NfseImportacaoTenantTest extends TestCase
             ->call('navegarCompetencia', -1)->assertSet('competencia', '2026-11')
             ->assertSet('origemNota', 'planilha')
             ->call('selecionarPeriodoNotas', 'personalizado')
-            ->assertSet('dataInicialNota', '2026-11-01')->assertSet('dataFinalNota', '2026-11-30')
+            ->assertSet('dataInicialNota', '2026-11-01')->assertSet('dataFinalNota', '2026-12-01')
             ->set('dataInicialNota', '2026-11-30')->set('dataFinalNota', '2026-12-05')
             ->assertSee('1 nota(s) encontrada(s)')
             ->set('dataFinalNota', '2026-11-01')->assertSee('Informe datas válidas')
@@ -148,7 +155,8 @@ class NfseImportacaoTenantTest extends TestCase
             $copia->save();
         }
         $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
-            ->set('competencia', '2026-11')
+            ->call('selecionarPeriodoNotas', 'mensal')->set('competencia', '2026-11')
+            ->set('situacaoNota', '')
             ->set('busca', '529.982.247-25')
             ->set('origemNota', 'avulsa')
             ->call('exportarNotas', 'xls')->assertHasNoErrors();
@@ -199,7 +207,7 @@ class NfseImportacaoTenantTest extends TestCase
         $rascunho->portal = null;
         $rascunho->save();
         \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
-            ->set('competencia', '2026-11')->call('exportarNotas', 'pdf')->assertHasNoErrors();
+            ->call('selecionarPeriodoNotas', 'mensal')->set('competencia', '2026-11')->call('exportarNotas', 'pdf')->assertHasNoErrors();
         $e = \App\Models\Nfse\Exportacao::daEmpresa($this->empresa)->sole();
         $this->assertSame(2, (int) $e->total);
         $this->assertNotContains($rascunho->id, $e->notas);

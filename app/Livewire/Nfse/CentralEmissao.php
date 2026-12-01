@@ -54,13 +54,13 @@ class CentralEmissao extends Component
     public string $busca = '';
 
     #[Locked]
-    public string $modoPeriodoNota = 'mensal';
+    public string $modoPeriodoNota = 'personalizado';
 
     public string $dataInicialNota = '';
 
     public string $dataFinalNota = '';
 
-    public string $situacaoNota = '';
+    public string $situacaoNota = 'emitidas';
 
     public string $origemNota = '';
 
@@ -234,7 +234,12 @@ class CentralEmissao extends Component
             $this->empresaId = $empresa?->id;
         }
         $mes = request()->query('mes');
-        $this->competencia = is_string($mes) && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes) ? $mes : now()->format('Y-m');
+        $mesExplicito = is_string($mes) && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes);
+        $hoje = now()->toImmutable();
+        $this->competencia = $mesExplicito ? $mes : $hoje->format('Y-m');
+        $this->modoPeriodoNota = $mesExplicito ? 'mensal' : 'personalizado';
+        $this->dataInicialNota = $hoje->subDays(30)->toDateString();
+        $this->dataFinalNota = $hoje->toDateString();
         $aba = request()->query('aba');
         if ($this->empresaId && is_string($aba) && in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true)) {
             $this->mudarAba($aba);
@@ -284,10 +289,9 @@ class CentralEmissao extends Component
         abort_unless($this->aba === 'notas' && ! $this->formularioAberto && in_array($modo, ['mensal', 'personalizado'], true), 422);
         $this->empresa();
         if ($modo === 'personalizado' && $this->modoPeriodoNota !== $modo) {
-            $mes = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->competencia) ? $this->competencia : now()->format('Y-m');
-            $inicio = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $mes);
-            $this->dataInicialNota = $inicio->toDateString();
-            $this->dataFinalNota = $inicio->endOfMonth()->toDateString();
+            $hoje = now()->toImmutable();
+            $this->dataInicialNota = $hoje->subDays(30)->toDateString();
+            $this->dataFinalNota = $hoje->toDateString();
         }
         $this->modoPeriodoNota = $modo;
         $this->updatedCompetencia();
