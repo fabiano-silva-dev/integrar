@@ -5,6 +5,7 @@ namespace App\Services\Nfse;
 use App\Models\Empresa;
 use App\Models\Nfse\Nota;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\Log;
 
 class DanfseNotaNfse
 {
@@ -30,8 +31,21 @@ class DanfseNotaNfse
         $resultado = $this->runner->lerVisualizacao(['access' => $entrada, 'chave' => $chave, 'danfse' => true]);
         $representante = str_ends_with($entrada['mode'], '_representante');
         unset($entrada);
-        if (($resultado['code'] ?? null) === 'MANUAL_REQUIRED') {
-            abort(422, 'A consulta autenticada exige confirmação manual. Nenhum PDF foi gerado.');
+        $codigo = $resultado['code'] ?? 'UNAVAILABLE';
+        if (! in_array($codigo, PortalWebNfseRunner::CODIGOS, true)) {
+            $codigo = 'UNAVAILABLE';
+        }
+        if ($codigo !== 'ACCESS_CONFIRMED') {
+            Log::warning('nfse.danfse.consulta_falhou', ['nota_id' => $nota->id, 'empresa_id' => $prestador->id, 'codigo' => $codigo]);
+            abort(422, match ($codigo) {
+                'MANUAL_REQUIRED' => 'A consulta autenticada exige confirmação manual. Nenhum PDF foi gerado.',
+                'LOGIN_REJECTED' => 'O Portal Nacional recusou o acesso configurado.',
+                'IDENTITY_MISMATCH' => 'Não foi possível confirmar a identidade do prestador no portal.',
+                'REPRESENTATION_NOT_CONFIRMED' => 'O portal não confirmou a representação da empresa.',
+                'LAYOUT_CHANGED' => 'Não foi possível reconhecer a página de visualização da nota no Portal Nacional.',
+                'INVALID_INPUT' => 'O serviço de consulta recusou os parâmetros da nota. Verifique a atualização do runner.',
+                default => 'O serviço de consulta ao Portal Nacional está indisponível. Verifique a instalação do runner e tente novamente.',
+            });
         }
         abort_unless(($resultado['code'] ?? null) === 'ACCESS_CONFIRMED'
             && ($resultado['identityConfirmed'] ?? false) === true
@@ -42,8 +56,12 @@ class DanfseNotaNfse
 
         try {
             $pdf = $this->gerador->gerar($chave, $resultado['secoes'] ?? []);
-        } catch (\Throwable) {
-            abort(422, 'Não foi possível gerar o PDF com os dados exibidos pelo portal. Consulte a nota no Portal Nacional.');
+        } catch (DadosDanfseIncompletos $e) {
+            Log::warning('nfse.danfse.campos_ausentes', ['nota_id' => $nota->id, 'empresa_id' => $prestador->id, 'motivo' => $e->getMessage()]);
+            abort(422, $e->getMessage());
+        } catch (\Throwable $e) {
+            Log::error('nfse.danfse.renderizacao_falhou', ['nota_id' => $nota->id, 'empresa_id' => $prestador->id, 'tipo' => get_class($e)]);
+            abort(422, 'Falha técnica na renderização do PDF. Verifique o log nfse.danfse.renderizacao_falhou.');
         }
 
         return $pdf;

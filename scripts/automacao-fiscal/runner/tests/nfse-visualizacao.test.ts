@@ -46,3 +46,18 @@ test('DANFSe conserva valores exibidos e não exige endereço do tomador', () =>
     ]);
     assert.equal(dadosDanfseDaVisualizacao(html, '2'.repeat(50)), null);
 });
+
+test('DANFSe reconhece cabeçalho abreviado e valores em p ou div', () => {
+    const chave = '1'.repeat(50);
+    const html = '<label>Nº da NFS-e:</label><p class="form-control-static">36</p>' +
+        '<h4 class="panel-title">Prestador de serviços</h4>' +
+        '<label>CNPJ:</label><div class="form-control-static">11.222.333/0001-81</div>' +
+        '<h3 class="panel-title">Serviço prestado</h3>' +
+        '<label><span>Discriminação do serviço</span></label><p class="form-control-static">Teste</p>' +
+        '<label>Valor do serviço</label><span class="form-control-static">R$ 800,00</span>' +
+        '<a href="/EmissorNacional/Notas/Visualizar/Index/' + chave + '">Nota</a>';
+    const ret = dadosDanfseDaVisualizacao(html, chave);
+    assert.equal(ret?.emitenteDocumento, '11222333000181');
+    assert.equal(ret?.secoes[0]?.campos[0]?.valor, '36');
+    assert.equal(ret?.secoes.find(s => s.titulo === 'Serviço prestado')?.campos.length, 2);
+});

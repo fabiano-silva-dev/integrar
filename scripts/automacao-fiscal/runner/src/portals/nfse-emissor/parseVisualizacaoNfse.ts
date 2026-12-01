@@ -28,9 +28,9 @@ function digitos(valor: string): string {
 
 function paineis(html: string): Map<string, string> {
     const mapa = new Map<string, string>();
-    const partes = html.split(/<h3\b[^>]*panel-title[^>]*>/i).slice(1);
+    const partes = html.split(/<h[1-6]\b[^>]*panel-title[^>]*>/i).slice(1);
     for (const parte of partes) {
-        const fim = parte.search(/<\/h3>/i);
+        const fim = parte.search(/<\/h[1-6]>/i);
         if (fim < 0) continue;
         const titulo = texto(parte.slice(0, fim));
         if (titulo) mapa.set(titulo, parte.slice(fim));
@@ -41,10 +41,10 @@ function paineis(html: string): Map<string, string> {
 function campos(corpo: string): Map<string, string> {
     const mapa = new Map<string, string>();
     const re =
-        /<label\b[^>]*>\s*<span[^>]*>([\s\S]*?)<\/span>\s*<\/label>\s*<span\b[^>]*form-control-static[^>]*>([\s\S]*?)<\/span>/gi;
+        /<label\b[^>]*>((?:(?!<\/?label\b)[\s\S])*?)<\/label>\s*(?:<!--[\s\S]*?-->\s*)*<(span|p|div)\b[^>]*form-control-static[^>]*>((?:(?!<label\b)[\s\S])*?)<\/\2>/gi;
     for (const item of corpo.matchAll(re)) {
-        const rotulo = texto(item[1] ?? '');
-        const valor = texto(item[2] ?? '');
+        const rotulo = texto(item[1] ?? '').replace(/:\s*$/, '').trim();
+        const valor = texto(item[3] ?? '');
         if (rotulo && !mapa.has(rotulo)) mapa.set(rotulo, valor);
     }
     return mapa;
@@ -85,15 +85,16 @@ export function dadosDanfseDaVisualizacao(html: string, chave: string): {
 } | null {
     if (!/^\d{50}$/.test(chave) || !html || html.length > 2_000_000 || !html.includes(chave)) return null;
     const blocos = paineis(html);
-    const emitente = campos(blocos.get('Emitente') ?? '');
-    const emitenteDocumento = documento(emitente, ['CNPJ', 'CPF', 'CPF/CNPJ']);
+    const emitentePainel = [...blocos.entries()].find(([titulo]) => /^(?:emitente|prestador(?: de servi[çc]os?)?)(?: da NFS-e)?$/i.test(titulo.trim()));
+    const emitente = campos(emitentePainel?.[1] ?? '');
+    const emitenteDocumento = documento(emitente, ['CNPJ', 'CPF', 'CPF/CNPJ', 'CNPJ/CPF', 'CNPJ / CPF', 'CPF / CNPJ']);
     if (!emitenteDocumento) return null;
     const secoes: SecaoDanfse[] = [];
     // Metadados da nota podem aparecer antes dos painéis de pessoas.
-    const inicio = html.search(/<h3\b[^>]*panel-title[^>]*>/i);
+    const inicio = html.search(/<h[1-6]\b[^>]*panel-title[^>]*>/i);
     const cabecalho = inicio > 0 ? campos(html.slice(0, inicio)) : new Map<string, string>();
     const meta = [...cabecalho.entries()].filter(([r]) =>
-        /chave|n[úu]mero|compet[êe]ncia|emiss[ãa]o|situa[çc][ãa]o|finalidade|ambiente|s[ée]rie|DPS/i.test(r));
+        /chave|n[úu]mero|n[º°o.]\s|compet[êe]ncia|emiss[ãa]o|situa[çc][ãa]o|finalidade|ambiente|s[ée]rie|DPS/i.test(r));
     if (meta.length) secoes.push({ titulo: 'Identificação da NFS-e', campos: meta.map(([rotulo, valor]) => ({ rotulo, valor })) });
     for (const [titulo, corpo] of blocos) {
         if (!/nota|nfs.?e|dps|emitente|prestador|fornecedor|tomador|adquirente|destinat[áa]rio|intermedi[áa]rio|servi[çc]o|tribut|iss|ibs|cbs|valor|reten|informa[çc]|observa|apura|identifica|dados gerais|total|compet[êe]ncia/i.test(titulo)) continue;

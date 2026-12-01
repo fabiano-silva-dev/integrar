@@ -18,7 +18,7 @@ class DanfseVisualizacao
             throw new RuntimeException('Dados da visualização inválidos.');
         }
 
-        $normalizar = static fn (string $s): string => preg_replace('/[^a-z0-9]+/', ' ', strtolower(\Illuminate\Support\Str::ascii($s)));
+        $normalizar = static fn (string $s): string => trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(\Illuminate\Support\Str::ascii(str_replace(['º', '°'], 'o', $s)))));
         $numero = $emissao = $servico = $valor = false;
         $html = '';
         foreach ($secoes as $secao) {
@@ -40,10 +40,13 @@ class DanfseVisualizacao
                 $label = $normalizar($r);
                 $preenchido = trim($v) !== '' && trim($v) !== '-';
                 if ($preenchido) {
-                    $numero = $numero || (bool) preg_match('/numero.*(nfs e|nfse|nota)|^n (nfs e|nfse)/', $label)
-                        || ($label === 'numero' && (str_contains($grupo, 'nota') || str_contains($grupo, 'nfs')));
-                    $emissao = $emissao || (str_contains($label, 'emissao') && ! str_contains($label, 'dps') && (bool) preg_match('/\d{2}[\/-]\d{2}[\/-]\d{4}|\d{4}-\d{2}-\d{2}/', $v));
-                    $servico = $servico || (str_contains($label, 'descri') && (str_contains($label, 'servico') || str_contains($grupo, 'servico')));
+                    $numero = $numero || (! str_contains($label, 'dps')
+                        && (bool) preg_match('/^(?:numero|n|no|nr|nro)(?:\s+(?:d[ao]|de))?\s+(?:nfs e|nfse|nota(?: fiscal)?)(?:\s|$)|^(?:numero|n|no|nr|nro)$/', $label)
+                        && (bool) preg_match('/\d/', $v)
+                        && (! in_array($label, ['numero', 'n', 'no', 'nr', 'nro'], true) || (! str_contains($grupo, 'dps') && (bool) preg_match('/nota|nfs e|nfse|identificacao/', $grupo))));
+                    $emissao = $emissao || (str_contains($label, 'emissao') && ! str_contains($label, 'dps') && (! str_contains($grupo, 'dps') || (bool) preg_match('/nfs e|nfse|nota/', $label)) && (bool) preg_match('/\d{2}[\/-]\d{2}[\/-]\d{4}|\d{4}-\d{2}-\d{2}/', $v));
+                    $servico = $servico || ((str_contains($label, 'descri') || str_contains($label, 'discrimin') || str_contains($label, 'detalhamento'))
+                        && (str_contains($label, 'servico') || str_contains($grupo, 'servico')));
                     $valor = $valor || (bool) preg_match('/valor.*(servico|operacao|liquido|total)/', $label) && ! preg_match('/ibs|cbs|iss|retenc|tribut|feder|descont/', $label);
                 }
                 if (mb_strlen($v) > 180) {
@@ -66,7 +69,9 @@ class DanfseVisualizacao
         }
         // A visualização incompleta não deve produzir uma representação fiscal enganosa.
         if (! $numero || ! $emissao || ! $servico || ! $valor) {
-            throw new RuntimeException('A visualização não contém os dados essenciais da NFS-e.');
+            $faltantes = array_keys(array_filter(['número da NFS-e' => ! $numero, 'data de emissão' => ! $emissao,
+                'descrição do serviço' => ! $servico, 'valor do serviço' => ! $valor]));
+            throw new DadosDanfseIncompletos('Campos não localizados na visualização: '.implode(', ', $faltantes).'.');
         }
 
         $url = 'https://www.nfse.gov.br/ConsultaPublica?tpc=1&chave='.$chave;

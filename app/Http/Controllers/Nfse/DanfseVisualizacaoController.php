@@ -6,6 +6,7 @@ use App\Models\Nfse\Nota;
 use App\Services\Nfse\DanfseNotaNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Http\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class DanfseVisualizacaoController
 {
@@ -14,7 +15,17 @@ class DanfseVisualizacaoController
         abort_unless($preparo->podeEmitir() && (int) session('empresa_selecionada_id') === $empresa, 403);
         $prestador = $preparo->empresa($empresa);
         $registro = Nota::daEmpresa($prestador)->where('status', 'emitida')->findOrFail($nota);
-        $pdf = $gerador->gerar($prestador, $registro, auth()->id());
+        try {
+            $pdf = $gerador->gerar($prestador, $registro, auth()->id());
+        } catch (HttpExceptionInterface $e) {
+            if ($e->getStatusCode() !== 422) {
+                throw $e;
+            }
+            return response(view('nfse.erro-danfse', ['mensagem' => $e->getMessage() ?: 'Não foi possível gerar o DANFSe.', 'nota' => $registro])->render(), 422, [
+                'Cache-Control' => 'private, no-store, max-age=0',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
         $chave = $registro->portal['chave'];
         $disposicao = request()->boolean('download') ? 'attachment' : 'inline';
 
