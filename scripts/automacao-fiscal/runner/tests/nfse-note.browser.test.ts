@@ -74,6 +74,10 @@ test('aguarda a consulta do CEP e completa somente o endereço que ela não reto
                             const response = await fetch('${root}/api/EmissaoDPS/Cep/84320000');
                             if (response.ok) {
                                 const result = await response.json();
+                                // O callback pode terminar muito depois da resposta HTTP.
+                                await new Promise(resolve => setTimeout(resolve, 750));
+                                document.querySelector('#Tomador_EnderecoNacional_Numero').value = '';
+                                document.querySelector('#Tomador_EnderecoNacional_Complemento').value = '';
                                 document.querySelector('#Tomador_EnderecoNacional_Logradouro').value = result.Logradouro;
                                 document.querySelector('#Tomador_EnderecoNacional_Bairro').value = result.Bairro;
                             }
