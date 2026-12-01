@@ -30,6 +30,26 @@ export type NoteEvent = Record<string, unknown>;
 export type NoteResult = NoteEvent & { event: 'result'; ok: boolean; code: string; attempted: boolean };
 
 export async function executeNoteOperation(page: Page, input: NoteInput, send: (event: NoteEvent) => void): Promise<NoteResult> {
+    const operationStarted = performance.now();
+    let metricStarted = operationStarted;
+    let metricStage = 'abrir_nota';
+    const timingsMs: Record<string, number> = {};
+    const mark = (next: string): void => {
+        const now = performance.now();
+        timingsMs[metricStage] = (timingsMs[metricStage] ?? 0) + Math.round(now - metricStarted);
+        metricStarted = now;
+        metricStage = next;
+    };
+    const counters = { requests: 0, navigations: 0, cepQueries: 0 };
+    const requestStarted = (request: Request): void => {
+        try {
+            const url = new URL(request.url());
+            if (url.origin !== 'https://www.nfse.gov.br') return;
+            counters.requests++;
+            if (request.isNavigationRequest() && request.resourceType() === 'document') counters.navigations++;
+            if (/\/api\/emissaodps\/cep\//i.test(url.pathname)) counters.cepQueries++;
+        } catch { /* Métricas auxiliares, sem registrar URL ou dados. */ }
+    };
     let attempted = false;
     let result: NoteEvent | null = null;
     let failure: string | null = null;
@@ -66,6 +86,7 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
         if (response.status() >= 400)
             registerNetwork(response.url(), response.request().method(), response.request().resourceType(), String(response.status()));
     };
+    page.on('request', requestStarted);
     page.on('requestfailed', requestFailed);
     page.on('response', responseReceived);
     try {
@@ -77,9 +98,11 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
                 input.draftId,
                 (id) => send({ event: 'draft', id }),
                 (value) => {
+                    mark(value);
                     stage = value;
                     send({ event: 'started', stage: value });
                 },
+                (name, duration) => { timingsMs[name] = (timingsMs[name] ?? 0) + duration; },
             );
             result = {
                 event: 'result',
@@ -92,16 +115,19 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
             if (!input.draftId || !input.expectedHash)
                 throw new NoteFailure('INVALID_INPUT');
             stage = 'resumo';
+            mark('resumo');
             const key = await issuePortalNote(
                 page,
                 input.access,
                 input.draftId,
                 input.expectedHash,
                 () => {
+                    mark('transmissao');
                     attempted = true;
                     stage = 'enviar';
                     send({ event: 'issuing' });
                 },
+                mark,
             );
             result = { event: 'result', ok: true, code: 'ACCESS_CONFIRMED', key };
         }
@@ -167,6 +193,8 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
             // Captura auxiliar; não modifica o resultado fiscal.
         }
     } finally {
+        mark('fim');
+        page.off('request', requestStarted);
         page.off('requestfailed', requestFailed);
         page.off('response', responseReceived);
     }
@@ -174,18 +202,23 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
     return {
         ...(result ?? { event: 'result', ok: false, code: failure ?? 'UNAVAILABLE', stage, field, message, screenshot, network }),
         attempted,
+        timingsMs,
+        counters,
+        operationMs: Math.round(performance.now() - operationStarted),
     } as NoteResult;
 }
 
 export async function runWebNote(input: NoteInput, send: (event: NoteEvent) => void, fixture?: (context: BrowserContext) => Promise<void>): Promise<void> {
     const started = performance.now();
     let completed = false;
+    const accessTimingsMs: Record<string, number> = {};
     const access = await testWebAccess(input.access, fixture, async (page) => {
         const result = await executeNoteOperation(page, input, send);
-        send({ ...result, durationMs: Math.round(performance.now() - started), sessionReused: false });
+        send({ ...result, accessTimingsMs, durationMs: Math.round(performance.now() - started), sessionReused: false });
         completed = true;
-    }, input.action === 'emitir');
+    }, input.action === 'emitir', false, 135_000,
+    (stage, duration) => { accessTimingsMs[stage] = duration; });
     if (!completed)
         send({ event: 'result', ok: false, code: access.code, stage: access.stage, attempted: false,
-            durationMs: Math.round(performance.now() - started), sessionReused: false });
+            durationMs: Math.round(performance.now() - started), sessionReused: false, accessTimingsMs });
 }
