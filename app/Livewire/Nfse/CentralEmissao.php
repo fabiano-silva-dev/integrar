@@ -53,6 +53,28 @@ class CentralEmissao extends Component
 
     public string $busca = '';
 
+    #[Locked]
+    public string $modoPeriodoNota = 'mensal';
+
+    public string $dataInicialNota = '';
+
+    public string $dataFinalNota = '';
+
+    public string $situacaoNota = '';
+
+    public string $origemNota = '';
+
+    public int $notasPorPagina = 20;
+
+    #[Locked]
+    public string $ordemNota = 'id';
+
+    #[Locked]
+    public string $direcaoNota = 'desc';
+
+    #[Locked]
+    public ?int $notaConsultaId = null;
+
     public bool $somenteEnderecoIncompleto = false;
 
     #[Locked]
@@ -247,16 +269,102 @@ class CentralEmissao extends Component
 
     public function updatedBusca(): void
     {
+        $this->notaConsultaId = null;
         $this->resetPage();
     }
 
     public function updatedCompetencia(): void
     {
+        $this->notaConsultaId = null;
         $this->resetPage();
+    }
+
+    public function selecionarPeriodoNotas(string $modo): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && in_array($modo, ['mensal', 'personalizado'], true), 422);
+        $this->empresa();
+        if ($modo === 'personalizado' && $this->modoPeriodoNota !== $modo) {
+            $mes = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->competencia) ? $this->competencia : now()->format('Y-m');
+            $inicio = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $mes);
+            $this->dataInicialNota = $inicio->toDateString();
+            $this->dataFinalNota = $inicio->endOfMonth()->toDateString();
+        }
+        $this->modoPeriodoNota = $modo;
+        $this->updatedCompetencia();
+    }
+
+    public function navegarCompetencia(int $direcao): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && in_array($direcao, [-1, 1], true), 422);
+        $this->empresa();
+        $mes = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->competencia) ? $this->competencia : now()->format('Y-m');
+        $proximo = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $mes)->addMonthsNoOverflow($direcao)->format('Y-m');
+        if (preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $proximo)) {
+            $this->competencia = $proximo;
+        }
+        $this->modoPeriodoNota = 'mensal';
+        $this->updatedCompetencia();
+    }
+
+    public function updatedDataInicialNota(): void
+    {
+        $this->updatedCompetencia();
+    }
+
+    public function updatedDataFinalNota(): void
+    {
+        $this->updatedCompetencia();
+    }
+
+    public function updatedSituacaoNota(): void
+    {
+        $this->notaConsultaId = null;
+        $this->resetPage();
+    }
+
+    public function updatedOrigemNota(): void
+    {
+        $this->notaConsultaId = null;
+        $this->resetPage();
+    }
+
+    public function updatedNotasPorPagina(): void
+    {
+        $this->notaConsultaId = null;
+        $this->resetPage();
+    }
+
+    public function limparFiltrosNotas(): void
+    {
+        abort_unless($this->aba === 'notas', 422);
+        $this->empresa();
+        $this->busca = $this->situacaoNota = $this->origemNota = '';
+        $this->notaConsultaId = null;
+        $this->resetPage();
+    }
+
+    public function ordenarNotas(string $coluna): void
+    {
+        abort_unless($this->aba === 'notas' && in_array($coluna, \App\Services\Nfse\ListagemNotasNfse::ORDENS, true), 422);
+        $this->empresa();
+        $this->direcaoNota = $this->ordemNota === $coluna && $this->direcaoNota === 'desc' ? 'asc' : 'desc';
+        $this->ordemNota = $coluna;
+        $this->notaConsultaId = null;
+        $this->resetPage();
+    }
+
+    public function visualizarNota(int $id): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto, 422);
+        Nota::daEmpresa($this->empresa())->where(function ($q) {
+            $q->whereNotNull('importacao_id')->orWhereNotNull('recorrencia_id');
+        })->findOrFail($id);
+        $this->notaConsultaId = $this->notaConsultaId === $id ? null : $id;
     }
 
     public function voltarListagem(): void
     {
+        $this->notaConsultaId = null;
         $this->resetValidation();
         $this->formularioAberto = false;
         $this->abaServico = 'dados';
@@ -808,6 +916,7 @@ class CentralEmissao extends Component
     {
         $empresa = $this->empresaId ? $this->empresa() : null;
         $registros = null;
+        $resumoNotas = [];
         $tomadores = collect();
         $servicos = collect();
         $configuracao = null;
@@ -825,14 +934,16 @@ class CentralEmissao extends Component
                     $opcoesTomador = ComboboxNfse::filtrar($tomadores, $this->buscaTomador, fn ($t) => $t->id, fn ($t) => $t->nome, fn ($t) => $t->documento);
                     $opcoesServico = ComboboxNfse::filtrar($servicos, $this->buscaServico, fn ($s) => $s->id, fn ($s) => $s->codigo.' — '.$s->nome);
                 }
-                $query = Nota::daEmpresa($empresa)->latest('id');
-                if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $this->competencia)) {
-                    $inicio = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $this->competencia);
-                    $query->whereBetween('competencia', [$inicio->toDateString(), $inicio->endOfMonth()->toDateString()]);
-                } else {
-                    $query->whereRaw('1 = 0');
+                if (! $this->formularioAberto) {
+                    $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar(
+                        $empresa, $this->competencia, $this->busca, $this->situacaoNota, $this->origemNota,
+                        $this->ordemNota, $this->direcaoNota, $this->notasPorPagina,
+                        $this->modoPeriodoNota === 'personalizado' ? $this->dataInicialNota : null,
+                        $this->modoPeriodoNota === 'personalizado' ? $this->dataFinalNota : null
+                    );
+                    $registros = $dados['registros'];
+                    $resumoNotas = $dados['resumo'];
                 }
-                $registros = $query->paginate(20);
             } elseif (in_array($this->aba, ['tomadores', 'servicos'], true)) {
                 $query = $this->aba === 'tomadores' ? Tomador::daEmpresa($empresa) : Servico::daEmpresa($empresa);
                 if ($this->aba === 'tomadores' && $this->somenteEnderecoIncompleto) $query->enderecoIncompleto();
@@ -880,7 +991,7 @@ class CentralEmissao extends Component
             }
         }
 
-        return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'tomadores', 'servicos', 'configuracao',
+        return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'resumoNotas', 'tomadores', 'servicos', 'configuracao',
             'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente'))
             ->layout($this->layout);
     }

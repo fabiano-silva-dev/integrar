@@ -71,6 +71,69 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame(1, $previa['aptas']);
     }
 
+    public function test_listagem_filtra_notas_importadas_e_preserva_isolamento(): void
+    {
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        $consulta = app(\App\Services\Nfse\ListagemNotasNfse::class);
+        $dados = $consulta->consultar($this->empresa, '2026-11', '529.982.247-25', 'rascunhos', 'planilha', 'valor', 'asc', 20);
+        $this->assertSame(1, $dados['registros']->total());
+        $this->assertSame($nota->id, $dados['registros']->first()->id);
+        $this->assertSame(1, $dados['resumo']['rascunhos']);
+        $this->assertSame(0, $consulta->consultar($this->outra, '2026-11', '', '', '', 'id', 'desc', 20)['resumo']['total']);
+        $this->assertSame(0, $consulta->consultar($this->empresa, '2026-12', '', '', '', 'id', 'desc', 20)['resumo']['total']);
+        $this->assertSame(0, $consulta->consultar($this->empresa, '2026-11', '', '', 'avulsa', 'id', 'desc', 20)['registros']->total());
+
+        $nota->portal = ['estado' => 'erro', 'codigo' => 'PORTAL_REJECTED'];
+        $nota->save();
+        $dados = $consulta->consultar($this->empresa, '2026-11', '', 'pendencias', 'planilha', 'id', 'desc', 20);
+        $this->assertSame(1, $dados['resumo']['pendencias']);
+        $this->assertSame(0, $dados['resumo']['rascunhos']);
+        $this->assertSame($nota->id, $dados['registros']->first()->id);
+
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->set('competencia', '2026-11')->set('situacaoNota', 'pendencias')
+            ->call('visualizarNota', $nota->id)->assertSet('notaConsultaId', $nota->id)
+            ->assertSee('Detalhes do registro #'.$nota->id)->assertSet('notaId', null)
+            ->call('limparFiltrosNotas')->assertSet('notaConsultaId', null);
+        session(['empresa_selecionada_id' => $this->outra->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->call('visualizarNota', $nota->id)->assertStatus(404);
+    }
+
+    public function test_navegacao_mensal_e_periodo_personalizado_da_listagem(): void
+    {
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        $nota->competencia = '2026-11-30';
+        $nota->save();
+        $consulta = app(\App\Services\Nfse\ListagemNotasNfse::class);
+        $buscar = fn ($inicio, $fim) => $consulta->consultar($this->empresa, '2026-11', '', '', '', 'id', 'desc', 20, $inicio, $fim);
+        $this->assertSame(1, $buscar('2026-11-30', '2026-12-05')['resumo']['total']);
+        $this->assertSame(1, $buscar('2026-11-01', '2026-11-30')['registros']->total());
+        $this->assertSame(0, $buscar('2026-12-01', '2026-12-31')['registros']->total());
+        $this->assertSame(0, $buscar('2026-12-01', '2026-11-30')['resumo']['total']);
+        $this->assertSame(0, $buscar('2026-02-30', '2026-12-31')['resumo']['total']);
+        $this->assertSame(0, $buscar('', '2026-12-31')['resumo']['total']);
+
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->set('competencia', '2026-12')
+            ->set('origemNota', 'planilha')
+            ->call('navegarCompetencia', 1)->assertSet('competencia', '2027-01')
+            ->call('navegarCompetencia', -1)->assertSet('competencia', '2026-12')
+            ->call('navegarCompetencia', -1)->assertSet('competencia', '2026-11')
+            ->assertSet('origemNota', 'planilha')
+            ->call('selecionarPeriodoNotas', 'personalizado')
+            ->assertSet('dataInicialNota', '2026-11-01')->assertSet('dataFinalNota', '2026-11-30')
+            ->set('dataInicialNota', '2026-11-30')->set('dataFinalNota', '2026-12-05')
+            ->assertSee('1 nota(s) encontrada(s)')
+            ->set('dataFinalNota', '2026-11-01')->assertSee('Informe datas válidas')
+            ->call('selecionarPeriodoNotas', 'mensal')->assertSet('competencia', '2026-11')
+            ->assertSee('1 nota(s) encontrada(s)');
+    }
+
     public function test_mesmo_arquivo_na_mesma_competencia_nao_reimporta(): void
     {
         $registro = $this->importarPrimeiro();

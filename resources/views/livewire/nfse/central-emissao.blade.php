@@ -1,8 +1,18 @@
-<div class="mx-auto {{ $aba === 'importar' ? 'w-full max-w-none p-2 md:p-3' : 'max-w-7xl p-6' }}">
+<div class="mx-auto {{ $aba === 'importar' || ($aba === 'notas' && !$formularioAberto) ? 'w-full max-w-none p-2 md:p-4' : 'max-w-7xl p-6' }}">
     @include('livewire.nfse.partials.mascara-moeda')
-    <div class="bg-white rounded-lg shadow-md {{ $aba === 'importar' ? 'p-3 md:p-4' : 'p-6' }}">
-        <div class="flex flex-wrap justify-between items-center gap-2"><h1 class="text-2xl font-bold text-gray-800">{{ ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'][$aba] ?? 'Emissão de NFS-e' }}</h1><a href="{{ route('nfse.painel') }}" class="text-blue-600">Visão geral do escritório</a></div>
-        <p class="text-gray-600 mt-1">Prepare a nota, confira os dados e emita.</p>
+    <div class="bg-white rounded-lg {{ $aba === 'notas' && !$formularioAberto ? 'border border-gray-200 p-3 md:p-5' : ($aba === 'importar' ? 'shadow-md p-3 md:p-4' : 'shadow-md p-6') }}">
+        <header class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <h1 class="text-2xl font-semibold text-gray-900">{{ ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'][$aba] ?? 'Emissão de NFS-e' }}</h1>
+                <p class="mt-1 text-sm text-gray-600">{{ $aba === 'notas' && !$formularioAberto ? 'Consulte e acompanhe suas notas fiscais de serviço.' : 'Prepare a nota, confira os dados e emita.' }}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <a href="{{ route('nfse.painel') }}" class="text-sm font-medium text-blue-700 hover:underline">Visão geral do escritório</a>
+                @if($empresa && $aba === 'notas' && !$formularioAberto)
+                    <button type="button" wire:click="novaNota" @disabled(!$configuracao?->habilitado_preparo) class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">+ Nova nota</button>
+                @endif
+            </div>
+        </header>
         @if($empresa && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
             <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-600 text-sm">Perfis tributários da empresa e dos serviços</a>
         @endif
@@ -91,20 +101,7 @@
                 @if($formularioAberto)
                     @include('livewire.nfse.partials.nota-avulsa')
                 @else
-                <div class="flex flex-wrap justify-between items-center mt-6 gap-4">
-                    <h2 class="text-xl font-bold text-gray-800">Notas de serviço</h2>
-                    <button type="button" wire:click="novaNota" @disabled(!$configuracao?->habilitado_preparo) class="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">+ Nova nota</button>
-                </div>
-                @unless($configuracao?->habilitado_preparo)
-                    <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
-                @endunless
-                <div class="mt-3"><label class="text-sm">Competência <input type="month" wire:model.live="competencia" class="rounded-md border-gray-300"></label></div>
-                <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Tomador</th><th class="text-left p-3">Serviço</th><th class="text-left p-3">Competência</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
-                    @forelse ($registros as $registro)
-                        <tr wire:key="nota-{{ $registro->id }}"><td class="p-3">{{ data_get($registro->snapshot, 'tomador.nome') }}<p class="text-gray-600">{{ data_get($registro->snapshot, 'tomador.documento') }}</p></td><td class="p-3">{{ data_get($registro->snapshot, 'servico.nome') }}<p class="text-gray-600">{{ $registro->descricao }}</p></td><td class="p-3">{{ $registro->competencia->format('d/m/Y') }}</td><td class="p-3 text-right">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td><td class="p-3">{{ $registro->situacaoOperacional() }} @if ($registro->recorrencia_id)<p class="text-gray-600">Recorrência #{{ $registro->recorrencia_id }}</p>@endif @if ($registro->importacao_id)<p class="text-gray-600">Planilha #{{ $registro->importacao_id }} · linha {{ $registro->linha_importacao }}</p>@endif</td><td class="p-3">@if(!$registro->importacao_id && !$registro->recorrencia_id)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-600">Abrir</button>@endif</td></tr>
-                    @empty <tr><td colspan="6" class="p-3 text-gray-600">Nenhuma nota nesta competência.</td></tr> @endforelse
-                </tbody></table></div>
-                {{ $registros->links() }}
+                    @include('livewire.nfse.partials.listagem-notas')
                 @endif
             @elseif ($aba === 'conferencia')
                 <livewire:nfse.conferencia :empresa-id="$empresa->id" :mes-inicial="$competencia" :situacao-inicial="$situacaoInicial" :key="'nfse-conferencia-'.$empresa->id" />

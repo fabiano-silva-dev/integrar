@@ -1,0 +1,142 @@
+<div class="mt-5 space-y-4">
+    @unless($configuracao?->habilitado_preparo)
+        <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">A emissão desta empresa ainda não foi habilitada no cadastro.</div>
+    @endunless
+    <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h2 class="text-sm font-semibold text-gray-800">{{ $modoPeriodoNota === 'mensal' ? 'Resumo da competência' : 'Resumo do período' }}</h2>
+            <p class="mt-1 text-xs text-gray-500">Indicadores de todas as notas do período selecionado.</p>
+        </div>
+        <div class="flex flex-wrap items-end gap-3">
+            <div role="group" aria-label="Tipo de período" class="inline-flex rounded-lg border border-gray-300 bg-gray-50 p-1 text-sm">
+                @foreach(['mensal' => 'Competência', 'personalizado' => 'Período personalizado'] as $modo => $rotulo)
+                    <button type="button" wire:click="selecionarPeriodoNotas('{{ $modo }}')" aria-pressed="{{ $modoPeriodoNota === $modo ? 'true' : 'false' }}" class="rounded-md px-3 py-2 font-medium {{ $modoPeriodoNota === $modo ? 'bg-white text-blue-700 shadow-sm' : 'text-gray-600 hover:text-gray-900' }}">{{ $rotulo }}</button>
+                @endforeach
+            </div>
+            @if($modoPeriodoNota === 'mensal')
+                <div class="flex items-end gap-1">
+                    <button type="button" wire:click="navegarCompetencia(-1)" wire:loading.attr="disabled" wire:target="navegarCompetencia" aria-label="Mês anterior" title="Mês anterior" class="rounded-lg border border-gray-300 p-2 text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m15 18-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                    <label class="block text-xs font-medium text-gray-600">Competência
+                        <input type="month" wire:model.live="competencia" class="mt-1 block rounded-lg border-gray-300 text-sm">
+                    </label>
+                    <button type="button" wire:click="navegarCompetencia(1)" wire:loading.attr="disabled" wire:target="navegarCompetencia" aria-label="Próximo mês" title="Próximo mês" class="rounded-lg border border-gray-300 p-2 text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 18 6-6-6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                </div>
+            @else
+                <label class="block text-xs font-medium text-gray-600">Data inicial da competência
+                    <input type="date" wire:model.live="dataInicialNota" class="mt-1 block rounded-lg border-gray-300 text-sm">
+                </label>
+                <label class="block text-xs font-medium text-gray-600">Data final da competência
+                    <input type="date" wire:model.live="dataFinalNota" class="mt-1 block rounded-lg border-gray-300 text-sm">
+                </label>
+            @endif
+        </div>
+    </div>
+    @if($modoPeriodoNota === 'personalizado' && ! \App\Services\Nfse\ListagemNotasNfse::periodoValido($dataInicialNota, $dataFinalNota))
+        <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Informe datas válidas, com a data final igual ou posterior à inicial.</p>
+    @endif
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        @foreach(['' => ['Total de notas', $resumoNotas['total'], 'R$ '.number_format($resumoNotas['valor'], 2, ',', '.')], 'emitidas' => ['Emitidas', $resumoNotas['emitidas'], 'R$ '.number_format($resumoNotas['valor_emitido'], 2, ',', '.')], 'rascunhos' => ['Rascunhos', $resumoNotas['rascunhos'], 'Em preparação'], 'pendencias' => ['Com pendências', $resumoNotas['pendencias'], 'Requerem atenção']] as $filtro => [$rotulo, $quantidade, $complemento])
+            <button type="button" wire:click="$set('situacaoNota', '{{ $filtro }}')" aria-pressed="{{ $situacaoNota === $filtro ? 'true' : 'false' }}" class="rounded-xl border p-4 text-left transition hover:border-blue-400 focus:ring-2 focus:ring-blue-500 {{ $situacaoNota === $filtro ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white' }}">
+                <span class="block text-sm font-medium text-gray-600">{{ $rotulo }}</span>
+                <span class="mt-1 block text-2xl font-semibold tabular-nums {{ $filtro === 'emitidas' ? 'text-emerald-700' : ($filtro === 'pendencias' ? 'text-amber-800' : 'text-gray-900') }}">{{ number_format($quantidade, 0, ',', '.') }}</span>
+                <span class="mt-1 block text-xs text-gray-600">{{ $complemento }}</span>
+            </button>
+        @endforeach
+    </div>
+    <section class="overflow-hidden rounded-xl border border-gray-200 bg-white" aria-label="Listagem de notas de serviço">
+        <div class="flex flex-wrap items-end gap-3 border-b border-gray-200 p-4">
+            <label class="min-w-[220px] flex-1 text-xs font-medium text-gray-600">Pesquisar
+                <input type="search" wire:model.live.debounce.350ms="busca" maxlength="100" placeholder="Tomador, CPF/CNPJ, serviço, chave..." class="mt-1 block w-full rounded-lg border-gray-300 text-sm">
+            </label>
+            <label class="block text-xs font-medium text-gray-600">Situação
+                <select wire:model.live="situacaoNota" class="mt-1 block rounded-lg border-gray-300 text-sm">
+                    <option value="">Todas as situações</option>
+                    @foreach(\App\Services\Nfse\ListagemNotasNfse::SITUACOES as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $rotulo }}</option>@endforeach
+                </select>
+            </label>
+            <label class="block text-xs font-medium text-gray-600">Origem
+                <select wire:model.live="origemNota" class="mt-1 block rounded-lg border-gray-300 text-sm">
+                    <option value="">Todas as origens</option><option value="avulsa">Avulsa</option><option value="planilha">Planilha</option><option value="recorrencia">Recorrência</option>
+                </select>
+            </label>
+            <button type="button" wire:click="limparFiltrosNotas" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Limpar filtros</button>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm text-gray-600">
+            <span>{{ number_format($registros->total(), 0, ',', '.') }} nota(s) encontrada(s)</span>
+            <span wire:loading wire:target="busca,competencia,navegarCompetencia,selecionarPeriodoNotas,dataInicialNota,dataFinalNota,situacaoNota,origemNota,ordenarNotas,notasPorPagina,limparFiltrosNotas" role="status">Atualizando…</span>
+            <label class="text-xs">Por página <select wire:model.live="notasPorPagina" class="rounded-md border-gray-300 py-1 text-sm"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></label>
+        </div>
+        <div class="overflow-x-auto" wire:loading.class="opacity-60" wire:target="busca,competencia,navegarCompetencia,selecionarPeriodoNotas,dataInicialNota,dataFinalNota,situacaoNota,origemNota,ordenarNotas,notasPorPagina,limparFiltrosNotas">
+            <table class="w-full divide-y divide-gray-200 text-sm">
+                <thead class="bg-gray-50 text-xs font-semibold text-gray-600">
+                    <tr>
+                        @foreach(['id'=>'Registro', 'snapshot->tomador->nome'=>'Tomador', 'servico'=>'Serviço', 'competencia'=>'Competência', 'valor'=>'Valor', 'situacao'=>'Situação', 'origem'=>'Origem', 'acoes'=>'Ações'] as $coluna => $rotulo)
+                            <th scope="col" class="whitespace-nowrap px-4 py-3 {{ $coluna === 'valor' ? 'text-right' : 'text-left' }}" @if(in_array($coluna, \App\Services\Nfse\ListagemNotasNfse::ORDENS, true)) aria-sort="{{ $ordemNota === $coluna ? ($direcaoNota === 'asc' ? 'ascending' : 'descending') : 'none' }}" @endif>
+                                @if(in_array($coluna, \App\Services\Nfse\ListagemNotasNfse::ORDENS, true))
+                                    <button type="button" wire:click="ordenarNotas('{{ $coluna }}')" class="hover:text-blue-700">{{ $rotulo }} <span aria-hidden="true">{{ $ordemNota === $coluna ? ($direcaoNota === 'asc' ? '↑' : '↓') : '↕' }}</span></button>
+                                @else {{ $rotulo }} @endif
+                            </th>
+                        @endforeach
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                    @forelse($registros as $registro)
+                        @php
+                            $avulsa = !$registro->importacao_id && !$registro->recorrencia_id;
+                            $chave = $registro->portal['chave'] ?? null;
+                            $temDocumento = $registro->status === 'emitida' && filled($chave);
+                            $cor = match($registro->categoria_listagem) {
+                                'emitidas' => 'bg-emerald-50 text-emerald-800',
+                                'pendencias' => 'bg-amber-50 text-amber-900',
+                                'processamento', 'lotes' => 'bg-blue-50 text-blue-800',
+                                default => 'bg-gray-100 text-gray-700',
+                            };
+                            $origem = $registro->importacao_id ? 'Planilha #'.$registro->importacao_id : ($registro->recorrencia_id ? 'Recorrência #'.$registro->recorrencia_id : 'Avulsa');
+                            $servicoNome = data_get($registro->snapshot, 'servico.nome');
+                        @endphp
+                        <tr wire:key="nota-{{ $registro->id }}" class="align-top hover:bg-gray-50">
+                            <td class="px-4 py-3 font-medium text-gray-700">#{{ $registro->id }}</td>
+                            <td class="px-4 py-3"><p class="font-medium text-gray-900">{{ data_get($registro->snapshot, 'tomador.nome') ?: 'Não informado' }}</p><p class="mt-1 whitespace-nowrap text-xs text-gray-500">{{ \App\Rules\CnpjOuCpfValido::format(data_get($registro->snapshot, 'tomador.documento')) }}</p></td>
+                            <td class="px-4 py-3"><p class="font-medium text-gray-800">{{ $servicoNome ?: '—' }}</p>@if(filled($registro->descricao) && trim((string) $servicoNome) !== trim($registro->descricao))<p class="mt-1 max-w-xs truncate text-xs text-gray-500" title="{{ $registro->descricao }}">{{ $registro->descricao }}</p>@endif</td>
+                            <td class="whitespace-nowrap px-4 py-3 text-gray-700">{{ $registro->competencia->format('d/m/Y') }}</td>
+                            <td class="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums text-gray-900">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td>
+                            <td class="px-4 py-3"><span class="inline-block rounded-md px-2 py-1 text-xs font-medium {{ $cor }}">{{ $registro->situacaoOperacional() }}</span></td>
+                            <td class="px-4 py-3 text-xs text-gray-600">{{ $origem }} @if($registro->importacao_id)<p class="mt-1">Linha {{ $registro->linha_importacao }}</p>@endif</td>
+                            <td class="whitespace-nowrap px-4 py-3">
+                                <div class="flex flex-wrap gap-2 text-xs font-medium">
+                                    @if($avulsa)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-700 hover:underline">Abrir</button>
+                                    @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
+                                    @if($temDocumento)
+                                        <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/DANFSe/{{ rawurlencode((string) $chave) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar PDF da nota {{ $registro->id }}">PDF</a>
+                                        <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ rawurlencode((string) $chave) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
+                                    @endif
+                                </div>
+                            </td>
+                        </tr>
+                        @if(!$avulsa && $notaConsultaId === $registro->id)
+                            <tr wire:key="detalhes-nota-{{ $registro->id }}"><td colspan="8" class="bg-gray-50 p-4">
+                                <div class="rounded-lg border border-gray-200 bg-white p-4">
+                                    <h3 class="font-semibold text-gray-900">Detalhes do registro #{{ $registro->id }}</h3>
+                                    <div class="mt-3 grid gap-3 text-sm md:grid-cols-3">
+                                        <div><p class="text-xs text-gray-500">Tomador</p><p>{{ data_get($registro->snapshot, 'tomador.nome') }}</p><p>{{ \App\Rules\CnpjOuCpfValido::format(data_get($registro->snapshot, 'tomador.documento')) }}</p></div>
+                                        <div><p class="text-xs text-gray-500">Serviço</p><p class="whitespace-pre-wrap">{{ $registro->descricao }}</p></div>
+                                        <div><p class="text-xs text-gray-500">Valor</p><p class="font-medium">R$ {{ number_format($registro->valor, 2, ',', '.') }}</p><p>{{ $registro->situacaoOperacional() }}</p></div>
+                                        @if($temDocumento)<div class="md:col-span-3"><p class="text-xs text-gray-500">Chave de acesso</p><p class="break-all">{{ $chave }}</p></div>@endif
+                                        @if(filled($registro->portal['mensagem'] ?? null) && $registro->categoria_listagem === 'pendencias')<div class="md:col-span-3"><p class="text-xs font-medium text-amber-800">Retorno do portal</p><p class="whitespace-pre-wrap break-words">{{ $registro->portal['mensagem'] }}</p></div>@endif
+                                    </div>
+                                </div>
+                            </td></tr>
+                        @endif
+                    @empty
+                        <tr><td colspan="8" class="px-4 py-12 text-center"><p class="font-semibold text-gray-800">Nenhuma nota encontrada</p><p class="mt-1 text-sm text-gray-500">Altere os filtros ou a competência para consultar outros registros.</p></td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        <div class="border-t border-gray-200 p-4">{{ $registros->links() }}</div>
+    </section>
+</div>
