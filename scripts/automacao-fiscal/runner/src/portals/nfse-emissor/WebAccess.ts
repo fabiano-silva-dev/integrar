@@ -143,25 +143,20 @@ async function manual(page: Page): Promise<void> {
     }
 }
 async function headerIdentity(page: Page): Promise<{ header: string; warning: string }> {
-    const header = await page
-        .locator('header, nav.navbar, .navbar, [role="banner"]')
-        .evaluateAll((nodes) =>
-            nodes
-                .map((node) => {
-                    const clone = node.cloneNode(true) as HTMLElement;
-                    clone
-                        .querySelectorAll(
-                            'form, input, [role="dialog"], .modal, .dropdown-menu, [role="menu"], script, style',
-                        )
-                        .forEach((n) => n.remove());
-                    return clone.textContent ?? '';
-                })
-                .join('\n'),
-        );
-    const warning = (
-        await page.locator('[role="alert"], .alert-warning, .alert-info').allTextContents()
-    ).join('\n');
-    return { header, warning };
+    // Ler cabeçalho e avisos no mesmo instante e na mesma chamada ao navegador.
+    return page.evaluate(() => {
+        const header = Array.from(document.querySelectorAll('header, nav.navbar, .navbar, [role="banner"]'))
+            .map((node) => {
+                const clone = node.cloneNode(true) as HTMLElement;
+                clone.querySelectorAll(
+                    'form, input, [role="dialog"], .modal, .dropdown-menu, [role="menu"], script, style',
+                ).forEach((n) => n.remove());
+                return clone.textContent ?? '';
+            }).join('\n');
+        const warning = Array.from(document.querySelectorAll('[role="alert"], .alert-warning, .alert-info'))
+            .map((node) => node.textContent ?? '').join('\n');
+        return { header, warning };
+    });
 }
 async function assertLogin(page: Page, input: WebAccessInput): Promise<void> {
     const deadline = Date.now() + 20_000;
