@@ -334,6 +334,26 @@ class CentralEmissao extends Component
         $this->resetPage();
     }
 
+    public function exportarNotas(string $formato): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto, 422);
+        $empresa = $this->empresa();
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar(
+            $empresa, $this->competencia, $this->busca, $this->situacaoNota, $this->origemNota,
+            $this->ordemNota, $this->direcaoNota, $this->notasPorPagina,
+            $this->modoPeriodoNota === 'personalizado' ? $this->dataInicialNota : null,
+            $this->modoPeriodoNota === 'personalizado' ? $this->dataFinalNota : null
+        );
+        try {
+            app(\App\Services\Nfse\ExportacaoNotasNfse::class)->solicitar($empresa, $dados['consulta'], $formato);
+            session()->flash('nfse_mensagem', 'Exportação solicitada. Acompanhe o progresso e baixe o arquivo pelo sino de notificações.');
+            $this->dispatch('exportacao-nfse-solicitada');
+        } catch (ValidationException $e) {
+            $this->addError('exportacao', $e->validator->errors()->first());
+        }
+    }
+
     public function limparFiltrosNotas(): void
     {
         abort_unless($this->aba === 'notas', 422);
@@ -356,9 +376,9 @@ class CentralEmissao extends Component
     public function visualizarNota(int $id): void
     {
         abort_unless($this->aba === 'notas' && ! $this->formularioAberto, 422);
-        Nota::daEmpresa($this->empresa())->where(function ($q) {
+        abort_unless(Nota::daEmpresa($this->empresa())->where(function ($q) {
             $q->whereNotNull('importacao_id')->orWhereNotNull('recorrencia_id');
-        })->findOrFail($id);
+        })->whereKey($id)->exists(), 404);
         $this->notaConsultaId = $this->notaConsultaId === $id ? null : $id;
     }
 

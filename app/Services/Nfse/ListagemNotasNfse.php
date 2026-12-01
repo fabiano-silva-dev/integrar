@@ -98,6 +98,6 @@ class ListagemNotasNfse
             $query->orderByDesc('id');
         }
 
-        return ['registros' => $query->paginate($porPagina), 'resumo' => $resumo];
+        return ['registros' => (clone $query)->paginate($porPagina), 'resumo' => $resumo, 'consulta' => $query];
     }
 }

@@ -10,3 +10,13 @@ Artisan::command('inspire', function () {
 
 Schedule::command('automacoes:despachar')->everyFiveMinutes();
 Schedule::command('automacao-fiscal:limpar-temporarios')->dailyAt('03:15');
+Schedule::call(function () {
+    \App\Models\Nfse\Exportacao::withoutGlobalScope('operadora')->where('expira_em', '<', now())
+        ->chunkById(100, function ($exportacoes) {
+            foreach ($exportacoes as $e) {
+                if ($e->batch_id) \Illuminate\Support\Facades\Bus::findBatch($e->batch_id)?->cancel();
+                \Illuminate\Support\Facades\Storage::deleteDirectory($e->diretorio());
+                $e->delete();
+            }
+        });
+})->name('nfse-limpar-exportacoes')->dailyAt('03:30')->withoutOverlapping();

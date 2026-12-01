@@ -31,6 +31,8 @@
         @endunless
     </div>
 
+    @livewire('nfse.notificacoes-exportacao')
+
     <div class="relative group shrink-0">
         <button type="button" class="flex h-11 w-11 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 font-bold text-base hover:bg-indigo-200 transition-colors">
             {{ $userData['initial'] }}

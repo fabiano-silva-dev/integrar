@@ -64,6 +64,10 @@
                 </select>
             </label>
             <button type="button" wire:click="limparFiltrosNotas" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Limpar filtros</button>
+            <div class="flex flex-wrap gap-2">
+                <button type="button" wire:click="exportarNotas('xls')" wire:loading.attr="disabled" @disabled(!$registros->total()) class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-gray-50 disabled:opacity-50">Exportar Excel</button>
+                <button type="button" wire:click="exportarNotas('pdf')" wire:confirm="Gerar um ZIP com os PDFs das notas emitidas que correspondem aos filtros atuais, em todas as páginas?" wire:loading.attr="disabled" @disabled(!$registros->total()) class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-gray-50 disabled:opacity-50">Exportar PDFs em ZIP</button>
+            </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm text-gray-600">
             <span>{{ number_format($registros->total(), 0, ',', '.') }} nota(s) encontrada(s)</span>
@@ -88,7 +92,7 @@
                         @php
                             $avulsa = !$registro->importacao_id && !$registro->recorrencia_id;
                             $chave = $registro->portal['chave'] ?? null;
-                            $temDocumento = $registro->status === 'emitida' && filled($chave);
+                            $temDocumento = $registro->status === 'emitida' && is_string($chave) && preg_match('/^\d{50}$/D', $chave);
                             $cor = match($registro->categoria_listagem) {
                                 'emitidas' => 'bg-emerald-50 text-emerald-800',
                                 'pendencias' => 'bg-amber-50 text-amber-900',
@@ -111,7 +115,7 @@
                                     @if($avulsa)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-700 hover:underline">Abrir</button>
                                     @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
                                     @if($temDocumento)
-                                        <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/DANFSe/{{ rawurlencode((string) $chave) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar PDF da nota {{ $registro->id }}">PDF</a>
+                                        <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
                                         <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ rawurlencode((string) $chave) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
                                     @endif
                                 </div>

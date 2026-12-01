@@ -134,6 +134,94 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSee('1 nota(s) encontrada(s)');
     }
 
+    public function test_exportacao_excel_respeita_filtros_todas_as_paginas_e_usuario(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        for ($i = 0; $i < 21; $i++) {
+            $copia = $nota->replicate();
+            $copia->importacao_id = null;
+            $copia->linha_importacao = null;
+            $copia->intencao = (string) \Illuminate\Support\Str::uuid();
+            $copia->save();
+        }
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->set('competencia', '2026-11')
+            ->set('busca', '529.982.247-25')
+            ->set('origemNota', 'avulsa')
+            ->call('exportarNotas', 'xls')->assertHasNoErrors();
+        $e = \App\Models\Nfse\Exportacao::daEmpresa($this->empresa)->sole();
+        $this->assertSame(21, (int) $e->total);
+        $this->assertNotContains($nota->id, $e->notas);
+        \Illuminate\Support\Facades\Bus::assertDispatched(\App\Jobs\Nfse\GerarArquivoExportacaoJob::class);
+        $service = app(\App\Services\Nfse\ExportacaoNotasNfse::class);
+        $service->finalizar((int) $this->empresa->empresa_operadora_id, (int) $e->id);
+        $e->refresh();
+        $this->assertSame('concluido', $e->status);
+        $this->assertSame(21, (int) $e->sucesso);
+        Storage::assertExists($e->arquivo());
+        $livro = \PhpOffice\PhpSpreadsheet\IOFactory::load(Storage::path($e->arquivo()));
+        try {
+            $this->assertSame(22, $livro->getActiveSheet()->getHighestRow());
+            $this->assertSame('52998224725', $livro->getActiveSheet()->getCell('C2')->getValue());
+            $this->assertSame(123.45, $livro->getActiveSheet()->getCell('G2')->getValue());
+        } finally {
+            $livro->disconnectWorksheets();
+        }
+        $url = route('nfse.exportacoes.download', $e->id);
+        $this->get($url)->assertOk()->assertDownload('nfse-'.$e->empresa_id.'-'.$e->id.'.xls');
+        $this->assertNotNull($e->fresh()->lida_em);
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'admin', 'ativo' => true]));
+        $this->get($url)->assertNotFound();
+        \Livewire\Livewire::test(\App\Livewire\Nfse\NotificacoesExportacao::class)->call('alternar')->assertSee('Nenhuma exportação recente.');
+    }
+
+    public function test_zip_exporta_apenas_emitidas_e_informa_pdf_indisponivel(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        $nota->status = 'emitida';
+        $nota->portal = ['chave' => str_repeat('1', 50)];
+        $nota->save();
+        $segunda = $nota->replicate();
+        $segunda->importacao_id = null;
+        $segunda->linha_importacao = null;
+        $segunda->intencao = (string) \Illuminate\Support\Str::uuid();
+        $segunda->portal = ['chave' => str_repeat('2', 50)];
+        $segunda->save();
+        $rascunho = $segunda->replicate();
+        $rascunho->intencao = (string) \Illuminate\Support\Str::uuid();
+        $rascunho->status = 'rascunho';
+        $rascunho->portal = null;
+        $rascunho->save();
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->set('competencia', '2026-11')->call('exportarNotas', 'pdf')->assertHasNoErrors();
+        $e = \App\Models\Nfse\Exportacao::daEmpresa($this->empresa)->sole();
+        $this->assertSame(2, (int) $e->total);
+        $this->assertNotContains($rascunho->id, $e->notas);
+        \Illuminate\Support\Facades\Bus::assertBatched(fn ($batch) => count($batch->jobs) === 2);
+        $this->mock(\App\Services\Nfse\DanfseNotaNfse::class, function ($mock) {
+            $mock->shouldReceive('gerar')->once()->andReturn('%PDF-1.4 fake');
+        });
+        $service = app(\App\Services\Nfse\ExportacaoNotasNfse::class);
+        $service->gerarPdf((int) $this->empresa->empresa_operadora_id, (int) $e->id, (int) $nota->id);
+        $service->finalizar((int) $this->empresa->empresa_operadora_id, (int) $e->id);
+        $e->refresh();
+        $this->assertSame('parcial', $e->status);
+        $this->assertSame(1, (int) $e->sucesso);
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open(Storage::path($e->arquivo())));
+        $this->assertSame('%PDF-1.4 fake', $zip->getFromName('nota-'.$nota->id.'.pdf'));
+        $this->assertStringContainsString((string) $segunda->id, $zip->getFromName('notas-nao-exportadas.txt'));
+        $zip->close();
+        \Livewire\Livewire::test(\App\Livewire\Nfse\NotificacoesExportacao::class)->call('alternar')
+            ->assertSee('com pendências')->assertSee('Baixar ZIP');
+    }
+
     public function test_mesmo_arquivo_na_mesma_competencia_nao_reimporta(): void
     {
         $registro = $this->importarPrimeiro();
