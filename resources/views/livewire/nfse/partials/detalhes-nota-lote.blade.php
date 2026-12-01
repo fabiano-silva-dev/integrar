@@ -85,6 +85,6 @@
         @endif
     </details>
     @if(filled($dadosNota['resumo_portal'] ?? null))
-        <details class="border rounded-md p-3"><summary class="font-medium">Resumo retornado pelo Portal Nacional</summary><pre class="overflow-auto text-sm">{{ $dadosNota['resumo_portal'] }}</pre></details>
+        @include('livewire.nfse.partials.resumo-portal-nota', ['textoResumoPortal' => $dadosNota['resumo_portal'], 'resumoExpandido' => false])
     @endif
 </div>

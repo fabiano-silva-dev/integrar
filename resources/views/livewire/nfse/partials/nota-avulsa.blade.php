@@ -8,23 +8,79 @@
         $editavel = $notaSalva->status === 'rascunho' && !$notaSalva->lote_id && !in_array($portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true);
         $podeEmitir = $editavel && ($portal['estado'] ?? '') === 'salva' && ($portal['versao'] ?? null) === $notaVersao && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir();
     @endphp
-    <div class="mt-4 space-y-4">
-        <p role="status" class="font-semibold text-gray-700">{{ $notaSalva->situacaoOperacional() }}</p>
-        @include('livewire.nfse.partials.historico-processamento', ['historicoNotaId'=>$notaSalva->id, 'historicoEmpresaId'=>$notaSalva->empresa_id, 'portalHistorico'=>$portal, 'historicoLoteId'=>null])
-        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
-            <h3 class="font-semibold text-gray-800">Confira os dados da nota</h3>
-            <span class="text-sm text-gray-600">{{ $notaSalva->competencia->format('d/m/Y') }} · R$ {{ number_format($notaSalva->valor, 2, ',', '.') }}</span>
-        </div>
+    @php
+        $chaveValida = is_string($portal['chave'] ?? null) && preg_match('/^\d{50}$/D', $portal['chave']);
+        $emitida = $notaSalva->status === 'emitida';
+        $corSituacao = match (true) {
+            in_array($portal['estado'] ?? '', ['erro', 'incerta'], true) => 'bg-amber-50 text-amber-900 border-amber-200',
+            $emitida => 'bg-emerald-50 text-emerald-800 border-emerald-200',
+            default => 'bg-blue-50 text-blue-800 border-blue-200',
+        };
+    @endphp
+    <div class="mt-4 space-y-4" wire:key="resumo-avulsa-{{ $notaSalva->id }}">
+        <section class="rounded-xl border border-gray-200 bg-gray-50 p-4 md:p-5" aria-label="Informações e ações da nota">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <span role="status" class="inline-flex rounded-full border px-3 py-1 text-sm font-medium {{ $corSituacao }}">{{ $notaSalva->situacaoOperacional() }}</span>
+            @if($notaSalva->status === 'emitida' && $chaveValida)
+                <div class="flex flex-wrap items-center gap-2">
+                    <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Abrir no portal</a>
+                    <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Baixar XML</a>
+                    <a href="{{ route('nfse.notas.danfse', ['empresa' => $notaSalva->empresa_id, 'nota' => $notaSalva->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>Baixar PDF</a>
+                </div>
+            @elseif($notaSalva->status !== 'emitida')
+                <div class="flex flex-wrap items-center gap-2">
+                    @if($editavel && !$podeEmitir)<button type="button" wire:click="editarSecaoNota('todas')" class="rounded-lg border border-blue-300 bg-white px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">Conferir dados para emissão</button>@endif
+                    @if(filled($portal['idr'] ?? null))<a href="https://www.nfse.gov.br/EmissorNacional/DPS/EmitirNFSe?idr={{ urlencode($portal['idr']) }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700">Conferir no portal</a>@endif
+                    @if($podeEmitir)<button type="button" wire:click="emitirNota" wire:confirm="Confirma a emissão desta nota com os dados apresentados no resumo?" wire:loading.attr="disabled" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Emitir nota</button>@endif
+                    <span wire:loading wire:target="emitirNota" role="status" class="text-sm text-gray-600">Emitindo nota…</span>
+                </div>
+            @endif
+            </div>
+            <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div class="rounded-xl border border-gray-200 bg-white p-4">
+                    <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Valor do serviço registrado</p>
+                    <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-900">R$ {{ number_format($notaSalva->valor, 2, ',', '.') }}</p>
+                    @if($editavel)<button type="button" wire:click="editarSecaoNota('valores')" class="mt-2 text-sm font-medium text-blue-700 hover:underline">Editar competência e valor</button>@endif
+                </div>
+                <div class="rounded-xl border border-gray-200 bg-white p-4">
+                    <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Competência fiscal</p>
+                    <p class="mt-2 text-xl font-semibold tabular-nums text-gray-900">{{ $notaSalva->competencia->format('d/m/Y') }}</p>
+                </div>
+                <div class="rounded-xl border border-gray-200 bg-white p-4">
+                    <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Origem</p>
+                    <p class="mt-2 text-xl font-semibold text-gray-900">Nota avulsa</p>
+                    <p class="mt-1 text-xs text-gray-500">Registro interno #{{ $notaSalva->id }}</p>
+                </div>
+            </div>
+            @if($emitida && $chaveValida)
+                <div class="mt-4 rounded-lg border border-gray-200 bg-white p-3">
+                    <p class="text-xs font-medium text-gray-500">Chave de acesso da NFS-e</p>
+                    <p class="mt-1 break-all font-mono text-sm text-gray-800">{{ $portal['chave'] }}</p>
+                </div>
+            @elseif($emitida)
+                <p class="mt-3 text-sm text-amber-800">Chave de acesso não confirmada. Consulte o histórico antes de baixar os documentos.</p>
+            @endif
+        </section>
+        @if(($portal['estado'] ?? '') === 'erro')
+            <p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">O portal não confirmou a operação. {{ $portal['mensagem'] ?? '' }} @if(($portal['codigo'] ?? '') === 'SUMMARY_CHANGED')O resumo foi alterado no portal. Confira e salve novamente.@endif</p>
+        @elseif(($portal['estado'] ?? '') === 'incerta')
+            <p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">Confira esta nota no portal antes de continuar. A operação ficou sem confirmação e não será repetida automaticamente.</p>
+        @elseif($notaSalva->lote_id)
+            <p class="rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm text-gray-600">Esta nota está no lote #{{ $notaSalva->lote_id }}. Desfaça o lote na conferência para editar a nota avulsa.</p>
+        @endif
+
+        <section aria-label="Dados registrados na nota" class="space-y-3">
+            <h3 class="text-base font-semibold text-gray-900">{{ $emitida ? 'Dados da nota' : 'Confira os dados da nota' }}</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="border border-gray-200 rounded-lg p-4">
-                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold">Tomador</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('tomador')" class="text-blue-600 text-sm">Editar tomador</button>@endif</div>
+            <div class="border border-gray-200 rounded-xl p-5">
+                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold text-gray-900">Tomador</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('tomador')" class="text-blue-700 text-sm font-medium hover:underline">Editar tomador</button>@endif</div>
                 <p class="mt-2">{{ data_get($notaSalva->snapshot, 'tomador.nome') }}</p>
                 <p class="text-sm text-gray-600">{{ \App\Rules\CnpjOuCpfValido::format(data_get($notaSalva->snapshot, 'tomador.documento')) }}</p>
                 <p class="text-sm text-gray-600">{{ collect(data_get($notaSalva->snapshot, 'tomador'))->only(['logradouro', 'numero', 'complemento', 'bairro', 'cep', 'uf'])->filter()->implode(' · ') }}</p>
                 <p class="text-sm text-gray-600">{{ data_get($notaSalva->snapshot, 'tomador.email') }} {{ data_get($notaSalva->snapshot, 'tomador.telefone') }}</p>
             </div>
-            <div class="border border-gray-200 rounded-lg p-4">
-                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold">Serviço</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('servico')" class="text-blue-600 text-sm">Editar serviço</button>@endif</div>
+            <div class="border border-gray-200 rounded-xl p-5">
+                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold text-gray-900">Serviço</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('servico')" class="text-blue-700 text-sm font-medium hover:underline">Editar serviço</button>@endif</div>
                 <p class="mt-2">{{ data_get($notaSalva->snapshot, 'servico.nome') }}</p>
                 <p class="whitespace-pre-wrap text-sm text-gray-600">{{ $notaSalva->descricao }}</p>
                 @php
@@ -44,52 +100,28 @@
                 <p class="text-sm text-gray-600">NBS: {{ $codNbs ?: 'Não informada' }} @if($descNbs) — {{ $descNbs }} @endif</p>
             </div>
         </div>
-        <div class="flex flex-wrap gap-3">
-            @if($editavel)
-                <button type="button" wire:click="editarSecaoNota('valores')" class="text-blue-600 text-sm">Editar competência e valor</button>
-                <button type="button" wire:click="editarSecaoNota('tributos')" class="text-blue-600 text-sm">Editar tributos</button>
-            @endif
-        </div>
-        <details class="border border-gray-200 rounded-lg p-4" @if($errors->any()) open @endif>
+        </section>
+        @if(filled($portal['resumo'] ?? null))
+            @include('livewire.nfse.partials.resumo-portal-nota', ['textoResumoPortal' => $portal['resumo'], 'resumoExpandido' => !$emitida])
+        @endif
+        @if($editavel)
+            <div class="flex justify-end"><button type="button" wire:click="editarSecaoNota('tributos')" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-gray-50">Editar tributos</button></div>
+        @endif
+        <details class="border border-gray-200 rounded-xl bg-white p-4" @if($errors->any()) open @endif>
             <summary class="cursor-pointer font-semibold text-gray-800">Tributação da nota</summary>
-            <div class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 @foreach(\App\Services\Nfse\NotaPortalNfse::ROTULOS_TRIBUTARIOS as $campo => $rotulo)
                     @php
                         $valorTributo = data_get($notaSalva->snapshot, 'tributacao.'.$campo);
                     @endphp
                     @if($valorTributo !== null && $valorTributo !== '')
-                        <div class="text-sm"><span class="text-gray-600">{{ ucfirst($rotulo) }}</span><p>{{ $valorTributo }}</p></div>
+                        <div class="rounded-lg bg-gray-50 p-3 text-sm"><span class="block text-xs text-gray-600">{{ ucfirst($rotulo) }}</span><p class="mt-1 break-words font-medium text-gray-900">{{ $valorTributo }}</p></div>
                     @endif
                 @endforeach
             </div>
             @if(! $podeEmitir && $editavel)<p class="mt-3 text-sm text-gray-600">Confira a tributação e os demais dados antes de enviar ao portal.</p>@endif
         </details>
-        @if(filled($portal['resumo'] ?? null))
-            <div class="border border-gray-200 rounded-lg p-4">
-                <h3 class="font-semibold text-gray-800">Resumo para conferência</h3>
-                <div class="mt-3 whitespace-pre-line text-sm text-gray-700">{{ $portal['resumo'] }}</div>
-            </div>
-        @endif
-        @if(($portal['estado'] ?? '') === 'erro')
-            <p role="alert" class="text-red-700">O portal não confirmou a operação. {{ $portal['mensagem'] ?? '' }} @if(($portal['codigo'] ?? '') === 'SUMMARY_CHANGED')O resumo foi alterado no portal. Confira e salve novamente.@endif</p>
-        @elseif(($portal['estado'] ?? '') === 'incerta')
-            <p role="alert" class="text-red-700">Confira esta nota no portal antes de continuar. A operação ficou sem confirmação e não será repetida automaticamente.</p>
-        @elseif($notaSalva->lote_id)
-            <p class="text-sm text-gray-600">Esta nota está no lote #{{ $notaSalva->lote_id }}. Desfaça o lote na conferência para editar a nota avulsa.</p>
-        @endif
-        @if($notaSalva->status === 'emitida' && filled($portal['chave'] ?? null))
-            <p role="status" class="text-green-700">Nota emitida.</p>
-            <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600">Abrir nota no portal</a>
-            <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="text-blue-600">Baixar XML</a>
-            <a href="{{ route('nfse.notas.danfse', ['empresa' => $notaSalva->empresa_id, 'nota' => $notaSalva->id]) }}" target="_blank" rel="noopener noreferrer" class="text-blue-600">Baixar PDF</a>
-        @else
-            <div class="flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4">
-                <button type="button" wire:click="emitirNota" wire:confirm="Confirma a emissão desta nota com os dados apresentados no resumo?" wire:loading.attr="disabled" @disabled(!$podeEmitir) class="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">Emitir nota</button>
-                @if($editavel && !$podeEmitir)<button type="button" wire:click="editarSecaoNota('todas')" class="text-blue-600 text-sm">Conferir dados para emissão</button>@endif
-                @if(filled($portal['idr'] ?? null))<a href="https://www.nfse.gov.br/EmissorNacional/DPS/EmitirNFSe?idr={{ urlencode($portal['idr']) }}" target="_blank" rel="noopener noreferrer" class="text-blue-600 text-sm">Conferir no portal</a>@endif
-                <span wire:loading wire:target="emitirNota" role="status" class="text-sm text-gray-600">Emitindo nota…</span>
-            </div>
-        @endif
+        @include('livewire.nfse.partials.historico-processamento', ['historicoNotaId'=>$notaSalva->id, 'historicoEmpresaId'=>$notaSalva->empresa_id, 'portalHistorico'=>$portal, 'historicoLoteId'=>null])
     </div>
 @else
     <form wire:submit="salvarNota" class="mt-4 space-y-4">

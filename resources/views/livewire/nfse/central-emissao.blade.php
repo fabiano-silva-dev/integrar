@@ -1,10 +1,10 @@
-<div class="mx-auto {{ $aba === 'importar' || ($aba === 'notas' && !$formularioAberto) ? 'w-full max-w-none p-2 md:p-4' : 'max-w-7xl p-6' }}">
+<div class="mx-auto {{ $aba === 'importar' || ($aba === 'notas' && (!$formularioAberto || $resumoNota)) ? 'w-full max-w-none p-2 md:p-4' : 'max-w-7xl p-6' }}">
     @include('livewire.nfse.partials.mascara-moeda')
-    <div class="bg-white rounded-lg {{ $aba === 'notas' && !$formularioAberto ? 'border border-gray-200 p-3 md:p-5' : ($aba === 'importar' ? 'shadow-md p-3 md:p-4' : 'shadow-md p-6') }}">
+    <div class="bg-white rounded-lg {{ $aba === 'notas' && (!$formularioAberto || $resumoNota) ? 'border border-gray-200 p-3 md:p-5' : ($aba === 'importar' ? 'shadow-md p-3 md:p-4' : 'shadow-md p-6') }}">
         <header class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h1 class="text-2xl font-semibold text-gray-900">{{ ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'][$aba] ?? 'Emissão de NFS-e' }}</h1>
-                <p class="mt-1 text-sm text-gray-600">{{ $aba === 'notas' && !$formularioAberto ? 'Consulte e acompanhe suas notas fiscais de serviço.' : 'Prepare a nota, confira os dados e emita.' }}</p>
+                <p class="mt-1 text-sm text-gray-600">{{ $aba === 'notas' && !$formularioAberto ? 'Consulte e acompanhe suas notas fiscais de serviço.' : ($aba === 'notas' && $resumoNota ? 'Consulte os dados e documentos da nota.' : 'Prepare a nota, confira os dados e emita.') }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-3">
                 <a href="{{ route('nfse.painel') }}" class="text-sm font-medium text-blue-700 hover:underline">Visão geral do escritório</a>
