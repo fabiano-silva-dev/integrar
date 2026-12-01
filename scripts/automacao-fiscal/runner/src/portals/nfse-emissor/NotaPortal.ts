@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Dialog, Locator, Page } from 'playwright';
+import type { Dialog, Locator, Page, Response } from 'playwright';
 import { z } from 'zod';
 import { assertCompanyIdentity, type WebAccessInput } from './WebAccess.js';
 
@@ -454,7 +454,21 @@ export async function savePortalNote(
         await page.waitForLoadState('networkidle');
     }
     await assertCompanyIdentity(page, access);
-    await advance(page, 'EmitirNFSe');
+    // Uma navegação GET real para o resumo do mesmo rascunho já comprova a leitura
+    // do estado salvo no servidor. POST ou navegação apenas no cliente exigem nova leitura.
+    const summaryReads: Response[] = [];
+    const summaryResponse = (response: Response): void => {
+        const url = new URL(response.url());
+        const request = response.request();
+        if (url.origin === new URL(ROOT).origin && url.pathname === '/EmissorNacional/DPS/EmitirNFSe'
+            && url.searchParams.get('idr') === id && request.method() === 'GET'
+            && request.isNavigationRequest() && request.frame() === page.mainFrame()
+            && response.status() === 200 && !response.fromServiceWorker()) summaryReads.push(response);
+    };
+    page.on('response', summaryResponse);
+    try { await advance(page, 'EmitirNFSe'); }
+    finally { page.off('response', summaryResponse); }
+    if (new URL(page.url()).searchParams.get('idr') !== id) throw new NoteFailure('LAYOUT_CHANGED');
     progress('resumo');
     await assertCompanyIdentity(page, access);
     const summary = await readSummary(page);
@@ -465,7 +479,10 @@ export async function savePortalNote(
         !summary.includes(note.descricao)
     )
         throw new NoteFailure('PORTAL_REJECTED');
-    // Abre novamente o resumo para comprovar que a nota foi persistida no portal.
+    const freshRead = summaryReads.find((response) => response.url() === page.url());
+    if (freshRead && await freshRead.finished().then((error) => error === null).catch(() => false))
+        return { id, summary, hash: summaryHash(summary) };
+    // Sem GET confirmado, reabrir o resumo para comprovar a persistência.
     await page.goto(`${ROOT}/DPS/EmitirNFSe?idr=${encodeURIComponent(id)}`, {
         waitUntil: 'domcontentloaded',
     });
