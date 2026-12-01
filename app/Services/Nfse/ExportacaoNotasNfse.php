@@ -92,7 +92,9 @@ class ExportacaoNotasNfse
         $empresa = $this->empresaAutorizada($e);
         $nota = Nota::withoutGlobalScope('operadora')->daEmpresa($empresa)->where('status', 'emitida')->findOrFail($notaId);
         $pdf = app(DanfseNotaNfse::class)->gerar($empresa, $nota, (int) $e->usuario_id);
-        if (! str_starts_with($pdf, '%PDF') || ! Storage::put($e->diretorio().'/'.$notaId.'.pdf', $pdf)) {
+        $this->prepararDiretorio($e);
+        if (! str_starts_with($pdf, '%PDF') || ! Storage::put($e->diretorio().'/'.$notaId.'.pdf', $pdf)
+            || ! chmod(Storage::path($e->diretorio().'/'.$notaId.'.pdf'), 0660)) {
             throw new \RuntimeException('Não foi possível armazenar o PDF.');
         }
     }
@@ -103,10 +105,29 @@ class ExportacaoNotasNfse
         if (! $e || ! in_array($e->status, ['pendente', 'processando'], true) || $e->expira_em->isPast()) return;
         $empresa = $this->empresaAutorizada($e);
         $e->update(['status' => 'processando']);
-        Storage::makeDirectory($e->diretorio());
+        $this->prepararDiretorio($e);
         $sucesso = $e->formato === 'xls' ? $this->xls($e, $empresa) : $this->zip($e);
+        if ($sucesso && ! chmod(Storage::path($e->arquivo()), 0660)) {
+            throw new \RuntimeException('Não foi possível compartilhar o arquivo da exportação com o processo de download.');
+        }
         $e->update(['sucesso' => $sucesso, 'status' => $sucesso === $e->total ? 'concluido' : ($sucesso ? 'parcial' : 'erro'),
             'expira_em' => now()->addDays(7), 'lida_em' => null]);
+    }
+
+    private function prepararDiretorio(Exportacao $e): void
+    {
+        $diretorio = '';
+        // A fila e o PHP-FPM podem usar usuários diferentes do mesmo grupo.
+        foreach (explode('/', $e->diretorio()) as $parte) {
+            $diretorio = ltrim($diretorio.'/'.$parte, '/');
+            if (! Storage::directoryExists($diretorio) && ! Storage::makeDirectory($diretorio)) {
+                throw new \RuntimeException('Não foi possível criar a pasta da exportação.');
+            }
+            $path = Storage::path($diretorio);
+            if ((fileperms($path) & 02770) !== 02770 && ! chmod($path, 02770)) {
+                throw new \RuntimeException('Não foi possível compartilhar a pasta da exportação com o processo de download.');
+            }
+        }
     }
 
     private function xls(Exportacao $e, Empresa $empresa): int

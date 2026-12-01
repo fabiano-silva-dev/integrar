@@ -170,6 +170,7 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame('concluido', $e->status);
         $this->assertSame(21, (int) $e->sucesso);
         Storage::assertExists($e->arquivo());
+        $this->assertPastasExportacaoCompartilhadas($e);
         $livro = \PhpOffice\PhpSpreadsheet\IOFactory::load(Storage::path($e->arquivo()));
         try {
             $this->assertSame(22, $livro->getActiveSheet()->getHighestRow());
@@ -217,10 +218,15 @@ class NfseImportacaoTenantTest extends TestCase
         });
         $service = app(\App\Services\Nfse\ExportacaoNotasNfse::class);
         $service->gerarPdf((int) $this->empresa->empresa_operadora_id, (int) $e->id, (int) $nota->id);
+        $this->assertPastasExportacaoCompartilhadas($e);
+        $pdfPath = Storage::path($e->diretorio().'/'.$nota->id.'.pdf');
+        clearstatcache(true, $pdfPath);
+        $this->assertSame(0660, fileperms($pdfPath) & 0777);
         $service->finalizar((int) $this->empresa->empresa_operadora_id, (int) $e->id);
         $e->refresh();
         $this->assertSame('parcial', $e->status);
         $this->assertSame(1, (int) $e->sucesso);
+        $this->assertPastasExportacaoCompartilhadas($e);
         $zip = new \ZipArchive;
         $this->assertTrue($zip->open(Storage::path($e->arquivo())));
         $this->assertSame('%PDF-1.4 fake', $zip->getFromName('nota-'.$nota->id.'.pdf'));
@@ -228,6 +234,22 @@ class NfseImportacaoTenantTest extends TestCase
         $zip->close();
         \Livewire\Livewire::test(\App\Livewire\Nfse\NotificacoesExportacao::class)->call('alternar')
             ->assertSee('com pendências')->assertSee('Baixar ZIP');
+    }
+
+    private function assertPastasExportacaoCompartilhadas(\App\Models\Nfse\Exportacao $exportacao): void
+    {
+        $diretorio = '';
+        foreach (explode('/', $exportacao->diretorio()) as $parte) {
+            $diretorio = ltrim($diretorio.'/'.$parte, '/');
+            $path = Storage::path($diretorio);
+            clearstatcache(true, $path);
+            $this->assertSame(02770, fileperms($path) & 07777, $diretorio);
+        }
+        if (Storage::exists($exportacao->arquivo())) {
+            $path = Storage::path($exportacao->arquivo());
+            clearstatcache(true, $path);
+            $this->assertSame(0660, fileperms($path) & 0777);
+        }
     }
 
     public function test_mesmo_arquivo_na_mesma_competencia_nao_reimporta(): void
