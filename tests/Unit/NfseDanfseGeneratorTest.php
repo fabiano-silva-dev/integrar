@@ -34,6 +34,19 @@ class NfseDanfseGeneratorTest extends TestCase
         $this->assertStringContainsString('Documento Auxiliar da NFS-e', $html);
     }
 
+    public function test_preserva_cst_classificacao_e_destinatario_do_layout_atual(): void
+    {
+        $xml = file_get_contents(base_path('tests/fixtures/nfse-nacional-minima.xml'));
+        $xml = str_replace('</infDPS>', '<indDest>0</indDest><IBSCBS><indFinal>0</indFinal><cIndOp>100301</cIndOp><valores><trib><CST>000</CST><cClassTrib>000001</cClassTrib></trib></valores></IBSCBS></infDPS>', $xml);
+        $gerador = new \App\Services\AutomacaoFiscal\DanfseNacionalLocal;
+        $dto = $gerador->parseXml($xml);
+        $dados = (new \DanfseNacional\Template\DanfseTemplate)->buildData($dto);
+        $this->assertSame('000', $dados['ibs_cbs']['cst']);
+        $this->assertSame('000001', $dados['ibs_cbs']['c_class_trib']);
+        $this->assertSame('mesmo_tomador', $dados['destinatario_situacao']);
+        $this->assertSame($xml, (new NfseDanfseGenerator)->extrairXmlNfse($xml));
+    }
+
     public function test_extrai_nfse_de_envelope(): void
     {
         $inner = file_get_contents(base_path('tests/fixtures/nfse-nacional-minima.xml'));

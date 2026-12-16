@@ -203,6 +203,8 @@ class CentralEmissao extends Component
 
     public $tabelaMunicipal = null;
 
+    public $xmlAutorizado = null;
+
     public array $nota = [];
 
     public string $competencia = '';
@@ -390,6 +392,7 @@ class CentralEmissao extends Component
     {
         $this->notaConsultaId = null;
         $this->resetValidation();
+        $this->reset('xmlAutorizado');
         $this->formularioAberto = false;
         $this->abaServico = 'dados';
         $this->notaId = $this->notaVersao = null;
@@ -845,6 +848,21 @@ class CentralEmissao extends Component
                 }
             }
         }
+    }
+
+    public function importarXmlAutorizado(): void
+    {
+        abort_unless($this->aba === 'notas' && $this->notaId !== null, 422);
+        $this->validate(['xmlAutorizado' => 'required|file|max:8192']);
+        $empresa = $this->empresa();
+        $nota = Nota::daEmpresa($empresa)->where('status', 'emitida')->findOrFail($this->notaId);
+        try {
+            app(\App\Services\Nfse\DocumentosAutorizadosNfse::class)->guardarOriginal($empresa, $nota, $this->xmlAutorizado->get());
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages(['xmlAutorizado' => $e->getMessage()]);
+        }
+        $this->reset('xmlAutorizado');
+        session()->flash('nfse_mensagem', 'XML autorizado armazenado. XML e PDF já podem ser baixados pelo IntegraExpert.');
     }
 
     public function excluirRascunhoNota(): void

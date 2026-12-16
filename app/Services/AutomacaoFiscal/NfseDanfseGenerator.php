@@ -2,7 +2,6 @@
 
 namespace App\Services\AutomacaoFiscal;
 
-use DanfseNacional\DanfseGenerator;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
@@ -19,7 +18,7 @@ class NfseDanfseGenerator
         $nfseXml = $this->extrairXmlNfse($xml);
 
         try {
-            $pdf = (new DanfseGenerator())->generateFromXml($nfseXml);
+            $pdf = (new DanfseNacionalLocal())->generateFromXml($nfseXml);
         } catch (Throwable $e) {
             throw new RuntimeException('Não foi possível gerar o DANFSe: '.$e->getMessage(), 0, $e);
         }
@@ -40,6 +39,10 @@ class NfseDanfseGenerator
 
         if ($xml === '' || ! str_contains($xml, '<')) {
             throw new RuntimeException('O arquivo não é um XML de NFS-e.');
+        }
+
+        if (strlen($xml) > 8388608 || stripos($xml, '<!DOCTYPE') !== false) {
+            throw new RuntimeException('XML da NFS-e inválido.');
         }
 
         $anterior = libxml_use_internal_errors(true);

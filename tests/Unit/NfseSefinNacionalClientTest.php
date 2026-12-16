@@ -29,6 +29,13 @@ class NfseSefinNacionalClientTest extends TestCase
         $this->assertSame($chave, $this->client->normalizarChave($chave));
     }
 
+    public function test_preserva_chave_alfanumerica_da_nfse(): void
+    {
+        $chave = str_repeat('1', 45).'D0KS3';
+        $this->assertSame($chave, $this->client->normalizarChave($chave));
+        $this->assertStringEndsWith('/nfse/'.$chave, $this->client->montarUrl($chave));
+    }
+
     public function test_chave_invalida(): void
     {
         $this->expectException(RuntimeException::class);

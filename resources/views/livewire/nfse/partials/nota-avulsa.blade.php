@@ -25,13 +25,25 @@
         };
     @endphp
     <div class="mt-4 space-y-4" wire:key="resumo-avulsa-{{ $notaSalva->id }}">
+        @if($notaSalva->status === 'emitida' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+            <details class="rounded-lg border border-gray-200 bg-white p-4 text-sm">
+                <summary class="cursor-pointer font-medium text-blue-700">Importar XML autorizado</summary>
+                <p class="mt-2 text-gray-600">Se o portal exigir CAPTCHA, baixe o XML autorizado e importe aqui uma vez. O arquivo original será preservado e o PDF será gerado localmente a partir dele.</p>
+                <form wire:submit="importarXmlAutorizado" class="mt-3 flex flex-wrap items-center gap-3">
+                    <input type="file" wire:model="xmlAutorizado" accept=".xml,application/xml,text/xml" aria-label="XML autorizado da nota">
+                    <button type="submit" wire:loading.attr="disabled" class="rounded-md border border-blue-300 px-3 py-2 text-blue-700 disabled:opacity-50">Armazenar XML autorizado</button>
+                    @error('xmlAutorizado')<span role="alert" class="text-red-700">{{ $message }}</span>@enderror
+                </form>
+            </details>
+        @endif
+
         <section class="rounded-xl border border-gray-200 bg-gray-50 p-4 md:p-5" aria-label="Informações e ações da nota">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <span role="status" class="inline-flex rounded-full border px-3 py-1 text-sm font-medium {{ $corSituacao }}">{{ $notaSalva->situacaoOperacional() }}</span>
             @if($notaSalva->status === 'emitida' && $chaveValida)
                 <div class="flex flex-wrap items-center gap-2">
                     <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Abrir no portal</a>
-                    <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $portal['chave'] }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Baixar XML</a>
+                    <a href="{{ route('nfse.notas.xml', ['empresa' => $notaSalva->empresa_id, 'nota' => $notaSalva->id]) }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Baixar XML</a>
                     <a href="{{ route('nfse.notas.danfse', ['empresa' => $notaSalva->empresa_id, 'nota' => $notaSalva->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>Baixar PDF</a>
                 </div>
             @elseif($notaSalva->status !== 'emitida')

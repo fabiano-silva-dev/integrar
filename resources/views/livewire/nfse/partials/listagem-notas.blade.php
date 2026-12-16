@@ -116,7 +116,7 @@
                                     @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
                                     @if($temDocumento)
                                         <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
-                                        <a href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ rawurlencode((string) $chave) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
+                                        <a href="{{ route('nfse.notas.xml', ['empresa' => $empresa->id, 'nota' => $registro->id]) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
                                     @endif
                                 </div>
                             </td>

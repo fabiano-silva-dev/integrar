@@ -68,9 +68,9 @@ class NfseSefinNacionalClient
 
     public function normalizarChave(string $chaveAcesso): string
     {
-        $chave = AnaliseFiscalService::normalizarChaveAcesso($chaveAcesso) ?? '';
-        if (strlen($chave) !== 50) {
-            throw new RuntimeException('Chave de acesso da NFS-e inválida (esperado 50 dígitos).');
+        $chave = strtoupper(preg_replace('/\s+/', '', trim($chaveAcesso)));
+        if (! preg_match('/^[A-Z0-9]{50}$/D', $chave)) {
+            throw new RuntimeException('Chave de acesso da NFS-e inválida (esperado 50 caracteres).');
         }
 
         return $chave;

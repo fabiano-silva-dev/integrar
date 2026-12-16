@@ -19,6 +19,8 @@ Route::middleware(['auth'])->group(function () {
         ->whereNumber('exportacao')->name('nfse.exportacoes.download');
     Route::get('/nfse/notas/{empresa}/{nota}/danfse', App\Http\Controllers\Nfse\DanfseVisualizacaoController::class)
         ->whereNumber(['empresa', 'nota'])->middleware('throttle:10,1')->name('nfse.notas.danfse');
+    Route::get('/nfse/notas/{empresa}/{nota}/xml', App\Http\Controllers\Nfse\XmlNotaController::class)
+        ->whereNumber(['empresa', 'nota'])->middleware('throttle:10,1')->name('nfse.notas.xml');
     Route::get('/nfse/andamento/{empresa}/{token}', function (int $empresa, string $token) {
         return response()->json(\App\Services\Nfse\AndamentoNfse::consultar($empresa, $token))->header('Cache-Control', 'no-store');
     })->whereNumber('empresa')->where('token', '[A-Za-z0-9_-]{8,80}')->name('nfse.andamento');

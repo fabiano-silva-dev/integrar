@@ -23,6 +23,11 @@ class DanfseNotaNfse
         $chave = $nota->portal['chave'] ?? '';
         abort_unless(is_string($chave) && preg_match('/^[A-Za-z0-9]{50}$/D', $chave), 422, 'Nota sem chave de acesso confirmada.');
 
+        $documentos = app(DocumentosAutorizadosNfse::class);
+        if ($documentos->possui($prestador, $nota)) {
+            return app(\App\Services\AutomacaoFiscal\NfseDanfseGenerator::class)->gerarPdf($documentos->xml($prestador, $nota, $usuarioId));
+        }
+
         try {
             $entrada = $this->acesso->entradaParaConsulta((int) $prestador->empresa_operadora_id, (int) $prestador->id, $usuarioId, false);
         } catch (ValidationException) {
