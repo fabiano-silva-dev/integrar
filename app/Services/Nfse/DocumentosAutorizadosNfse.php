@@ -4,8 +4,10 @@ namespace App\Services\Nfse;
 
 use App\Models\CertificadoDigital;
 use App\Models\Empresa;
+use App\Models\EmpresasOperadora;
 use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Nota;
+use App\Models\User;
 use App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient;
 use DOMDocument;
 use DOMXPath;
@@ -14,10 +16,22 @@ use RuntimeException;
 
 class DocumentosAutorizadosNfse
 {
-    private function contexto(Empresa $empresa, Nota $nota): string
+    private function contexto(Empresa $empresa, Nota $nota, ?int $usuarioId = null): string
     {
-        app(PreparacaoNfse::class)->empresa($empresa->id);
-        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        if (auth()->check() || $usuarioId === null) {
+            app(PreparacaoNfse::class)->empresa($empresa->id);
+            abort_unless(app(PreparacaoNfse::class)->podeEmitir()
+                && ($usuarioId === null || (int) auth()->id() === $usuarioId), 403);
+        } else {
+            // A exportação é executada na fila, sem sessão HTTP. Revalidar o solicitante.
+            $usuario = User::find($usuarioId);
+            abort_unless($usuario && $usuario->podeAcessarSistema()
+                && in_array($usuario->role, ['operador', 'admin', 'gerente', 'super_admin'], true)
+                && ($usuario->isSuperAdmin() || (int) $usuario->empresa_operadora_id === (int) $empresa->empresa_operadora_id)
+                && EmpresasOperadora::whereKey($empresa->empresa_operadora_id)->where('ativo', true)->exists()
+                && Empresa::withoutGlobalScope('operadora')->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+                    ->whereKey($empresa->id)->where('ativo', true)->exists(), 403);
+        }
         abort_unless((int) $nota->empresa_id === (int) $empresa->id && (int) $nota->empresa_operadora_id === (int) $empresa->empresa_operadora_id
             && $nota->status === 'emitida' && ! $nota->trashed(), 422);
         $chave = $nota->portal['chave'] ?? '';
@@ -25,9 +39,9 @@ class DocumentosAutorizadosNfse
         return $chave;
     }
 
-    private function caminho(Empresa $empresa, Nota $nota): string
+    private function caminho(Empresa $empresa, Nota $nota, ?int $usuarioId = null): string
     {
-        $chave = $this->contexto($empresa, $nota);
+        $chave = $this->contexto($empresa, $nota, $usuarioId);
         return "nfse-autorizadas/{$empresa->empresa_operadora_id}/{$empresa->id}/{$nota->id}/{$chave}.xml";
     }
 
@@ -36,10 +50,10 @@ class DocumentosAutorizadosNfse
         return Storage::disk('local')->exists($this->caminho($empresa, $nota));
     }
 
-    public function guardarOriginal(Empresa $empresa, Nota $nota, string $xml, string $origem = 'importacao'): void
+    public function guardarOriginal(Empresa $empresa, Nota $nota, string $xml, string $origem = 'importacao', ?int $usuarioId = null): void
     {
-        $this->validar($empresa, $nota, $xml);
-        $path = $this->caminho($empresa, $nota);
+        $this->validar($empresa, $nota, $xml, $usuarioId);
+        $path = $this->caminho($empresa, $nota, $usuarioId);
         if (Storage::disk('local')->exists($path)) {
             if (! hash_equals(hash('sha256', Storage::disk('local')->get($path)), hash('sha256', $xml))) {
                 throw new RuntimeException('Já existe um XML autorizado diferente para esta nota.');
@@ -59,31 +73,31 @@ class DocumentosAutorizadosNfse
             throw new RuntimeException('Não foi possível armazenar o XML autorizado.');
         }
         app(HistoricoNfse::class)->registrar($empresa, 'guardar_xml_autorizado', 'nfse_notas', $nota->id,
-            ['chave' => $nota->portal['chave'], 'sha256' => hash('sha256', $xml), 'origem' => $origem]);
+            ['chave' => $nota->portal['chave'], 'sha256' => hash('sha256', $xml), 'origem' => $origem], $usuarioId);
     }
 
     public function xml(Empresa $empresa, Nota $nota, int $usuarioId): string
     {
-        $path = $this->caminho($empresa, $nota);
+        $path = $this->caminho($empresa, $nota, $usuarioId);
         if (! Storage::disk('local')->exists($path)) {
             // A consulta por certificado recupera o original sem o CAPTCHA do download web.
             $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta((int) $empresa->empresa_operadora_id, $empresa->id, $usuarioId, false);
             unset($entrada);
-            $acesso = AcessoEmissao::daEmpresa($empresa)->firstOrFail();
-            if (! $acesso->certificado_digital_id) throw new RuntimeException('Importe o XML autorizado ou configure um certificado para recuperá-lo pela Sefin.');
+            $acesso = AcessoEmissao::withoutGlobalScope('operadora')->daEmpresa($empresa)->first();
+            if (! $acesso?->certificado_digital_id) throw new RuntimeException('Importe o XML autorizado ou configure um certificado para recuperá-lo pela Sefin.');
             $certificado = CertificadoDigital::withoutGlobalScope('operadora')->where('empresa_operadora_id', $empresa->empresa_operadora_id)
                 ->findOrFail($acesso->certificado_digital_id);
             $xml = app(NfseSefinNacionalClient::class)->baixarXmlPorChave($nota->portal['chave'], $certificado);
-            $this->guardarOriginal($empresa, $nota, $xml, 'sefin');
+            $this->guardarOriginal($empresa, $nota, $xml, 'sefin', $usuarioId);
         }
         $xml = Storage::disk('local')->get($path);
-        $this->validar($empresa, $nota, $xml);
+        $this->validar($empresa, $nota, $xml, $usuarioId);
         return $xml;
     }
 
-    public function validar(Empresa $empresa, Nota $nota, string $xml): void
+    public function validar(Empresa $empresa, Nota $nota, string $xml, ?int $usuarioId = null): void
     {
-        $chave = $this->contexto($empresa, $nota);
+        $chave = $this->contexto($empresa, $nota, $usuarioId);
         $doc = new DOMDocument;
         if ($xml === '' || strlen($xml) > 8388608 || stripos($xml, '<!DOCTYPE') !== false
             || ! @$doc->loadXML($xml, LIBXML_NONET) || $doc->doctype) throw new RuntimeException('XML autorizado inválido.');
