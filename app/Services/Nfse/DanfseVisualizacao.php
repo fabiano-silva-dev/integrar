@@ -14,7 +14,7 @@ class DanfseVisualizacao
 {
     public function gerar(string $chave, array $secoes): string
     {
-        if (! preg_match('/^\d{50}$/D', $chave) || count($secoes) > 50 || ! $secoes) {
+        if (! preg_match('/^[A-Za-z0-9]{50}$/D', $chave) || count($secoes) > 50 || ! $secoes) {
             throw new RuntimeException('Dados da visualização inválidos.');
         }
 
@@ -44,7 +44,7 @@ class DanfseVisualizacao
                         && (bool) preg_match('/^(?:numero|n|no|nr|nro)(?:\s+(?:d[ao]|de))?\s+(?:nfs e|nfse|nota(?: fiscal)?)(?:\s|$)|^(?:numero|n|no|nr|nro)$/', $label)
                         && (bool) preg_match('/\d/', $v)
                         && (! in_array($label, ['numero', 'n', 'no', 'nr', 'nro'], true) || (! str_contains($grupo, 'dps') && (bool) preg_match('/nota|nfs e|nfse|identificacao/', $grupo))));
-                    $emissao = $emissao || (str_contains($label, 'emissao') && ! str_contains($label, 'dps') && (! str_contains($grupo, 'dps') || (bool) preg_match('/nfs e|nfse|nota/', $label)) && (bool) preg_match('/\d{2}[\/-]\d{2}[\/-]\d{4}|\d{4}-\d{2}-\d{2}/', $v));
+                    $emissao = $emissao || ((str_contains($label, 'emissao') || (str_contains($label, 'geracao') && (bool) preg_match('/nfs e|nfse|nota/', $grupo))) && ! str_contains($label, 'dps') && (! str_contains($grupo, 'dps') || (bool) preg_match('/nfs e|nfse|nota/', $label)) && (bool) preg_match('/\d{2}[\/-]\d{2}[\/-]\d{4}|\d{4}-\d{2}-\d{2}/', $v));
                     $servico = $servico || ((str_contains($label, 'descri') || str_contains($label, 'discrimin') || str_contains($label, 'detalhamento'))
                         && (str_contains($label, 'servico') || str_contains($grupo, 'servico')));
                     $valor = $valor || (bool) preg_match('/valor.*(servico|operacao|liquido|total)/', $label) && ! preg_match('/ibs|cbs|iss|retenc|tribut|feder|descont/', $label);

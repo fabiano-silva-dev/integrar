@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { webAccessSchema } from './portals/nfse-emissor/WebAccess.js';
 import { lerVisualizacaoPortal } from './portals/nfse-emissor/VisualizacaoPortal.js';
 
-const schema = z.object({ access: webAccessSchema, chave: z.string().regex(/^\d{50}$/), danfse: z.boolean().optional() }).strict();
+const schema = z.object({ access: webAccessSchema, chave: z.string().regex(/^[A-Za-z0-9]{50}$/), danfse: z.boolean().optional() }).strict();
 try {
     let content = '';
     for await (const chunk of process.stdin) {

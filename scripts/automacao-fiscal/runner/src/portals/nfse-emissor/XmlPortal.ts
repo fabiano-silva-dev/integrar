@@ -4,7 +4,7 @@ import { AccessFailure, assertCompanyIdentity, testWebAccess, type WebAccessInpu
 const origin = 'https://www.nfse.gov.br';
 
 export async function baixarXmlPortal(access: WebAccessInput, chave: string, fixture?: (context: BrowserContext) => Promise<void>) {
-    if (!/^\d{50}$/.test(chave)) return { code: 'INVALID_INPUT', identityConfirmed: false, representationConfirmed: false };
+    if (!/^[A-Za-z0-9]{50}$/.test(chave)) return { code: 'INVALID_INPUT', identityConfirmed: false, representationConfirmed: false };
     let xmlBase64: string | undefined;
     const result = await testWebAccess(access, fixture, async (page) => {
         const target = new URL('/EmissorNacional/Notas/Visualizar/Index/' + chave, origin);

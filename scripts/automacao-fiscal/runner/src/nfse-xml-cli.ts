@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { webAccessSchema } from './portals/nfse-emissor/WebAccess.js';
 import { baixarXmlPortal } from './portals/nfse-emissor/XmlPortal.js';
 
-const schema = z.object({ access: webAccessSchema, chave: z.string().regex(/^\d{50}$/) }).strict();
+const schema = z.object({ access: webAccessSchema, chave: z.string().regex(/^[A-Za-z0-9]{50}$/) }).strict();
 try {
     let content = '';
     for await (const chunk of process.stdin) {

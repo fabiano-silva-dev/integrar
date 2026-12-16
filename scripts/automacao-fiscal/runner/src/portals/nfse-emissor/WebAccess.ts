@@ -345,7 +345,7 @@ export async function testWebAccess(
                     pathname,
                 );
             const xmlDownload = readOnly && !mutation && req.method() === 'GET' && url.origin === ORIGIN &&
-                /^\/EmissorNacional\/Notas\/Download\/NFSe\/\d{50}$/i.test(pathname) && !url.search;
+                /^\/EmissorNacional\/Notas\/Download\/NFSe\/[A-Za-z0-9]{50}$/i.test(pathname) && !url.search;
             const noteOperation =
                 operation && !readOnly &&
                 url.origin === ORIGIN &&

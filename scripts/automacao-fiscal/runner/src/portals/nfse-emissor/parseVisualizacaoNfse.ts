@@ -41,10 +41,10 @@ function paineis(html: string): Map<string, string> {
 function campos(corpo: string): Map<string, string> {
     const mapa = new Map<string, string>();
     const re =
-        /<label\b[^>]*>((?:(?!<\/?label\b)[\s\S])*?)<\/label>\s*(?:<!--[\s\S]*?-->\s*)*<(span|p|div)\b[^>]*form-control-static[^>]*>((?:(?!<label\b)[\s\S])*?)<\/\2>/gi;
+        /<label\b[^>]*>((?:(?!<\/?label\b)[\s\S])*?)<\/label>\s*(?:<!--[\s\S]*?-->\s*)*(?:<div\b[^>]*input-group[^>]*>\s*<span\b[^>]*input-group-addon[^>]*>([\s\S]*?)<\/span>\s*)?<(span|p|div)\b[^>]*form-control-static[^>]*>((?:(?!<label\b)[\s\S])*?)<\/\3>/gi;
     for (const item of corpo.matchAll(re)) {
         const rotulo = texto(item[1] ?? '').replace(/:\s*$/, '').trim();
-        const valor = texto(item[3] ?? '');
+        const valor = [texto(item[2] ?? ''), texto(item[4] ?? '')].filter(Boolean).join(' ');
         if (rotulo && !mapa.has(rotulo)) mapa.set(rotulo, valor);
     }
     return mapa;
@@ -62,12 +62,12 @@ function documento(mapa: Map<string, string>, rotulos: string[]): string {
 
 /** Lê emitente, tomador e a linha de endereço da página Visualizar da NFS-e. */
 export function camposDaVisualizacao(html: string, chave: string): CamposNotaVisualizada | null {
-    if (!/^\d{50}$/.test(chave) || html.length === 0 || html.length > 2_000_000 || !html.includes(chave)) {
+    if (!/^[A-Za-z0-9]{50}$/.test(chave) || html.length === 0 || html.length > 2_000_000 || !html.includes(chave)) {
         return null;
     }
     const blocos = paineis(html);
-    const emitente = campos(blocos.get('Emitente') ?? '');
-    const tomador = campos(blocos.get('Tomador') ?? '');
+    const emitente = campos([...blocos.entries()].find(([titulo]) => /^(?:Emitente|Prestador\/Fornecedor|Prestador de Serviços)$/i.test(titulo))?.[1] ?? '');
+    const tomador = campos([...blocos.entries()].find(([titulo]) => /^(?:Tomador|Tomador\/Adquirente)$/i.test(titulo))?.[1] ?? '');
     const emitenteDocumento = documento(emitente, ['CNPJ', 'CPF', 'CPF/CNPJ']);
     const tomadorDocumento = documento(tomador, ['CPF', 'CNPJ', 'CPF/CNPJ']);
     const endereco =
@@ -83,9 +83,9 @@ export function dadosDanfseDaVisualizacao(html: string, chave: string): {
     emitenteDocumento: string;
     secoes: SecaoDanfse[];
 } | null {
-    if (!/^\d{50}$/.test(chave) || !html || html.length > 2_000_000 || !html.includes(chave)) return null;
+    if (!/^[A-Za-z0-9]{50}$/.test(chave) || !html || html.length > 2_000_000 || !html.includes(chave)) return null;
     const blocos = paineis(html);
-    const emitentePainel = [...blocos.entries()].find(([titulo]) => /^(?:emitente|prestador(?: de servi[çc]os?)?)(?: da NFS-e)?$/i.test(titulo.trim()));
+    const emitentePainel = [...blocos.entries()].find(([titulo]) => /^(?:emitente|prestador(?:\/fornecedor| de servi[çc]os?)?)(?: da NFS-e)?$/i.test(titulo.trim()));
     const emitente = campos(emitentePainel?.[1] ?? '');
     const emitenteDocumento = documento(emitente, ['CNPJ', 'CPF', 'CPF/CNPJ', 'CNPJ/CPF', 'CNPJ / CPF', 'CPF / CNPJ']);
     if (!emitenteDocumento) return null;

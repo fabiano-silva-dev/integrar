@@ -56,13 +56,13 @@ function parseTableRows(html: string): NfseListItem[] {
   while ((rowMatch = rowRe.exec(html)) !== null) {
     const attrs = rowMatch[1] ?? '';
     const body = rowMatch[2] ?? '';
-    if (!/data-chave=/i.test(attrs) && !/Visualizar\/Index\/\d{50}/i.test(body)) {
+    if (!/data-chave=/i.test(attrs) && !/Visualizar\/Index\/[A-Za-z0-9]{50}/i.test(body)) {
       continue;
     }
 
     const chave =
-      extractChaveFromText(body.match(/Visualizar\/Index\/(\d{50})/i)?.[1] ?? '') ??
-      extractChaveFromText(body.match(/Download\/NFSe\/(\d{50})/i)?.[1] ?? '') ??
+      extractChaveFromText(body.match(/Visualizar\/Index\/([A-Za-z0-9]{50})/i)?.[1] ?? '') ??
+      extractChaveFromText(body.match(/Download\/NFSe\/([A-Za-z0-9]{50})/i)?.[1] ?? '') ??
       extractChaveFromText(body);
 
     if (!chave) {
@@ -78,9 +78,10 @@ function parseTableRows(html: string): NfseListItem[] {
     // Emitidas: Geração | Contraparte | Competência | Município | Valor | Situação
     // Recebidas: Geração | Contraparte | Competência | Valor | Situação  (sem município)
     const dataGeracao = normalizeDataGeracao(cells[0] || '') || undefined;
-    const contraparteRaw = cells[1] || '';
+    const competenciaPrimeiro = /^\d{2}\/\d{4}$/.test(cells[1] || '');
+    const contraparteRaw = cells[competenciaPrimeiro ? 2 : 1] || '';
     const { cnpj, nome } = parseContraparte(contraparteRaw);
-    const competencia = cells[2] || undefined;
+    const competencia = cells[competenciaPrimeiro ? 1 : 2] || undefined;
     const col3 = cells[3] || '';
     const col4 = cells[4] || '';
     const recebidasLayout = looksLikeMoney(col3) && !looksLikeMunicipio(col3);
@@ -101,7 +102,7 @@ function parseTableRows(html: string): NfseListItem[] {
       valorServico: valorAttr || valorCell || undefined,
       situacaoCodigo,
       situacaoLabel: situacaoLabel ? decodeHtmlEntities(situacaoLabel) : undefined,
-      href: body.match(/href=["']([^"']*Visualizar\/Index\/\d{50})["']/i)?.[1],
+      href: body.match(/href=["']([^"']*Visualizar\/Index\/[A-Za-z0-9]{50})["']/i)?.[1],
     });
   }
 
@@ -146,11 +147,7 @@ export function buildExtratoNfseTxt(
 }
 
 export function extractChaveFromText(text: string): string | null {
-  const digits = text.replace(/\D+/g, '');
-  if (digits.length >= 50) {
-    return digits.match(/\d{50}/)?.[0] ?? null;
-  }
-  return null;
+  return text.match(/(?<![A-Za-z0-9])[A-Za-z0-9]{50}(?![A-Za-z0-9])/)?.[0] ?? null;
 }
 
 /**
@@ -158,11 +155,9 @@ export function extractChaveFromText(text: string): string | null {
  * mun(7) + prefixo(2) + CNPJ(14) + número (padding) + complemento(14).
  */
 export function numeroFromChave(chave: string): number | null {
-  const digits = chave.replace(/\D+/g, '');
-  if (digits.length < 38) {
-    return null;
-  }
-  const raw = digits.slice(23, -14);
+  if (!/^[A-Za-z0-9]{50}$/.test(chave)) return null;
+  const raw = chave.slice(23, -14);
+  if (!/^\d+$/.test(raw)) return null;
   const n = Number.parseInt(raw, 10);
   return Number.isFinite(n) && n > 0 ? n : null;
 }

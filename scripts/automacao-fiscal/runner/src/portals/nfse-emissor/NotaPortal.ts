@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Dialog, Locator, Page, Response } from 'playwright';
 import { z } from 'zod';
 import { assertCompanyIdentity, type WebAccessInput } from './WebAccess.js';
+import { dadosDanfseDaVisualizacao } from './parseVisualizacaoNfse.js';
 
 const text = z.string().max(255).nullable().optional();
 export const noteSchema = z.object({
@@ -624,11 +625,35 @@ export async function issuePortalNote(
     progress('confirmacao');
     const proofPage = `${ROOT}/Notas/Visualizar/Index/${key}`;
     // Só dispensar a navegação quando o portal já abriu o documento oficial desta chave.
-    if (new URL(page.url()).origin + new URL(page.url()).pathname !== proofPage)
-        await page.goto(proofPage, { waitUntil: 'domcontentloaded' });
+    if (new URL(page.url()).origin + new URL(page.url()).pathname !== proofPage) {
+        const response = await page.goto(proofPage, { waitUntil: 'domcontentloaded' });
+        if (!response?.ok()) throw new NoteFailure('UNAVAILABLE');
+    }
+    await confirmIssuedPortalNote(page, access, key);
+    return key;
+}
+
+/** Consulta o documento oficial sem transmitir ou repetir o comando de emissão. */
+export async function confirmIssuedPortalNote(page: Page, access: WebAccessInput, key: string): Promise<void> {
+    const url = new URL(page.url());
+    if (!/^[A-Za-z0-9]{50}$/.test(key) || url.origin !== 'https://www.nfse.gov.br'
+        || url.pathname !== `${new URL(ROOT).pathname}/Notas/Visualizar/Index/${key}`)
+        throw new NoteFailure('LAYOUT_CHANGED');
     await assertCompanyIdentity(page, access);
-    const proof = await page.locator('#nfse').innerText();
+    const document = dadosDanfseDaVisualizacao(await page.content(), key);
+    if (document) {
+        if (document.emitenteDocumento !== access.companyDocument) throw new NoteFailure('IDENTITY_MISMATCH');
+        const identification = document.secoes.find(section => /^(?:Informações da|Identificação da) NFS-e$/i.test(section.titulo));
+        const fields = identification?.campos ?? [];
+        if (!fields.some(field => /^Chave de acesso$/i.test(field.rotulo) && field.valor === key)
+            || !fields.some(field => /^Situação$/i.test(field.rotulo) && /^100\s*-\s*NFS-e Gerada$/i.test(field.valor)))
+            throw new NoteFailure('PORTAL_REJECTED');
+        return;
+    }
+    // Compatibilidade com o documento anterior, que agrupava a prova em #nfse.
+    const legacy = page.locator('#nfse');
+    if (!(await legacy.count())) throw new NoteFailure('LAYOUT_CHANGED');
+    const proof = await legacy.innerText();
     if (!digits(proof).includes(access.companyDocument) || !/100\s*-\s*NFS-e Gerada/i.test(proof))
         throw new NoteFailure('PORTAL_REJECTED');
-    return key;
 }

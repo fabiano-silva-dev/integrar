@@ -10,7 +10,7 @@ export async function lerVisualizacaoPortal(
     fixture?: (context: BrowserContext) => Promise<void>,
     danfse = false,
 ) {
-    if (!/^\d{50}$/.test(chave)) {
+    if (!/^[A-Za-z0-9]{50}$/.test(chave)) {
         return { code: 'INVALID_INPUT' as const, identityConfirmed: false, representationConfirmed: false };
     }
     const leitura: { campos: CamposNotaVisualizada | null; dados: { emitenteDocumento: string; secoes: SecaoDanfse[] } | null } = { campos: null, dados: null };

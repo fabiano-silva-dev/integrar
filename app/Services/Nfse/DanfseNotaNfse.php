@@ -21,7 +21,7 @@ class DanfseNotaNfse
             && (int) $nota->empresa_operadora_id === (int) $prestador->empresa_operadora_id
             && $nota->status === 'emitida', 422);
         $chave = $nota->portal['chave'] ?? '';
-        abort_unless(is_string($chave) && preg_match('/^\d{50}$/D', $chave), 422, 'Nota sem chave de acesso confirmada.');
+        abort_unless(is_string($chave) && preg_match('/^[A-Za-z0-9]{50}$/D', $chave), 422, 'Nota sem chave de acesso confirmada.');
 
         try {
             $entrada = $this->acesso->entradaParaConsulta((int) $prestador->empresa_operadora_id, (int) $prestador->id, $usuarioId, false);

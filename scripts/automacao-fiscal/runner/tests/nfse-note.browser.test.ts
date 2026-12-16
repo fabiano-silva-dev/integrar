@@ -637,3 +637,30 @@ test('identifica a falha de municípios no modal externo sem tentar avançar', a
         await browser.close();
     }
 });
+
+for (const scenario of ['ok', 'wrong_provider', 'cancelled', 'wrong_key'] as const) {
+    test(`confirma documento atual sem #nfse e com chave alfanumérica: ${scenario}`, async () => {
+        const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+        const alphaKey = '1'.repeat(45) + 'D0KS3';
+        const field = (label: string, value: string) => `<label>${label}</label><span class="form-control-static">${value}</span>`;
+        const document = `${header}<main id="main-content"><h3 class="panel-title">Informações da NFS-e</h3>
+            ${field('Chave de acesso', scenario === 'wrong_key' ? '2'.repeat(50) : alphaKey)}
+            ${field('Número', '57')}${field('Situação', scenario === 'cancelled' ? '101 - NFS-e Cancelada' : '100 - NFS-e Gerada')}
+            <h3 class="panel-title">Prestador/Fornecedor</h3>
+            ${field('CNPJ', scenario === 'wrong_provider' ? '98.765.432/0001-00' : '12.345.678/0001-90')}
+            <a href="${root}/Notas/Download/NFSe/${alphaKey}">XML</a></main>`;
+        try {
+            const page = await browser.newPage();
+            await page.route('**/*', route => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8',
+                body: route.request().url().includes('/DPS/EmitirNFSe') ? html : document }));
+            await page.goto(`${root}/DPS/EmitirNFSe?idr=fixture-123`);
+            const hash = summaryHash(await readSummary(page));
+            let attempts = 0;
+            const operation = issuePortalNote(page, access, 'fixture-123', hash, () => { attempts++; });
+            if (scenario === 'ok') assert.equal(await operation, alphaKey);
+            else await assert.rejects(operation, error => error instanceof NoteFailure && error.code ===
+                (scenario === 'wrong_provider' ? 'IDENTITY_MISMATCH' : 'PORTAL_REJECTED'));
+            assert.equal(attempts, 1);
+        } finally { await browser.close(); }
+    });
+}

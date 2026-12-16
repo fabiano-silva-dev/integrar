@@ -16,7 +16,7 @@
         $podeEmitir = $editavel && ($portal['estado'] ?? '') === 'salva' && ($portal['versao'] ?? null) === $notaVersao && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir();
     @endphp
     @php
-        $chaveValida = is_string($portal['chave'] ?? null) && preg_match('/^\d{50}$/D', $portal['chave']);
+        $chaveValida = is_string($portal['chave'] ?? null) && preg_match('/^[A-Za-z0-9]{50}$/D', $portal['chave']);
         $emitida = $notaSalva->status === 'emitida';
         $corSituacao = match (true) {
             in_array($portal['estado'] ?? '', ['erro', 'incerta'], true) => 'bg-amber-50 text-amber-900 border-amber-200',

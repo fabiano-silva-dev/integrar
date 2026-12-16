@@ -187,3 +187,16 @@ it('extrai CPF sem máscara da contraparte e preserva o nome', () => {
   assert.equal(item?.cnpjContraparte, '52998224725');
   assert.equal(item?.nomeContraparte, 'Pessoa Teste');
 });
+
+it('preserva chave alfanumérica e lê competência antes do tomador sem fabricar chave', () => {
+  const key = '430800312166795260001800000000000017260660747D0KS3';
+  const row = `<tr data-chave="token-criptografado" data-valor="1072,80" data-situacao="P100_GERADA">
+    <td>16/12/2026</td><td>12/2026</td><td>95.591.764/0001-05 - Cliente</td>
+    <td>Faxinal do Soturno/RS</td><td>1.072,80</td><td><a href="/EmissorNacional/Notas/Visualizar/Index/${key}">Visualizar</a></td></tr>`;
+  const [item] = parseNfseListHtml(row);
+  assert.equal(item?.chave, key);
+  assert.equal(item?.competencia, '12/2026');
+  assert.equal(item?.cnpjContraparte, '95591764000105');
+  assert.equal(numeroFromChave(key), 17);
+  assert.deepEqual(parseNfseListHtml(row.replaceAll(key, 'chave-invalida')), []);
+});

@@ -92,7 +92,7 @@
                         @php
                             $avulsa = !$registro->importacao_id && !$registro->recorrencia_id;
                             $chave = $registro->portal['chave'] ?? null;
-                            $temDocumento = $registro->status === 'emitida' && is_string($chave) && preg_match('/^\d{50}$/D', $chave);
+                            $temDocumento = $registro->status === 'emitida' && is_string($chave) && preg_match('/^[A-Za-z0-9]{50}$/D', $chave);
                             $cor = match($registro->categoria_listagem) {
                                 'emitidas' => 'bg-emerald-50 text-emerald-800',
                                 'pendencias' => 'bg-amber-50 text-amber-900',

@@ -44,7 +44,7 @@ after(() => {
 async function fixture(input: WebAccessInput, scenario = 'ok', query = false, tipo: 'emitidas' | 'recebidas' = 'emitidas', download = false) {
     const posts: string[] = [];
     const downloads: string[] = [];
-    const chave = '1'.repeat(50);
+    const chave = scenario === 'alpha_key' ? '1'.repeat(45) + 'D0KS3' : '1'.repeat(50);
     const setup = async (context: BrowserContext) => {
         await context.route('**/*', async (route) => {
             const req = route.request();
@@ -236,4 +236,13 @@ test('download rejeita resposta HTML em vez de XML', async () => {
     const { result } = await fixture(own, 'html_xml', false, 'emitidas', true);
     assert.equal(result.code, 'LAYOUT_CHANGED');
     assert.ok(!('xmlBase64' in result));
+});
+
+
+test('download XML preserva a chave alfanumérica', async () => {
+    const { result, downloads } = await fixture(own, 'alpha_key', false, 'emitidas', true);
+    assert.equal(result.code, 'ACCESS_CONFIRMED');
+    assert.equal(downloads.length, 1);
+    assert.ok(downloads[0]?.endsWith('1'.repeat(45) + 'D0KS3'));
+    assert.ok('xmlBase64' in result && typeof result.xmlBase64 === 'string');
 });

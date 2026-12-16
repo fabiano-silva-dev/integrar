@@ -61,3 +61,20 @@ test('DANFSe reconhece cabeçalho abreviado e valores em p ou div', () => {
     assert.equal(ret?.secoes[0]?.campos[0]?.valor, '36');
     assert.equal(ret?.secoes.find(s => s.titulo === 'Serviço prestado')?.campos.length, 2);
 });
+
+test('lê documento atual com chave alfanumérica, novos títulos e valores em input-group', () => {
+    const key = '1'.repeat(45) + 'D0KS3';
+    const html = `<h3 class="panel-title">Informações da NFS-e</h3>
+        <label>Chave de acesso</label><span class="form-control-static">${key}</span>
+        <h3 class="panel-title">Prestador/Fornecedor</h3>
+        <label>CNPJ</label><span class="form-control-static">11.222.333/0001-81</span>
+        <h3 class="panel-title">Tomador/Adquirente</h3>
+        <label>CNPJ</label><span class="form-control-static">95.591.764/0001-05</span>
+        <label>Endereço</label><span class="form-control-static">Rua Teste, 10</span>
+        <h3 class="panel-title">ISSQN</h3>
+        <label>Valor do Serviço</label><div class="input-group"><span class="input-group-addon">R$</span><span class="form-control-static numero">1.072,80</span></div>`;
+    const parsed = dadosDanfseDaVisualizacao(html, key);
+    assert.equal(parsed?.emitenteDocumento, '11222333000181');
+    assert.deepEqual(parsed?.secoes.find(s => s.titulo === 'ISSQN')?.campos, [{ rotulo: 'Valor do Serviço', valor: 'R$ 1.072,80' }]);
+    assert.equal(camposDaVisualizacao(html, key)?.tomadorDocumento, '95591764000105');
+});
