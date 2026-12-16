@@ -156,9 +156,18 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
         },
     };
     const people = [
-        radio('PreencherInfoIBSCBS', '1'),
+        mode === 'save'
+            ? '<div id="ibs-question" style="display:none"><label><input type="radio" name="PreencherInfoIBSCBS" value="1"></label></div>'
+            : radio('PreencherInfoIBSCBS', '1'),
         input('DataCompetencia'),
-        radio('TipoEmitente', '1'),
+        mode === 'save'
+            ? `<label><input type="radio" name="TipoEmitente" value="1" disabled></label><script>
+                document.querySelector('#DataCompetencia').addEventListener('change', () => {
+                    document.querySelector('[name=TipoEmitente]').disabled = false;
+                    if (${completeAddress}) document.querySelector('#ibs-question').style.display = 'block';
+                });
+              </script>`
+            : radio('TipoEmitente', '1'),
         select('Prestador_EnderecoNacional_CodigoMunicipio', '4308003'),
         '<select id="Prestador_InscricaoMunicipal" disabled><option value=""></option></select>',
         select('SimplesNacional_RegimeApuracaoTributosSN', '1'),
@@ -195,6 +204,7 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
         <div id="city-search" class="select2-container--open" style="display:none"><input class="select2-search__field" oninput="document.querySelector('#city-results').style.display='block'">
         <ul id="city-results" style="display:none"><li role="option" class="select2-results__option" onclick="throw new Error('Município errado')">Faxinal dos Guedes/SC</li>
         <li role="option" class="select2-results__option" onclick="document.querySelector('#LocalPrestacao_CodigoMunicipioPrestacao').add(new Option('Faxinal do Soturno/RS','4308003',true,true));document.querySelector('#city-search').style.display='none'">Faxinal do Soturno/RS</li></ul></div>`;
+    const newIbsLayout = mode === 'save' && completeAddress;
     const service = [
         select('LocalPrestacao_CodigoPaisPrestacao', 'BR'),
         citySearch,
@@ -202,16 +212,35 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
         select('ServicoPrestado_CodigoComplementarMunicipal', '001'),
         radio('ServicoPrestado.HaExportacaoImunidadeNaoIncidencia', '0', false),
         select('ServicoPrestado_CodigoNBS', '113022100'),
+        ...(newIbsLayout ? [
+            '<select id="ServicoPrestado_CodigoSituacaoTributaria"><option value=""></option><option value="200">200</option></select>',
+            '<select id="ServicoPrestado_CodigoClassificacaoTributaria" disabled><option value=""></option><option value="200052">200052</option></select>',
+            `<script>window.jQuery = { active: 0 };
+            document.querySelector('#ServicoPrestado_CodigoSituacaoTributaria').addEventListener('change', () => {
+                window.jQuery.active++;
+                setTimeout(() => {
+                    const field = document.querySelector('#ServicoPrestado_CodigoClassificacaoTributaria');
+                    field.value = ''; field.disabled = false; window.jQuery.active--;
+                }, 150);
+            });</script>`,
+        ] : []),
         select('ServicoPrestado_CodigoIndOp', '100301'),
         '<textarea id="ServicoPrestado_Descricao"></textarea>',
         next('Tributacao'),
+        ...(newIbsLayout ? [`<script>document.querySelector('button').addEventListener('click', () => {
+            sessionStorage.setItem('classificationAtAdvance', JSON.stringify(
+                [...document.querySelectorAll('#ServicoPrestado_CodigoSituacaoTributaria,#ServicoPrestado_CodigoClassificacaoTributaria')].map(n => n.value)
+            ));
+        });</script>`] : []),
     ].join('');
     const tax = [
         input('Valores_ValorServico'),
         select('ISSQN_RegimeEspecial', '0'),
         radio('ISSQN.HaRetencao', '0'),
-        select('ValorTributos_CodigoSituacaoTributaria', '200'),
-        select('ValorTributos_CodigoClassificacaoTributaria', '200052'),
+        ...(newIbsLayout ? [] : [
+            select('ValorTributos_CodigoSituacaoTributaria', '200'),
+            select('ValorTributos_CodigoClassificacaoTributaria', '200052'),
+        ]),
         radio('ValorTributos.TipoValorTributos', '2'),
         ...['Federal', 'Estadual', 'Municipal'].map((k) =>
             input('ValorTributos_PercentualTotal' + k),
@@ -307,10 +336,12 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
                     assert.equal(saved?.ok, true);
                     if (mode === 'cancelled') return;
                     // A sessão ainda não tem autorização para transmitir neste intervalo.
-                    const blocked = await activePage!.evaluate(async (url) => {
-                        try { await fetch(url); return false; } catch { return true; }
-                    }, root + '/DPS/NFSe/Index?early=1');
-                    assert.equal(blocked, true);
+                    for (const path of ['/DPS/NFSe/Index', '//DPS//NFSe/Index']) {
+                        const blocked = await activePage!.evaluate(async (url) => {
+                            try { await fetch(url); return false; } catch { return true; }
+                        }, root + path + '?early=1');
+                        assert.equal(blocked, true);
+                    }
                     assert.equal(issued, 0);
                     yield { ...command, action: 'emitir', draftId: 'fixture-123',
                         expectedHash: mode === 'hash_changed' ? 'a'.repeat(64) : saved!.hash,
@@ -359,6 +390,7 @@ test(`${mode}: salva novo rascunho ${completeAddress ? 'com endereço completo' 
         await fixture(page.context());
         const ids: string[] = [];
         const result = await savePortalNote(page, access, note, null, (id) => ids.push(id));
+        if (newIbsLayout) assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('classificationAtAdvance') ?? '[]')), ['200', '200052']);
         assert.equal(result.id, 'fixture-123');
         assert.deepEqual(ids, ['fixture-123']);
         assert.equal(result.hash, summaryHash(result.summary));

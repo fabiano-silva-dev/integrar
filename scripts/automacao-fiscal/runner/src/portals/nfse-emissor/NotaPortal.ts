@@ -91,7 +91,16 @@ async function checkField(field: Locator, checked: boolean): Promise<boolean> {
     if ((await field.isChecked()) !== checked) throw new NoteFailure('PORTAL_REJECTED');
     return true;
 }
+// As respostas do portal podem limpar seleções dependentes depois do evento change.
+async function waitForPortalRequests(page: Page): Promise<void> {
+    await page.waitForFunction(() => {
+        const jquery = (window as unknown as { jQuery?: { active: number } }).jQuery;
+        return !jquery || jquery.active === 0;
+    }, undefined, { timeout: 30000 });
+}
+
 async function select(page: Page, id: string, value: string): Promise<boolean> {
+    await waitForPortalRequests(page);
     const field = page.locator(`select#${id}`);
     if (!(await field.count())) throw new NoteFailure('LAYOUT_CHANGED');
     const current = await field.inputValue();
@@ -102,6 +111,7 @@ async function select(page: Page, id: string, value: string): Promise<boolean> {
     }
     // Chosen usa selects ocultos, mas mantém o evento change do controle original.
     await field.selectOption(value, { force: true });
+    await waitForPortalRequests(page);
     if ((await field.inputValue()) !== value) throw new NoteFailure('PORTAL_REJECTED', id);
     return true;
 }
@@ -170,6 +180,7 @@ export async function fillCompetence(page: Page, iso: string): Promise<boolean> 
         if (target !== iso && /malformed value/i.test(detail)) await field.fill(iso);
         else throw new NoteFailure('PORTAL_REJECTED', 'DataCompetencia');
     }
+    await field.dispatchEvent('change');
     await field.press('Tab');
     const written = await field.inputValue();
     if (written !== target && written !== iso && written !== br)
@@ -323,6 +334,15 @@ async function selectSearch(page: Page, id: string, value: string, query: string
         throw new NoteFailure('PORTAL_REJECTED', id + '_mismatch');
 }
 
+async function selectIbsClassification(page: Page, prefix: string, tax: PortalNote['tributacao']): Promise<void> {
+    if (await select(page, `${prefix}_CodigoSituacaoTributaria`, tax.cst!))
+        await page.waitForLoadState('networkidle');
+    await page.locator(`#${prefix}_CodigoClassificacaoTributaria option[value="${tax.cclass_trib}"]`)
+        .waitFor({ state: 'attached', timeout: 10000 });
+    if (await select(page, `${prefix}_CodigoClassificacaoTributaria`, tax.cclass_trib!))
+        await page.waitForLoadState('networkidle');
+}
+
 export async function readSummary(page: Page): Promise<string> {
     if (!/\/DPS\/EmitirNFSe(?:\?|$)/i.test(page.url())) throw new NoteFailure('LAYOUT_CHANGED');
     return page.locator('#main-content').evaluate((main) => {
@@ -359,11 +379,12 @@ export async function savePortalNote(
     if (id) checkpoint(id);
     progress('pessoas');
     await waitForPeopleUpdate(page);
-    // A pergunta de IBS/CBS saiu do topo em parte das emissões; o portal valida a ausência ao avançar.
-    const ibscbs = page.locator(`input[type="radio"][name="PreencherInfoIBSCBS"][value="${tax.ibscbs}"]`);
-    if ((await ibscbs.count()) && await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!))
-        await waitForPeopleUpdate(page);
     if (await fillCompetence(page, note.competencia)) await waitForPeopleUpdate(page);
+    // A competência pode revelar a pergunta de IBS/CBS; não clicar na versão oculta.
+    const ibscbs = page.locator(`input[type="radio"][name="PreencherInfoIBSCBS"][value="${tax.ibscbs}"]`);
+    if ((await ibscbs.count()) && (await ibscbs.locator('..').isVisible())
+        && await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!))
+        await waitForPeopleUpdate(page);
     if (await radio(page, 'TipoEmitente', '1')) await waitForPeopleUpdate(page);
     await dismissFutureIssuerNotice(page);
     if (note.snapshot.prestador.codigo_municipio_ibge && await select(
@@ -437,6 +458,9 @@ export async function savePortalNote(
         );
     await radio(page, 'ServicoPrestado.HaExportacaoImunidadeNaoIncidencia', '0');
     if (service.nbs) await select(page, 'ServicoPrestado_CodigoNBS', service.nbs);
+    const classificationOnService = await page.locator('#ServicoPrestado_CodigoSituacaoTributaria').count() > 0;
+    if (tax.ibscbs === '1' && classificationOnService)
+        await selectIbsClassification(page, 'ServicoPrestado', tax);
     if (tax.ibscbs === '1') await select(page, 'ServicoPrestado_CodigoIndOp', tax.ind_op!);
     await fill(page, 'ServicoPrestado_Descricao', note.descricao);
     await advance(page, 'Tributacao');
@@ -465,17 +489,8 @@ export async function savePortalNote(
         await select(page, 'TributacaoFederal_PISCofins_TipoRetencao', tax.pis_cofins_retencao);
     for (const [key, field] of Object.entries(fields))
         if (tax[key]) await fill(page, field, money(tax[key]!));
-    if (tax.ibscbs === '1') {
-        if (await select(page, 'ValorTributos_CodigoSituacaoTributaria', tax.cst!))
-            await page.waitForLoadState('networkidle');
-        await page
-            .locator(
-                `#ValorTributos_CodigoClassificacaoTributaria option[value="${tax.cclass_trib}"]`,
-            )
-            .waitFor({ state: 'attached', timeout: 10000 });
-        if (await select(page, 'ValorTributos_CodigoClassificacaoTributaria', tax.cclass_trib!))
-            await page.waitForLoadState('networkidle');
-    }
+    if (tax.ibscbs === '1' && !classificationOnService)
+        await selectIbsClassification(page, 'ValorTributos', tax);
     await radio(page, 'ValorTributos.TipoValorTributos', '2');
     for (const [key, field] of [
         ['percentual_federal', 'Federal'],
@@ -484,7 +499,7 @@ export async function savePortalNote(
     ])
         await fill(page, `ValorTributos_PercentualTotal${field}`, money(tax[key!]!));
     if (
-        tax.ibscbs === '1' &&
+        tax.ibscbs === '1' && !classificationOnService &&
         (await page.locator('#ValorTributos_CodigoClassificacaoTributaria').inputValue()) !==
             tax.cclass_trib
     ) {

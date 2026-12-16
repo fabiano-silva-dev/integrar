@@ -333,30 +333,31 @@ export async function testWebAccess(
         await context.route('**/*', async (route) => {
             const req = route.request();
             const url = new URL(req.url());
+            const pathname = url.pathname.replace(/\/{2,}/g, '/');
             const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(req.method());
             const issueAllowed = typeof allowIssue === 'function' ? allowIssue() : allowIssue;
             // Nenhuma operação fiscal é admitida, nem por navegação nem por POST incidental.
             const fiscal = /\/(?:nfse|dps|emitir|emissao|cancelar|substituir)(?:\/|$)/i.test(
-                url.pathname,
+                pathname,
             );
             const authMutation =
                 /^\/EmissorNacional\/(?:Login(?:\/|$)|[^/]*(?:Represent|Procurac|Perfil)[^/]*(?:\/|$))/i.test(
-                    url.pathname,
+                    pathname,
                 );
             const xmlDownload = readOnly && !mutation && req.method() === 'GET' && url.origin === ORIGIN &&
-                /^\/EmissorNacional\/Notas\/Download\/NFSe\/\d{50}$/i.test(url.pathname) && !url.search;
+                /^\/EmissorNacional\/Notas\/Download\/NFSe\/\d{50}$/i.test(pathname) && !url.search;
             const noteOperation =
                 operation && !readOnly &&
                 url.origin === ORIGIN &&
-                (/^\/EmissorNacional\/DPS\//i.test(url.pathname) ||
-                    (issueAllowed && /^\/EmissorNacional\/ByPass\/NFSe\//i.test(url.pathname))) &&
-                !/cancel|substitu/i.test(url.pathname) &&
-                (issueAllowed || !/^\/EmissorNacional\/DPS\/NFSe\//i.test(url.pathname)) &&
-                (!mutation || issueAllowed || !/emitir/i.test(url.pathname));
+                (/^\/EmissorNacional\/DPS\//i.test(pathname) ||
+                    (issueAllowed && /^\/EmissorNacional\/ByPass\/NFSe\//i.test(pathname))) &&
+                !/cancel|substitu/i.test(pathname) &&
+                (issueAllowed || !/^\/EmissorNacional\/DPS\/NFSe\//i.test(pathname)) &&
+                (!mutation || issueAllowed || !/emitir/i.test(pathname));
             if (
                 !approvedUrl(req.url()) ||
                 (fiscal && !noteOperation && !xmlDownload) ||
-                (readOnly && /\/EmissorNacional\/(?:DPS|ByPass|Emitir|Emissao|Cancelar|Substituir)(?:\/|$)/i.test(url.pathname)) ||
+                (readOnly && /\/EmissorNacional\/(?:DPS|ByPass|Emitir|Emissao|Cancelar|Substituir)(?:\/|$)/i.test(pathname)) ||
                 (mutation && !authMutation && !noteOperation)
             )
                 await route.abort('blockedbyclient');
