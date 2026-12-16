@@ -5,6 +5,7 @@ namespace App\Services\Nfse;
 use App\Models\Empresa;
 use App\Models\Nfse\Nota;
 use App\Services\AutomacaoFiscal\NfseDanfseGenerator;
+use App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -35,7 +36,16 @@ class DanfseNotaNfse
             abort(422, $e->getMessage());
         } catch (ValidationException | RuntimeException $e) {
             Log::warning('nfse.danfse.xml_indisponivel', ['nota_id' => $nota->id,
-                'empresa_id' => $prestador->id, 'tipo' => get_class($e)]);
+                'empresa_id' => $prestador->id, 'tipo' => get_class($e),
+                'chave_sha256' => hash('sha256', strtoupper($chave)),
+                'codigo' => $e instanceof NfseConsultaXmlException ? $e->codigoTecnico
+                    : ($e instanceof ValidationException ? 'CONFIGURACAO_INVALIDA' : 'FALHA_NAO_CLASSIFICADA'),
+                'http' => $e instanceof NfseConsultaXmlException ? $e->http : null,
+                'curl' => $e instanceof NfseConsultaXmlException ? $e->curl : null,
+            ]);
+            if ($e instanceof NfseConsultaXmlException && ($e->transitorio || $e->codigoTecnico === 'LIMITE_DURACAO')) {
+                abort(422, 'O XML autorizado continua temporariamente indisponível após as consultas automáticas. Nenhum DANFSe foi gerado. Tente novamente mais tarde.');
+            }
             abort(422, 'XML autorizado indisponível ou inválido. Confira o certificado e a procuração ou importe o XML original da nota. Nenhum DANFSe foi gerado.');
         }
 

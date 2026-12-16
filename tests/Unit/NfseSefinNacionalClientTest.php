@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Services\AutomacaoFiscal\CertificadoDigitalService;
 use App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient;
+use App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -104,9 +105,9 @@ class NfseSefinNacionalClientTest extends TestCase
 
     public function test_distribuicao_adn_nao_localizada_nao_e_tratada_como_nota_nao_emitida(): void
     {
-        $client = $this->getMockBuilder(NfseSefinNacionalClient::class)
-            ->setConstructorArgs([$this->createMock(CertificadoDigitalService::class)])->onlyMethods(['getJson'])->getMock();
-        $client->expects($this->once())->method('getJson')->willReturn(['http' => 404, 'body' => json_encode(['StatusProcessamento' => 'NENHUM_DOCUMENTO_LOCALIZADO'])]);
+        $client = $this->clienteComTentativas();
+        $client->expects($this->exactly(3))->method('getJson')->willReturn(['http' => 404, 'body' => json_encode(['StatusProcessamento' => 'NENHUM_DOCUMENTO_LOCALIZADO'])]);
+        $client->expects($this->exactly(2))->method('aguardarNovaTentativa');
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('A nota está emitida');
         $client->baixarXmlNoAdn(str_repeat('1', 45).'D0KS3', '11222333000181', new \App\Models\CertificadoDigital);
@@ -124,5 +125,77 @@ class NfseSefinNacionalClientTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('HTTP 404');
         $this->client->interpretarRespostaHttp(404, '{}');
+    }
+
+    private function clienteComTentativas(): NfseSefinNacionalClient
+    {
+        return $this->getMockBuilder(NfseSefinNacionalClient::class)
+            ->setConstructorArgs([$this->createMock(CertificadoDigitalService::class)])
+            ->onlyMethods(['getJson', 'aguardarNovaTentativa'])->getMock();
+    }
+
+    public function test_recupera_xml_apos_http_transitorio_e_timeout(): void
+    {
+        $client = $this->clienteComTentativas();
+        $key = str_repeat('1', 50);
+        $xml = '<NFSe>'.$key.'</NFSe>';
+        $tentativa = 0;
+        $client->expects($this->exactly(3))->method('getJson')->willReturnCallback(function () use (&$tentativa, $xml) {
+            $tentativa++;
+            if ($tentativa === 1) return ['http' => 503, 'body' => ''];
+            if ($tentativa === 2) throw new NfseConsultaXmlException('CURL_TRANSITORIO', 'Timeout', true, curl: CURLE_OPERATION_TIMEDOUT);
+
+            return ['http' => 200, 'body' => json_encode(['nfseXmlGZipB64' => base64_encode(gzencode($xml))])];
+        });
+        $esperas = [];
+        $client->expects($this->exactly(2))->method('aguardarNovaTentativa')
+            ->willReturnCallback(function ($segundos) use (&$esperas) { $esperas[] = $segundos; });
+        $this->assertSame($xml, $client->baixarXmlPorChave($key, new \App\Models\CertificadoDigital));
+        $this->assertSame([2, 4], $esperas);
+    }
+
+    public function test_nao_repete_http_403(): void
+    {
+        $client = $this->clienteComTentativas();
+        $client->expects($this->once())->method('getJson')->willReturn(['http' => 403, 'body' => '{}']);
+        $client->expects($this->never())->method('aguardarNovaTentativa');
+        $this->expectException(NfseConsultaXmlException::class);
+        $this->expectExceptionMessage('HTTP 403');
+        $client->baixarXmlPorChave(str_repeat('1', 50), new \App\Models\CertificadoDigital);
+    }
+
+    public function test_nao_repete_xml_corrompido(): void
+    {
+        $client = $this->clienteComTentativas();
+        $client->expects($this->once())->method('getJson')->willReturn(['http' => 200, 'body' => '{"nfseXmlGZipB64":"***"}']);
+        $client->expects($this->never())->method('aguardarNovaTentativa');
+        $this->expectException(NfseConsultaXmlException::class);
+        $this->expectExceptionMessage('codificação inválida');
+        $client->baixarXmlPorChave(str_repeat('1', 50), new \App\Models\CertificadoDigital);
+    }
+
+    public function test_sefin_nao_excede_tres_tentativas(): void
+    {
+        $client = $this->clienteComTentativas();
+        $client->expects($this->exactly(3))->method('getJson')->willReturn(['http' => 504, 'body' => '']);
+        $client->expects($this->exactly(2))->method('aguardarNovaTentativa');
+        $this->expectException(NfseConsultaXmlException::class);
+        $this->expectExceptionMessage('HTTP 504');
+        $client->baixarXmlPorChave(str_repeat('1', 50), new \App\Models\CertificadoDigital);
+    }
+
+    public function test_adn_recupera_xml_que_ainda_nao_estava_distribuido(): void
+    {
+        $client = $this->clienteComTentativas();
+        $key = str_repeat('1', 45).'D0KS3';
+        $xml = '<NFSe>Original</NFSe>';
+        $client->expects($this->exactly(2))->method('getJson')->willReturnOnConsecutiveCalls(
+            ['http' => 404, 'body' => '{"StatusProcessamento":"NENHUM_DOCUMENTO_LOCALIZADO"}'],
+            ['http' => 200, 'body' => json_encode(['StatusProcessamento' => 'DOCUMENTOS_LOCALIZADOS', 'LoteDFe' => [
+                ['NSU' => 1, 'ChaveAcesso' => $key, 'TipoDocumento' => 'NFSE', 'ArquivoXml' => base64_encode(gzencode($xml))],
+            ]])]
+        );
+        $client->expects($this->once())->method('aguardarNovaTentativa')->with(2);
+        $this->assertSame($xml, $client->baixarXmlNoAdn($key, '11222333000181', new \App\Models\CertificadoDigital));
     }
 }

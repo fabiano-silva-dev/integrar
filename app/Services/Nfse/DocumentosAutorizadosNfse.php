@@ -8,11 +8,11 @@ use App\Models\EmpresasOperadora;
 use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Nota;
 use App\Models\User;
+use App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException;
 use App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Support\Facades\Storage;
-use RuntimeException;
 
 class DocumentosAutorizadosNfse
 {
@@ -56,7 +56,7 @@ class DocumentosAutorizadosNfse
         $path = $this->caminho($empresa, $nota, $usuarioId);
         if (Storage::disk('local')->exists($path)) {
             if (! hash_equals(hash('sha256', Storage::disk('local')->get($path)), hash('sha256', $xml))) {
-                throw new RuntimeException('Já existe um XML autorizado diferente para esta nota.');
+                throw new NfseConsultaXmlException('XML_ARMAZENADO_DIVERGENTE', 'Já existe um XML autorizado diferente para esta nota.');
             }
             return;
         }
@@ -66,11 +66,11 @@ class DocumentosAutorizadosNfse
             Storage::disk('local')->makeDirectory($directory);
             $absolute = Storage::disk('local')->path($directory);
             if (! is_dir($absolute) || ((fileperms($absolute) & 02770) !== 02770 && ! chmod($absolute, 02770))) {
-                throw new RuntimeException('Não foi possível preparar o armazenamento privado do XML.');
+                throw new NfseConsultaXmlException('ARMAZENAMENTO_DIRETORIO', 'Não foi possível preparar o armazenamento privado do XML.');
             }
         }
         if (! Storage::disk('local')->put($path, $xml) || ! chmod(Storage::disk('local')->path($path), 0660)) {
-            throw new RuntimeException('Não foi possível armazenar o XML autorizado.');
+            throw new NfseConsultaXmlException('ARMAZENAMENTO_GRAVACAO', 'Não foi possível armazenar o XML autorizado.');
         }
         app(HistoricoNfse::class)->registrar($empresa, 'guardar_xml_autorizado', 'nfse_notas', $nota->id,
             ['chave' => $nota->portal['chave'], 'sha256' => hash('sha256', $xml), 'origem' => $origem], $usuarioId);
@@ -84,7 +84,7 @@ class DocumentosAutorizadosNfse
             $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta((int) $empresa->empresa_operadora_id, $empresa->id, $usuarioId, false);
             unset($entrada);
             $acesso = AcessoEmissao::withoutGlobalScope('operadora')->daEmpresa($empresa)->first();
-            if (! $acesso?->certificado_digital_id) throw new RuntimeException('Importe o XML autorizado ou configure um certificado para recuperá-lo pela Sefin.');
+            if (! $acesso?->certificado_digital_id) throw new NfseConsultaXmlException('CERTIFICADO_NAO_CONFIGURADO', 'Importe o XML autorizado ou configure um certificado para recuperá-lo pela Sefin.');
             $certificado = CertificadoDigital::withoutGlobalScope('operadora')->where('empresa_operadora_id', $empresa->empresa_operadora_id)
                 ->findOrFail($acesso->certificado_digital_id);
             $cliente = app(NfseSefinNacionalClient::class);
@@ -107,7 +107,7 @@ class DocumentosAutorizadosNfse
         $chave = $this->contexto($empresa, $nota, $usuarioId);
         $doc = new DOMDocument;
         if ($xml === '' || strlen($xml) > 8388608 || stripos($xml, '<!DOCTYPE') !== false
-            || ! @$doc->loadXML($xml, LIBXML_NONET) || $doc->doctype) throw new RuntimeException('XML autorizado inválido.');
+            || ! @$doc->loadXML($xml, LIBXML_NONET) || $doc->doctype) throw new NfseConsultaXmlException('XML_INVALIDO', 'XML autorizado inválido.');
         $xp = new DOMXPath($doc);
         $xp->registerNamespace('n', 'http://www.sped.fazenda.gov.br/nfse');
         $xp->registerNamespace('s', 'http://www.w3.org/2000/09/xmldsig#');
@@ -123,7 +123,7 @@ class DocumentosAutorizadosNfse
             || $get($dps.'/n:toma/n:CNPJ | '.$dps.'/n:toma/n:CPF') !== data_get($nota->snapshot, 'tomador.documento')
             || $get($dps.'/n:dCompet') !== $nota->competencia->toDateString()
             || $get($dps.'/n:valores/n:vServPrest/n:vServ') !== (string) $nota->valor) {
-            throw new RuntimeException('O XML não corresponde à nota autorizada, empresa, tomador, competência ou valor.');
+            throw new NfseConsultaXmlException('XML_DADOS_DIVERGENTES', 'O XML não corresponde à nota autorizada, empresa, tomador, competência ou valor.');
         }
         $base = '/n:NFSe/s:Signature/s:SignedInfo';
         $methods = [
@@ -139,14 +139,14 @@ class DocumentosAutorizadosNfse
             || $transforms->item(0)->getAttribute('Algorithm') !== 'http://www.w3.org/2000/09/xmldsig#enveloped-signature'
             || $get($base.'/s:SignatureMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256'
             || $get($base.'/s:Reference/s:DigestMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmlenc#sha256') {
-            throw new RuntimeException('Assinatura do XML autorizado ausente ou não suportada.');
+            throw new NfseConsultaXmlException('XML_ASSINATURA_NAO_SUPORTADA', 'Assinatura do XML autorizado ausente ou não suportada.');
         }
         $digest = base64_encode(hash('sha256', $inf->item(0)->C14N(...$digestCanonical), true));
         $cert = "-----BEGIN CERTIFICATE-----\n".chunk_split(preg_replace('/\s/', '', $get('/n:NFSe/s:Signature/s:KeyInfo/s:X509Data/s:X509Certificate')), 64, "\n")."-----END CERTIFICATE-----\n";
         $signature = base64_decode($get('/n:NFSe/s:Signature/s:SignatureValue'), true);
         if (! hash_equals($digest, $get($base.'/s:Reference/s:DigestValue')) || ! is_string($signature)
             || @openssl_verify($xp->query($base)->item(0)->C14N(...$canonical), $signature, $cert, OPENSSL_ALGO_SHA256) !== 1) {
-            throw new RuntimeException('A assinatura ou a integridade do XML autorizado é inválida.');
+            throw new NfseConsultaXmlException('XML_INTEGRIDADE_INVALIDA', 'A assinatura ou a integridade do XML autorizado é inválida.');
         }
     }
 }
