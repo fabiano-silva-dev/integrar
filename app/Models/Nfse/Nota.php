@@ -2,13 +2,28 @@
 
 namespace App\Models\Nfse;
 
+use Illuminate\Database\Eloquent\SoftDeletes;
+
 class Nota extends RegistroNfse
 {
+    use SoftDeletes;
+
     protected $table = 'nfse_notas';
 
     protected $fillable = ['tomador_id', 'servico_id', 'usuario_id', 'intencao', 'competencia', 'descricao', 'valor', 'status', 'snapshot'];
 
     protected $casts = ['competencia' => 'date', 'valor' => 'decimal:2', 'snapshot' => 'array', 'portal' => 'array', 'versao' => 'integer'];
+
+    public function podeExcluirRascunho(): bool
+    {
+        $portal = $this->portal ?? [];
+
+        return ! $this->trashed() && $this->status === 'rascunho' && $this->lote_id === null
+            && $this->importacao_id === null && $this->recorrencia_id === null
+            && ! in_array($portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)
+            && empty($portal['tentativa_emissao']) && empty($portal['comando_emissao_registrado'])
+            && empty($portal['chave']);
+    }
 
     public function situacaoOperacional(): string
     {

@@ -847,6 +847,15 @@ class CentralEmissao extends Component
         }
     }
 
+    public function excluirRascunhoNota(): void
+    {
+        abort_unless($this->aba === 'notas' && $this->notaId !== null && $this->notaVersao !== null, 422);
+        app(PreparacaoNfse::class)->excluirRascunho($this->empresa()->id, $this->notaId, $this->notaVersao);
+        $this->voltarListagem();
+        $this->resetPage();
+        session()->flash('nfse_mensagem', 'Rascunho excluído do IntegraExpert.');
+    }
+
     public function abrirNota(int $id): void
     {
         $empresa = $this->empresa();

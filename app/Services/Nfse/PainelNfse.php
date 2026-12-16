@@ -22,7 +22,7 @@ class PainelNfse
         $primeiro = $inicio->toDateString();
         $ultimo = $inicio->endOfMonth()->toDateString();
 
-        $notas = DB::table('nfse_notas')->where('empresa_operadora_id', $tenant)
+        $notas = DB::table('nfse_notas')->where('empresa_operadora_id', $tenant)->whereNull('deleted_at')
             ->whereBetween('competencia', [$primeiro, $ultimo])->groupBy('empresa_id')
             ->select('empresa_id')
             ->selectRaw("SUM(CASE WHEN status = 'rascunho' THEN 1 ELSE 0 END) AS rascunhos")
@@ -66,7 +66,7 @@ class PainelNfse
             })
             ->leftJoin('nfse_notas as gerada', function (JoinClause $j) use ($primeiro, $tenant) {
                 $j->on('gerada.recorrencia_id', '=', 'r.id')->on('gerada.empresa_id', '=', 'r.empresa_id')
-                    ->where('gerada.empresa_operadora_id', $tenant)->where('gerada.recorrencia_competencia', $primeiro);
+                    ->where('gerada.empresa_operadora_id', $tenant)->whereNull('gerada.deleted_at')->where('gerada.recorrencia_competencia', $primeiro);
             })
             ->groupBy('r.empresa_id')->select('r.empresa_id')
             ->selectRaw('SUM(CASE WHEN COALESCE(pausa.pausada, 0) = 0 THEN 1 ELSE 0 END) AS previstas')

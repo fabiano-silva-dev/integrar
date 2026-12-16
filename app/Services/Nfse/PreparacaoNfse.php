@@ -224,7 +224,10 @@ class PreparacaoNfse
             if (! Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists()) {
                 throw ValidationException::withMessages(['nota.valor' => 'Habilite a preparação de NFS-e nas configurações da empresa.']);
             }
-            $existente = Nota::daEmpresa($empresa)->where('intencao', $intencao)->lockForUpdate()->first();
+            $existente = Nota::daEmpresa($empresa)->withTrashed()->where('intencao', $intencao)->lockForUpdate()->first();
+            if ($existente?->trashed()) {
+                throw ValidationException::withMessages(['nota' => 'Este rascunho foi excluído. Abra uma nova nota para continuar.']);
+            }
             if ($existente && $notaId === null) {
                 return $existente; // Uma intenção não pode criar duas notas.
             }
@@ -267,6 +270,25 @@ class PreparacaoNfse
             }
 
             return $registro->refresh();
+        });
+    }
+
+    public function excluirRascunho(int $empresaId, int $notaId, int $versao): void
+    {
+        abort_unless($this->podeEmitir(), 403);
+        $empresa = $this->empresa($empresaId);
+
+        DB::transaction(function () use ($empresa, $notaId, $versao) {
+            $this->bloquearEmpresa($empresa);
+            $nota = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
+            if ((int) $nota->versao !== $versao || ! $nota->podeExcluirRascunho()) {
+                throw ValidationException::withMessages(['nota' => 'Este rascunho mudou ou não pode ser excluído. Abra novamente para conferir.']);
+            }
+
+            app(HistoricoNfse::class)->registrar($empresa, 'excluir_rascunho', 'nfse_notas', $nota->id, [
+                'versao' => $nota->versao, 'rascunho_no_portal' => filled($nota->portal['idr'] ?? null),
+            ]);
+            $nota->delete();
         });
     }
 

@@ -1,6 +1,13 @@
 <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
     <h2 class="text-xl font-bold text-gray-800">{{ $notaId ? 'Nota #'.$notaId : 'Nova nota avulsa' }}</h2>
-    <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
+    <div class="flex flex-wrap items-center gap-4">
+        @if($notaSalva?->podeExcluirRascunho() && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+            <button type="button" wire:click="excluirRascunhoNota" wire:loading.attr="disabled"
+                wire:confirm="{{ filled($notaSalva->portal['idr'] ?? null) ? 'Excluir este rascunho do IntegraExpert? O rascunho salvo no Portal Nacional continuará lá. Esta ação não cancela uma NFS-e.' : 'Excluir este rascunho do IntegraExpert?' }}"
+                class="text-sm font-medium text-red-700 hover:underline disabled:opacity-50">Excluir rascunho</button>
+        @endif
+        <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
+    </div>
 </div>
 @if($resumoNota && $notaSalva)
     @php
