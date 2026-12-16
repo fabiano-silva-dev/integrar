@@ -5,6 +5,7 @@ import { runNoteSession } from '../src/portals/nfse-emissor/NoteSession.js';
 import { runWebNote, type NoteEvent, type NoteInput } from '../src/portals/nfse-emissor/NoteOperation.js';
 import {
     assertMunicipalitiesAvailable,
+    fillCompetence,
     fillReceiverAddress,
     issuePortalNote,
     NoteFailure,
@@ -566,6 +567,23 @@ test('indicador municipal respeita campo bloqueado, ausência e opções reais d
                     assert.equal(await page.locator('#' + id).inputValue(), scenario.expected, scenario.name);
             }
         }
+    } finally {
+        await browser.close();
+    }
+});
+
+test('preenche a competência no calendário nativo e no campo de texto', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    try {
+        const page = await browser.newPage();
+        await page.setContent('<input id="DataCompetencia" type="date">');
+        assert.equal(await fillCompetence(page, '2026-12-16'), true);
+        assert.equal(await page.locator('#DataCompetencia').inputValue(), '2026-12-16');
+        assert.equal(await fillCompetence(page, '2026-12-16'), false);
+        await page.setContent('<input id="DataCompetencia">');
+        assert.equal(await fillCompetence(page, '2026-12-16'), true);
+        assert.equal(await page.locator('#DataCompetencia').inputValue(), '16/12/2026');
+        assert.equal(await fillCompetence(page, '2026-12-16'), false);
     } finally {
         await browser.close();
     }

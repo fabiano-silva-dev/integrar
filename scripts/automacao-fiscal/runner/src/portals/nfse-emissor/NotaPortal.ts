@@ -151,6 +151,41 @@ export async function selectProviderMunicipalRegistration(
     if (options.length === 1) await select(page, id, options[0]!);
 }
 
+/** Competência em texto (dd/mm/aaaa) ou calendário nativo (aaaa-mm-dd). */
+export async function fillCompetence(page: Page, iso: string): Promise<boolean> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) throw new NoteFailure('PORTAL_REJECTED', 'DataCompetencia');
+    const field = page.locator('#DataCompetencia');
+    if (!(await field.count()) || !(await field.isVisible()))
+        throw new NoteFailure('PORTAL_REJECTED', 'DataCompetencia');
+    const br = iso.split('-').reverse().join('/');
+    const type = ((await field.getAttribute('type')) ?? '').toLowerCase();
+    const target = type === 'date' ? iso : br;
+    const current = await field.inputValue();
+    if (current === target || current === iso || current === br) return false;
+    if (!(await field.isEditable())) throw new NoteFailure('PORTAL_REJECTED', 'DataCompetencia');
+    try {
+        await field.fill(target);
+    } catch (error) {
+        const detail = error instanceof Error ? error.message : '';
+        if (target !== iso && /malformed value/i.test(detail)) await field.fill(iso);
+        else throw new NoteFailure('PORTAL_REJECTED', 'DataCompetencia');
+    }
+    await field.press('Tab');
+    const written = await field.inputValue();
+    if (written !== target && written !== iso && written !== br)
+        throw new NoteFailure('PORTAL_REJECTED', 'DataCompetencia');
+    return true;
+}
+
+async function dismissFutureIssuerNotice(page: Page): Promise<void> {
+    const box = page.locator('.jconfirm-box, [role="dialog"]').filter({
+        hasText: /tomador e intermedi[aá]rio n[aã]o est[aã]o dispon[ií]veis/i,
+    });
+    if (!(await box.first().isVisible().catch(() => false))) return;
+    const close = box.first().getByRole('button', { name: /^fechar$/i });
+    if (await close.count()) await close.click();
+}
+
 async function fill(page: Page, id: string, value: string): Promise<boolean> {
     const field = page.locator(`#${id}`);
     if (!(await field.count()) || !(await field.isVisible())) {
@@ -324,10 +359,13 @@ export async function savePortalNote(
     if (id) checkpoint(id);
     progress('pessoas');
     await waitForPeopleUpdate(page);
-    if (await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!)) await waitForPeopleUpdate(page);
-    if (await fill(page, 'DataCompetencia', note.competencia.split('-').reverse().join('/')))
+    // A pergunta de IBS/CBS saiu do topo em parte das emissões; o portal valida a ausência ao avançar.
+    const ibscbs = page.locator(`input[type="radio"][name="PreencherInfoIBSCBS"][value="${tax.ibscbs}"]`);
+    if ((await ibscbs.count()) && await radio(page, 'PreencherInfoIBSCBS', tax.ibscbs!))
         await waitForPeopleUpdate(page);
+    if (await fillCompetence(page, note.competencia)) await waitForPeopleUpdate(page);
     if (await radio(page, 'TipoEmitente', '1')) await waitForPeopleUpdate(page);
+    await dismissFutureIssuerNotice(page);
     if (note.snapshot.prestador.codigo_municipio_ibge && await select(
             page,
             'Prestador_EnderecoNacional_CodigoMunicipio',
