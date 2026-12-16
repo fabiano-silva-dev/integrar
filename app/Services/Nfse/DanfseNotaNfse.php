@@ -31,6 +31,8 @@ class DanfseNotaNfse
             $xml = $this->documentos->xml($prestador, $nota, $usuarioId);
         } catch (HttpExceptionInterface $e) {
             throw $e;
+        } catch (\App\Services\AutomacaoFiscal\Sefaz\NfseChaveNaoSuportadaException $e) {
+            abort(422, $e->getMessage());
         } catch (ValidationException | RuntimeException $e) {
             Log::warning('nfse.danfse.xml_indisponivel', ['nota_id' => $nota->id,
                 'empresa_id' => $prestador->id, 'tipo' => get_class($e)]);

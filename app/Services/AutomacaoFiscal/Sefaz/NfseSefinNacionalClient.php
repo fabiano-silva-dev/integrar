@@ -66,6 +66,37 @@ class NfseSefinNacionalClient
         return $base.'/nfse/'.$chave;
     }
 
+    public function baixarXmlNoAdn(string $chaveAcesso, string $cnpj, CertificadoDigital $certificado): string
+    {
+        $chave = $this->normalizarChave($chaveAcesso);
+        if (! preg_match('/^\d{14}$/D', $cnpj)) throw new RuntimeException('CNPJ de consulta ao ADN inválido.');
+        $nsu = 0;
+        // O NSU é do contribuinte consultado, não o NSU do certificado procurador.
+        for ($pagina = 0; $pagina < 20; $pagina++) {
+            $url = 'https://adn.nfse.gov.br/contribuintes/DFe/'.$nsu.'?'.http_build_query(['cnpjConsulta' => $cnpj, 'lote' => 'true']);
+            $raw = $this->getJson($url, $certificado);
+            $json = $this->decodificarJson($raw['body']);
+            if ($raw['http'] === 404 && ($json['StatusProcessamento'] ?? '') === 'NENHUM_DOCUMENTO_LOCALIZADO') break;
+            if ($raw['http'] !== 200 || ($json['StatusProcessamento'] ?? '') !== 'DOCUMENTOS_LOCALIZADOS'
+                || ! is_array($json['LoteDFe'] ?? null)) {
+                throw new RuntimeException('O ADN não permitiu recuperar o XML autorizado (HTTP '.$raw['http'].'). Confira a procuração para distribuição de documentos.');
+            }
+            $proximo = $nsu;
+            foreach ($json['LoteDFe'] as $documento) {
+                if (! is_array($documento)) throw new RuntimeException('O ADN retornou um documento inválido.');
+                $numero = (string) ($documento['NSU'] ?? '');
+                if (! ctype_digit($numero) || strlen($numero) > 18) throw new RuntimeException('O ADN retornou um NSU inválido.');
+                $proximo = max($proximo, (int) $numero);
+                if (($documento['ChaveAcesso'] ?? '') === $chave && ($documento['TipoDocumento'] ?? '') === 'NFSE') {
+                    return $this->decodificarXmlGzipBase64((string) ($documento['ArquivoXml'] ?? ''));
+                }
+            }
+            if ($proximo <= $nsu) break;
+            $nsu = $proximo;
+        }
+        throw new RuntimeException('A nota está emitida, mas o XML não foi localizado na distribuição do ADN. A disponibilização pode estar pendente; tente novamente mais tarde.');
+    }
+
     public function normalizarChave(string $chaveAcesso): string
     {
         $chave = strtoupper(preg_replace('/\s+/', '', trim($chaveAcesso)));
@@ -88,7 +119,7 @@ class NfseSefinNacionalClient
             throw new RuntimeException('Sefin Nacional: nfseXmlGZipB64 inválido.');
         }
 
-        $xml = str_starts_with(ltrim($bin), '<') ? $bin : @gzdecode($bin);
+        $xml = str_starts_with(ltrim($bin), '<') ? $bin : @gzdecode($bin, 8388608);
         if (! is_string($xml) || $xml === '' || ! str_contains($xml, '<')) {
             throw new RuntimeException('Sefin Nacional: não foi possível descompactar o XML da NFS-e.');
         }
@@ -99,6 +130,10 @@ class NfseSefinNacionalClient
     public function interpretarRespostaHttp(int $http, string $body, string $chaveEsperada = ''): string
     {
         $json = $this->decodificarJson($body);
+
+        if ($http === 400 && ($json['erro']['codigo'] ?? null) === 'E2406') {
+            throw new NfseChaveNaoSuportadaException;
+        }
 
         if ($http === 401) {
             throw new RuntimeException('Sefin Nacional: certificado de cliente não aceito (HTTP 401).');
@@ -137,7 +172,7 @@ class NfseSefinNacionalClient
     /**
      * @return array{http: int, body: string}
      */
-    private function getJson(string $url, CertificadoDigital $certificado, bool $diagnostico = false): array
+    protected function getJson(string $url, CertificadoDigital $certificado, bool $diagnostico = false): array
     {
         try {
             $mtls = $this->certificados->materializarCredenciaisMtls($certificado);
@@ -156,6 +191,7 @@ class NfseSefinNacionalClient
 
             curl_setopt_array($ch, [
                 CURLOPT_HTTPGET => true,
+                CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_HTTPHEADER => [
                     'Accept: application/json',

@@ -115,4 +115,22 @@ class NfseDocumentosAutorizadosTenantTest extends TestCase
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('abrirNota', $this->nota->id)
             ->assertSee('Importar XML autorizado')->assertSee(route('nfse.notas.xml', [$this->empresa->id, $this->nota->id]));
     }
+    public function test_falha_e2406_mostra_orientacao_nos_dois_downloads(): void
+    {
+        $this->mock(\App\Services\Nfse\DocumentosAutorizadosNfse::class)->shouldReceive('xml')->twice()
+            ->andThrow(new \App\Services\AutomacaoFiscal\Sefaz\NfseChaveNaoSuportadaException);
+        $this->mock(\App\Services\AutomacaoFiscal\NfseDanfseGenerator::class)->shouldNotReceive('gerarPdf');
+        foreach (['nfse.notas.xml', 'nfse.notas.danfse'] as $route) {
+            $this->get(route($route, [$this->empresa->id, $this->nota->id]))->assertStatus(422)
+                ->assertSee('E2406')->assertSee('Importe o XML original autorizado')
+                ->assertSee('para importar o XML autorizado')->assertDontSee('Oops!');
+        }
+    }
+
+    public function test_atalho_da_falha_abre_a_nota_correta(): void
+    {
+        Livewire::withQueryParams(['aba' => 'notas', 'nota' => (string) $this->nota->id])
+            ->test(CentralEmissao::class)->assertSet('notaId', $this->nota->id)->assertSee('Importar XML autorizado');
+    }
+
 }

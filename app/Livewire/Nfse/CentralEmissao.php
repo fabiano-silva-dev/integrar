@@ -249,6 +249,10 @@ class CentralEmissao extends Component
                 $this->situacaoInicial = 'em_lote';
             }
         }
+        $notaInicial = request()->query('nota');
+        if ($this->empresaId && $aba === 'notas' && is_string($notaInicial) && ctype_digit($notaInicial)) {
+            $this->abrirNota((int) $notaInicial);
+        }
     }
 
     private function empresa(): Empresa

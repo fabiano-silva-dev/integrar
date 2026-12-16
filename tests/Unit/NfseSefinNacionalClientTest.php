@@ -65,6 +65,53 @@ class NfseSefinNacionalClientTest extends TestCase
         $this->assertStringContainsString($chave, $ret);
     }
 
+    public function test_e2406_nao_e_reportado_como_certificado_invalido(): void
+    {
+        $this->expectException(\App\Services\AutomacaoFiscal\Sefaz\NfseChaveNaoSuportadaException::class);
+        $this->expectExceptionMessage('Importe o XML original autorizado');
+        $this->client->interpretarRespostaHttp(400, json_encode(['erro' => ['codigo' => 'E2406']]));
+    }
+
+    public function test_distribuicao_adn_pagina_por_nsu_e_preserva_chave_alfanumerica(): void
+    {
+        $cert = new \App\Models\CertificadoDigital;
+        $client = $this->getMockBuilder(NfseSefinNacionalClient::class)
+            ->setConstructorArgs([$this->createMock(CertificadoDigitalService::class)])->onlyMethods(['getJson'])->getMock();
+        $key = str_repeat('1', 45).'D0KS3';
+        $xml = '<NFSe>XML original</NFSe>';
+        $urls = [];
+        $client->expects($this->exactly(2))->method('getJson')->willReturnCallback(function ($url) use (&$urls, $key, $xml) {
+            $urls[] = $url;
+            return ['http' => 200, 'body' => json_encode(['StatusProcessamento' => 'DOCUMENTOS_LOCALIZADOS', 'LoteDFe' => [
+                ['NSU' => count($urls), 'ChaveAcesso' => count($urls) === 1 ? str_repeat('2', 50) : $key,
+                    'TipoDocumento' => 'NFSE', 'ArquivoXml' => base64_encode(gzencode($xml))],
+            ]])];
+        });
+        $this->assertSame($xml, $client->baixarXmlNoAdn($key, '11222333000181', $cert));
+        $this->assertStringContainsString('/DFe/0?cnpjConsulta=11222333000181&lote=true', $urls[0]);
+        $this->assertStringContainsString('/DFe/1?', $urls[1]);
+    }
+
+    public function test_distribuicao_adn_recusa_falta_de_procuracao(): void
+    {
+        $client = $this->getMockBuilder(NfseSefinNacionalClient::class)
+            ->setConstructorArgs([$this->createMock(CertificadoDigitalService::class)])->onlyMethods(['getJson'])->getMock();
+        $client->expects($this->once())->method('getJson')->willReturn(['http' => 403, 'body' => '{}']);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('procuração');
+        $client->baixarXmlNoAdn(str_repeat('1', 45).'D0KS3', '11222333000181', new \App\Models\CertificadoDigital);
+    }
+
+    public function test_distribuicao_adn_nao_localizada_nao_e_tratada_como_nota_nao_emitida(): void
+    {
+        $client = $this->getMockBuilder(NfseSefinNacionalClient::class)
+            ->setConstructorArgs([$this->createMock(CertificadoDigitalService::class)])->onlyMethods(['getJson'])->getMock();
+        $client->expects($this->once())->method('getJson')->willReturn(['http' => 404, 'body' => json_encode(['StatusProcessamento' => 'NENHUM_DOCUMENTO_LOCALIZADO'])]);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('A nota está emitida');
+        $client->baixarXmlNoAdn(str_repeat('1', 45).'D0KS3', '11222333000181', new \App\Models\CertificadoDigital);
+    }
+
     public function test_interpretar_403(): void
     {
         $this->expectException(RuntimeException::class);

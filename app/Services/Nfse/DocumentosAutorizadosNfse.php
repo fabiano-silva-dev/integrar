@@ -87,8 +87,15 @@ class DocumentosAutorizadosNfse
             if (! $acesso?->certificado_digital_id) throw new RuntimeException('Importe o XML autorizado ou configure um certificado para recuperá-lo pela Sefin.');
             $certificado = CertificadoDigital::withoutGlobalScope('operadora')->where('empresa_operadora_id', $empresa->empresa_operadora_id)
                 ->findOrFail($acesso->certificado_digital_id);
-            $xml = app(NfseSefinNacionalClient::class)->baixarXmlPorChave($nota->portal['chave'], $certificado);
-            $this->guardarOriginal($empresa, $nota, $xml, 'sefin', $usuarioId);
+            $cliente = app(NfseSefinNacionalClient::class);
+            $origem = 'sefin';
+            try {
+                $xml = $cliente->baixarXmlPorChave($nota->portal['chave'], $certificado);
+            } catch (\App\Services\AutomacaoFiscal\Sefaz\NfseChaveNaoSuportadaException) {
+                $xml = $cliente->baixarXmlNoAdn($nota->portal['chave'], preg_replace('/\D/', '', $empresa->cnpj), $certificado);
+                $origem = 'adn';
+            }
+            $this->guardarOriginal($empresa, $nota, $xml, $origem, $usuarioId);
         }
         $xml = Storage::disk('local')->get($path);
         $this->validar($empresa, $nota, $xml, $usuarioId);
