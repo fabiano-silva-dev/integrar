@@ -207,6 +207,13 @@ class NfseSefinNacionalClient
 
             $body = curl_exec($ch);
             $errno = curl_errno($ch);
+            // Somente consultas GET: uma reconexão quando o servidor encerra o socket.
+            // Este cliente não transmite DPS nem repete comandos de emissão.
+            if ($body === false && in_array($errno, [CURLE_RECV_ERROR, CURLE_GOT_NOTHING], true)) {
+                curl_setopt($ch, CURLOPT_FRESH_CONNECT, true);
+                $body = curl_exec($ch);
+                $errno = curl_errno($ch);
+            }
             $error = curl_error($ch);
             $http = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
             curl_close($ch);
