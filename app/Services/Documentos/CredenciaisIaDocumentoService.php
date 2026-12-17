@@ -7,7 +7,7 @@ use App\Models\Documentos\ConfiguracaoIaDocumento;
 class CredenciaisIaDocumentoService
 {
     /**
-     * @return array{gemini: string, groq: string, llama_cloud: string}
+     * @return array{claude: string, gemini: string, groq: string, llama_cloud: string}
      */
     public function credenciais(?int $operadoraId = null): array
     {
@@ -16,6 +16,7 @@ class CredenciaisIaDocumentoService
             : ConfiguracaoIaDocumento::daOperadora();
 
         return [
+            'claude' => trim((string) ($cfg?->claude_api_key ?? '')),
             'gemini' => $this->primeiroPreenchido(
                 $cfg?->gemini_api_key,
                 (string) config('documentos.ia.gemini_api_key', ''),
@@ -32,13 +33,14 @@ class CredenciaisIaDocumentoService
     }
 
     /**
-     * @return array{gemini: bool, groq: bool, llama_cloud: bool}
+     * @return array{claude: bool, gemini: bool, groq: bool, llama_cloud: bool}
      */
     public function status(?int $operadoraId = null): array
     {
         $chaves = $this->credenciais($operadoraId);
 
         return [
+            'claude' => $chaves['claude'] !== '',
             'gemini' => $chaves['gemini'] !== '',
             'groq' => $chaves['groq'] !== '',
             'llama_cloud' => $chaves['llama_cloud'] !== '',
@@ -50,6 +52,7 @@ class CredenciaisIaDocumentoService
         string $gemini,
         string $groq,
         string $llamaCloud,
+        string $claude = '',
     ): ConfiguracaoIaDocumento {
         $existente = ConfiguracaoIaDocumento::daOperadora($operadoraId);
 
@@ -60,6 +63,7 @@ class CredenciaisIaDocumentoService
         return ConfiguracaoIaDocumento::withoutGlobalScope('operadora')->updateOrCreate(
             ['empresa_operadora_id' => $operadoraId],
             [
+                'claude_api_key' => $claude !== '' ? $claude : $existente?->claude_api_key,
                 'gemini_api_key' => $geminiFinal !== '' ? $geminiFinal : null,
                 'groq_api_key' => $groqFinal !== '' ? $groqFinal : null,
                 'llama_cloud_api_key' => $llamaFinal !== '' ? $llamaFinal : null,

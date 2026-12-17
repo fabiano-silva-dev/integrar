@@ -14,6 +14,11 @@ class ConfiguracaoIaDocumentos extends Component
 
     protected $layout = 'components.layouts.app';
 
+    public string $claudeApiKey = '';
+
+    /** @var array{ok: bool, mensagem: string}|null */
+    public ?array $testeClaude = null;
+
     public string $geminiApiKey = '';
 
     public string $groqApiKey = '';
@@ -36,6 +41,13 @@ class ConfiguracaoIaDocumentos extends Component
         $this->garantirAcessoDocumentos();
     }
 
+    public function testarClaude(CredenciaisIaDocumentoService $credenciais, TestarCredencialIaDocumentoService $teste): void
+    {
+        $this->garantirAcessoDocumentos();
+        $this->validate(['claudeApiKey' => 'nullable|string|max:500']);
+        $this->testeClaude = $this->executarTeste('claude', $this->claudeApiKey, $credenciais, $teste);
+    }
+
     public function testarGemini(CredenciaisIaDocumentoService $credenciais, TestarCredencialIaDocumentoService $teste): void
     {
         $this->testeGemini = $this->executarTeste('gemini', $this->geminiApiKey, $credenciais, $teste);
@@ -55,6 +67,7 @@ class ConfiguracaoIaDocumentos extends Component
     {
         $this->garantirAcessoDocumentos();
         $this->erro = null;
+        $this->testeClaude = null;
         $this->testeGemini = null;
         $this->testeGroq = null;
         $this->testeLlama = null;
@@ -64,6 +77,7 @@ class ConfiguracaoIaDocumentos extends Component
         }
 
         $this->validate([
+            'claudeApiKey' => 'nullable|string|max:500',
             'geminiApiKey' => 'nullable|string|max:500',
             'groqApiKey' => 'nullable|string|max:500',
             'llamaCloudApiKey' => 'nullable|string|max:500',
@@ -75,19 +89,22 @@ class ConfiguracaoIaDocumentos extends Component
                 trim($this->geminiApiKey),
                 trim($this->groqApiKey),
                 trim($this->llamaCloudApiKey),
+                trim($this->claudeApiKey),
             );
+            $this->claudeApiKey = '';
             $this->geminiApiKey = '';
             $this->groqApiKey = '';
             $this->llamaCloudApiKey = '';
             session()->flash('message', 'Chaves de leitura de documentos salvas.');
         } catch (\Throwable $exception) {
-            $this->erro = $exception->getMessage();
+            $this->erro = 'Não foi possível salvar as chaves.';
+            $this->claudeApiKey = '';
         }
     }
 
     public function render(CredenciaisIaDocumentoService $credenciais)
     {
-        $status = ['gemini' => false, 'groq' => false, 'llama_cloud' => false];
+        $status = ['claude' => false, 'gemini' => false, 'groq' => false, 'llama_cloud' => false];
         $cfg = null;
 
         if (! $this->precisaSelecionarEscritorio() && OperadoraContext::id()) {

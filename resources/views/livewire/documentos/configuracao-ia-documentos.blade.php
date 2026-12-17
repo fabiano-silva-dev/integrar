@@ -25,10 +25,29 @@
                         <p class="mt-1 mb-6 text-sm text-gray-500">
                             XML, DANFE e extrato de banco conhecido o sistema identifica sozinho.
                             As chaves abaixo entram só no que restar: foto, PDF escaneado e documentos sem layout conhecido.
-                            Groq e LlamaParse podem ficar em branco.
+                            Claude é prioritário quando configurado. Gemini e Groq são alternativas; LlamaParse continua como apoio de extração.
                         </p>
 
                         <div class="space-y-3 mb-6 text-sm">
+                            <div class="rounded-lg border border-gray-200 px-3 py-2 flex items-center justify-between gap-3">
+                                <div>
+                                    <div class="text-gray-500">Claude (principal)</div>
+                                    <div class="font-semibold {{ $status['claude'] ? 'text-green-700' : 'text-gray-400' }}">
+                                        {{ $status['claude'] ? 'Informado' : 'Faltando' }}
+                                    </div>
+                                    @if ($testeClaude)
+                                        <p class="text-xs mt-1 {{ $testeClaude['ok'] ? 'text-green-700' : 'text-red-600' }}">{{ $testeClaude['mensagem'] }}</p>
+                                    @endif
+                                </div>
+                                <button type="button"
+                                        wire:click="testarClaude"
+                                        wire:loading.attr="disabled"
+                                        wire:target="testarClaude"
+                                        class="shrink-0 h-10 px-4 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800 text-sm font-semibold">
+                                    <span wire:loading.remove wire:target="testarClaude">Testar</span>
+                                    <span wire:loading wire:target="testarClaude">Testando...</span>
+                                </button>
+                            </div>
                             <div class="rounded-lg border border-gray-200 px-3 py-2 flex items-center justify-between gap-3">
                                 <div>
                                     <div class="text-gray-500">Gemini</div>
@@ -95,12 +114,34 @@
                         <form wire:submit="salvar" class="space-y-4">
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">
+                                    Claude
+                                    @if ($status['claude'])
+                                        <span class="font-normal text-gray-500">(deixe em branco para manter a atual)</span>
+                                    @endif
+                                </label>
+                                <p class="text-xs text-gray-500 mt-0.5 mb-1">Provedor principal para leitura de fotos, PDFs e textos. Chave da Anthropic.</p>
+                                <input type="password"
+                                       wire:model="claudeApiKey"
+                                       autocomplete="off"
+                                       autocorrect="off"
+                                       autocapitalize="off"
+                                       spellcheck="false"
+                                       data-lpignore="true"
+                                       data-1p-ignore="true"
+                                       data-form-type="other"
+                                       class="mt-1 w-full border-gray-300 rounded-md"
+                                       style="-webkit-text-security: disc; text-security: disc;">
+                                @error('claudeApiKey') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700">
                                     Gemini
                                     @if ($status['gemini'])
                                         <span class="font-normal text-gray-500">(deixe em branco para manter a atual)</span>
                                     @endif
                                 </label>
-                                <p class="text-xs text-gray-500 mt-0.5 mb-1">Lê fotos de comprovante e DANFE. Chave do Google AI Studio.</p>
+                                <p class="text-xs text-gray-500 mt-0.5 mb-1">Alternativa para leitura de fotos e PDFs. Chave do Google AI Studio.</p>
                                 <input type="text"
                                        wire:model="geminiApiKey"
                                        autocomplete="off"
@@ -122,7 +163,7 @@
                                         <span class="font-normal text-gray-500">(deixe em branco para manter a atual)</span>
                                     @endif
                                 </label>
-                                <p class="text-xs text-gray-500 mt-0.5 mb-1">Reserva quando a cota do Gemini acaba. Crie em console.groq.com.</p>
+                                <p class="text-xs text-gray-500 mt-0.5 mb-1">Alternativa quando os provedores anteriores falham. Crie em console.groq.com.</p>
                                 <input type="text"
                                        wire:model="groqApiKey"
                                        autocomplete="off"

@@ -16,6 +16,7 @@ class TestarCredencialIaDocumentoService
 
         if ($chave === '') {
             $nome = match ($provedor) {
+                'claude' => 'Claude',
                 'gemini' => 'Gemini',
                 'groq' => 'Groq',
                 'llama_cloud' => 'LlamaParse',
@@ -26,11 +27,43 @@ class TestarCredencialIaDocumentoService
         }
 
         return match ($provedor) {
+            'claude' => $this->testarClaude($chave),
             'gemini' => $this->testarGemini($chave),
             'groq' => $this->testarGroq($chave),
             'llama_cloud' => $this->testarLlamaParse($chave),
             default => ['ok' => false, 'mensagem' => 'Provedor desconhecido.'],
         };
+    }
+
+    /**
+     * @return array{ok: bool, mensagem: string}
+     */
+    private function testarClaude(string $chave): array
+    {
+        try {
+            $claude = app(ClaudeDocumentoService::class);
+            $modelo = (string) config('documentos.ia.claude_modelos.0');
+            $response = $claude->requisicao($chave, 25)->post('https://api.anthropic.com/v1/messages', [
+                'model' => $modelo,
+                'max_tokens' => 1024,
+                'messages' => [['role' => 'user', 'content' => 'Responda apenas OK.']],
+            ]);
+            if ($claude->texto($response) !== null) {
+                return ['ok' => true, 'mensagem' => 'Claude respondeu ao teste.'];
+            }
+
+            $mensagem = match ($response->status()) {
+                401, 403 => 'Chave do Claude inválida ou sem permissão.',
+                402 => 'Verifique os créditos na Anthropic.',
+                429 => 'Limite de requisições ou consumo do Claude atingido.',
+                400, 404 => 'Verifique créditos, modelo e acesso na Anthropic.',
+                default => 'Claude não retornou uma resposta utilizável.',
+            };
+
+            return ['ok' => false, 'mensagem' => $mensagem];
+        } catch (\Throwable) {
+            return ['ok' => false, 'mensagem' => 'Não foi possível conectar ao Claude.'];
+        }
     }
 
     /**

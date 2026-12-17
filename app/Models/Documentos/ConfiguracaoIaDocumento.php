@@ -13,6 +13,7 @@ class ConfiguracaoIaDocumento extends Model
 
     protected $fillable = [
         'empresa_operadora_id',
+        'claude_api_key',
         'gemini_api_key',
         'groq_api_key',
         'llama_cloud_api_key',
@@ -20,6 +21,7 @@ class ConfiguracaoIaDocumento extends Model
     ];
 
     protected $hidden = [
+        'claude_api_key',
         'gemini_api_key',
         'groq_api_key',
         'llama_cloud_api_key',
@@ -28,6 +30,7 @@ class ConfiguracaoIaDocumento extends Model
     protected function casts(): array
     {
         return [
+            'claude_api_key' => 'encrypted',
             'gemini_api_key' => 'encrypted',
             'groq_api_key' => 'encrypted',
             'llama_cloud_api_key' => 'encrypted',

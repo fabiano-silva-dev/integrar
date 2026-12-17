@@ -15,6 +15,7 @@ return [
         ],
     ],
     'ia' => [
+        'claude_modelos' => [env('CLAUDE_MODEL', 'claude-sonnet-5-5')],
         'gemini_api_key' => env('GEMINI_API_KEY', ''),
         'groq_api_key' => env('GROQ_API_KEY', ''),
         'llama_cloud_api_key' => env('LLAMA_CLOUD_API_KEY', ''),

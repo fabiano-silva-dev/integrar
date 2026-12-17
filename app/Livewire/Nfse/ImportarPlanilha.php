@@ -1215,7 +1215,7 @@ class ImportarPlanilha extends Component
         $historico = Importacao::daEmpresa($empresa)->latest('id')->limit(20)->get();
         $detalhe = $this->historicoId ? Importacao::daEmpresa($empresa)->findOrFail($this->historicoId) : null;
         $gradeFiscal = $this->gradeFiscal($empresa, $servicos);
-        $ia = ['gemini' => false, 'groq' => false];
+        $ia = ['claude' => false, 'gemini' => false, 'groq' => false];
         if ($this->enderecos) {
             try {
                 $ia = app(\App\Services\Documentos\CredenciaisIaDocumentoService::class)->status((int) $empresa->empresa_operadora_id);

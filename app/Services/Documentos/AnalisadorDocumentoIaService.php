@@ -38,6 +38,42 @@ class AnalisadorDocumentoIaService
             'resposta' => null,
         ];
 
+        if (($chaves['claude'] ?? '') !== '') {
+            $modelo = (string) config('documentos.ia.claude_modelos.0');
+            $claude = app(ClaudeDocumentoService::class);
+            $anexos = [];
+            $mimeClaude = $ehPdf ? 'application/pdf' : strtolower($mime);
+            $suportado = $ehPdf || in_array($mimeClaude, ['image/jpeg', 'image/png', 'image/gif', 'image/webp'], true);
+            if ($suportado && strlen($conteudo) <= 20 * 1024 * 1024) {
+                $anexos[] = ['type' => $ehPdf ? 'document' : 'image', 'source' => [
+                    'type' => 'base64', 'media_type' => $mimeClaude, 'data' => base64_encode($conteudo),
+                ]];
+            }
+            if ($modelo !== '' && ($anexos !== [] || trim((string) $textoExtraido) !== '')) {
+                // Cache de quota separado por escritório e credencial, sem guardar a chave.
+                $quota = 'claude:'.$operadoraId.':'.hash('sha256', $chaves['claude']).':'.$modelo;
+                if (! $this->esgotado($quota)) {
+                    try {
+                        $response = $claude->enviar($chaves['claude'], $modelo, $prompt, $anexos);
+                        if (! $this->marcarSeEsgotado($quota, $response)) {
+                            $texto = $claude->texto($response);
+                            if ($texto !== null) {
+                                $ultimo['origem'] = 'ia_claude';
+                                $ultimo['modelo'] = $modelo;
+                                $ultimo['resposta'] = $texto;
+                                $ultimo['saida'] = $this->parseJson($texto);
+                                if ($ultimo['saida'] !== null) {
+                                    return $ultimo;
+                                }
+                            }
+                        }
+                    } catch (\Throwable) {
+                        Log::warning('Claude: falha ao analisar documento.', ['modelo' => $modelo]);
+                    }
+                }
+            }
+        }
+
         if ($chaves['gemini'] !== '') {
             foreach ((array) config('documentos.ia.gemini_modelos', []) as $modelo) {
                 if (! is_string($modelo) || $this->esgotado('gemini:'.$modelo)) {

@@ -92,6 +92,7 @@
                                                     'pdf_fiscal' => 'PDF fiscal',
                                                     'pdf_extrato' => 'Extrato',
                                                     'llamaparse' => 'PDF escaneado',
+                                                    'ia_claude' => 'Claude / leitura automática',
                                                     'ia_gemini' => 'Foto / leitura automática',
                                                     'ia_groq' => 'Foto / leitura automática',
                                                     'ofx' => 'OFX',

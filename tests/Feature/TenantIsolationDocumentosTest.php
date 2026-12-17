@@ -123,15 +123,23 @@ class TenantIsolationDocumentosTest extends TestCase
 
         \Livewire\Livewire::test(\App\Livewire\Documentos\ConfiguracaoIaDocumentos::class)
             ->assertSee('Leitura automática')
+            ->set('claudeApiKey', 'chave-claude-escritorio-a')
             ->set('geminiApiKey', 'chave-gemini-escritorio-a')
             ->call('salvar')
             ->assertHasNoErrors();
 
+        $this->assertTrue($credenciais->status($opA->id)['claude']);
+        $this->assertFalse($credenciais->status($opB->id)['claude']);
+        $cfg = \App\Models\Documentos\ConfiguracaoIaDocumento::daOperadora($opA->id);
+        $this->assertSame('chave-claude-escritorio-a', $cfg->claude_api_key);
+        $this->assertNotSame('chave-claude-escritorio-a', $cfg->getRawOriginal('claude_api_key'));
+        $this->assertArrayNotHasKey('claude_api_key', $cfg->toArray());
         $this->assertTrue($credenciais->status($opA->id)['gemini']);
         $this->assertFalse($credenciais->status($opB->id)['gemini']);
 
         $this->actingAs($userB);
 
+        $this->assertFalse($credenciais->status()['claude']);
         $this->assertFalse($credenciais->status()['gemini']);
         $this->assertNull(\App\Models\Documentos\ConfiguracaoIaDocumento::daOperadora());
         $this->get(route('documentos.ia'))
