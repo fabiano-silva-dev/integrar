@@ -1,6 +1,6 @@
 <div class="mt-6 space-y-4">
     @if(count($enderecosProcessados) >= count($enderecos) || $linhaEdicao !== null)
-        @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresaId, 'alvos'=>'arquivo,_finishUpload,detectarColunas,lerCabecalho,layoutId,config.aba,refazerMapeamentoIa,tentarNovamenteEnderecos,reprocessarPendencias,conferir,cadastrarTomadores,importar,localizarCepEdicao,consultarCepEdicao', 'titulo'=>'Processando planilha', 'inicial'=>'Recebendo e conferindo as informações', 'orientacao'=>'Aguarde. A planilha ficará disponível para conferência assim que esta etapa terminar.'])
+        @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresaId, 'alvos'=>'arquivo,_finishUpload,detectarColunas,lerCabecalho,layoutId,config.aba,refazerMapeamentoIa,tentarNovamenteEnderecos,reprocessarPendencias,revisarPlanilha,salvarEnderecosRevisao,conferir,cadastrarTomadores,importar,localizarCepEdicao,consultarCepEdicao', 'titulo'=>'Processando planilha', 'inicial'=>'Recebendo e conferindo as informações', 'orientacao'=>'Aguarde. A planilha ficará disponível para conferência assim que esta etapa terminar.'])
     @else
         <div x-data="{ aberto: true }" class="mt-3" wire:key="andamento-enderecos-{{ $uploadVersao }}">
             <button type="button" x-show="!aberto" @click="aberto = true" class="text-blue-700">Acompanhar processamento de endereços</button>
@@ -17,7 +17,13 @@
             </div>
         </div>
     @endif
-    @if($reprocessamentoId !== null)
+    @if($revisaoCadastral)
+        <div class="border border-blue-200 bg-blue-50 rounded-lg p-4">
+            <h2 class="text-2xl font-bold text-gray-800">Revisar planilha #{{ $reprocessamentoId }} · Endereços dos tomadores</h2>
+            <p class="text-sm mt-2">Competência: {{ $competencia }} · {{ count($amostra) }} linhas da planilha, incluindo {{ count($linhasProtegidas) }} já processadas.</p>
+            <p class="text-sm font-medium mt-2">Revisão exclusivamente cadastral. Nenhuma nota será gerada, reemitida ou alterada.</p>
+        </div>
+    @elseif($reprocessamentoId !== null)
         <div class="border rounded-lg p-4">
             <h2 class="text-2xl font-bold text-gray-800">Reprocessar pendências da importação #{{ $reprocessamentoId }}</h2>
             <p class="text-sm mt-2">Competência: {{ $competencia }} · {{ count($linhasProtegidas) }} linhas já aproveitadas e protegidas contra duplicidade.</p>
@@ -59,7 +65,7 @@
             @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
         </div>
     @endif
-    @if($arquivo || $reprocessamentoId !== null)
+    @if(($arquivo || $reprocessamentoId !== null) && !$revisaoCadastral)
         <div class="border rounded-lg p-3 {{ $colunas ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50' }}">
             <div class="flex flex-wrap gap-x-5 gap-y-2 items-center text-sm">
                 <strong class="text-gray-800">{{ $colunas ? 'Colunas reconhecidas automaticamente' : 'Configuração da leitura' }}</strong>
@@ -104,6 +110,7 @@
         </div>
     @endif
     @if($colunas)
+        @unless($revisaoCadastral)
         <section class="border border-gray-200 rounded-lg p-4">
             <div class="flex flex-wrap justify-between items-center gap-2">
                 <h3 class="font-semibold text-gray-800">Mapeamento de colunas</h3>
@@ -158,13 +165,41 @@
                 </details>
             </fieldset>
         </section>
+        @endunless
         <section class="border border-gray-200 rounded-lg p-4">
             <div class="flex flex-wrap justify-between items-center gap-2">
-                <h3 class="font-semibold text-gray-800">Prévia completa da planilha</h3>
+                <h3 class="font-semibold text-gray-800">{{ $revisaoCadastral ? 'Conferência de endereços dos tomadores' : 'Prévia completa da planilha' }}</h3>
                 <span class="text-sm text-gray-600">{{ count($amostra) }} linhas · {{ count($ajustes) }} ajustadas</span>
             </div>
-            <p class="text-sm text-gray-600 mt-1">Todos os campos de endereço e serviço ficam separados para conferência. Use Editar para corrigir os dados. O arquivo original permanece intacto.</p>
+            @if($revisaoCadastral)
+                <div class="flex flex-wrap items-center gap-3 mt-3">
+                    <label class="text-sm">Exibir
+                        <select wire:model.live="filtroRevisao" class="rounded-md border-gray-300 text-sm">
+                            <option value="todos">Todas as linhas</option>
+                            <option value="incompletos">Endereço incompleto / pendência cadastral</option>
+                            <option value="divergentes">Endereços divergentes</option>
+                            <option value="pendencias">Pendências de geração</option>
+                        </select>
+                    </label>
+                    <span class="text-sm text-gray-600">{{ count($gradeVisivel) }} de {{ count($gradeFiscal) }} linhas</span>
+                </div>
+            @else
+                <p class="text-sm text-gray-600 mt-1">Todos os campos de endereço e serviço ficam separados para conferência. Use Editar para corrigir os dados. O arquivo original permanece intacto.</p>
+            @endif
             @if($ignoradas)<p class="text-sm text-gray-600 mt-2">Linhas de totalização identificadas e excluídas: {{ implode(', ', $ignoradas) }}.</p>@endif
+            @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+                <div class="mt-3" @if($buscaNfseAtiva) wire:poll.3s="atualizarProgressoEnderecos" @endif>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" wire:click="buscarEnderecosNfse" wire:loading.attr="disabled"
+                            @disabled(!$quantidadeBuscaNfse || $buscaNfseAtiva || $linhaEdicao !== null || count($enderecosProcessados)<count($enderecos))
+                            class="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">Buscar endereços via NFS-e ({{ $quantidadeBuscaNfse }})</button>
+                        <p class="text-sm text-gray-600">Consulta pelo CPF/CNPJ dos tomadores desta planilha.</p>
+                    </div>
+                    @if($progressoEnderecos)
+                        @include('livewire.nfse.partials.modal-enderecos-nfse')
+                    @endif
+                </div>
+            @endif
             @if($enderecos)
                 <div @if(count($enderecosProcessados)<count($enderecos) && $linhaEdicao === null) wire:poll.8s="completarEnderecos" @endif class="mt-3 p-3 rounded-md border border-blue-200 bg-blue-50 text-sm">
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -182,6 +217,44 @@
                     <p wire:loading wire:target="completarEnderecos,tentarNovamenteEnderecos,arquivo" role="status" class="mt-2 text-blue-800">Consultando CEP e interpretando endereços...</p>
                 </div>
             @endif
+            @if($revisaoCadastral)
+                <div class="overflow-auto max-h-[42rem] mt-3 border border-gray-200 rounded-md">
+                    <table class="min-w-full divide-y divide-gray-200 text-sm">
+                        <thead class="sticky top-0 bg-gray-100 z-10"><tr>
+                            <th class="text-left p-2">Linha / nota</th><th class="text-left p-2">Tomador</th>
+                            <th class="text-left p-2">Endereço no cadastro</th><th class="text-left p-2">Endereço original da planilha</th>
+                            <th class="text-left p-2">Endereço sugerido</th><th class="text-left p-2">Situação / ação</th>
+                        </tr></thead>
+                        <tbody class="divide-y divide-gray-100">
+                            @forelse($gradeVisivel as $numero => $linha)
+                                <tr wire:key="revisao-endereco-{{ $numero }}">
+                                    <td class="p-2 align-top">{{ $numero }}<p class="text-gray-600">{{ $linha['nota_gerada'] ? 'Nota já gerada' : 'Pendente' }}</p><p>{{ $linha['valor_formatado'] ?? $linha['valor'] }}</p></td>
+                                    <td class="p-2 align-top"><strong>{{ $linha['nome'] ?: '—' }}</strong><p class="text-gray-600">{{ $linha['documento'] }}</p></td>
+                                    @foreach(['endereco_atual','endereco_original','proposta_endereco'] as $campo)
+                                        <td class="p-2 align-top">
+                                            @if(is_array($linha[$campo]))
+                                                @php($end = $linha[$campo])
+                                                @if(array_filter($end))
+                                                    {{ implode(', ', array_filter([$end['logradouro'] ?? '', $end['numero'] ?? '', $end['complemento'] ?? ''])) }}
+                                                    <p>{{ $end['bairro'] ?? '' }}</p><p>{{ implode(' / ', array_filter([$end['municipio'] ?? '', $end['uf'] ?? ''])) }} · {{ $end['cep'] ?? '' }}</p>
+                                                @else<span class="text-gray-600">Não preenchido</span>@endif
+                                            @else{{ $linha[$campo] ?: 'Não informado' }}@endif
+                                        </td>
+                                    @endforeach
+                                    <td class="p-2 align-top">
+                                        <p class="{{ $linha['situacao_endereco'] === 'completo' ? 'text-green-700' : 'text-red-700' }}">{{ match($linha['situacao_endereco']) {'completo'=>'Completo', 'incompleto'=>'Incompleto', 'divergente'=>'Divergente', default=>'Sem cadastro'} }}</p>
+                                        @if($linha['identidade_divergente'])<p class="text-red-700">Tomador da nota diverge da planilha.</p>
+                                        @elseif($linha['existente'] && $linha['ativo'])
+                                            <button type="button" wire:click="editarLinha({{ $numero }})" wire:loading.attr="disabled" @disabled($buscaNfseAtiva || count($enderecosProcessados)<count($enderecos)) class="text-blue-700 font-medium">Corrigir endereço</button>
+                                            @if($linha['apto_salvar_endereco'])<p class="text-gray-600">Proposta apta para salvar</p>@endif
+                                        @endif
+                                    </td>
+                                </tr>
+                            @empty<tr><td colspan="6" class="p-3 text-gray-600">Nenhuma linha neste filtro.</td></tr>@endforelse
+                        </tbody>
+                    </table>
+                </div>
+            @else
             <div class="overflow-auto max-h-[42rem] mt-3 border border-gray-200 rounded-md">
                 <table class="w-full table-fixed min-w-[1050px] divide-y divide-gray-200 text-xs">
                     <colgroup>
@@ -201,6 +274,7 @@
                                 <td class="p-2 align-top break-words">
                                     <p>{{ ($linha['municipio'] ?? '') ?: '—' }} @if(filled($linha['uf'] ?? null)) / {{ $linha['uf'] }}@endif</p>
                                     <p class="{{ blank($linha['codigo_municipio_ibge'] ?? null) ? 'text-red-700' : 'text-gray-600' }}">{{ $linha['codigo_municipio_ibge'] ?: 'IBGE pendente' }}</p>
+                                    @if(($e['origem'] ?? '') === 'NFS-e')<p class="text-blue-700 mt-1">Endereço via NFS-e</p>@endif
                                     @if(filled($e['aviso'] ?? null) && !$linha['existente'])<p class="text-red-700 mt-1">{{ $e['aviso'] }}</p>@endif
                                 </td>
                                 @foreach(['bairro','logradouro','numero','complemento'] as $campo)
@@ -209,19 +283,25 @@
                                 <td class="p-2 align-top break-words"><strong>{{ $linha['servico'] ?: '—' }}</strong><p class="text-gray-600">{{ $linha['descricao'] }}</p></td>
                                 <td class="p-2 align-top text-right break-words">{{ $linha['valor_formatado'] ?? ($linha['valor'] ?: '—') }}</td>
                                 <td class="p-2 align-top">
-                                    <button type="button" wire:click="editarLinha({{ $numero }})" wire:loading.attr="disabled" class="text-blue-700 font-medium">Editar</button>
-                                    @if(isset($ajustes[$numero]) || ($e['origem'] ?? '') === 'ajuste manual')<button type="button" wire:click="desfazerLinha({{ $numero }})" wire:loading.attr="disabled" class="block mt-1 text-gray-600">Desfazer</button>@endif
+                                    <button type="button" wire:click="editarLinha({{ $numero }})" wire:loading.attr="disabled" @disabled($buscaNfseAtiva) class="text-blue-700 font-medium disabled:opacity-50">Editar</button>
+                                    @if(isset($ajustes[$numero]) || ($e['origem'] ?? '') === 'ajuste manual')<button type="button" wire:click="desfazerLinha({{ $numero }})" wire:loading.attr="disabled" @disabled($buscaNfseAtiva) class="block mt-1 text-gray-600 disabled:opacity-50">Desfazer</button>@endif
                                 </td>
                             </tr>
                         @endforeach
                     </tbody>
                 </table>
             </div>
-            <p class="mt-2 text-xs text-gray-600">Endereços de tomadores existentes não são sobrescritos. Para completar um cadastro incompleto, abra Editar, localize e confirme o endereço. Para novos tomadores, confira os campos reconhecidos. Complemento é opcional.</p>
+            @endif
+            <p class="mt-2 text-xs text-gray-600">{{ $revisaoCadastral ? 'Somente campos vazios do cadastro são preenchidos. Divergências devem ser conferidas individualmente; nenhuma nota é modificada.' : 'Endereços de tomadores existentes não são sobrescritos. Para completar um cadastro incompleto, abra Editar, localize e confirme o endereço. Para novos tomadores, confira os campos reconhecidos. Complemento é opcional.' }}</p>
             @if($linhaEdicao !== null)
                 <form x-data x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))" wire:submit="salvarEdicao($event.target.elements.namedItem('confirmarEndereco').checked)" class="mt-4 border border-blue-200 rounded-lg bg-blue-50 p-4 space-y-3" wire:key="nfse-editor-{{ $linhaEdicao }}">
-                    <h4 class="font-semibold">Editar linha {{ $linhaEdicao }}</h4>
-                    <p class="text-sm text-gray-600">Os valores originais são preservados. Se alterar o valor do serviço, digite no formato {{ $config['formato_valor'] === 'br' ? 'brasileiro (1.234,56)' : 'decimal (1234.56)' }}.</p>
+                    <h4 class="font-semibold">{{ $revisaoCadastral ? 'Corrigir endereço da linha' : 'Editar linha' }} {{ $linhaEdicao }}</h4>
+                    @if($revisaoCadastral)
+                        <p class="text-sm text-gray-600">Tomador: {{ $gradeFiscal[$linhaEdicao]['nome'] ?? '' }} · {{ $gradeFiscal[$linhaEdicao]['documento'] ?? '' }}</p>
+                        <p class="text-sm">Endereço original: {{ $enderecosOriginais[$linhaEdicao] ?? 'Não informado' }}</p>
+                    @else
+                        <p class="text-sm text-gray-600">Os valores originais são preservados. Se alterar o valor do serviço, digite no formato {{ $config['formato_valor'] === 'br' ? 'brasileiro (1.234,56)' : 'decimal (1234.56)' }}.</p>
+                    @endif
                     <h5 class="font-medium text-sm">Endereço fiscal reconhecido</h5>
                     <div class="grid grid-cols-1 md:grid-cols-4 gap-3" x-on:input="$wire.$set('confirmarEndereco', false, false)">
                         @foreach(['cep'=>'CEP','municipio'=>'Município','uf'=>'UF','codigo_municipio_ibge'=>'Município (IBGE)','bairro'=>'Bairro','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento'] as $campo=>$rotulo)
@@ -255,9 +335,10 @@
                         <p class="text-sm text-red-700">{{ $enderecos[$linhaEdicao]['aviso'] }}</p>
                     @endif
                     <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="confirmarEndereco" wire:model="confirmarEndereco"> Conferi o CEP, município/UF e código IBGE do endereço corrigido.</label>
-                    @if(($gradeFiscal[$linhaEdicao]['existente'] ?? false) && (blank($gradeFiscal[$linhaEdicao]['cep'] ?? null) || blank($gradeFiscal[$linhaEdicao]['codigo_municipio_ibge'] ?? null) || blank($gradeFiscal[$linhaEdicao]['uf'] ?? null)))
+                    @if(!$revisaoCadastral && ($gradeFiscal[$linhaEdicao]['existente'] ?? false) && (blank($gradeFiscal[$linhaEdicao]['cep'] ?? null) || blank($gradeFiscal[$linhaEdicao]['codigo_municipio_ibge'] ?? null) || blank($gradeFiscal[$linhaEdicao]['uf'] ?? null)))
                         <button type="button" wire:click="completarCadastroTomador($event.target.closest('form').elements.namedItem('confirmarEndereco').checked)" wire:confirm="Completar os campos vazios do endereço no cadastro deste tomador? Nenhum dado preenchido será sobrescrito." wire:loading.attr="disabled" class="text-sm font-medium text-blue-700">Completar endereço no cadastro do tomador</button>
                     @endif
+                    @unless($revisaoCadastral)
                     <details class="border rounded-md bg-white p-3" open>
                         <summary class="font-medium text-sm cursor-pointer">Dados originais da planilha (nome, documento, valor e demais colunas)</summary>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
@@ -268,19 +349,20 @@
                         @endforeach
                         </div>
                     </details>
+                    @endunless
                     <div class="flex flex-wrap justify-end gap-2">
                         <button type="button" wire:click="fecharEdicao" class="border border-gray-300 bg-white rounded-md px-4 py-2 text-sm">Cancelar edição</button>
-                        <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">Salvar ajustes</button>
+                        <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">{{ $revisaoCadastral ? 'Salvar endereço do tomador' : 'Salvar ajustes' }}</button>
                     </div>
                 </form>
             @endif
         </section>
-        @if(!$layoutId)
+        @if(!$revisaoCadastral && !$layoutId)
             <label class="block text-sm max-w-sm">Salvar layout como
                 <input type="text" wire:model="nomeLayout" maxlength="120" class="w-full rounded-md border-gray-300">
             </label>
         @endif
-        @if($previa)
+        @if(!$revisaoCadastral && $previa)
             <section class="border border-gray-200 rounded-lg p-4">
                 <h3 class="font-bold text-gray-800">Conferência para gerar rascunhos</h3>
                 @if($reprocessamentoId !== null)<p class="text-sm mt-2">{{ $previa['ja_geradas'] ?? 0 }} linhas já aproveitadas foram excluídas desta conferência.</p>@endif
@@ -316,16 +398,21 @@
     @if($arquivo || $reprocessamentoId !== null)
         <div class="flex flex-wrap justify-end items-center gap-3 border-t pt-4">
             <span wire:loading class="text-sm text-gray-600" role="status">Processando...</span>
-            <button type="button" wire:click="cancelar" wire:confirm="Descartar a planilha e os ajustes desta importação?" class="border border-gray-300 rounded-md px-4 py-2">Cancelar</button>
-            <button type="button" wire:click="conferir" wire:loading.attr="disabled" @disabled(!$colunas || $linhaEdicao !== null || count($enderecosProcessados)<count($enderecos)) class="px-4 py-2 rounded-md disabled:opacity-50 {{ $previa ? 'border border-gray-300 text-blue-700' : 'bg-blue-600 text-white' }}">Conferir dados</button>
+            @if($revisaoCadastral)
+                <button type="button" wire:click="cancelar" @disabled($buscaNfseAtiva) class="border border-gray-300 rounded-md px-4 py-2 disabled:opacity-50">Encerrar revisão</button>
+                <button type="button" wire:click="salvarEnderecosRevisao" wire:confirm="Salvar apenas os campos de endereço vazios dos tomadores com proposta válida? Nenhuma nota será gerada ou alterada." wire:loading.attr="disabled" @disabled($buscaNfseAtiva || $linhaEdicao !== null || !$quantidadeEnderecosAptos || count($enderecosProcessados)<count($enderecos)) class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">Salvar endereços dos tomadores ({{ $quantidadeEnderecosAptos }})</button>
+            @else
+            <button type="button" wire:click="cancelar" wire:confirm="Descartar a planilha e os ajustes desta importação?" @disabled($buscaNfseAtiva) class="border border-gray-300 rounded-md px-4 py-2 disabled:opacity-50">Cancelar</button>
+            <button type="button" wire:click="conferir" wire:loading.attr="disabled" @disabled($buscaNfseAtiva || !$colunas || $linhaEdicao !== null || count($enderecosProcessados)<count($enderecos)) class="px-4 py-2 rounded-md disabled:opacity-50 {{ $previa ? 'border border-gray-300 text-blue-700' : 'bg-blue-600 text-white' }}">Conferir dados</button>
             @if($previa)
                 <button type="button" wire:click="importar" wire:confirm="Confirmar os cadastros novos e gerar os rascunhos aptos? Nenhuma nota será transmitida." wire:loading.attr="disabled" @disabled(($reprocessamentoId === null && !$previa['aptas'] && !$previa['novos_tomadores']) || $linhaEdicao !== null) class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">{{ $reprocessamentoId !== null ? 'Confirmar reprocessamento' : 'Confirmar importação' }} ({{ $previa['aptas'] }} rascunhos)</button>
+            @endif
             @endif
         </div>
     @endif
     <h3 class="font-bold text-gray-800 mt-6">Últimas importações</h3>
     <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Arquivo</th><th class="text-left p-3">Competência</th><th class="text-right p-3">Geradas</th><th class="text-right p-3">Pendentes</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
-        @forelse($historico as $item)<tr wire:key="historico-{{ $item->id }}"><td class="p-3">{{ $item->arquivo_original }}</td><td class="p-3">{{ $item->competencia->format('m/Y') }}</td><td class="p-3 text-right">{{ $item->quantidade_gerada }}</td><td class="p-3 text-right">{{ $item->quantidade_pendente }}</td><td class="p-3"><button type="button" wire:click="abrirHistorico({{ $item->id }})" class="text-blue-600">Conferência</button> @if($item->quantidade_pendente > 0)<button type="button" wire:click="reprocessarPendencias({{ $item->id }})" wire:confirm="Recuperar a planilha original e reprocessar somente as pendências? Os ajustes não salvos da tela serão descartados." wire:loading.attr="disabled" @disabled($reprocessamentoId !== null || $arquivo) class="text-blue-600">Reprocessar pendências</button>@endif</td></tr>
+        @forelse($historico as $item)<tr wire:key="historico-{{ $item->id }}"><td class="p-3">{{ $item->arquivo_original }}</td><td class="p-3">{{ $item->competencia->format('m/Y') }}</td><td class="p-3 text-right">{{ $item->quantidade_gerada }}</td><td class="p-3 text-right">{{ $item->quantidade_pendente }}</td><td class="p-3"><button type="button" wire:click="abrirHistorico({{ $item->id }})" class="text-blue-600">Conferência</button> @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())<button type="button" wire:click="revisarPlanilha({{ $item->id }})" wire:loading.attr="disabled" @disabled($buscaNfseAtiva || $reprocessamentoId !== null || $arquivo) class="text-blue-700 font-medium">Revisar planilha</button>@endif @if($item->quantidade_pendente > 0)<button type="button" wire:click="reprocessarPendencias({{ $item->id }})" wire:confirm="Recuperar a planilha original e reprocessar somente as pendências? Os ajustes não salvos da tela serão descartados." wire:loading.attr="disabled" @disabled($reprocessamentoId !== null || $arquivo) class="text-blue-600">Reprocessar pendências</button>@endif</td></tr>
         @empty<tr><td colspan="5" class="p-3 text-gray-600">Nenhuma importação realizada.</td></tr>@endforelse
     </tbody></table></div>
     @if($detalhe)

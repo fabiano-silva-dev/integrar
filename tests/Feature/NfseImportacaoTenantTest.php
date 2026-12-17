@@ -59,6 +59,23 @@ class NfseImportacaoTenantTest extends TestCase
         return $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $this->config, 'Cliente', $previa['conferencia']);
     }
 
+    public function test_busca_nfs_e_na_planilha_limita_tomadores_e_nao_duplica_documentos(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Nome\n52998224725;10,00;S1;Tomador fictício\n52998224725;20,00;S1;Tomador fictício\n11144477735;30,00;S1;Novo cliente\n00000000000;40,00;S1;Inválido\n");
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('arquivo', $arquivo)->set('config.coluna_tomador', 0)->set('config.coluna_valor', 1)
+            ->set('config.coluna_servico', 2)->set('config.coluna_nome', 3);
+        $tela->assertSee('Buscar endereços via NFS-e (2)')->call('buscarEnderecosNfse');
+        \Illuminate\Support\Facades\Bus::assertBatched(function ($batch) {
+            $jobs = $batch->jobs;
+            return $jobs->count() === 2 && $jobs->every(fn ($job) => $job->empresaId === $this->empresa->id)
+                && $jobs->contains(fn ($job) => $job->documento === '11144477735')
+                && $jobs->contains(fn ($job) => $job->documento === null && $job->tomadorId > 0);
+        });
+    }
+
     public function test_notas_semelhantes_na_competencia_nao_glosam_linhas_da_planilha(): void
     {
         $this->importarPrimeiro();
@@ -660,6 +677,73 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame(2, $nova['ja_geradas']);
         $this->expectException(ValidationException::class);
         $this->service->reprocessar($this->empresa->id, $registro->id, '2026-11-01', $p['conferencia'], $ajustes);
+    }
+
+    public function test_revisar_planilha_com_nota_gerada_salva_so_endereco_e_bloqueia_importacao(): void
+    {
+        \Illuminate\Support\Facades\Cache::forget('nfse:cep:v1:97010000');
+        config(['documentos.ia.gemini_api_key' => '', 'documentos.ia.groq_api_key' => '']);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake(['https://viacep.com.br/ws/97010000/json/' => \Illuminate\Support\Facades\Http::response([
+            'cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            'logradouro' => 'Rua das Flores', 'bairro' => 'Centro',
+        ])]);
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Endereço\n52998224725;123,45;S1;Rua das Flores, 120, Centro, Santa Maria - RS, CEP 97010000\n");
+        $config = array_replace($this->config, ['coluna_endereco' => 3]);
+        $previa = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $registro = $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $config, 'Cliente', $previa['conferencia']);
+        $this->assertSame(0, (int) $registro->quantidade_pendente);
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
+        $antes = $nota->getRawOriginal();
+        $relatorio = $registro->relatorio;
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id);
+        $this->assertTrue($tomador->enderecoIncompleto());
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->call('revisarPlanilha', $registro->id)->assertSet('revisaoCadastral', true)
+            ->assertSet('linhasProtegidas', [2])->assertSee('Nota já gerada')
+            ->assertSee('Endereço original da planilha')->assertSee('Rua das Flores')
+            ->assertDontSee('Confirmar reprocessamento')->assertDontSee('Confirmar importação');
+        $tela->call('salvarEnderecosRevisao')->assertHasNoErrors();
+        $this->assertSame('97010000', $tomador->fresh()->cep);
+        $this->assertSame('120', $tomador->fresh()->numero);
+        $this->assertSame('Centro', $tomador->fresh()->bairro);
+        $this->assertSame($antes, $nota->fresh()->getRawOriginal());
+        $this->assertSame($relatorio, $registro->fresh()->relatorio);
+        $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
+        $tela->call('importar')->assertStatus(422);
+        $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_revisao_individual_exige_confirmacao_e_bloqueia_conferencia_fiscal(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
+        $antes = $nota->getRawOriginal();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->call('revisarPlanilha', $registro->id)->assertSee('Nota já gerada')
+            ->call('editarLinha', 2)->call('salvarEnderecoRevisao', false)->assertHasErrors('endereco.cep');
+        \Illuminate\Support\Facades\Cache::forget('nfse:cep:v1:97010000');
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake(['https://viacep.com.br/ws/97010000/json/' => \Illuminate\Support\Facades\Http::response([
+            'cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            'logradouro' => 'Rua das Flores', 'bairro' => 'Centro',
+        ])]);
+        $tela->set('edicao.0', '11144477735')
+            ->set('edicaoEndereco.cep', '97010000')
+            ->set('edicaoEndereco.logradouro', 'Rua das Flores')
+            ->set('edicaoEndereco.numero', '120')
+            ->set('edicaoEndereco.bairro', 'Centro')
+            ->set('edicaoEndereco.codigo_municipio_ibge', '4316907')
+            ->set('edicaoEndereco.uf', 'RS')
+            ->call('salvarEnderecoRevisao', true)->assertHasNoErrors();
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id);
+        $this->assertSame('52998224725', $tomador->documento);
+        $this->assertSame('97010000', $tomador->cep);
+        $this->assertSame($antes, $nota->fresh()->getRawOriginal());
+        $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
+        $tela->call('conferir')->assertStatus(422);
     }
 
     public function test_reprocessamento_pelo_historico_abre_somente_linhas_pendentes(): void

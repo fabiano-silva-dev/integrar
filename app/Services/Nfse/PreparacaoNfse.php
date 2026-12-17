@@ -108,7 +108,7 @@ class PreparacaoNfse
         });
     }
 
-    public function completarLocalizacaoTomador(int $empresaId, int $tomadorId, array $endereco): Tomador
+    public function completarLocalizacaoTomador(int $empresaId, int $tomadorId, array $endereco, bool $incluirComplemento = false): Tomador
     {
         abort_unless($this->podeConfigurarEmpresa(), 403);
         $empresa = $this->empresa($empresaId);
@@ -118,6 +118,7 @@ class PreparacaoNfse
             'numero' => 'nullable|string|max:30',
             'codigo_municipio_ibge' => ['required', new \App\Rules\MunicipioIbge()],
             'uf' => 'required|string|size:2',
+            ...($incluirComplemento ? ['complemento' => 'nullable|string|max:156'] : []),
         ])->validate();
         $dados['cep'] = str_replace('-', '', $dados['cep']);
         $postal = app(ConsultaCepNfse::class)->consultar($dados['cep']);

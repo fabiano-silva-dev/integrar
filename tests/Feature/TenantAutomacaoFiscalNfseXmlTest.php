@@ -299,6 +299,24 @@ class TenantAutomacaoFiscalNfseXmlTest extends TestCase
         $this->assertSame('52998224725', preg_replace('/\D/', '', $doc->fresh()->cnpj_destinatario));
     }
 
+    public function test_busca_endereco_por_documento_sem_cadastrar_tomador(): void
+    {
+        $doc = $this->documentoComAcessoPortal();
+        $doc->update(['entrada_saida' => 'S', 'cnpj_destinatario' => '52998224725']);
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$doc->chave_acesso.'"><emit><CNPJ>16679526000180</CNPJ></emit><DPS><infDPS><tpAmb>1</tpAmb><toma><CPF>52998224725</CPF><end><endNac><cMun>4308003</cMun><CEP>97220000</CEP></endNac><xLgr>Rua Teste</xLgr><nro>10</nro><xBairro>Centro</xBairro></end></toma></infDPS></DPS></infNFSe></NFSe>';
+        app(NfseXmlDownloadService::class)->persistirXml($doc, $xml, 'portal-nacional-nfse');
+        $service = app(\App\Services\Nfse\CompletarEnderecoTomadorNfse::class);
+        $ret = $service->processarDocumento($this->operadora->id, $this->empresa->id, $this->user->id, '52998224725', 'Pessoa Teste', ['numero' => '10']);
+        $this->assertSame('completo', $ret['status']);
+        $this->assertSame('97220000', $ret['endereco']['cep']);
+        $this->assertNull($service->mesclarEnderecoPlanilha(['numero' => '99'], $ret['endereco']));
+        $this->assertSame('10', $service->mesclarEnderecoPlanilha(['numero' => '10'], $ret['endereco'])['numero']);
+        $this->assertFalse(\App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '52998224725')->exists());
+        $this->assertSame('sem_identidade', $service->processarDocumento($this->operadora->id, $this->empresa->id, $this->user->id, '00000000000', '', [])['status']);
+        $this->assertSame('sem_nota', $service->processarDocumento($this->operadora->id, $this->empresa->id, $this->user->id, '11144477735', 'Pessoa Teste', [])['status']);
+        $this->assertSame('sem_permissao', $service->processarDocumento($this->operadora->id + 999999, $this->empresa->id, $this->user->id, '52998224725', 'Pessoa Teste', [])['status']);
+    }
+
     public function test_completa_endereco_pela_visualizacao_quando_nao_ha_xml(): void
     {
         $doc = $this->documentoComAcessoPortal();

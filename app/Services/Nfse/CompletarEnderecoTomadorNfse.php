@@ -34,18 +34,89 @@ class CompletarEnderecoTomadorNfse
         $tomador = Tomador::withoutGlobalScope('operadora')->daEmpresa($empresa)->find($tomadorId);
         if (! $tomador) return 'sem_permissao';
         if (! $tomador->enderecoIncompleto()) return 'ja_completo';
+        $resultado = $this->localizar($empresa, $operadora, $empresaId, $usuarioId, $tomador, $informar);
+        if ($resultado['status'] !== 'localizado') return $resultado['status'];
         $documento = self::digitos($tomador->documento);
-        if (Validator::make(['doc' => $documento], ['doc' => ['required', new CnpjOuCpfValido]])->fails()) return 'sem_identidade';
+        $melhor = $resultado['faltantes'];
+        $notaMelhor = $resultado['nota'];
+        $fonteMelhor = $resultado['fonte'];
+        $informar('atualizando', 'Preenchendo os campos faltantes e registrando o histórico.');
+        return DB::transaction(function () use ($empresa, $operadora, $empresaId, $usuarioId, $tomador, $documento, $melhor, $notaMelhor, $fonteMelhor) {
+            $usuario = User::find($usuarioId);
+            if (! $usuario || ! $usuario->podeAcessarSistema() || ! in_array($usuario->role, ['operador', 'gerente', 'admin', 'super_admin'], true)
+                || (! $usuario->isSuperAdmin() && (int) $usuario->empresa_operadora_id !== $operadora)) return 'sem_permissao';
+            $atual = Tomador::withoutGlobalScope('operadora')->daEmpresa($empresa)->lockForUpdate()->find($tomador->id);
+            if (! $atual || self::digitos($atual->documento) !== $documento) return 'sem_identidade';
+            foreach (self::CAMPOS as $campo) {
+                if ((string) $atual->{$campo} !== (string) $tomador->{$campo}) return 'divergencia';
+            }
+            $atual->fill($melhor)->save();
+            $atividade = new Atividade(['usuario_id' => $usuarioId, 'acao' => $fonteMelhor === 'portal' ? 'completar_endereco_portal' : 'completar_endereco_xml', 'entidade' => 'nfse_tomadores',
+                'registro_id' => $atual->id, 'dados' => ['documento_fiscal_id' => $notaMelhor->id, 'chave_acesso' => $notaMelhor->chave_acesso, 'campos' => array_keys($melhor)]]);
+            $atividade->empresa_operadora_id = $operadora;
+            $atividade->empresa_id = $empresaId;
+            $atividade->save();
+            return $atual->enderecoIncompleto() ? 'parcial' : 'completo';
+        });
+    }
+
+    /**
+     * Consulta um documento da planilha sem criar um cadastro de tomador.
+     * O endereço retornado pertence exclusivamente ao documento validado na nota.
+     */
+    public function processarDocumento(int $operadora, int $empresaId, int $usuarioId, string $documento, string $nome, array $campos, ?callable $onProgress = null): array
+    {
+        $usuario = User::find($usuarioId);
+        if (! $usuario || ! $usuario->podeAcessarSistema() || ! in_array($usuario->role, ['operador', 'gerente', 'admin', 'super_admin'], true)
+            || (! $usuario->isSuperAdmin() && (int) $usuario->empresa_operadora_id !== $operadora)
+            || ! EmpresasOperadora::whereKey($operadora)->where('ativo', true)->exists()) return ['status' => 'sem_permissao'];
+        $empresa = Empresa::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadora)->where('ativo', true)->find($empresaId);
+        if (! $empresa) return ['status' => 'sem_permissao'];
+        $tomador = new Tomador(array_intersect_key($campos, array_flip(self::CAMPOS)) + ['documento' => $documento, 'nome' => $nome]);
+        if (! $tomador->enderecoIncompleto()) return ['status' => 'ja_completo'];
+        $informar = $onProgress ?? static function (string $etapa, string $mensagem): void {};
+        $resultado = $this->localizar($empresa, $operadora, $empresaId, $usuarioId, $tomador, $informar);
+        if ($resultado['status'] !== 'localizado') return ['status' => $resultado['status']];
+        $mesclado = $this->mesclarEnderecoPlanilha($campos, $resultado['endereco']);
+        if ($mesclado === null) return ['status' => 'divergencia'];
+        if (! array_filter($mesclado, fn ($v, $c) => filled($v) && blank($campos[$c] ?? null), ARRAY_FILTER_USE_BOTH)) return ['status' => 'xml_sem_endereco'];
+        $informar('atualizando', 'Endereço confirmado; preparando os dados para a planilha.');
+        return ['status' => array_filter(Tomador::CAMPOS_ENDERECO, fn ($c) => blank($mesclado[$c] ?? null)) ? 'parcial' : 'completo',
+            'endereco' => $resultado['endereco']];
+    }
+
+    public function mesclarEnderecoPlanilha(array $atual, array $encontrado): ?array
+    {
+        $tomador = new Tomador(array_intersect_key($atual, array_flip(self::CAMPOS)));
+        if (! $this->compativel($tomador, $encontrado)) return null;
+        $rotulo = $this->municipios->rotulo((string) ($encontrado['codigo_municipio_ibge'] ?? ''));
+        $cidade = $rotulo ? explode('/', $rotulo, 2)[0] : '';
+        if (filled($atual['municipio'] ?? null) && $cidade !== ''
+            && Str::lower(Str::ascii(trim($atual['municipio']))) !== Str::lower(Str::ascii(trim($cidade)))) return null;
+        $dados = array_replace(array_fill_keys(EnderecoImportacaoNfse::CAMPOS, ''), array_intersect_key($atual, array_flip(EnderecoImportacaoNfse::CAMPOS)));
+        $encontrado = array_intersect_key($encontrado, array_flip(self::CAMPOS)) + ['municipio' => $cidade];
+        foreach ($encontrado as $campo => $valor) {
+            if ($campo === 'bairro' && mb_strlen($valor) > 60 || $campo === 'complemento' && mb_strlen($valor) > 156) continue;
+            if (blank($dados[$campo]) && filled($valor)) $dados[$campo] = $valor;
+        }
+        return $dados;
+    }
+
+    private function localizar(Empresa $empresa, int $operadora, int $empresaId, int $usuarioId, Tomador $tomador, callable $informar): array
+    {
+        $documento = self::digitos($tomador->documento);
+        if (Validator::make(['doc' => $documento], ['doc' => ['required', new CnpjOuCpfValido]])->fails()) return ['status' => 'sem_identidade'];
         $formatado = CnpjOuCpfValido::format($documento);
         $informar('pesquisando', 'Pesquisando notas emitidas pelo CPF/CNPJ ou nome no banco de dados.');
         $notas = DocumentoFiscal::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadora)
             ->where('empresa_id', $empresaId)->where('tipo_documento', 'nfse')->where('entrada_saida', 'S')
             ->where(function ($q) use ($documento, $formatado, $tomador) {
-                $q->whereIn('cnpj_destinatario', [$documento, $formatado])
-                    ->orWhere('nome_destinatario', trim((string) $tomador->nome));
+                $q->whereIn('cnpj_destinatario', [$documento, $formatado]);
+                if (filled($tomador->nome)) $q->orWhere('nome_destinatario', trim((string) $tomador->nome));
             })->orderByDesc('data_emissao')->orderByDesc('id')->cursor();
         $melhor = [];
         $notaMelhor = null;
+        $enderecoMelhor = [];
         $fonteMelhor = 'xml';
         $downloads = 0;
         $encontrou = $confirmou = $falhouDownload = $divergencia = false;
@@ -113,31 +184,15 @@ class CompletarEnderecoTomadorNfse
             if ($quantidade > $anterior || ($melhor === [] && $faltantes !== [])) {
                 $melhor = $faltantes;
                 $notaMelhor = $nota;
+                $enderecoMelhor = $endereco;
                 $fonteMelhor = $fonteNota;
             }
             if ($quantidade === count(array_filter(Tomador::CAMPOS_ENDERECO, fn ($campo) => blank($tomador->{$campo})))) break;
         }
         if ($melhor === [] || ! $notaMelhor) {
-            return $divergencia ? 'divergencia' : ($falhouDownload ? 'download_pendente' : ($confirmou ? 'xml_sem_endereco' : ($encontrou ? 'sem_identidade' : 'sem_nota')));
+            return ['status' => $divergencia ? 'divergencia' : ($falhouDownload ? 'download_pendente' : ($confirmou ? 'xml_sem_endereco' : ($encontrou ? 'sem_identidade' : 'sem_nota')))];
         }
-        $informar('atualizando', 'Preenchendo os campos faltantes e registrando o histórico.');
-        return DB::transaction(function () use ($empresa, $operadora, $empresaId, $usuarioId, $tomador, $documento, $melhor, $notaMelhor, $fonteMelhor) {
-            $usuario = User::find($usuarioId);
-            if (! $usuario || ! $usuario->podeAcessarSistema() || ! in_array($usuario->role, ['operador', 'gerente', 'admin', 'super_admin'], true)
-                || (! $usuario->isSuperAdmin() && (int) $usuario->empresa_operadora_id !== $operadora)) return 'sem_permissao';
-            $atual = Tomador::withoutGlobalScope('operadora')->daEmpresa($empresa)->lockForUpdate()->find($tomador->id);
-            if (! $atual || self::digitos($atual->documento) !== $documento) return 'sem_identidade';
-            foreach (self::CAMPOS as $campo) {
-                if ((string) $atual->{$campo} !== (string) $tomador->{$campo}) return 'divergencia';
-            }
-            $atual->fill($melhor)->save();
-            $atividade = new Atividade(['usuario_id' => $usuarioId, 'acao' => $fonteMelhor === 'portal' ? 'completar_endereco_portal' : 'completar_endereco_xml', 'entidade' => 'nfse_tomadores',
-                'registro_id' => $atual->id, 'dados' => ['documento_fiscal_id' => $notaMelhor->id, 'chave_acesso' => $notaMelhor->chave_acesso, 'campos' => array_keys($melhor)]]);
-            $atividade->empresa_operadora_id = $operadora;
-            $atividade->empresa_id = $empresaId;
-            $atividade->save();
-            return $atual->enderecoIncompleto() ? 'parcial' : 'completo';
-        });
+        return ['status' => 'localizado', 'faltantes' => $melhor, 'endereco' => $enderecoMelhor, 'nota' => $notaMelhor, 'fonte' => $fonteMelhor];
     }
 
     public function extrair(string $xml, string $chave, string $documento, string $prestador): ?array

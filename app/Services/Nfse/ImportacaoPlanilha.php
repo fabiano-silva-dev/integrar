@@ -118,7 +118,7 @@ class ImportacaoPlanilha
         return $ids;
     }
 
-    public function dadosReprocessamento(int $empresaId, int $importacaoId): array
+    public function dadosReprocessamento(int $empresaId, int $importacaoId, bool $revisao = false): array
     {
         $empresa = $this->empresaHabilitada($empresaId);
         $registro = Importacao::daEmpresa($empresa)->findOrFail($importacaoId);
@@ -134,13 +134,13 @@ class ImportacaoPlanilha
         }
         foreach ($registro->relatorio as $linha) {
             $id = (int) $linha['linha'];
-            if (in_array($id, $protegidas, true)) {
+            if (! $revisao && in_array($id, $protegidas, true)) {
                 continue;
             }
             foreach ($linha['ajustes'] ?? [] as $coluna => $ajuste) {
                 $ajustes[$id][(int) $coluna] = $ajuste['ajustado'];
             }
-            if (($linha['endereco_revisao']['origem'] ?? '') === 'ajuste manual') {
+            if (in_array($linha['endereco_revisao']['origem'] ?? '', ['ajuste manual', 'NFS-e'], true)) {
                 $manuais[$id] = $linha['endereco_revisao'];
             }
         }
