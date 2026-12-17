@@ -52,6 +52,29 @@ class MunicipiosIbge
         return null;
     }
 
+    /** Candidato único de grafia próxima, somente na UF já informada. */
+    public function candidatoGrafia(string $nome, string $uf): ?string
+    {
+        $nome = $this->normalizar($nome);
+        $uf = strtoupper(trim($uf));
+        if (strlen($nome) < 5 || ! preg_match('/^[A-Z]{2}$/D', $uf) || $this->porNome($nome, $uf) !== null) {
+            return null;
+        }
+        $melhor = strlen($nome) >= 10 ? 2 : 1;
+        $codigos = [];
+        foreach ($this->indice() as $codigo => $item) {
+            if ($item['uf'] !== $uf) continue;
+            $distancia = levenshtein($nome, $this->normalizar($item['nome']));
+            if ($distancia > $melhor) continue;
+            if ($distancia < $melhor) {
+                $melhor = $distancia;
+                $codigos = [];
+            }
+            $codigos[] = (string) $codigo;
+        }
+        return count($codigos) === 1 ? $codigos[0] : null;
+    }
+
     public function buscar(string $termo, int $limite = 15): array
     {
         $termo = $this->normalizar($termo);

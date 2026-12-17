@@ -240,6 +240,9 @@ class ImportarPlanilha extends Component
         }
         if ($nome === 'edicaoEndereco.codigo_municipio_ibge') {
             $this->aplicarMunicipioEdicao();
+        } elseif (in_array($nome, ['edicaoEndereco.municipio', 'edicaoEndereco.uf'], true)) {
+            $this->edicaoEndereco['codigo_municipio_ibge'] = '';
+            $this->edicaoEndereco = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($this->edicaoEndereco);
         }
         if (in_array($nome, ['nomeLayout', 'edicao', 'edicaoEndereco', 'confirmarEndereco'], true) || str_starts_with($nome, 'edicao.') || str_starts_with($nome, 'edicaoEndereco.')) {
             return;
@@ -486,8 +489,11 @@ class ImportarPlanilha extends Component
                 continue;
             }
             if (isset($manuais[$numero])) {
-                $this->enderecos[$numero] = $manuais[$numero];
-                $this->enderecosProcessados[$numero] = true;
+                $e = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($manuais[$numero]);
+                $this->enderecos[$numero] = $e;
+                if (filled($e['codigo_municipio_ibge'] ?? null)) {
+                    $this->enderecosProcessados[$numero] = true;
+                }
                 continue;
             }
             $entrada = $this->entradaEndereco($linha);
@@ -517,6 +523,12 @@ class ImportarPlanilha extends Component
         $r = $this->planilhaOriginal();
         app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
         foreach ($this->enderecos as $linha => $e) {
+            if ($e['origem'] === 'ajuste manual' && isset($r['linhas'][$linha]) && blank($e['codigo_municipio_ibge'] ?? null)) {
+                // Preservar os campos já corrigidos, sem reler o endereço original.
+                $this->enderecos[$linha] = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($e);
+                unset($this->enderecosProcessados[$linha]);
+                continue;
+            }
             if (! in_array($e['origem'], ['ajuste manual', 'NFS-e'], true) && isset($r['linhas'][$linha])
                 && (filled($e['aviso']) || array_filter(EnderecoImportacaoNfse::OBRIGATORIOS, fn ($c) => blank($e[$c])))) {
                 // Refazer a separação a partir da fonte, em vez de perpetuar campos interpretados incorretamente.
@@ -548,6 +560,9 @@ class ImportarPlanilha extends Component
         $this->informarAndamento('Consultando endereços, cidades e CEPs', count($this->enderecosProcessados), count($this->enderecos));
         $resultados = app(EnderecoImportacaoNfse::class)->completar((int) $empresa->empresa_operadora_id, $lote);
         foreach ($resultados as $numero => $e) {
+            if (($lote[$numero]['campos']['origem'] ?? '') === 'ajuste manual') {
+                $e['origem'] = 'ajuste manual';
+            }
             $this->enderecos[$numero] = $e;
             $this->enderecosProcessados[$numero] = true;
         }
@@ -746,6 +761,7 @@ class ImportarPlanilha extends Component
         app(ImportacaoPlanilha::class)->aplicarAjustes($antes, $this->ajustes);
         $anterior = $this->enderecos[$linha] ?? $this->entradaEndereco($antes['linhas'][$linha])['campos'];
         $campos = EnderecoImportacaoNfse::CAMPOS;
+        $this->edicaoEndereco = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($this->edicaoEndereco);
         $validos = validator(['endereco' => $this->edicaoEndereco], [
             'endereco' => 'required|array:'.implode(',', $campos),
             'endereco.*' => 'nullable|string|max:255',
@@ -779,12 +795,15 @@ class ImportarPlanilha extends Component
         if ($entradaAntiga !== $entradaNova || $manual || $this->confirmarEndereco) {
             $e = $entradaAntiga !== $entradaNova ? $entradaNova['campos'] : $anterior;
             $e = array_replace($e, $manual);
+            $e = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($e);
             if ($manual || $this->confirmarEndereco) {
                 $e['origem'] = 'ajuste manual';
                 if ($this->confirmarEndereco) {
                     $e['aviso'] = '';
                 } elseif (array_intersect_key($manual, array_flip(['cep', 'municipio', 'uf', 'codigo_municipio_ibge']))) {
-                    $e['aviso'] = 'CEP ou município alterado. Consulte o CEP ou confirme os dados revisados.';
+                    $e['aviso'] = filled($e['codigo_municipio_ibge'])
+                        ? 'Confira se o CEP corresponde ao município informado.'
+                        : 'CEP ou município alterado. Consulte o CEP ou confirme os dados revisados.';
                 }
                 $this->enderecosProcessados[$linha] = true;
             } else {
@@ -955,6 +974,7 @@ class ImportarPlanilha extends Component
             $this->addError('endereco.cep', 'Confira e confirme o endereço antes de salvar.');
             return;
         }
+        $this->edicaoEndereco = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($this->edicaoEndereco);
         try {
             app(PreparacaoNfse::class)->completarLocalizacaoTomador($empresa->id, $tomador->id, $this->edicaoEndereco, true);
         } catch (ValidationException $e) {

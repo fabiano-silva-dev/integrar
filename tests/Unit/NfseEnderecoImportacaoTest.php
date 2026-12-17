@@ -156,6 +156,32 @@ class NfseEnderecoImportacaoTest extends TestCase
         Cache::forget('nfse:cep:v1:97010000');
     }
 
+    public function test_resolve_ibge_local_com_cep_nao_confirmado_sem_ia(): void
+    {
+        Cache::forget('nfse:cep:v1:98160000');
+        Http::preventStrayRequests();
+        Http::fake(['https://viacep.com.br/ws/98160000/json/' => Http::response(['erro' => true])]);
+        $svc = $this->servico();
+        $e = $svc->local('', ['municipio' => 'IVORA', 'uf' => 'RS', 'cep' => '98160000',
+            'logradouro' => 'Av General Osorio', 'bairro' => 'Centro', 'numero' => '977']);
+        $r = $svc->completar(12, [2 => ['texto' => '', 'campos' => $e]])[2];
+        $this->assertSame('4310751', $r['codigo_municipio_ibge']);
+        $this->assertSame('Ivorá', $r['municipio']);
+        $this->assertSame('98160000', $r['cep']);
+        $this->assertSame('Av General Osorio', $r['logradouro']);
+        $this->assertStringContainsString('CEP não confirmado', $r['aviso']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_candidato_grafia_restringe_uf_e_nao_altera_codigo_sem_confirmacao(): void
+    {
+        $municipios = app(\App\Services\Nfse\MunicipiosIbge::class);
+        $this->assertSame('4316907', $municipios->candidatoGrafia('Santa Marria', 'RS'));
+        $this->assertNull($municipios->candidatoGrafia('Santa Marria', 'MG'));
+        $r = $this->servico()->resolverMunicipioLocal(['municipio' => 'Santa Marria', 'uf' => 'RS', 'codigo_municipio_ibge' => '']);
+        $this->assertSame('', $r['codigo_municipio_ibge']);
+    }
+
     public function test_localiza_cep_sem_inventar_e_preserva_numero(): void
     {
         Http::preventStrayRequests();
