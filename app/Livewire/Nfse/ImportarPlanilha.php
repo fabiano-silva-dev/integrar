@@ -219,9 +219,11 @@ class ImportarPlanilha extends Component
         $this->ignoradas = $r['ignoradas'];
         $this->origemMapeamento = 'layout';
         $this->leitura = $r['nome_aba'].' — revisão cadastral';
+        // Recuperar somente mapeamentos de endereço ausentes, sem alterar o layout histórico.
+        $this->recuperarMapeamentoEnderecoRevisao($r['colunas']);
         foreach ($r['linhas'] as $numero => $linha) {
             $entrada = $this->entradaEndereco($linha);
-            $this->enderecosOriginais[$numero] = \Illuminate\Support\Str::limit($entrada['texto'] ?: implode(' · ', array_filter($entrada['campos'], fn ($v, $c) => in_array($c, EnderecoImportacaoNfse::CAMPOS, true) && filled($v), ARRAY_FILTER_USE_BOTH)), 2000);
+            $this->enderecosOriginais[$numero] = \Illuminate\Support\Str::limit($entrada['texto_original'] ?: implode(' · ', array_filter($entrada['campos'], fn ($v, $c) => in_array($c, EnderecoImportacaoNfse::CAMPOS, true) && filled($v), ARRAY_FILTER_USE_BOTH)), 2000);
         }
         $this->ajustes = $dados['ajustes'];
         $svc->aplicarAjustes($r, $this->ajustes);
@@ -435,6 +437,20 @@ class ImportarPlanilha extends Component
         return true;
     }
 
+    private function recuperarMapeamentoEnderecoRevisao(array $colunas): void
+    {
+        $sugestoes = app(LeitorPlanilha::class)->sugerir($colunas);
+        $campos = ['coluna_endereco', 'coluna_cep', 'coluna_logradouro', 'coluna_numero', 'coluna_bairro',
+            'coluna_complemento', 'coluna_municipio', 'coluna_cidade', 'coluna_uf'];
+        $ocupadas = array_map('intval', array_filter(array_filter($this->config, fn ($c) => str_starts_with($c, 'coluna_'), ARRAY_FILTER_USE_KEY), fn ($v) => filled($v)));
+        foreach ($campos as $campo) {
+            if (! filled($this->config[$campo] ?? null) && isset($sugestoes[$campo]) && ! in_array($sugestoes[$campo], $ocupadas, true)) {
+                $this->config[$campo] = $sugestoes[$campo];
+                $ocupadas[] = $sugestoes[$campo];
+            }
+        }
+    }
+
     private function entradaEndereco(array $linha): array
     {
         $mapeado = [];
@@ -443,11 +459,22 @@ class ImportarPlanilha extends Component
                 $mapeado[$campo] = $linha[(int) $this->config[$coluna]] ?? '';
             }
         }
-        $texto = filled($this->config['coluna_endereco'] ?? null) ? ($linha[(int) $this->config['coluna_endereco']] ?? '') : '';
+        $coluna = $this->config['coluna_endereco'] ?? null;
+        $textoOriginal = filled($coluna) ? (string) ($linha[(int) $coluna] ?? '') : '';
+        $texto = $textoOriginal;
+        if (filled($coluna) && app(LeitorPlanilha::class)->colunaEnderecoMisto((string) ($this->colunas[(int) $coluna] ?? ''))) {
+            // Coluna mista: observações não são endereços e não devem seguir para IA/CEP.
+            // O conteúdo original permanece visível mesmo quando não pode ser interpretado.
+            $texto = preg_replace('/^\s*endere[cç]o\s*:\s*/iu', '', $texto);
+            $temVia = preg_match('/^(?:rua|r\.?|avenida|av\.?|travessa|tv\.?|alameda|estrada|rodovia|praça|largo|servidão)\s+/iu', trim($texto));
+            // Um CEP isolado em uma observação não comprova que o restante é endereço.
+            // Preservar textos ambíguos para conferência manual, sem enviá-los à IA.
+            if (! $temVia) $texto = '';
+        }
         $campos = app(EnderecoImportacaoNfse::class)->local($texto, $mapeado);
         $documento = ($this->config['identificacao'] ?? 'documento') === 'documento' && filled($this->config['coluna_tomador'] ?? null)
             ? (string) ($linha[(int) $this->config['coluna_tomador']] ?? '') : '';
-        return ['texto' => $texto, 'campos' => $campos, 'documento' => $documento];
+        return ['texto' => $texto, 'texto_original' => $textoOriginal, 'campos' => $campos, 'documento' => $documento];
     }
 
     private function reconhecerEnderecos(array $r, array $manuais = []): void

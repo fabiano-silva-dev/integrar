@@ -688,8 +688,9 @@ class NfseImportacaoTenantTest extends TestCase
             'cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
             'logradouro' => 'Rua das Flores', 'bairro' => 'Centro',
         ])]);
-        $arquivo = $this->arquivo("CPF;Valor;Serviço;Endereço\n52998224725;123,45;S1;Rua das Flores, 120, Centro, Santa Maria - RS, CEP 97010000\n");
-        $config = array_replace($this->config, ['coluna_endereco' => 3]);
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Endereço completo com CEP / situação\n52998224725;123,45;S1;Rua das Flores, 120 - SANTA MARIA/RS - CEP 97010000\n");
+        // Simula layout histórico em que a coluna de endereço não foi reconhecida.
+        $config = array_replace($this->config, ['coluna_endereco' => null]);
         $previa = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
         $registro = $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $config, 'Cliente', $previa['conferencia']);
         $this->assertSame(0, (int) $registro->quantidade_pendente);
@@ -702,6 +703,9 @@ class NfseImportacaoTenantTest extends TestCase
         $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
             ->call('revisarPlanilha', $registro->id)->assertSet('revisaoCadastral', true)
             ->assertSet('linhasProtegidas', [2])->assertSee('Nota já gerada')
+            ->assertSet('config.coluna_endereco', 3)
+            ->assertSet('enderecosOriginais.2', 'Rua das Flores, 120 - SANTA MARIA/RS - CEP 97010000')
+            ->assertSet('enderecos.2.cep', '97010000')
             ->assertSee('Endereço original da planilha')->assertSee('Rua das Flores')
             ->assertDontSee('Confirmar reprocessamento')->assertDontSee('Confirmar importação');
         $tela->call('salvarEnderecosRevisao')->assertHasNoErrors();
@@ -712,6 +716,20 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame($relatorio, $registro->fresh()->relatorio);
         $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
         $tela->call('importar')->assertStatus(422);
+        $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_coluna_mista_de_endereco_preserva_observacao_sem_interpreta_la(): void
+    {
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Endereço completo com CEP / situação\n52998224725;123,45;S1;Cliente já consta no emissor: só CPF, nome e valor.\n");
+        $config = array_replace($this->config, ['coluna_endereco' => null]);
+        $previa = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $registro = $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $config, 'Cliente', $previa['conferencia']);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->call('revisarPlanilha', $registro->id)->assertSet('config.coluna_endereco', 3)
+            ->assertSet('enderecos', [])->assertSee('Cliente já consta no emissor');
         $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
     }
 

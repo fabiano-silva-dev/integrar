@@ -90,7 +90,7 @@ class CompletarEnderecoTomadorNfse
         $tomador = new Tomador(array_intersect_key($atual, array_flip(self::CAMPOS)));
         if (! $this->compativel($tomador, $encontrado)) return null;
         $rotulo = $this->municipios->rotulo((string) ($encontrado['codigo_municipio_ibge'] ?? ''));
-        $cidade = $rotulo ? explode('/', $rotulo, 2)[0] : '';
+        $cidade = $rotulo ? explode('/', $rotulo, 2)[0] : trim((string) ($encontrado['municipio'] ?? ''));
         if (filled($atual['municipio'] ?? null) && $cidade !== ''
             && Str::lower(Str::ascii(trim($atual['municipio']))) !== Str::lower(Str::ascii(trim($cidade)))) return null;
         $dados = array_replace(array_fill_keys(EnderecoImportacaoNfse::CAMPOS, ''), array_intersect_key($atual, array_flip(EnderecoImportacaoNfse::CAMPOS)));

@@ -86,7 +86,7 @@ class LeitorPlanilha
             'coluna_tomador' => ['cpf', 'cnpj', 'cpf cnpj', 'cnpj cpf', 'documento', 'documento tomador', 'cpf do cliente', 'cpf do tomador', 'cnpj do cliente', 'cnpj do tomador', 'cpf cliente', 'cnpj cliente'],
             'coluna_nome' => ['nome completo', 'nome', 'cliente', 'tomador', 'nome cliente', 'nome do cliente', 'nome tomador', 'nome do tomador', 'razao social', 'nome razao social'],
             'coluna_valor' => ['valor pago', 'valor', 'valor do servico', 'valor servico', 'valor total', 'valor recebido', 'valor da nota', 'mensalidade', 'total pago'],
-            'coluna_endereco' => ['endereco completo', 'endereco', 'endereco do cliente', 'endereco tomador'],
+            'coluna_endereco' => ['endereco completo', 'endereco', 'endereco do cliente', 'endereco tomador', 'endereco completo com cep', 'endereco completo com cep situacao', 'endereco com cep situacao', 'endereco situacao'],
             'coluna_servico' => ['codigo servico', 'codigo do servico', 'codigo interno do servico'],
             'coluna_descricao' => ['descricao', 'descricao do servico', 'discriminacao', 'discriminacao dos servicos'],
             'coluna_cep' => ['cep'], 'coluna_logradouro' => ['logradouro', 'rua'], 'coluna_numero' => ['numero', 'numero endereco'],
@@ -103,6 +103,12 @@ class LeitorPlanilha
             }
         }
         return $sugestoes;
+    }
+
+    public function colunaEnderecoMisto(string $titulo): bool
+    {
+        $titulo = trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($titulo))));
+        return in_array($titulo, ['endereco completo com cep situacao', 'endereco com cep situacao', 'endereco situacao'], true);
     }
 
     private function lerBruto(string $path, string $tipo, string $delimitador, int $aba): array
