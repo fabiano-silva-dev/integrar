@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import { runNoteSession } from '../src/portals/nfse-emissor/NoteSession.js';
-import { runWebNote, type NoteEvent, type NoteInput } from '../src/portals/nfse-emissor/NoteOperation.js';
+import { captureNoteFailure, runWebNote, type NoteEvent, type NoteInput } from '../src/portals/nfse-emissor/NoteOperation.js';
 import {
     assertMunicipalitiesAvailable,
+    waitForPortalRequests,
     fillCompetence,
     fillReceiverAddress,
     issuePortalNote,
@@ -27,6 +28,28 @@ const key = '1'.repeat(50);
 const header = '<header>12.345.678/0001-90</header>';
 const html = `${header}<main id="main-content"><h2>Resumo</h2><dl><dt>Valor</dt><dd>10,00</dd></dl><button id="btnProsseguir" value="DPS" onclick="location.href='${root}/DPS/NFSe/Index?idr=fixture-123'">Emitir NFS-e</button></main>`;
 const issued = `${header}<main id="main-content"><h2>Identificação da NFS-e</h2><p>Chave de acesso: ${key}</p><a href="${root}/Notas/Download/NFSe/${key}">XML</a><section id="nfse">12.345.678/0001-90 Situação da NFS-e: 100 - NFS-e Gerada</section></main>`;
+
+test('identifica timeout AJAX e captura somente DPS da empresa confirmada', async () => {
+    const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });
+    try {
+        const page = await browser.newPage();
+        await page.route('**/*', route => route.fulfill({
+            contentType: 'text/html',
+            body: header + '<main>Tributação</main><script>window.jQuery = { active: 1 };</script>',
+        }));
+        await page.goto(root + '/DPS/Tributacao?idr=fixture-123');
+        await assert.rejects(waitForPortalRequests(page, 'ISSQN_RegimeEspecial', 100),
+            (error) => error instanceof NoteFailure && error.code === 'PORTAL_AJAX_TIMEOUT' && error.field === 'ISSQN_RegimeEspecial');
+        const capture = await captureNoteFailure(page, access);
+        assert.equal(capture.screenshotReason, 'CAPTURED');
+        assert.ok(capture.screenshot);
+        const mismatch = await captureNoteFailure(page, { ...access, loginDocument: '11111111000111', companyDocument: '11111111000111' });
+        assert.equal(mismatch.screenshotReason, 'IDENTITY_NOT_CONFIRMED');
+        assert.equal(mismatch.screenshot, undefined);
+        await page.goto(root + '/Login');
+        assert.equal((await captureNoteFailure(page, access)).screenshotReason, 'OUTSIDE_DPS');
+    } finally { await browser.close(); }
+});
 
 test('aguarda a consulta do CEP e completa somente o endereço que ela não retornou', async () => {
     const browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] });

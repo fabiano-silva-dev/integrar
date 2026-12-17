@@ -165,7 +165,7 @@ class NotaPortalNfse
                     'data_original'=>$p['dados_envio']['data'] ?? null,
                 ]);
             }
-            unset($p['diagnostico_registrado'],$p['etapa'],$p['campo'],$p['codigo'],$p['mensagem']);
+            unset($p['diagnostico_registrado'],$p['etapa'],$p['campo'],$p['codigo'],$p['mensagem'],$p['campo_progresso']);
             DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'inicio',['etapa'=>'acessar_portal','versao'=>$versao]);
             $p['dados_envio'] = ['acao' => $acao, 'data' => now()->toDateTimeString(), 'versao' => $versao,
                 'nota' => ['competencia' => $n->competencia->toDateString(), 'descricao' => $n->descricao, 'valor' => $n->valor,
@@ -211,7 +211,8 @@ class NotaPortalNfse
                 }
                 if ($etapa !== null) {
                     $p['progresso'] = $etapa;
-                    DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'etapa',['etapa'=>$etapa]);
+                    $p['campo_progresso'] = DiagnosticoEmissaoNfse::campo(is_string($evento['field'] ?? null) ? $evento['field'] : null);
+                    DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'etapa',['etapa'=>$etapa,'campo'=>$p['campo_progresso']]);
                 }
                 $n->portal = $p;
                 $n->save();
@@ -240,11 +241,12 @@ class NotaPortalNfse
             $etapa = (string) ($resultado['stage'] ?? $p['progresso'] ?? '');
             $p['etapa'] = preg_match('/^[a-z_]{1,50}$/D',$etapa) ? $etapa : '';
             $p['campo'] = DiagnosticoEmissaoNfse::campo(is_string($resultado['field'] ?? null) ? $resultado['field'] : null);
-            unset($p['progresso']);
+            if (! $ok && $p['campo'] === '') $p['campo'] = $p['campo_progresso'] ?? '';
+            unset($p['progresso'], $p['campo_progresso']);
             $p['versao'] = $versao;
             $p['duracao_ms'] = $duracaoMs;
             $p['sessao_reutilizada'] = ($resultado['sessionReused'] ?? false) === true;
-            $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED', 'MUNICIPALITIES_UNAVAILABLE'], true) ? $resultado['code'] : 'UNAVAILABLE';
+            $p['codigo'] = in_array($resultado['code'] ?? '', [...PortalWebNfseRunner::CODIGOS, 'PORTAL_REJECTED', 'SUMMARY_CHANGED', 'MUNICIPALITIES_UNAVAILABLE', 'PORTAL_AJAX_TIMEOUT', 'PORTAL_TIMEOUT'], true) ? $resultado['code'] : 'UNAVAILABLE';
             $p['mensagem'] = trim(mb_substr((string) ($resultado['message'] ?? ''), 0, 1500));
             if (! $ok && $p['mensagem'] === '') {
                 $p['mensagem'] = match ($p['codigo']) {
@@ -254,6 +256,8 @@ class NotaPortalNfse
                     'SUMMARY_CHANGED' => 'Os dados foram alterados no portal. Confira o resumo antes de emitir.',
                     'MUNICIPALITIES_UNAVAILABLE' => 'O Portal Nacional não conseguiu recuperar a lista de municípios. Reprocesse a pendência sem alterar os cadastros.',
                     'PORTAL_REJECTED' => 'O portal não aceitou '.($p['campo'] !== '' ? $p['campo'] : 'os dados desta etapa').'. Confira e corrija antes de tentar novamente.',
+                    'PORTAL_AJAX_TIMEOUT' => 'Tempo limite de 30 segundos excedido ao aguardar as consultas AJAX do Portal Nacional.',
+                    'PORTAL_TIMEOUT' => 'O navegador excedeu o tempo de espera nesta etapa do Portal Nacional.',
                     'LAYOUT_CHANGED' => 'A tela do portal não apresentou os campos esperados. Confira o histórico de processamento.',
                     'INVALID_INPUT' => 'As informações enviadas não foram aceitas para processamento. Confira os dados da nota.',
                     default => 'Não foi possível concluir a operação no portal. Confira o histórico de processamento.',
@@ -293,9 +297,10 @@ class NotaPortalNfse
                 $metricas['operationMs'] = $resultado['operationMs'];
             }
             $captura = ! $ok && DiagnosticoEmissaoNfse::guardarCaptura($empresa,$n,$operacao,$resultado['screenshot'] ?? null);
+            $motivoCaptura = ! $ok && ! $captura ? DiagnosticoEmissaoNfse::motivoCaptura($resultado) : null;
             DiagnosticoEmissaoNfse::registrar($empresa,$n,$operacao,$acao,'resultado',[
                 'estado'=>$p['estado'], 'codigo'=>$p['codigo'], 'mensagem'=>$p['mensagem'],
-                'etapa'=>$p['etapa'], 'campo'=>$p['campo'], 'captura'=>$captura, 'consultas'=>$consultas,
+                'etapa'=>$p['etapa'], 'campo'=>$p['campo'], 'captura'=>$captura, 'captura_motivo'=>$motivoCaptura, 'consultas'=>$consultas,
                 'tentativa_emissao'=>$p['tentativa_emissao'] ?? null,
                 'duracao_ms'=>$duracaoMs, 'sessao_reutilizada'=>$p['sessao_reutilizada'], 'metricas'=>$metricas,
             ]);

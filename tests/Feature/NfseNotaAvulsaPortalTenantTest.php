@@ -610,6 +610,24 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         app(\App\Services\Nfse\EmissaoLoteNfse::class)->liberarParaCorrecao($this->empresa->id,$lote->id,$nota->id);
     }
 
+    public function test_timeout_ajax_preserva_campo_e_motivo_da_captura_no_historico(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->mock(PortalWebNfseRunner::class)->shouldReceive('executarNota')->once()->andReturnUsing(function ($entrada, $evento) {
+            $evento(['event'=>'started', 'stage'=>'tributacao', 'field'=>'ISSQN_RegimeEspecial']);
+            return ['ok'=>false, 'code'=>'PORTAL_AJAX_TIMEOUT', 'stage'=>'tributacao', 'attempted'=>false, 'screenshotReason'=>'IDENTITY_NOT_CONFIRMED'];
+        });
+        $nota = app(NotaPortalNfse::class)->executar($this->empresa->id, $this->nota->id, 'salvar', $this->nota->versao);
+        $this->assertSame('erro', $nota->portal['estado']);
+        $this->assertSame('PORTAL_AJAX_TIMEOUT', $nota->portal['codigo']);
+        $this->assertSame('Regime especial do ISS', $nota->portal['campo']);
+        $this->assertFalse($nota->portal['tentativa_emissao']);
+        $historico = \App\Services\Nfse\DiagnosticoEmissaoNfse::historico($this->empresa->id, $nota->id);
+        $this->assertSame('Regime especial do ISS', $historico->firstWhere('dados.tipo', 'etapa')->dados['campo']);
+        $this->assertFalse($historico->last()->dados['captura']);
+        $this->assertStringContainsString('identidade da empresa', $historico->last()->dados['captura_motivo']);
+    }
+
     public function test_captura_de_falha_e_privada_e_restrita_a_empresa(): void
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);

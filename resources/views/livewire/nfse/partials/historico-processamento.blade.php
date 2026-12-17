@@ -19,7 +19,25 @@
                             @if(filled($info['mensagem'] ?? null))<p>{{ $info['mensagem'] }}</p>@endif
                             @if(($info['tentativa_emissao'] ?? null) === false)<p>Nenhum comando de emissão registrado nesta tentativa.</p>@endif
                             @if($info['captura'] ?? false)
-                                <a class="text-blue-700" target="_blank" rel="noopener noreferrer" href="{{ route('nfse.diagnostico.captura', ['empresa'=>$historicoEmpresaId, 'nota'=>$historicoNotaId, 'atividade'=>$evento->id]) }}">Visualizar tela do portal no momento da falha</a>
+                                <div x-data="{ aberto: false }" wire:key="nfse-print-{{ $evento->id }}">
+                                    <button type="button" class="text-blue-700 font-medium underline" x-on:click="aberto = true">Visualizar print do erro</button>
+                                    <template x-if="aberto">
+                                        <div class="fixed inset-0 z-[80] bg-black/50 p-4 flex items-center justify-center" role="dialog" aria-modal="true" aria-label="Captura do portal" x-trap.noscroll="aberto" x-on:keydown.escape.prevent.stop="aberto = false">
+                                            <div class="bg-white rounded-xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
+                                                <div class="flex items-center justify-between gap-3 border-b p-4">
+                                                    <h3 class="font-semibold">Tela do portal no momento da falha</h3>
+                                                    <button type="button" x-on:click="aberto = false" class="text-blue-700">Fechar</button>
+                                                </div>
+                                                <div class="overflow-y-auto p-4">
+                                                    <img class="w-full h-auto" alt="Captura do Portal Nacional" src="{{ route('nfse.diagnostico.captura', ['empresa'=>$historicoEmpresaId, 'nota'=>$historicoNotaId, 'atividade'=>$evento->id]) }}">
+                                                    <a class="text-blue-700 underline" target="_blank" rel="noopener noreferrer" href="{{ route('nfse.diagnostico.captura', ['empresa'=>$historicoEmpresaId, 'nota'=>$historicoNotaId, 'atividade'=>$evento->id]) }}">Abrir imagem em nova aba</a>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                            @elseif(in_array($info['estado'] ?? '', ['erro','incerta'], true))
+                                <p class="text-sm text-gray-600">Print indisponível: {{ $info['captura_motivo'] ?? 'Esta tentativa não registrou a causa da ausência da imagem.' }}</p>
                             @endif
                             @if(!empty($info['consultas']))
                                 <details><summary class="text-gray-600">Consultas com falha (suporte)</summary>
@@ -30,7 +48,11 @@
                         @elseif(($info['tipo'] ?? '') === 'recuperacao')
                             <p>{{ $info['mensagem'] ?? '' }}</p>
                         @else
-                            <p>Etapa iniciada.</p>
+                            @if(filled($info['campo'] ?? null))
+                                <p>Preenchendo / conferindo: {{ $info['campo'] }}</p>
+                            @else
+                                <p>Etapa iniciada.</p>
+                            @endif
                         @endif
                     </div>
                 @endforeach

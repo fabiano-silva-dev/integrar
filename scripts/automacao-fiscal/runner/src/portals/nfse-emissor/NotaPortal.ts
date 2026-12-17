@@ -93,15 +93,21 @@ async function checkField(field: Locator, checked: boolean): Promise<boolean> {
     return true;
 }
 // As respostas do portal podem limpar seleções dependentes depois do evento change.
-async function waitForPortalRequests(page: Page): Promise<void> {
-    await page.waitForFunction(() => {
-        const jquery = (window as unknown as { jQuery?: { active: number } }).jQuery;
-        return !jquery || jquery.active === 0;
-    }, undefined, { timeout: 30000 });
+export async function waitForPortalRequests(page: Page, field: string, timeout = 30000): Promise<void> {
+    try {
+        await page.waitForFunction(() => {
+            const jquery = (window as unknown as { jQuery?: { active: number } }).jQuery;
+            return !jquery || jquery.active === 0;
+        }, undefined, { timeout });
+    } catch (error) {
+        if (error instanceof Error && error.name === 'TimeoutError')
+            throw new NoteFailure('PORTAL_AJAX_TIMEOUT', field);
+        throw error;
+    }
 }
 
 async function select(page: Page, id: string, value: string): Promise<boolean> {
-    await waitForPortalRequests(page);
+    await waitForPortalRequests(page, id);
     const field = page.locator(`select#${id}`);
     if (!(await field.count())) throw new NoteFailure('LAYOUT_CHANGED');
     const current = await field.inputValue();
@@ -112,7 +118,7 @@ async function select(page: Page, id: string, value: string): Promise<boolean> {
     }
     // Chosen usa selects ocultos, mas mantém o evento change do controle original.
     await field.selectOption(value, { force: true });
-    await waitForPortalRequests(page);
+    await waitForPortalRequests(page, id);
     if ((await field.inputValue()) !== value) throw new NoteFailure('PORTAL_REJECTED', id);
     return true;
 }
@@ -335,9 +341,11 @@ async function selectSearch(page: Page, id: string, value: string, query: string
         throw new NoteFailure('PORTAL_REJECTED', id + '_mismatch');
 }
 
-async function selectIbsClassification(page: Page, prefix: string, tax: PortalNote['tributacao']): Promise<void> {
+async function selectIbsClassification(page: Page, prefix: string, tax: PortalNote['tributacao'], progress: (field: string) => void = () => {}): Promise<void> {
+    progress(`${prefix}_CodigoSituacaoTributaria`);
     if (await select(page, `${prefix}_CodigoSituacaoTributaria`, tax.cst!))
         await page.waitForLoadState('networkidle');
+    progress(`${prefix}_CodigoClassificacaoTributaria`);
     await page.locator(`#${prefix}_CodigoClassificacaoTributaria option[value="${tax.cclass_trib}"]`)
         .waitFor({ state: 'attached', timeout: 10000 });
     if (await select(page, `${prefix}_CodigoClassificacaoTributaria`, tax.cclass_trib!))
@@ -363,7 +371,7 @@ export async function savePortalNote(
     note: PortalNote,
     draftId: string | null,
     checkpoint: (id: string) => void,
-    progress: (stage: string) => void = () => {},
+    progress: (stage: string, field?: string) => void = () => {},
     metric: (stage: string, durationMs: number) => void = () => {},
 ): Promise<{ id: string; summary: string; hash: string }> {
     const tax = note.tributacao;
@@ -467,11 +475,14 @@ export async function savePortalNote(
     await advance(page, 'Tributacao');
     progress('tributacao');
     await assertCompanyIdentity(page, access);
-    await fill(page, 'Valores_ValorServico', money(note.valor));
-    await select(page, 'ISSQN_RegimeEspecial', tax.regime_especial!);
-    await radio(page, 'ISSQN.HaRetencao', tax.iss_retido === '0' ? '0' : '1');
-    if (tax.iss_retido !== '0') await radio(page, 'ISSQN.TipoRetencao', tax.iss_retido!);
-    if (tax.aliquota_iss) await fill(page, 'ISSQN_AliquotaInformada', money(tax.aliquota_iss));
+    const taxFill = (id: string, value: string) => { progress('tributacao', id); return fill(page, id, value); };
+    const taxSelect = (id: string, value: string) => { progress('tributacao', id); return select(page, id, value); };
+    const taxRadio = (id: string, value: string) => { progress('tributacao', id); return radio(page, id, value); };
+    await taxFill('Valores_ValorServico', money(note.valor));
+    await taxSelect('ISSQN_RegimeEspecial', tax.regime_especial!);
+    await taxRadio('ISSQN.HaRetencao', tax.iss_retido === '0' ? '0' : '1');
+    if (tax.iss_retido !== '0') await taxRadio('ISSQN.TipoRetencao', tax.iss_retido!);
+    if (tax.aliquota_iss) await taxFill('ISSQN_AliquotaInformada', money(tax.aliquota_iss));
     const fields: Record<string, string> = {
         irrf: 'TributacaoFederal_ValorIRRF',
         csll: 'TributacaoFederal_ValorCSLL',
@@ -481,30 +492,29 @@ export async function savePortalNote(
         aliquota_cofins: 'TributacaoFederal_PISCofins_AliquotaCOFINS',
     };
     if (tax.pis_cofins_situacao)
-        await select(
-            page,
+        await taxSelect(
             'TributacaoFederal_PISCofins_SituacaoTributaria',
             tax.pis_cofins_situacao,
         );
     if (tax.pis_cofins_retencao)
-        await select(page, 'TributacaoFederal_PISCofins_TipoRetencao', tax.pis_cofins_retencao);
+        await taxSelect('TributacaoFederal_PISCofins_TipoRetencao', tax.pis_cofins_retencao);
     for (const [key, field] of Object.entries(fields))
-        if (tax[key]) await fill(page, field, money(tax[key]!));
+        if (tax[key]) await taxFill(field, money(tax[key]!));
     if (tax.ibscbs === '1' && !classificationOnService)
-        await selectIbsClassification(page, 'ValorTributos', tax);
-    await radio(page, 'ValorTributos.TipoValorTributos', '2');
+        await selectIbsClassification(page, 'ValorTributos', tax, (id) => progress('tributacao', id));
+    await taxRadio('ValorTributos.TipoValorTributos', '2');
     for (const [key, field] of [
         ['percentual_federal', 'Federal'],
         ['percentual_estadual', 'Estadual'],
         ['percentual_municipal', 'Municipal'],
     ])
-        await fill(page, `ValorTributos_PercentualTotal${field}`, money(tax[key!]!));
+        await taxFill(`ValorTributos_PercentualTotal${field}`, money(tax[key!]!));
     if (
         tax.ibscbs === '1' && !classificationOnService &&
         (await page.locator('#ValorTributos_CodigoClassificacaoTributaria').inputValue()) !==
             tax.cclass_trib
     ) {
-        await select(page, 'ValorTributos_CodigoClassificacaoTributaria', tax.cclass_trib!);
+        await taxSelect('ValorTributos_CodigoClassificacaoTributaria', tax.cclass_trib!);
         await page.waitForLoadState('networkidle');
     }
     await assertCompanyIdentity(page, access);
@@ -520,6 +530,7 @@ export async function savePortalNote(
             && response.status() === 200 && !response.fromServiceWorker()) summaryReads.push(response);
     };
     page.on('response', summaryResponse);
+    progress('tributacao', 'avancar_EmitirNFSe');
     try { await advance(page, 'EmitirNFSe'); }
     finally { page.off('response', summaryResponse); }
     if (new URL(page.url()).searchParams.get('idr') !== id) throw new NoteFailure('LAYOUT_CHANGED');

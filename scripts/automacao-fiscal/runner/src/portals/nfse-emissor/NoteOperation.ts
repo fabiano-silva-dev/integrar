@@ -1,6 +1,6 @@
 import type { BrowserContext, Page, Request, Response } from 'playwright';
 import { z } from 'zod';
-import { assertCompanyIdentity, testWebAccess, webAccessSchema } from './WebAccess.js';
+import { AccessFailure, assertCompanyIdentity, testWebAccess, webAccessSchema } from './WebAccess.js';
 import { assertMunicipalitiesAvailable, issuePortalNote, noteSchema, NoteFailure, savePortalNote } from './NotaPortal.js';
 
 export const noteInputSchema = z
@@ -28,6 +28,42 @@ export const noteInputSchema = z
 export type NoteInput = z.infer<typeof noteInputSchema>;
 export type NoteEvent = Record<string, unknown>;
 export type NoteResult = NoteEvent & { event: 'result'; ok: boolean; code: string; attempted: boolean };
+
+// Nunca capturar login, outra empresa ou página que mudou durante a captura.
+export async function captureNoteFailure(page: Page, access: NoteInput['access']): Promise<{ screenshot?: string; screenshotReason: string }> {
+    const allowed = (raw: string): boolean => {
+        try {
+            const url = new URL(raw);
+            return url.origin === 'https://www.nfse.gov.br' && /^\/EmissorNacional\/DPS\//i.test(url.pathname);
+        } catch { return false; }
+    };
+    if (page.isClosed()) return { screenshotReason: 'PAGE_CLOSED' };
+    const initial = page.url();
+    if (!allowed(initial)) return { screenshotReason: 'OUTSIDE_DPS' };
+    try { await assertCompanyIdentity(page, access); }
+    catch { return { screenshotReason: 'IDENTITY_NOT_CONFIRMED' }; }
+    const deadline = Date.now() + 10000;
+    let oversized = false;
+    for (const quality of [55, 30, 15]) {
+        try {
+            if (page.url() !== initial) return { screenshotReason: 'PAGE_CHANGED' };
+            if (Date.now() >= deadline) break;
+            const image = await page.screenshot({
+                type: 'jpeg', quality, scale: 'css', timeout: Math.max(1, Math.min(5000, deadline - Date.now())),
+                mask: [page.locator('input[type="password"], input[type="hidden"], input[autocomplete="one-time-code"]')],
+            });
+            if (page.url() !== initial) return { screenshotReason: 'PAGE_CHANGED' };
+            try { await assertCompanyIdentity(page, access); }
+            catch { return { screenshotReason: 'IDENTITY_NOT_CONFIRMED' }; }
+            if (page.url() !== initial) return { screenshotReason: 'PAGE_CHANGED' };
+            if (image.length <= 450000) return { screenshot: image.toString('base64'), screenshotReason: 'CAPTURED' };
+            oversized = true;
+        } catch {
+            if (page.isClosed()) return { screenshotReason: 'PAGE_CLOSED' };
+        }
+    }
+    return { screenshotReason: oversized ? 'IMAGE_TOO_LARGE' : 'CAPTURE_FAILED' };
+}
 
 export async function executeNoteOperation(page: Page, input: NoteInput, send: (event: NoteEvent) => void): Promise<NoteResult> {
     const operationStarted = performance.now();
@@ -57,6 +93,8 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
     let stage = 'acesso';
     let field = '';
     let screenshot: string | undefined;
+    let screenshotReason = 'NOT_ATTEMPTED';
+    let currentField = '';
     const network: { route: string; method: string; status: string }[] = [];
     // Diagnóstico somente de chamadas auxiliares do próprio portal, sem query,
     // corpo, cabeçalhos, documentos ou identificadores de rascunho.
@@ -97,10 +135,11 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
                 input.note,
                 input.draftId,
                 (id) => send({ event: 'draft', id }),
-                (value) => {
-                    mark(value);
+                (value, field) => {
+                    if (stage !== value) mark(value);
                     stage = value;
-                    send({ event: 'started', stage: value });
+                    currentField = field ?? '';
+                    send({ event: 'started', stage: value, ...(field ? { field } : {}) });
                 },
                 (name, duration) => { timingsMs[name] = (timingsMs[name] ?? 0) + duration; },
             );
@@ -132,17 +171,10 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
             result = { event: 'result', ok: true, code: 'ACCESS_CONFIRMED', key };
         }
     } catch (error) {
-        failure = error instanceof NoteFailure ? error.code : 'UNAVAILABLE';
-        field =
-            error instanceof NoteFailure
-                ? error.field
-                : error instanceof Error
-                  ? (
-                        error.message.match(/waiting for ([^\n]+)/)?.[1] ??
-                        error.message.split('\n')[0] ??
-                        ''
-                    ).slice(0, 250)
-                  : '';
+        failure = error instanceof NoteFailure || error instanceof AccessFailure ? error.code
+            : error instanceof Error && error.name === 'TimeoutError' ? 'PORTAL_TIMEOUT' : 'UNAVAILABLE';
+        field = error instanceof NoteFailure && error.field ? error.field : currentField;
+        ({ screenshot, screenshotReason } = await captureNoteFailure(page, input.access));
         message = (
             await page
                 .locator(
@@ -162,7 +194,7 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
                     .filter(Boolean),
             )
             .catch(() => []);
-        if (missing.length) field = missing.join(', ').slice(0, 250);
+        if (missing.length && !field) field = missing.join(', ').slice(0, 250);
         message = message.replace(/\s+/g, ' ').trim();
         // O modal do sistema fica fora de #main-content; não perder sua mensagem.
         if (input.action === 'salvar') {
@@ -178,20 +210,6 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
                 message = 'O Portal Nacional informou: Não foi possível recuperar a lista de municípios. Nenhuma nota foi transmitida. Tente reprocessar a pendência.';
             }
         }
-        // Captura apenas telas da DPS, após confirmar a empresa, nunca login.
-        try {
-            const url = new URL(page.url());
-            if (url.hostname === 'www.nfse.gov.br' && /\/DPS\//i.test(url.pathname)) {
-                await assertCompanyIdentity(page, input.access);
-                const image = await page.screenshot({
-                    type: 'jpeg', quality: 55, timeout: 3000,
-                    mask: [page.locator('input[type="password"], input[type="hidden"], input[autocomplete="one-time-code"]')],
-                });
-                if (image.length <= 450000) screenshot = image.toString('base64');
-            }
-        } catch {
-            // Captura auxiliar; não modifica o resultado fiscal.
-        }
     } finally {
         mark('fim');
         page.off('request', requestStarted);
@@ -200,7 +218,7 @@ export async function executeNoteOperation(page: Page, input: NoteInput, send: (
     }
 
     return {
-        ...(result ?? { event: 'result', ok: false, code: failure ?? 'UNAVAILABLE', stage, field, message, screenshot, network }),
+        ...(result ?? { event: 'result', ok: false, code: failure ?? 'UNAVAILABLE', stage, field, message, screenshot, screenshotReason, network }),
         attempted,
         timingsMs,
         counters,

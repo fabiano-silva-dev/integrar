@@ -93,6 +93,20 @@ class DiagnosticoEmissaoNfse
         return OperadoraStorage::diskPath('nfse/diagnosticos/'.$empresa->id.'/'.$nota, $empresa->empresa_operadora_id).'/'.$operacao.'.enc';
     }
 
+    public static function motivoCaptura(array $resultado): string
+    {
+        return match ($resultado['screenshotReason'] ?? null) {
+            'OUTSIDE_DPS' => 'A página não era uma tela de DPS autorizada para captura.',
+            'IDENTITY_NOT_CONFIRMED' => 'Não foi possível confirmar a identidade da empresa para capturar a tela.',
+            'PAGE_CHANGED' => 'A página mudou durante a captura; a imagem foi descartada por segurança.',
+            'PAGE_CLOSED' => 'O navegador fechou a página antes da captura.',
+            'IMAGE_TOO_LARGE' => 'A imagem excedeu o limite mesmo após compressão.',
+            'CAPTURE_FAILED' => 'O navegador não conseguiu capturar a tela dentro do limite de espera.',
+            'CAPTURED' => 'A captura retornou, mas não foi possível validá-la ou armazená-la.',
+            default => 'O runner não retornou uma captura nem informou o motivo.',
+        };
+    }
+
     public static function guardarCaptura(Empresa $empresa, Nota $nota, string $operacao, mixed $base64): bool
     {
         if (! is_string($base64) || strlen($base64) > 600000 || ! preg_match('/^[a-f0-9-]{36}$/D', $operacao)) return false;
