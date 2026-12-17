@@ -60,7 +60,7 @@
     @if(session('nfse_importacao_mensagem') && ! $errors->any())
         <p role="status" class="bg-gray-50 p-3 rounded-md">{{ session('nfse_importacao_mensagem') }}</p>
     @endif
-    @if($errors->any())
+    @if($linhaEdicao === null && $errors->any())
         <div role="alert" class="border border-red-300 rounded-md bg-red-50 p-3 text-red-700">
             @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
         </div>
@@ -294,8 +294,15 @@
             @endif
             <p class="mt-2 text-xs text-gray-600">{{ $revisaoCadastral ? 'Somente campos vazios do cadastro são preenchidos. Divergências devem ser conferidas individualmente; nenhuma nota é modificada.' : 'Endereços de tomadores existentes não são sobrescritos. Para completar um cadastro incompleto, abra Editar, localize e confirme o endereço. Para novos tomadores, confira os campos reconhecidos. Complemento é opcional.' }}</p>
             @if($linhaEdicao !== null)
-                <form x-data x-init="$nextTick(() => $el.scrollIntoView({block: 'nearest'}))" wire:submit="salvarEdicao($event.target.elements.namedItem('confirmarEndereco').checked)" class="mt-4 border border-blue-200 rounded-lg bg-blue-50 p-4 space-y-3" wire:key="nfse-editor-{{ $linhaEdicao }}">
-                    <h4 class="font-semibold">{{ $revisaoCadastral ? 'Corrigir endereço da linha' : 'Editar linha' }} {{ $linhaEdicao }}</h4>
+                <x-nfse.modal-edicao :titulo="($revisaoCadastral ? 'Corrigir endereço da linha ' : 'Editar linha ').$linhaEdicao" identificador="nfse-editor-{{ $linhaEdicao }}" fechar="fecharEdicao" :confirmar="true">
+                    <form id="nfse-form-linha-{{ $linhaEdicao }}" wire:submit="salvarEdicao($event.target.elements.namedItem('confirmarEndereco').checked)" class="space-y-3">
+                    <div wire:key="nfse-erros-editor-{{ $linhaEdicao }}">
+                        @if($errors->any())
+                            <div role="alert" class="border border-red-300 rounded-md bg-red-50 p-3 text-sm text-red-700">
+                                @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
+                            </div>
+                        @endif
+                    </div>
                     @if($revisaoCadastral)
                         <p class="text-sm text-gray-600">Tomador: {{ $gradeFiscal[$linhaEdicao]['nome'] ?? '' }} · {{ $gradeFiscal[$linhaEdicao]['documento'] ?? '' }}</p>
                         <p class="text-sm">Endereço original: {{ ($enderecosOriginais[$linhaEdicao] ?? '') ?: 'Não informado na planilha' }}</p>
@@ -352,11 +359,12 @@
                         </div>
                     </details>
                     @endunless
-                    <div class="flex flex-wrap justify-end gap-2">
-                        <button type="button" wire:click="fecharEdicao" class="border border-gray-300 bg-white rounded-md px-4 py-2 text-sm">Cancelar edição</button>
-                        <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">{{ $revisaoCadastral ? 'Salvar endereço do tomador' : 'Salvar ajustes' }}</button>
-                    </div>
-                </form>
+                    </form>
+                    <x-slot:rodape>
+                        <button type="button" x-on:click="$refs.fecharModal.click()" wire:loading.attr="disabled" class="border border-gray-300 bg-white rounded-md px-4 py-2 text-sm">Cancelar edição</button>
+                        <button type="submit" form="nfse-form-linha-{{ $linhaEdicao }}" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md disabled:opacity-50">{{ $revisaoCadastral ? 'Salvar endereço do tomador' : 'Salvar ajustes' }}</button>
+                    </x-slot:rodape>
+                </x-nfse.modal-edicao>
             @endif
         </section>
         @if(!$revisaoCadastral && !$layoutId)

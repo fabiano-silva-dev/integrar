@@ -1,6 +1,6 @@
-<div class="mx-auto {{ $aba === 'importar' || ($aba === 'notas' && (!$formularioAberto || $resumoNota)) ? 'w-full max-w-none p-2 md:p-4' : 'max-w-7xl p-6' }}">
+<div class="mx-auto {{ $aba === 'importar' || $aba === 'notas' ? 'w-full max-w-none p-2 md:p-4' : 'max-w-7xl p-6' }}">
     @include('livewire.nfse.partials.mascara-moeda')
-    <div class="bg-white rounded-lg {{ $aba === 'notas' && (!$formularioAberto || $resumoNota) ? 'border border-gray-200 p-3 md:p-5' : ($aba === 'importar' ? 'shadow-md p-3 md:p-4' : 'shadow-md p-6') }}">
+    <div class="bg-white rounded-lg {{ $aba === 'notas' ? 'border border-gray-200 p-3 md:p-5' : ($aba === 'importar' ? 'shadow-md p-3 md:p-4' : 'shadow-md p-6') }}">
         <header class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h1 class="text-2xl font-semibold text-gray-900">{{ ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'][$aba] ?? 'Emissão de NFS-e' }}</h1>
@@ -32,17 +32,27 @@
             @if (session('nfse_mensagem') && ! $errors->any())
                 <p role="status" class="mt-4 text-sm text-gray-800">{{ session('nfse_mensagem') }}</p>
             @endif
-            @if ($errors->any())
+            @if ($errors->any() && !($aba === 'notas' && $formularioAberto))
                 <div role="alert" class="mt-4 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">
                     @foreach ($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
                 </div>
             @endif
             @if ($aba === 'notas')
                 @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresa->id, 'alvos'=>'salvarNota,emitirNota', 'titulo'=>'Processando nota fiscal', 'inicial'=>'Conferindo as informações da nota', 'orientacao'=>'Aguarde a resposta do Portal Nacional. Não envie novamente enquanto a operação estiver em andamento.'])
-                @if($formularioAberto)
-                    @include('livewire.nfse.partials.nota-avulsa')
-                @else
+                <div wire:key="nfse-listagem-notas">
                     @include('livewire.nfse.partials.listagem-notas')
+                </div>
+                @if($formularioAberto)
+                    <x-nfse.modal-edicao :titulo="$notaId ? 'Nota #'.$notaId : 'Nova nota avulsa'" identificador="nfse-modal-nota" fechar="voltarListagem" largura="max-w-7xl" :confirmar="!$resumoNota" :escape-habilitado="$cadastroNota === ''">
+                        <div wire:key="nfse-erros-nota">
+                            @if($errors->any())
+                                <div role="alert" class="border border-red-300 rounded-md bg-red-50 p-3 text-sm text-red-700">
+                                    @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
+                                </div>
+                            @endif
+                        </div>
+                        @include('livewire.nfse.partials.nota-avulsa')
+                    </x-nfse.modal-edicao>
                 @endif
             @elseif ($aba === 'conferencia')
                 <livewire:nfse.conferencia :empresa-id="$empresa->id" :mes-inicial="$competencia" :situacao-inicial="$situacaoInicial" :key="'nfse-conferencia-'.$empresa->id" />

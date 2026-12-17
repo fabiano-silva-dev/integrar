@@ -752,10 +752,28 @@ class NfseImportacaoTenantTest extends TestCase
             ->set('edicaoEndereco.cep', '97010000')
             ->set('edicaoEndereco.logradouro', 'Rua das Flores')
             ->set('edicaoEndereco.numero', '120')
+            ->set('edicaoEndereco.bairro', 'Bairro incorreto')
+            ->set('edicaoEndereco.codigo_municipio_ibge', '4316907')
+            ->set('edicaoEndereco.uf', 'RS')
+            ->call('salvarEnderecoRevisao', true)->assertHasErrors('endereco.cep')
+            ->assertSet('linhaEdicao', 2)
+            ->assertSet('edicaoEndereco.logradouro', 'Rua das Flores')
+            ->assertSet('edicaoEndereco.numero', '120')
+            ->assertSet('edicaoEndereco.bairro', 'Bairro incorreto')
+            ->assertSet('edicaoEndereco.cep', '97010000')
+            ->call('fecharEdicao')->assertHasNoErrors()
+            ->assertSet('linhaEdicao', null)->assertSet('edicaoEndereco', [])
+            ->assertSet('revisaoCadastral', true)->assertSet('reprocessamentoId', $registro->id)
+            ->call('editarLinha', 2)->assertHasNoErrors()
+            ->set('edicao.0', '11144477735')
+            ->set('edicaoEndereco.cep', '97010000')
+            ->set('edicaoEndereco.logradouro', 'Rua das Flores')
+            ->set('edicaoEndereco.numero', '120')
             ->set('edicaoEndereco.bairro', 'Centro')
             ->set('edicaoEndereco.codigo_municipio_ibge', '4316907')
             ->set('edicaoEndereco.uf', 'RS')
-            ->call('salvarEnderecoRevisao', true)->assertHasNoErrors();
+            ->call('salvarEnderecoRevisao', true)->assertHasNoErrors()
+            ->assertSet('linhaEdicao', null);
         $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id);
         $this->assertSame('52998224725', $tomador->documento);
         $this->assertSame('97010000', $tomador->cep);

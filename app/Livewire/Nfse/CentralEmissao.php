@@ -989,16 +989,14 @@ class CentralEmissao extends Component
                     $opcoesTomador = ComboboxNfse::filtrar($tomadores, $this->buscaTomador, fn ($t) => $t->id, fn ($t) => $t->nome, fn ($t) => $t->documento);
                     $opcoesServico = ComboboxNfse::filtrar($servicos, $this->buscaServico, fn ($s) => $s->id, fn ($s) => $s->codigo.' — '.$s->nome);
                 }
-                if (! $this->formularioAberto) {
-                    $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar(
-                        $empresa, $this->competencia, $this->busca, $this->situacaoNota, $this->origemNota,
-                        $this->ordemNota, $this->direcaoNota, $this->notasPorPagina,
-                        $this->modoPeriodoNota === 'personalizado' ? $this->dataInicialNota : null,
-                        $this->modoPeriodoNota === 'personalizado' ? $this->dataFinalNota : null
-                    );
-                    $registros = $dados['registros'];
-                    $resumoNotas = $dados['resumo'];
-                }
+                $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar(
+                    $empresa, $this->competencia, $this->busca, $this->situacaoNota, $this->origemNota,
+                    $this->ordemNota, $this->direcaoNota, $this->notasPorPagina,
+                    $this->modoPeriodoNota === 'personalizado' ? $this->dataInicialNota : null,
+                    $this->modoPeriodoNota === 'personalizado' ? $this->dataFinalNota : null
+                );
+                $registros = $dados['registros'];
+                $resumoNotas = $dados['resumo'];
             } elseif (in_array($this->aba, ['tomadores', 'servicos'], true)) {
                 $query = $this->aba === 'tomadores' ? Tomador::daEmpresa($empresa) : Servico::daEmpresa($empresa);
                 if ($this->aba === 'tomadores' && $this->somenteEnderecoIncompleto) $query->enderecoIncompleto();

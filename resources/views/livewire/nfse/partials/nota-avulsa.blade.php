@@ -1,12 +1,11 @@
 <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
-    <h2 class="text-xl font-bold text-gray-800">{{ $notaId ? 'Nota #'.$notaId : 'Nova nota avulsa' }}</h2>
+    <h2 class="text-lg font-semibold text-gray-800">{{ $resumoNota ? 'Resumo da nota' : 'Dados da nota' }}</h2>
     <div class="flex flex-wrap items-center gap-4">
         @if($notaSalva?->podeExcluirRascunho() && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
             <button type="button" wire:click="excluirRascunhoNota" wire:loading.attr="disabled"
                 wire:confirm="{{ filled($notaSalva->portal['idr'] ?? null) ? 'Excluir este rascunho do IntegraExpert? O rascunho salvo no Portal Nacional continuará lá. Esta ação não cancela uma NFS-e.' : 'Excluir este rascunho do IntegraExpert?' }}"
                 class="text-sm font-medium text-red-700 hover:underline disabled:opacity-50">Excluir rascunho</button>
         @endif
-        <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
     </div>
 </div>
 @if($resumoNota && $notaSalva)
@@ -179,15 +178,15 @@
         <div class="flex flex-wrap items-center gap-3">
             <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Conferir para emissão</button>
             <button type="button" wire:click="salvarRascunhoNota" wire:loading.attr="disabled" class="px-4 py-2 rounded-lg bg-gray-50">Salvar rascunho</button>
-            <button type="button" wire:click="{{ $notaId ? 'abrirNota('.$notaId.')' : 'voltarListagem' }}" class="px-4 py-2 rounded-lg bg-gray-50">Cancelar</button>
+            <button type="button" wire:click="{{ $notaId ? 'abrirNota('.$notaId.')' : 'voltarListagem' }}" wire:confirm="Descartar alterações não salvas da nota?" class="px-4 py-2 rounded-lg bg-gray-50">Cancelar</button>
             <span wire:loading wire:target="salvarNota" role="status" class="text-sm text-gray-600">Salvando nota e preparando o resumo…</span>
         </div>
     </form>
 @endif
 @if($cadastroNota !== '')
-    <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+    <div x-data x-on:keydown.escape.prevent.stop="$refs.fecharCadastro.click()" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div role="dialog" aria-modal="true" aria-label="Editar cadastro" class="bg-white rounded-lg p-6 w-full max-w-7xl max-h-[90vh] overflow-y-auto">
-            <div class="flex items-center justify-between gap-3"><h3 class="text-xl font-bold">{{ $cadastroNota === 'tomadores' ? 'Editar tomador' : 'Editar cadastro do serviço' }}</h3><button type="button" wire:click="fecharCadastroDaNota" class="text-blue-600">Fechar</button></div>
+            <div class="flex items-center justify-between gap-3"><h3 class="text-xl font-bold">{{ $cadastroNota === 'tomadores' ? 'Editar tomador' : 'Editar cadastro do serviço' }}</h3><button type="button" x-ref="fecharCadastro" wire:click="fecharCadastroDaNota" wire:loading.attr="disabled" wire:confirm="Descartar alterações não salvas do cadastro?" class="text-blue-600">Fechar</button></div>
             <p class="mt-2 text-sm text-gray-600">As alterações atualizam o cadastro para as próximas notas. Notas já emitidas mantêm seus dados.</p>
             <form wire:submit="salvarCadastroDaNota" class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                 @include($cadastroNota === 'tomadores' ? 'livewire.nfse.partials.form-tomador' : 'livewire.nfse.partials.form-servico')

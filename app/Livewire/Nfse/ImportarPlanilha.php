@@ -610,6 +610,7 @@ class ImportarPlanilha extends Component
             abort_unless(count($this->enderecosProcessados) >= count($this->enderecos), 422, 'Conclua o reconhecimento dos endereços.');
             abort_unless($this->tomadorRevisao($empresa, $linha, $r['linhas'][$linha]), 422, 'Tomador não cadastrado ou identidade divergente.');
         }
+        $this->resetValidation();
         $this->linhaEdicao = $linha;
         $this->opcoesCepEdicao = [];
         $this->confirmarEndereco = false;
@@ -620,7 +621,14 @@ class ImportarPlanilha extends Component
         if ($tomador) {
             if ($this->revisaoCadastral) {
                 $atual = $this->enderecoAtualRevisao($tomador);
-                $this->edicaoEndereco = app(CompletarEnderecoTomadorNfse::class)->mesclarEnderecoPlanilha($atual, $this->edicaoEndereco) ?? $atual;
+                $proposta = $this->edicaoEndereco;
+                $mesclado = app(CompletarEnderecoTomadorNfse::class)->mesclarEnderecoPlanilha($atual, $proposta);
+                // Em caso de divergência, mantenha a proposta para conferência manual.
+                // O serviço de gravação continua impedindo sobrescrever o cadastro.
+                $this->edicaoEndereco = $mesclado ?? array_replace(array_fill_keys(EnderecoImportacaoNfse::CAMPOS, ''), $proposta);
+                if ($mesclado === null) {
+                    $this->addError('endereco.cep', 'O endereço sugerido diverge do cadastro. Confira os dados antes de salvar.');
+                }
                 return;
             }
             foreach (array_diff(EnderecoImportacaoNfse::CAMPOS, ['municipio']) as $campo) {
@@ -816,6 +824,7 @@ class ImportarPlanilha extends Component
         $this->opcoesCepEdicao = [];
         $this->edicao = $this->edicaoEndereco = [];
         $this->confirmarEndereco = false;
+        $this->resetValidation();
     }
 
     public function lerCabecalho(): void
@@ -940,11 +949,18 @@ class ImportarPlanilha extends Component
         abort_unless($numero !== null && isset($r['linhas'][$numero]), 404);
         $tomador = $this->tomadorRevisao($empresa, $numero, $r['linhas'][$numero]);
         abort_unless($tomador, 422, 'A identidade do tomador não confere com a planilha e a nota.');
-        if (! ($confirmadoNoFormulario ?? $this->confirmarEndereco)) {
+        $this->resetValidation();
+        $this->confirmarEndereco = $confirmadoNoFormulario ?? $this->confirmarEndereco;
+        if (! $this->confirmarEndereco) {
             $this->addError('endereco.cep', 'Confira e confirme o endereço antes de salvar.');
             return;
         }
-        app(PreparacaoNfse::class)->completarLocalizacaoTomador($empresa->id, $tomador->id, $this->edicaoEndereco, true);
+        try {
+            app(PreparacaoNfse::class)->completarLocalizacaoTomador($empresa->id, $tomador->id, $this->edicaoEndereco, true);
+        } catch (ValidationException $e) {
+            $this->setErrorBag($e->validator->errors());
+            return;
+        }
         $this->fecharEdicao();
         $this->resetValidation();
         session()->flash('nfse_importacao_mensagem', 'Endereço do tomador salvo. Nenhuma nota foi gerada ou alterada.');

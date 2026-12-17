@@ -1,5 +1,5 @@
 {{-- A leitura do progresso é independente da requisição que está executando a operação. --}}
-<div wire:loading.flex wire:target="{{ $alvos }}" role="dialog" aria-modal="true" aria-label="{{ $titulo }}" class="fixed inset-0 z-50 items-center justify-center bg-black/40 p-4">
+<div wire:loading.flex wire:target="{{ $alvos }}" role="dialog" aria-modal="true" aria-label="{{ $titulo }}" class="fixed inset-0 z-[70] items-center justify-center bg-black/40 p-4">
     <div class="bg-white rounded-lg shadow-md p-6 w-full max-w-lg">
         <div class="flex items-center gap-3">
             <svg class="animate-spin h-6 w-6 text-blue-600" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" opacity=".2"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
