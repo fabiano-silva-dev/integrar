@@ -11,10 +11,10 @@ use Tests\TestCase;
 
 class NfseEnderecoImportacaoTest extends TestCase
 {
-    private function servico(string $gemini = ''): EnderecoImportacaoNfse
+    private function servico(string $gemini = '', string $groq = ''): EnderecoImportacaoNfse
     {
         $credenciais = $this->createMock(CredenciaisIaDocumentoService::class);
-        $credenciais->method('credenciais')->with(12)->willReturn(['gemini' => $gemini, 'groq' => '', 'llama_cloud' => '']);
+        $credenciais->method('credenciais')->with(12)->willReturn(['gemini' => $gemini, 'groq' => $groq, 'llama_cloud' => '']);
 
         return new EnderecoImportacaoNfse($credenciais);
     }
@@ -31,6 +31,73 @@ class NfseEnderecoImportacaoTest extends TestCase
         $this->assertSame('apto 21, Edifício Azul', $r['complemento']);
         $this->assertSame('', $r['codigo_municipio_ibge']);
         $this->assertSame('999', $this->servico()->local('Rua 7 de Setembro, 120, Santa Maria – RS, CEP 97010-000', ['numero' => '999'])['numero']);
+    }
+
+    public function test_reconhece_numero_agrupado_e_complementos_abreviados_sem_ia(): void
+    {
+        $svc = $this->servico();
+        $a = $svc->local('R. do Cedro, nº 1.040, Bairro Brandalise - CAXIAS DO SUL/RS - CEP 95046-214');
+        $this->assertSame('1040', $a['numero']);
+        $this->assertSame('Brandalise', $a['bairro']);
+        $this->assertSame('95046214', $a['cep']);
+        $b = $svc->local('AV ANTONIO FREDERICO OZANAN 2311 BL 1 AP 508 PTE S JOAO - JUNDIAI/SP - CEP 13218-000');
+        $this->assertSame('2311', $b['numero']);
+        $this->assertSame('BL 1 AP 508', $b['complemento']);
+        $this->assertSame('AV ANTONIO FREDERICO OZANAN', $b['logradouro']);
+        $this->assertSame('', $b['bairro']);
+    }
+
+    public function test_ia_tenta_segundo_provedor_quando_primeiro_retorna_campos_insuficientes(): void
+    {
+        Cache::forget('nfse:cep:v1:97010000');
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste'], 'documentos.ia.groq_modelos' => ['groq-teste']]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://viacep.com.br/ws/97010000/json/' => Http::response([
+                'cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+                'logradouro' => 'Rua do Sol', 'bairro' => 'Centro',
+            ]),
+            'https://generativelanguage.googleapis.com/*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => json_encode(['linhas' => [
+                ['linha' => 2, 'numero' => '508', 'complemento' => 'inventado'],
+            ]])]]]]]]),
+            'https://api.groq.com/*' => Http::response(['choices' => [['message' => ['content' => json_encode(['linhas' => [
+                ['linha' => 2, 'numero' => 1040, 'complemento' => 'apartamento 508'],
+            ]])]]]]),
+        ]);
+        $svc = $this->servico('gemini-teste', 'groq-teste');
+        $texto = 'Rua do Sol 1.040 fundos AP 508, Santa Maria – RS, CEP 97010-000';
+        $r = $svc->completar(12, [2 => ['texto' => $texto, 'campos' => $svc->local($texto)]])[2];
+        $this->assertSame('1040', $r['numero']);
+        $this->assertSame('apartamento 508', $r['complemento']);
+        Http::assertSentCount(3);
+        Cache::forget('nfse:cep:v1:97010000');
+    }
+
+    public function test_ia_e_acionada_quando_apenas_complemento_esta_ausente(): void
+    {
+        Cache::forget('nfse:cep:v1:97010000');
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://viacep.com.br/ws/97010000/json/' => Http::response([
+                'cep' => '97010-000', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+                'logradouro' => 'Rua do Sol', 'bairro' => 'Centro',
+            ]),
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode(['linhas' => [
+                    ['linha' => 2, 'complemento' => 'apartamento 508'],
+                ]])]]]]],
+            ]),
+        ]);
+        $svc = $this->servico('chave-teste');
+        $texto = 'Rua do Sol, 120, AP 508, Centro, Santa Maria - RS, CEP 97010-000';
+        $campos = $svc->local($texto);
+        $campos['complemento'] = '';
+        $r = $svc->completar(12, [2 => ['texto' => $texto, 'campos' => $campos]])[2];
+        $this->assertSame('120', $r['numero']);
+        $this->assertSame('apartamento 508', $r['complemento']);
+        Http::assertSentCount(2);
+        Cache::forget('nfse:cep:v1:97010000');
     }
 
     public function test_cep_completa_ibge_e_ia_extrai_apenas_trechos_do_texto(): void
