@@ -51,10 +51,21 @@
         <div class="bg-gray-50 rounded-md p-3"><p class="text-sm text-gray-600">Selecionadas</p><p class="text-xl font-bold">{{ count($selecionadas) }}</p></div>
         <div class="bg-gray-50 rounded-md p-3"><p class="text-sm text-gray-600">Valor selecionado</p><p class="text-xl font-bold">{{ $selecaoValida ? 'R$ '.\App\Services\Nfse\ConferenciaNfse::formatarValor($total) : 'Seleção desatualizada' }}</p></div>
     </div>
-    <div class="flex flex-wrap gap-2 mt-4">
-        <button type="button" wire:click="selecionarTodas" wire:loading.attr="disabled" class="bg-gray-50 px-4 py-2 rounded-lg">Selecionar todos os rascunhos do filtro (até 200)</button>
-        <button type="button" wire:click="limparSelecao" class="bg-gray-50 px-4 py-2 rounded-lg">Limpar seleção</button>
+    <div class="flex flex-wrap items-center gap-3 mt-4">
+        <label class="flex items-center gap-2 border border-gray-300 rounded-lg px-4 py-2 font-medium cursor-pointer">
+            <input type="checkbox" class="rounded border-gray-300 text-blue-600"
+                data-selecao-geral wire:key="conf-selecao-geral-{{ $todasSelecionadas ? 'todas' : ($selecionadas === [] ? 'nenhuma' : 'parcial') }}"
+                x-data x-init="$el.indeterminate = {{ !$todasSelecionadas && $selecionadas !== [] ? 'true' : 'false' }}"
+                wire:click.prevent="{{ $todasSelecionadas ? 'limparSelecao' : 'selecionarTodas' }}"
+                wire:loading.attr="disabled" @checked($todasSelecionadas)
+                @disabled(!$selecaoValida || $quantidadeSelecionavel === 0 || $quantidadeSelecionavel > \App\Services\Nfse\ConferenciaNfse::LIMITE)>
+            Selecionar todas ({{ $quantidadeSelecionavel }})
+        </label>
+        <button type="button" wire:click="limparSelecao" wire:loading.attr="disabled" @disabled($selecionadas === []) class="border border-gray-300 px-4 py-2 rounded-lg">Limpar seleção</button>
     </div>
+    @if($quantidadeSelecionavel > \App\Services\Nfse\ConferenciaNfse::LIMITE)
+        <p class="text-sm text-gray-600 mt-2">Há mais de 200 rascunhos. Restrinja os filtros antes de selecionar todos.</p>
+    @endif
     @unless($selecaoValida)<p class="text-red-700 mt-3">Há notas alteradas por outro operador. Limpe a seleção e selecione novamente.</p>@endunless
     <div class="overflow-x-auto mt-3">
         <table class="min-w-full divide-y divide-gray-200 text-sm">

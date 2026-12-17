@@ -59,6 +59,20 @@ class NfseImportacaoTenantTest extends TestCase
         return $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $this->config, 'Cliente', $previa['conferencia']);
     }
 
+    public function test_notas_semelhantes_na_competencia_nao_glosam_linhas_da_planilha(): void
+    {
+        $this->importarPrimeiro();
+        $arquivo = $this->arquivo("CPF;Valor;Serviço\n52998224725;123,45;S1\n52998224725;123,45;S1\n");
+        $previa = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $this->config);
+        $this->assertSame(2, $previa['aptas']);
+        $this->assertSame(0, $previa['pendentes']);
+        $this->assertSame('246.90', $previa['total']);
+        $registro = $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $this->config, 'Cliente', $previa['conferencia']);
+        $this->assertSame(2, Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->count());
+        $this->expectException(ValidationException::class);
+        $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $this->config);
+    }
+
     public function test_layout_reutilizado_e_pendencias_preservadas_sem_transmissao(): void
     {
         $registro = $this->importarPrimeiro();

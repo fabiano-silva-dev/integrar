@@ -172,7 +172,6 @@ class ImportacaoPlanilha
         $alteracoes = $this->aplicarAjustes($planilha, $ajustes);
         $enderecos = $this->validarEnderecos($planilha, $enderecos);
         $inicio = CarbonImmutable::parse($competencia)->startOfMonth()->toDateString();
-        $fim = CarbonImmutable::parse($competencia)->endOfMonth()->toDateString();
         $hash = hash_file('sha256', $arquivo->getRealPath());
         $protegidas = [];
         if ($reprocessamentoId !== null) {
@@ -186,7 +185,6 @@ class ImportacaoPlanilha
             $this->falhar('Este arquivo já foi importado nesta competência. Use Reprocessar pendências no histórico.');
         }
         $linhas = [];
-        $vistos = [];
         $novosTomadores = [];
         $conflitos = [];
         $colunasCadastro = array_values(array_filter(array_map(fn ($campo) => $config[$campo] ?? null, ['coluna_tomador', ...array_keys(self::CAMPOS_OPCIONAIS)]), fn ($v) => $v !== null));
@@ -269,14 +267,7 @@ class ImportacaoPlanilha
                 default => null,
             };
             if (! $linha['erro']) {
-                $dados = ['tomador_id' => $tomador?->id, 'servico_id' => $servico->id, 'competencia' => $competencia, 'descricao' => $descricao, 'valor' => $valor];
-                $chave = hash('sha256', json_encode([$ident, $dados], JSON_THROW_ON_ERROR));
-                if (isset($vistos[$chave]) || ($tomador && Nota::daEmpresa($empresa)->whereBetween('competencia', [$inicio, $fim])->where('tomador_id', $tomador->id)->where('servico_id', $servico->id)->where('valor', $valor)->where('descricao', $descricao)->where('status', '!=', 'descartada')->exists())) {
-                    $linha['erro'] = 'Possível duplicidade na competência; confira a central antes de preparar outra nota.';
-                } else {
-                    $vistos[$chave] = true;
-                    $linha['dados'] = $dados;
-                }
+                $linha['dados'] = ['tomador_id' => $tomador?->id, 'servico_id' => $servico->id, 'competencia' => $competencia, 'descricao' => $descricao, 'valor' => $valor];
             }
             $linhas[] = $linha;
         }

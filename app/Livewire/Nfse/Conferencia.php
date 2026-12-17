@@ -307,6 +307,11 @@ class Conferencia extends Component
                 $selecaoValida = false;
             }
         }
+        $rascunhosSelecionaveis = $this->consulta()->where('status', 'rascunho')->whereNull('lote_id');
+        $quantidadeSelecionavel = $rascunhosSelecionaveis->count();
+        $todasSelecionadas = $selecaoValida && $quantidadeSelecionavel > 0
+            && count($this->selecionadas) === $quantidadeSelecionavel
+            && $rascunhosSelecionaveis->whereIn('id', array_keys($this->selecionadas))->count() === $quantidadeSelecionavel;
         $total = ConferenciaNfse::total($selecionadas);
         $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']);
         $tomadores = $this->versaoEdicao === [] ? collect() : Tomador::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'documento']);
@@ -382,6 +387,6 @@ class Conferencia extends Component
                 $dadosNota['dados_envio'] = $itemNota['dados_envio'] ?? null;
             }
         }
-        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes', 'loteDetalhes', 'notasLote', 'notaDetalhes', 'dadosNota', 'itemNota', 'padroesNota', 'errosNota', 'podeAtualizarNota', 'loteAndamento', 'notaAndamento'));
+        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'quantidadeSelecionavel', 'todasSelecionadas', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes', 'loteDetalhes', 'notasLote', 'notaDetalhes', 'dadosNota', 'itemNota', 'padroesNota', 'errosNota', 'podeAtualizarNota', 'loteAndamento', 'notaAndamento'));
     }
 }

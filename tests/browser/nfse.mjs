@@ -141,7 +141,14 @@ try {
 
     await page.locator('aside nav').getByRole('link', { name: 'Conferência e lotes', exact: true }).click();
     await page.waitForURL(url => url.searchParams.get('aba') === 'conferencia');
-    await ui(() => page.getByRole('button', { name: 'Selecionar todos os rascunhos do filtro (até 200)', exact: true }).click());
+    const selecaoGeral = page.getByRole('checkbox', { name: /^Selecionar todas \(\d+\)$/ });
+    assert(!(await selecaoGeral.isChecked()));
+    await ui(() => selecaoGeral.click());
+    await page.waitForFunction(() => document.querySelector('[data-selecao-geral]')?.checked === true);
+    await ui(() => selecaoGeral.click());
+    await page.waitForFunction(() => document.querySelector('[data-selecao-geral]')?.checked === false);
+    await ui(() => selecaoGeral.click());
+    await page.waitForFunction(() => document.querySelector('[data-selecao-geral]')?.checked === true);
     await ui(() => page.getByRole('button', { name: 'Preparar lote', exact: true }).click());
     await page.getByText('Preparado — não transmitido', { exact: true }).waitFor();
     await screen('lote-preparado');

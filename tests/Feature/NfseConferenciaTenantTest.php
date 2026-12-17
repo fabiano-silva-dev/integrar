@@ -166,8 +166,13 @@ class NfseConferenciaTenantTest extends TestCase
     public function test_tela_seleciona_rascunhos_da_competencia(): void
     {
         $a = $this->nota();
+        $b = $this->nota(['valor' => '100.02']);
         $this->nota(['competencia' => '2026-10-01']);
-        Livewire::test(Conferencia::class, ['empresaId' => $this->empresa->id])->set('mes', '2026-11')->call('selecionarTodas')
-            ->assertSet('selecionadas', [$a->id => 1])->assertSee('100,01');
+        Livewire::test(Conferencia::class, ['empresaId' => $this->empresa->id])->set('mes', '2026-11')
+            ->assertSee('Selecionar todas (2)')
+            ->call('selecionarTodas')->assertSet('selecionadas', [$a->id => 1, $b->id => 1])->assertSee('200,03')
+            ->call('alternar', $a->id)->assertSet('selecionadas', [$b->id => 1])
+            ->call('selecionarTodas')->assertSet('selecionadas', [$a->id => 1, $b->id => 1])
+            ->call('limparSelecao')->assertSet('selecionadas', []);
     }
 }
