@@ -116,7 +116,9 @@
                     <tr>
                         <th scope="col" class="px-4 py-3">
                             @if($configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
-                                @php($prontasPagina = $registros->getCollection()->where('categoria_listagem', 'lotes'))
+                                @php
+                                    $prontasPagina = $registros->getCollection()->where('categoria_listagem', 'lotes');
+                                @endphp
                                 <input type="checkbox" wire:click="selecionarPaginaNotas" @checked($prontasPagina->isNotEmpty() && $prontasPagina->every(fn ($n) => isset($notasSelecionadas[$n->id]))) @disabled($prontasPagina->isEmpty() || $emissaoEmAndamento) aria-label="Selecionar notas prontas desta página" class="rounded border-gray-300 text-blue-600">
                             @endif
                         </th>
@@ -130,7 +132,9 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100">
-                    @php($loteAnterior = null)
+                    @php
+                        $loteAnterior = null;
+                    @endphp
                     @forelse($registros as $registro)
                         @if($agruparNotas && ($loop->first || $loteAnterior !== $registro->lote_id))
                             <tr wire:key="grupo-notas-{{ $registro->id }}"><td colspan="10" class="bg-gray-50 px-4 py-3 font-semibold text-gray-700">
@@ -142,7 +146,9 @@
                                 </div>
                             </td></tr>
                         @endif
-                        @php($loteAnterior = $registro->lote_id)
+                        @php
+                            $loteAnterior = $registro->lote_id;
+                        @endphp
                         @php
                             $avulsa = !$registro->importacao_id && !$registro->recorrencia_id;
                             $chave = $registro->portal['chave'] ?? null;

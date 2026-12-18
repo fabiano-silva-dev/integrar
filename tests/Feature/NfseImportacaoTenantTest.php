@@ -191,9 +191,9 @@ class NfseImportacaoTenantTest extends TestCase
         session(['empresa_selecionada_id' => $this->empresa->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
             ->assertSet('modoPeriodoNota', 'personalizado')
-            ->assertSet('situacaoNota', 'emitidas')
+            ->assertSet('situacaoNota', 'a_emitir')
             ->assertSet('dataInicialNota', '2026-11-01')->assertSet('dataFinalNota', '2026-12-01')
-            ->assertSee('0 nota(s) encontrada(s)')
+            ->assertSee('1 nota(s) encontrada(s)')
             ->set('situacaoNota', '')
             ->call('selecionarPeriodoNotas', 'mensal')
             ->set('competencia', '2026-12')

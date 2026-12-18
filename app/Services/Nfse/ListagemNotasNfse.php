@@ -58,7 +58,7 @@ class ListagemNotasNfse
             ELSE 'pendencias' END";
 
         $indicadores = (clone $query)->selectRaw("$categoria AS categoria_listagem, COUNT(*) AS quantidade, SUM(valor) AS valor_total")
-            ->groupBy('categoria_listagem')->get()->keyBy('categoria_listagem');
+            ->groupBy('categoria_listagem')->toBase()->get()->keyBy('categoria_listagem');
         $resumo = ['total' => (int) $indicadores->sum('quantidade'), 'valor' => $indicadores->sum('valor_total')];
         foreach (self::SITUACOES as $codigo => $rotulo) {
             $resumo[$codigo] = (int) ($indicadores->get($codigo)?->quantidade ?? 0);

@@ -121,6 +121,7 @@ class NfseConferenciaTenantTest extends TestCase
         $this->conferencia->prepararLote($this->empresa->id, '2026-11', [$a->id => 1], '');
         $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar($this->empresa, '2026-11', '', 'a_emitir', '', 'id', 'desc', 20);
         $this->assertSame(2, $dados['resumo']['a_emitir']);
+        $this->assertEquals(300.03, $dados['resumo']['valor_a_emitir']);
         $this->assertSame(1, $dados['resumo']['lotes']);
         $this->assertSame(1, $dados['resumo']['rascunhos']);
         $this->assertSame(2, $dados['registros']->total());
