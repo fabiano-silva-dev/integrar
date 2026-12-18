@@ -373,12 +373,12 @@ class ResumoFiscalDocumentos extends Component
     {
         $service = app(NfseXmlDownloadService::class);
         if (! $service->chaveNfseValida($documento)) {
-            session()->flash('error', 'Download de XML disponível apenas para NFS-e com chave de 50 dígitos.');
+            session()->flash('error', 'Download de XML disponível apenas para NFS-e com chave de 50 caracteres alfanuméricos.');
 
             return;
         }
 
-        $chave = AnaliseFiscalService::normalizarChaveAcesso($documento->chave_acesso);
+        $chave = AnaliseFiscalService::normalizarChaveNfse($documento->chave_acesso);
         $token = (string) Str::uuid();
         $operadoraId = OperadoraContext::id() ?? (int) $documento->empresa_operadora_id;
 
@@ -404,7 +404,7 @@ class ResumoFiscalDocumentos extends Component
         $this->xmlToken = $token;
         $this->xmlChave = $chave;
         $this->xmlDocumentoId = $documento->id;
-        $this->xmlContextoLabel = 'NFS-e · Portal Nacional';
+        $this->xmlContextoLabel = 'NFS-e · Ambiente Nacional';
         $this->aplicarProgressoXml(NfeXmlDownloadProgresso::obter($token) ?? []);
         $this->xmlStatus = 'running';
 

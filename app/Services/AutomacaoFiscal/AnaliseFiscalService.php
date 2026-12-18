@@ -27,6 +27,14 @@ class AnaliseFiscalService
         return $digits !== '' ? $digits : null;
     }
 
+    /** Chave nacional de NFS-e: preserva letras, sem alterar a normalização de NF-e/NFC-e. */
+    public static function normalizarChaveNfse(?string $chave): ?string
+    {
+        $chave = strtoupper(preg_replace('/\s+/', '', trim($chave ?? '')) ?? '');
+
+        return preg_match('/^[A-Z0-9]{50}$/D', $chave) ? $chave : null;
+    }
+
     /**
      * Lista análises agrupadas por Empresa + Portal + Competência (+ tipo NFS-e).
      *

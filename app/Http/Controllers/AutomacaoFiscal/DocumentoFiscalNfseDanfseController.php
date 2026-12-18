@@ -36,7 +36,7 @@ class DocumentoFiscalNfseDanfseController
             abort(422, 'Não foi possível gerar o DANFSe: '.$e->getMessage());
         }
 
-        $chave = AnaliseFiscalService::normalizarChaveAcesso($documento->chave_acesso) ?? 'nfse';
+        $chave = AnaliseFiscalService::normalizarChaveNfse($documento->chave_acesso) ?? 'nfse';
 
         return response($pdf, 200, [
             'Content-Type' => 'application/pdf',

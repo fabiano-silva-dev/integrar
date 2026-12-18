@@ -79,6 +79,28 @@ class NfseDocumentosAutorizadosTenantTest extends TestCase
         $this->assertTrue(Atividade::where('acao', 'guardar_xml_autorizado')->where('registro_id', $this->nota->id)->exists());
     }
 
+    public function test_automacao_reaproveita_xml_da_central_sem_certificado_ou_navegador(): void
+    {
+        config(['automacao_fiscal.fake_mode' => false]);
+        $xml = $this->xmlAssinado();
+        app(\App\Services\Nfse\DocumentosAutorizadosNfse::class)->guardarOriginal($this->empresa, $this->nota, $xml);
+        $chave = $this->nota->portal['chave'];
+        $doc = new \App\Models\DocumentoFiscal([
+            'empresa_id' => $this->empresa->id, 'tipo_documento' => 'nfse',
+            'chave_acesso' => $chave, 'competencia' => '2026-12', 'valor_total' => 10,
+            'entrada_saida' => 'S', 'origem' => 'nfse_nacional_extrato_txt',
+        ]);
+        $doc->empresa_operadora_id = $this->empresa->empresa_operadora_id;
+        $doc->save();
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class)->shouldNotReceive('baixarXml');
+        $this->mock(\App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient::class)->shouldNotReceive('baixarXmlPorChave', 'baixarXmlNoAdn');
+        $service = app(\App\Services\AutomacaoFiscal\NfseXmlDownloadService::class);
+        $this->assertTrue($service->documentoElegivel($doc));
+        $ret = $service->baixar($doc);
+        $this->assertSame(\App\Services\AutomacaoFiscal\NfseXmlDownloadService::FONTE_CENTRAL, $ret['fonte']);
+        $this->assertSame($xml, \Illuminate\Support\Facades\Storage::get($doc->fresh()->xml_storage_path));
+    }
+
     public function test_rejeita_xml_sem_assinatura_ou_adulterado(): void
     {
         $xml = str_replace('<nNFSe>57</nNFSe>', '<nNFSe>58</nNFSe>', $this->xmlAssinado());

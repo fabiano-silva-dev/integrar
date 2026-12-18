@@ -5,9 +5,12 @@ namespace App\Services\AutomacaoFiscal;
 use App\Jobs\AutomacaoFiscal\BaixarNfseXmlJob;
 use App\Models\CertificadoDigital;
 use App\Models\DocumentoFiscal;
+use App\Models\Empresa;
 use App\Models\EmpresaIntegracao;
 use App\Models\Nfse\AcessoEmissao;
-use App\Services\Nfse\PortalWebNfseRunner;
+use App\Models\Nfse\Nota;
+use App\Services\AutomacaoFiscal\Sefaz\NfseChaveNaoSuportadaException;
+use App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException;
 use App\Services\Nfse\ValidacaoPortalNfse;
 use App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient;
 use App\Services\OperadoraStorage;
@@ -15,11 +18,15 @@ use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 /**
- * Download persistente do XML da NFS-e nacional pelo Emissor Web ou Sefin.
+ * Download persistente do XML da NFS-e nacional pelo acervo local, Sefin ou ADN.
  */
 class NfseXmlDownloadService
 {
-    public const FONTE_PORTAL = 'portal-nacional-nfse';
+    public const FONTE_PORTAL = 'portal-nacional-nfse'; // Histórico dos downloads anteriores.
+
+    public const FONTE_ADN = 'ws-adn-nacional';
+
+    public const FONTE_CENTRAL = 'central-nfse';
 
     public function __construct(
         private readonly NfseSefinNacionalClient $sefin,
@@ -29,8 +36,8 @@ class NfseXmlDownloadService
     public function chaveNfseValida(DocumentoFiscal|string|null $documentoOuChave): bool
     {
         $chave = $documentoOuChave instanceof DocumentoFiscal
-            ? AnaliseFiscalService::normalizarChaveAcesso($documentoOuChave->chave_acesso)
-            : AnaliseFiscalService::normalizarChaveAcesso($documentoOuChave);
+            ? AnaliseFiscalService::normalizarChaveNfse($documentoOuChave->chave_acesso)
+            : AnaliseFiscalService::normalizarChaveNfse($documentoOuChave);
 
         return $chave !== null && strlen($chave) === 50;
     }
@@ -41,7 +48,11 @@ class NfseXmlDownloadService
             return false;
         }
 
-        return $this->acessoEmissao($documento) !== null || $this->resolverCertificadoEmpresa($documento) !== null;
+        $acesso = $this->acessoEmissao($documento);
+
+        return $this->caminhoXmlCentral($documento, (string) AnaliseFiscalService::normalizarChaveNfse($documento->chave_acesso)) !== null
+            || ($acesso && str_starts_with($acesso->modo, 'certificado_') && $acesso->certificado_digital_id)
+            || $this->resolverCertificadoEmpresa($documento) !== null;
     }
 
     /**
@@ -98,9 +109,9 @@ class NfseXmlDownloadService
             throw new RuntimeException('Download de XML disponível apenas para NFS-e.');
         }
 
-        $chave = AnaliseFiscalService::normalizarChaveAcesso($documento->chave_acesso);
+        $chave = AnaliseFiscalService::normalizarChaveNfse($documento->chave_acesso);
         if ($chave === null || strlen($chave) !== 50) {
-            throw new RuntimeException('Chave de acesso da NFS-e inválida (esperado 50 dígitos).');
+            throw new RuntimeException('Chave de acesso da NFS-e inválida (esperado 50 caracteres alfanuméricos).');
         }
 
         if (! $forcar && $documento->temXmlPersistido()) {
@@ -125,43 +136,62 @@ class NfseXmlDownloadService
             throw new RuntimeException('Download real de NFS-e está desligado no modo fake.');
         }
 
-        $acesso = $this->acessoEmissao($documento);
-        if ($acesso) {
-            $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta(
-                (int) $documento->empresa_operadora_id, (int) $documento->empresa_id,
-                $usuarioId ?? auth()->id(), true
-            );
-            $resultado = null;
-            // Só o certificado próprio explicitamente configurado pode usar a Sefin primeiro.
-            if ($entrada['mode'] === 'certificado_proprio') {
-                $certificado = CertificadoDigital::withoutGlobalScope('operadora')
+        $central = $this->caminhoXmlCentral($documento, $chave);
+        if ($central !== null) {
+            $xml = Storage::disk('local')->get($central);
+            $this->validarXml($xml, $chave);
+            $resultado = ['xml' => $xml, 'nome_arquivo' => $chave.'-nfse.xml', 'chave' => $chave,
+                'certificado_id' => 0, 'fonte' => self::FONTE_CENTRAL];
+            $this->emitirEvento($onEvent, 'info', 'RUN_FINISHED', 'XML original recuperado da Central de NFS-e.', ['fonte' => self::FONTE_CENTRAL]);
+        } else {
+            $empresa = Empresa::withoutGlobalScope('operadora')
+                ->where('empresa_operadora_id', $documento->empresa_operadora_id)
+                ->where('ativo', true)->findOrFail($documento->empresa_id);
+            $cnpj = preg_replace('/\D/', '', (string) $empresa->cnpj);
+            $acesso = $this->acessoEmissao($documento);
+
+            if ($acesso && str_starts_with($acesso->modo, 'certificado_')) {
+                // Revalida usuário, vigência, titular, escopo e fingerprint sem abrir o navegador.
+                $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta(
+                    (int) $documento->empresa_operadora_id, (int) $documento->empresa_id,
+                    $usuarioId ?? auth()->id(), true
+                );
+                $representante = str_ends_with($entrada['mode'], '_representante');
+                unset($entrada);
+                $query = CertificadoDigital::withoutGlobalScope('operadora')
                     ->where('empresa_operadora_id', $documento->empresa_operadora_id)
-                    ->where('empresa_id', $documento->empresa_id)
                     ->where('ativo', true)->where('tipo', 'A1')
-                    ->where('valido_de', '<=', now())->where('valido_ate', '>', now())
-                    ->find($acesso->certificado_digital_id);
-                if ($certificado && preg_replace('/\D/', '', (string) $certificado->documento_titular) === $entrada['companyDocument']) {
-                    try {
-                        $resultado = $this->baixarPorChave($chave, $certificado, $onEvent);
-                        $this->validarXmlPortal($resultado['xml'], $chave);
-                    } catch (RuntimeException) {
-                        $resultado = null;
-                        $this->emitirEvento($onEvent, 'warn', 'NAVIGATION_STARTED', 'Sefin indisponível para esta nota; tentando pelo Emissor Web.');
+                    ->where('valido_de', '<=', now())->where('valido_ate', '>', now());
+                $representante ? $query->whereNull('empresa_id') : $query->where('empresa_id', $documento->empresa_id);
+                $certificado = $query->find($acesso->certificado_digital_id);
+            } else {
+                // Senha do portal não autentica nas APIs; aproveita um A1 já vinculado à integração.
+                $certificado = $this->resolverCertificadoEmpresa($documento);
+                $representante = $certificado && $certificado->empresa_id === null;
+            }
+
+            if (! $certificado) {
+                throw new RuntimeException('Download pelo navegador desativado devido ao CAPTCHA. Configure um certificado A1 próprio ou do escritório com procuração para distribuição de NFS-e.');
+            }
+
+            if ($representante) {
+                $resultado = $this->baixarPeloAdn($chave, $cnpj, $certificado, $onEvent);
+            } else {
+                try {
+                    $resultado = $this->baixarPorChave($chave, $certificado, $onEvent);
+                } catch (NfseChaveNaoSuportadaException) {
+                    $resultado = $this->baixarPeloAdn($chave, $cnpj, $certificado, $onEvent);
+                } catch (NfseConsultaXmlException $e) {
+                    if (! $e->transitorio && ! in_array($e->codigoTecnico, ['ACESSO_NEGADO', 'XML_NAO_LOCALIZADO'], true)) {
+                        throw $e;
                     }
+                    $this->emitirEvento($onEvent, 'warn', 'NAVIGATION_STARTED', 'Sefin indisponível para esta nota; consultando distribuição do ADN.');
+                    $resultado = $this->baixarPeloAdn($chave, $cnpj, $certificado, $onEvent);
                 }
             }
-            if ($resultado === null) {
-                $resultado = $this->baixarPeloPortal($entrada, $chave, $onEvent);
-            }
-            unset($entrada);
-        } else {
-            // Compatibilidade com integrações antigas sem configuração de emissão.
-            $certificado = $this->resolverCertificadoEmpresa($documento);
-            if (! $certificado) {
-                throw new RuntimeException('Configure o acesso em Emissão de NFS-e > Acesso para emissão.');
-            }
-            $resultado = $this->baixarPorChave($chave, $certificado, $onEvent);
+            $this->validarXml($resultado['xml'], $chave);
         }
+
         $path = $this->persistirXml($documento, $resultado['xml'], $resultado['fonte']);
         $resultado['storage_path'] = $path;
 
@@ -189,6 +219,7 @@ class NfseXmlDownloadService
         ]);
 
         $xml = $this->sefin->baixarXmlPorChave($chave, $certificado);
+        $this->validarXml($xml, $chave);
 
         $this->emitirEvento($onEvent, 'info', 'RUN_FINISHED', 'XML obtido via Sefin Nacional.', [
             'fonte' => NfseSefinNacionalClient::FONTE,
@@ -210,39 +241,35 @@ class NfseXmlDownloadService
             ->where('empresa_id', $documento->empresa_id)->first();
     }
 
-    private function baixarPeloPortal(#[\SensitiveParameter] array $entrada, string $chave, ?callable $onEvent): array
+    private function caminhoXmlCentral(DocumentoFiscal $documento, string $chave): ?string
     {
-        $this->emitirEvento($onEvent, 'info', 'NAVIGATION_STARTED', 'Autenticando no Emissor Web com o acesso de emissão.');
-        $ret = app(PortalWebNfseRunner::class)->baixarXml(['access' => $entrada, 'chave' => $chave]);
-        $representante = str_ends_with($entrada['mode'], '_representante');
-        if (($ret['code'] ?? null) !== 'ACCESS_CONFIRMED'
-            || ($ret['identityConfirmed'] ?? false) !== true
-            || ($ret['representationConfirmed'] ?? null) !== $representante) {
-            throw new RuntimeException(match ($ret['code'] ?? '') {
-                'REPRESENTATION_NOT_CONFIRMED' => 'Procuração ou representação da empresa não confirmada no Portal Nacional.',
-                'IDENTITY_MISMATCH' => 'O Portal Nacional não confirmou a identidade da empresa.',
-                'LOGIN_REJECTED' => 'O Portal Nacional recusou a credencial.',
-                'MANUAL_REQUIRED' => 'O Portal Nacional exige confirmação manual.',
-                default => 'Não foi possível baixar o XML pelo Emissor Web da NFS-e.',
-            });
+        // O acervo da Central só pode ser reaproveitado para a mesma empresa e escritório.
+        $nota = Nota::withoutGlobalScope('operadora')
+            ->where('empresa_operadora_id', $documento->empresa_operadora_id)
+            ->where('empresa_id', $documento->empresa_id)
+            ->where('status', 'emitida')
+            ->where('portal->chave', $chave)->first();
+        if (! $nota || ($nota->portal['chave'] ?? null) !== $chave) {
+            return null;
         }
-        $this->emitirEvento($onEvent, 'info', 'AUTHENTICATION_CONFIRMED', 'Identidade da empresa confirmada no Emissor Web.');
-        if ($representante) {
-            $this->emitirEvento($onEvent, 'info', 'ROLE_SELECTION_CONFIRMED', 'Representação da empresa confirmada.');
-        }
-        $b64 = $ret['xmlBase64'] ?? null;
-        $xml = is_string($b64) && strlen($b64) <= 11184812 ? base64_decode($b64, true) : false;
-        if (! is_string($xml)) {
-            throw new RuntimeException('O Emissor Web não retornou um XML válido.');
-        }
-        $this->validarXmlPortal($xml, $chave);
-        $this->emitirEvento($onEvent, 'info', 'RUN_FINISHED', 'XML obtido pelo Emissor Web da NFS-e.', ['fonte' => self::FONTE_PORTAL]);
 
-        return ['xml' => $xml, 'nome_arquivo' => $chave.'-nfse.xml', 'chave' => $chave,
-            'certificado_id' => 0, 'fonte' => self::FONTE_PORTAL];
+        $path = "nfse-autorizadas/{$documento->empresa_operadora_id}/{$documento->empresa_id}/{$nota->id}/{$chave}.xml";
+
+        return Storage::disk('local')->exists($path) ? $path : null;
     }
 
-    private function validarXmlPortal(string $xml, string $chave): void
+    private function baixarPeloAdn(string $chave, string $cnpj, CertificadoDigital $certificado, ?callable $onEvent): array
+    {
+        $this->emitirEvento($onEvent, 'info', 'NAVIGATION_STARTED', 'Consultando distribuição de documentos do ADN Nacional…', ['fonte' => self::FONTE_ADN]);
+        $xml = $this->sefin->baixarXmlNoAdn($chave, $cnpj, $certificado);
+        $this->validarXml($xml, $chave);
+        $this->emitirEvento($onEvent, 'info', 'RUN_FINISHED', 'XML obtido via ADN Nacional.', ['fonte' => self::FONTE_ADN]);
+
+        return ['xml' => $xml, 'nome_arquivo' => $chave.'-nfse.xml', 'chave' => $chave,
+            'certificado_id' => (int) $certificado->id, 'fonte' => self::FONTE_ADN];
+    }
+
+    private function validarXml(string $xml, string $chave): void
     {
         if ($xml === '' || strlen($xml) > 8388608 || stripos($xml, '<!DOCTYPE') !== false) {
             throw new RuntimeException('O download retornou XML inválido.');
@@ -273,12 +300,18 @@ class NfseXmlDownloadService
             return null;
         }
 
-        return $this->certificados->resolverParaIntegracao($integracao);
+        $certificado = $this->certificados->resolverParaIntegracao($integracao);
+        if ($certificado && ((int) $certificado->empresa_operadora_id !== (int) $documento->empresa_operadora_id
+            || ($certificado->empresa_id !== null && (int) $certificado->empresa_id !== (int) $documento->empresa_id))) {
+            return null;
+        }
+
+        return $certificado;
     }
 
     public function persistirXml(DocumentoFiscal $documento, string $xml, string $fonte): string
     {
-        $chave = AnaliseFiscalService::normalizarChaveAcesso($documento->chave_acesso) ?? (string) $documento->id;
+        $chave = AnaliseFiscalService::normalizarChaveNfse($documento->chave_acesso) ?? (string) $documento->id;
         $relative = OperadoraStorage::put(
             'automacao-fiscal/nfse/'.$documento->empresa_id,
             $chave.'.xml',

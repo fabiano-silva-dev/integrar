@@ -222,36 +222,53 @@ class TenantAutomacaoFiscalNfseXmlTest extends TestCase
         $this->assertTrue(ConsultaAvulsaCatalogo::rolePodeAcessar('xml_nfse_por_chave', 'super_admin'));
     }
 
-    public function test_download_portal_com_senha_persiste_xml_da_chave_solicitada(): void
+    public function test_download_com_senha_sem_certificado_nao_abre_navegador(): void
     {
         config(['automacao_fiscal.fake_mode' => false]);
         $doc = $this->documentoComAcessoPortal();
-        $chave = $doc->chave_acesso;
-        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$chave.'"/></NFSe>';
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class)->shouldNotReceive('baixarXml');
 
-        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class, function ($mock) use ($chave, $xml) {
-            $mock->shouldReceive('baixarXml')->once()->withArgs(fn ($entrada) =>
-                $entrada['chave'] === $chave
-                && $entrada['access']['mode'] === 'senha_propria'
-                && $entrada['access']['companyDocument'] === '16679526000180'
-            )->andReturn(['code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true,
-                'representationConfirmed' => false, 'xmlBase64' => base64_encode($xml)]);
+        $this->assertFalse(app(NfseXmlDownloadService::class)->documentoElegivel($doc));
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('CAPTCHA');
+        app(NfseXmlDownloadService::class)->baixar($doc);
+    }
+
+    public function test_download_api_adn_quando_sefin_nao_suporta_chave(): void
+    {
+        config(['automacao_fiscal.fake_mode' => false]);
+        $doc = $this->documentoComAcessoPortal();
+        $certificado = $this->criarIntegracaoComCertificado();
+        $chave = str_repeat('1', 45).'D0KS3';
+        $doc->update(['chave_acesso' => $chave]);
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$chave.'"/></NFSe>';
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class)->shouldNotReceive('baixarXml');
+        $this->mock(\App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient::class, function ($mock) use ($chave, $xml, $certificado) {
+            $mock->shouldReceive('normalizarChave')->once()->with($chave)->andReturn($chave);
+            $mock->shouldReceive('montarUrl')->once()->with($chave)->andReturn('https://sefin.nfse.gov.br/SefinNacional/nfse/'.$chave);
+            $mock->shouldReceive('baixarXmlPorChave')->once()->andThrow(new \App\Services\AutomacaoFiscal\Sefaz\NfseChaveNaoSuportadaException);
+            $mock->shouldReceive('baixarXmlNoAdn')->once()->withArgs(fn ($key, $cnpj, $cert) =>
+                $key === $chave && $cnpj === '16679526000180' && $cert->id === $certificado->id
+            )->andReturn($xml);
         });
 
         $resultado = app(NfseXmlDownloadService::class)->baixar($doc);
-        $this->assertSame(NfseXmlDownloadService::FONTE_PORTAL, $resultado['fonte']);
+        $this->assertSame(NfseXmlDownloadService::FONTE_ADN, $resultado['fonte']);
         $this->assertSame($xml, Storage::get($doc->fresh()->xml_storage_path));
     }
 
-    public function test_download_portal_rejeita_xml_de_outra_chave(): void
+    public function test_download_api_rejeita_xml_de_outra_chave(): void
     {
         config(['automacao_fiscal.fake_mode' => false]);
         $doc = $this->documentoComAcessoPortal();
+        $this->criarIntegracaoComCertificado();
         $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.str_repeat('1', 50).'"/></NFSe>';
-        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class, function ($mock) use ($xml) {
-            $mock->shouldReceive('baixarXml')->once()->andReturn(['code' => 'ACCESS_CONFIRMED',
-                'identityConfirmed' => true, 'representationConfirmed' => false,
-                'xmlBase64' => base64_encode($xml)]);
+        $this->mock(\App\Services\Nfse\PortalWebNfseRunner::class)->shouldNotReceive('baixarXml');
+        $this->mock(\App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient::class, function ($mock) use ($doc, $xml) {
+            $mock->shouldReceive('normalizarChave')->once()->andReturn($doc->chave_acesso);
+            $mock->shouldReceive('montarUrl')->once()->andReturn('https://sefin.nfse.gov.br');
+            $mock->shouldReceive('baixarXmlPorChave')->once()->andReturn($xml);
+            $mock->shouldNotReceive('baixarXmlNoAdn');
         });
 
         try {

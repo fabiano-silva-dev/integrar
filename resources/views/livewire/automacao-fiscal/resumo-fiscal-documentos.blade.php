@@ -413,7 +413,7 @@
                                             );
                                             $podeBaixarXml = $ehModelo55 && $chaveDigits && strlen($chaveDigits) === 44;
                                             $temXmlNfse = $analiseEhNfse && $doc->temXmlPersistido();
-                                            $podeBaixarNfse = $analiseEhNfse && $chaveDigits && strlen($chaveDigits) === 50;
+                                            $podeBaixarNfse = $analiseEhNfse && \App\Services\AutomacaoFiscal\AnaliseFiscalService::normalizarChaveNfse($doc->chave_acesso) !== null;
                                         @endphp
                                         <tr class="hover:bg-slate-50/80">
                                             <td class="px-3 py-2 whitespace-nowrap text-gray-700">{{ $doc->data_emissao?->format('d/m/Y') }}</td>

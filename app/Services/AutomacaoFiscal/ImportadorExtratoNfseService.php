@@ -90,7 +90,7 @@ class ImportadorExtratoNfseService
             foreach ($parsed['documentos'] as $doc) {
                 $doc = ExtratoNfseParser::completarComEmpresa($doc, $empresa->cnpj, $empresa->nome);
                 // Identidade do documento: chave_acesso (tamanho variável por tipo/portal).
-                $chave = AnaliseFiscalService::normalizarChaveAcesso($doc['chave_acesso'] ?? null);
+                $chave = AnaliseFiscalService::normalizarChaveNfse($doc['chave_acesso'] ?? null);
                 $doc['chave_acesso'] = $chave;
                 $documentos[] = $doc;
 

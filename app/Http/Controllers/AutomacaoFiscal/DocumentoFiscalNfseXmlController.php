@@ -22,7 +22,7 @@ class DocumentoFiscalNfseXmlController
         abort_unless($documento->temXmlPersistido(), 404, 'XML desta NFS-e ainda não foi baixado.');
 
         $path = (string) $documento->xml_storage_path;
-        $chave = AnaliseFiscalService::normalizarChaveAcesso($documento->chave_acesso) ?? 'nfse';
+        $chave = AnaliseFiscalService::normalizarChaveNfse($documento->chave_acesso) ?? 'nfse';
 
         return Storage::download($path, $chave.'-nfse.xml', [
             'Content-Type' => 'application/xml; charset=utf-8',

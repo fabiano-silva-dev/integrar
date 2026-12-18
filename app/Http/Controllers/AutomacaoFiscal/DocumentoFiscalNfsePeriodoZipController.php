@@ -62,7 +62,7 @@ class DocumentoFiscalNfsePeriodoZipController
             if (! is_string($xml) || $xml === '') {
                 continue;
             }
-            $chave = AnaliseFiscalService::normalizarChaveAcesso($doc->chave_acesso) ?? (string) $doc->id;
+            $chave = AnaliseFiscalService::normalizarChaveNfse($doc->chave_acesso) ?? (string) $doc->id;
             $zip->addFromString($chave.'-nfse.xml', $xml);
         }
         $zip->close();
