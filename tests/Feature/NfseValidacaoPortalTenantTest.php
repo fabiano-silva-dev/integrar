@@ -71,6 +71,32 @@ class NfseValidacaoPortalTenantTest extends TestCase
         $this->assertSame('CONFIG_INVALIDA', $r2->diagnostico_tecnico['codigo']);
     }
 
+    public function test_checklist_exige_confirmacao_atual_e_invalida_credencial_modificada(): void
+    {
+        $this->salvar();
+        $this->assertNotEmpty($this->service->pendenciasPreparacao($this->empresa->id));
+        $r = $this->service->solicitar($this->empresa->id);
+        $this->runner->shouldReceive('testar')->once()->andReturn(['code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true, 'representationConfirmed' => false]);
+        $this->processar($r);
+        $this->actingAs($this->admin);
+        $this->assertSame([], $this->service->pendenciasPreparacao($this->empresa->id));
+        $this->salvar(senha: 'nova-senha-ficticia');
+        $this->assertNotEmpty($this->service->pendenciasPreparacao($this->empresa->id));
+    }
+
+    public function test_checklist_invalida_procuracao_vencida(): void
+    {
+        $this->acessos->salvar($this->empresa->id, ['modo' => 'senha_representante', 'canal' => 'portal',
+            'login' => '52998224725', 'senha' => 'segredo-ficticio', 'procuracao_ate' => now()->toDateString()]);
+        $r = $this->service->solicitar($this->empresa->id);
+        $this->runner->shouldReceive('testar')->once()->andReturn(['code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true, 'representationConfirmed' => true]);
+        $this->processar($r);
+        $this->actingAs($this->admin);
+        $this->assertSame([], $this->service->pendenciasPreparacao($this->empresa->id));
+        $this->travel(1)->days();
+        $this->assertNotEmpty($this->service->pendenciasPreparacao($this->empresa->id));
+    }
+
     public function test_senha_propria_teste_em_fila_sem_segredos_e_idempotente(): void
     {
         $this->salvar();

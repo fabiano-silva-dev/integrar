@@ -200,6 +200,44 @@ class NfseCentralTenantTest extends TestCase
         $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Preparação da empresa emissora')->assertSee('Emitidas no portal');
     }
 
+    public function test_checklist_reavalia_perfis_e_todos_os_servicos_ativos(): void
+    {
+        $this->empresa->update(['codigo_municipio_ibge' => '4316907']);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'normal']);
+        $this->perfil($this->empresa);
+        $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'CHECK1', 'nome' => 'Serviço teste', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $etapas = fn ($mes = '2026-11') => app(InicioNfse::class)->dados($this->empresa->id, $mes)['etapas'];
+        $this->assertTrue($etapas()[0][1]);
+        $this->assertTrue($etapas()[1][1]);
+        $this->assertTrue($etapas()[2][1]);
+        $this->assertFalse($etapas()[3][1]);
+        $this->assertFalse($etapas()[4][1]);
+        $this->assertFalse($etapas('2026-10')[2][1]);
+        app(PerfisTributariosNfse::class)->cadastrar($this->empresa->id, $servico->id, '2026-11', [
+            'municipio_prestacao' => '4316907', 'iss' => 'tributado', 'iss_retido' => 'nao',
+            'deducoes_beneficios' => 'nao', 'ibscbs' => 'dispensado',
+            'retencoes' => array_fill_keys(PerfisTributariosNfse::RETENCOES, 'nao'),
+            'percentuais_tributos' => ['pTotTribFed' => '1.00', 'pTotTribEst' => '0.00', 'pTotTribMun' => '2.00'],
+        ], separarEscopos: true);
+        $this->assertTrue($etapas()[4][1]);
+        $outro = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'CHECK2', 'nome' => 'Serviço sem perfil', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $this->assertFalse($etapas()[4][1]);
+        $this->assertStringContainsString('CHECK2', implode(' ', $etapas()[4][3]));
+        $outro->update(['ativo' => false]);
+        $this->assertTrue($etapas()[4][1]);
+        $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'simples_nacional']);
+        $this->assertFalse($etapas()[2][1]);
+        $this->assertFalse($etapas()[4][1]);
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="3" data-concluida="false"', false);
+    }
+
+    public function test_checklist_recusa_empresa_de_outro_escritorio(): void
+    {
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        app(InicioNfse::class)->dados($this->externa->id, '2026-11');
+    }
+
     public function test_operador_cadastra_sem_selecao_e_seleciona_automaticamente(): void
     {
         $this->actingAs($this->operador);

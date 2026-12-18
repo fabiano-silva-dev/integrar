@@ -18,6 +18,35 @@ class ValidacaoPortalNfse
 {
     public function __construct(private AcessoEmissaoNfse $acessos, private PortalWebNfseRunner $runner, private CertificadoDigitalService $certificados) {}
 
+    /** Consulta local da última confirmação; não abre o portal nem devolve credenciais. */
+    public function pendenciasPreparacao(int $empresaId): array
+    {
+        $empresa = $this->acessos->empresaIndividual($empresaId);
+        $acesso = AcessoEmissao::daEmpresa($empresa)->first();
+        if (! $acesso) {
+            return ['Configure o acesso da empresa.'];
+        }
+        if ($acesso->canal !== 'portal') {
+            return ['A confirmação de emissão via API não está disponível neste fluxo.'];
+        }
+        try {
+            [$a, $c] = $this->resolver($empresa, auth()->id());
+            $ultima = ValidacaoPortal::daEmpresa($empresa)->where('acesso_id', $a->id)->latest('id')->first();
+            if ($a->status_validacao !== 'portal_confirmado' || ! $ultima || $ultima->status !== 'confirmada'
+                || ! hash_equals($ultima->config_hash, $this->hash($a, $c))) {
+                return ['Execute um novo teste de acesso ao portal com a configuração atual.'];
+            }
+            // Confere arquivo, senha e fingerprint do A1 sem fazer autenticação remota.
+            $this->montarEntrada($a, $c);
+        } catch (ValidationException $e) {
+            return array_merge([], ...array_values($e->errors()));
+        } catch (\Throwable) {
+            return ['Não foi possível ler ou validar a credencial cadastrada. Revise o acesso.'];
+        }
+
+        return [];
+    }
+
     public function entradaParaNota(int $empresaId): array
     {
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);

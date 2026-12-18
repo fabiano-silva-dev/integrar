@@ -50,12 +50,32 @@
             </div>
             <section class="bg-white rounded-xl border p-5 mt-5">
                 <h2 class="font-bold text-lg">Preparação da empresa emissora</h2>
+                @php($totalConcluidas = collect($inicioNfse['etapas'])->filter(fn ($etapa) => $etapa[1])->count())
+                <p class="text-sm text-gray-600 mt-2">{{ $totalConcluidas }} de {{ count($inicioNfse['etapas']) }} etapas concluídas · competência {{ $mes }}</p>
                 <ol class="mt-3 space-y-2">
-                    @foreach($inicioNfse['etapas'] as [$rotulo, $concluida, $url])
-                        <li><a class="text-indigo-700" href="{{ $url }}">{{ $loop->iteration }}. {{ $rotulo }}</a><span class="text-sm text-gray-600"> · {{ $concluida ? 'Conferido no cadastro' : 'Revisar' }}</span></li>
+                    @foreach($inicioNfse['etapas'] as [$rotulo, $concluida, $url, $pendencias])
+                        <li class="flex items-start gap-3 border-b border-gray-200 p-3" data-preparacao-etapa="{{ $loop->iteration }}" data-concluida="{{ $concluida ? 'true' : 'false' }}">
+                            <span class="{{ $concluida ? 'text-green-700' : 'text-amber-900' }}" aria-hidden="true">
+                                @if($concluida)
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-width="2"/><path d="m7 12 3 3 7-7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                @else
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-width="2"/><path d="M12 7v6m0 4h.01" stroke-width="2" stroke-linecap="round"/></svg>
+                                @endif
+                            </span>
+                            <div>
+                                <a class="text-indigo-700 font-semibold" href="{{ $url }}">{{ $loop->iteration }}. {{ $rotulo }}</a>
+                                <span class="text-sm {{ $concluida ? 'text-green-700' : 'text-amber-900' }}"> · {{ $concluida ? 'Concluída' : 'Pendente' }}</span>
+                                @foreach(array_slice($pendencias, 0, 5) as $pendencia)
+                                    <p class="text-sm text-gray-600 mt-2">{{ $pendencia }}</p>
+                                @endforeach
+                                @if(count($pendencias) > 5)
+                                    <p class="text-sm text-gray-600 mt-2">Mais {{ count($pendencias) - 5 }} pendências. Acesse a etapa para revisar.</p>
+                                @endif
+                            </div>
+                        </li>
                     @endforeach
                 </ol>
-                <p class="text-sm text-gray-600 mt-3">Revise os perfis de cada serviço antes de emitir. A preparação cadastral não comprova autorização fiscal.</p>
+                <p class="text-sm text-gray-600 mt-3">{{ $totalConcluidas === count($inicioNfse['etapas']) ? 'Preparação cadastral concluída.' : 'Revise as etapas pendentes.' }} A conferência de cada nota, os valores de retenção e a autorização fiscal continuam necessários. A confirmação de acesso refere-se ao último teste da configuração atual.</p>
             </section>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-4">
                 @foreach ($atalhos as $aba => $rotulo)
