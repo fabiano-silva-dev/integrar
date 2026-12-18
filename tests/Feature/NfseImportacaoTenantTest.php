@@ -149,6 +149,29 @@ class NfseImportacaoTenantTest extends TestCase
             ->call('visualizarNota', $nota->id)->assertStatus(404);
     }
 
+    public function test_listagem_pesquisa_sem_distinguir_maiusculas_e_minusculas(): void
+    {
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        $snapshot = $nota->snapshot;
+        $snapshot['tomador']['nome'] = 'JOSÉ FICTÍCIO';
+        $snapshot['servico']['nome'] = 'CONSULTORIA TÉCNICA';
+        $nota->snapshot = $snapshot;
+        $nota->descricao = 'Assessoria Contábil';
+        $nota->save();
+
+        $consulta = app(\App\Services\Nfse\ListagemNotasNfse::class);
+        foreach (['josé', 'JOSÉ', 'JoSé', 'consultoria', 'CONSULTORIA', 'CoNsUlToRiA', 'assessoria', 'ASSESSORIA', 'AsSeSsOrIa', 'contábil', 'CONTÁBIL', '529.982.247-25', (string) $nota->id] as $busca) {
+            $dados = $consulta->consultar($this->empresa, '2026-11', $busca, 'rascunhos', 'planilha', 'id', 'desc', 20);
+            $this->assertSame(1, $dados['registros']->total(), $busca);
+            $this->assertSame($nota->id, $dados['registros']->first()->id);
+            $this->assertSame([$nota->id], $dados['consulta']->pluck('nfse_notas.id')->all());
+        }
+
+        $this->assertSame(0, $consulta->consultar($this->outra, '2026-11', 'josé', '', '', 'id', 'desc', 20)['registros']->total());
+        $this->assertSame(0, $consulta->consultar($this->empresa, '2026-11', 'inexistente', '', '', 'id', 'desc', 20)['registros']->total());
+    }
+
     public function test_navegacao_mensal_e_periodo_personalizado_da_listagem(): void
     {
         $this->travelTo(\Carbon\Carbon::parse('2026-12-01 10:00:00'));

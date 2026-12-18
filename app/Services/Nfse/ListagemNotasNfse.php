@@ -65,10 +65,10 @@ class ListagemNotasNfse
         $busca = trim(mb_substr($busca, 0, 100));
         if ($busca !== '') {
             $query->where(function ($q) use ($busca) {
-                $q->where('snapshot->tomador->nome', 'like', '%'.$busca.'%')
-                    ->orWhere('snapshot->servico->nome', 'like', '%'.$busca.'%')
-                    ->orWhere('descricao', 'like', '%'.$busca.'%')
-                    ->orWhere('portal->chave', 'like', '%'.$busca.'%');
+                $grammar = $q->getQuery()->getGrammar();
+                foreach (['snapshot->tomador->nome', 'snapshot->servico->nome', 'descricao', 'portal->chave'] as $campo) {
+                    $q->orWhereRaw('LOWER('.$grammar->wrap($campo).') LIKE LOWER(?)', ['%'.$busca.'%']);
+                }
                 if (preg_match('/^[\d.\/\-\s]+$/D', $busca)) {
                     $digitos = preg_replace('/\D/', '', $busca);
                     if ($digitos !== '') {
