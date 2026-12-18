@@ -85,6 +85,7 @@
                     <div @if($precisaSelecionarEscritorio) class="opacity-50 pointer-events-none" @endif>
                         @if ($aba === 'cadastro')
                             <form wire:submit.prevent="salvar" class="space-y-4">
+                                @include('livewire.partials.preencher-cadastro-ia')
                                 @include('livewire.partials.empresa-consulta-cnpj')
                                 @php
                                     $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
@@ -620,6 +621,7 @@
 
                 @if($modalAba === 'dados')
                     <form wire:submit.prevent="salvar" class="space-y-4">
+                        @include('livewire.partials.preencher-cadastro-ia')
                         @include('livewire.partials.empresa-consulta-cnpj')
                         @php
                                     $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';

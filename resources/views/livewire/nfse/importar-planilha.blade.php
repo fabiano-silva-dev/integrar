@@ -309,12 +309,13 @@
                     @else
                         <p class="text-sm text-gray-600">Os valores originais são preservados. Se alterar o valor do serviço, digite no formato {{ $config['formato_valor'] === 'br' ? 'brasileiro (1.234,56)' : 'decimal (1234.56)' }}.</p>
                     @endif
+                    @include('livewire.partials.preencher-cadastro-ia', ['somenteEndereco' => $revisaoCadastral])
                     <h5 class="font-medium text-sm">Endereço fiscal reconhecido</h5>
                     <div class="grid grid-cols-1 md:grid-cols-4 gap-3" x-on:input="$wire.$set('confirmarEndereco', false, false)">
                         @foreach(['cep'=>'CEP','municipio'=>'Município','uf'=>'UF','codigo_municipio_ibge'=>'Município (IBGE)','bairro'=>'Bairro','logradouro'=>'Logradouro','numero'=>'Número','complemento'=>'Complemento'] as $campo=>$rotulo)
                             @if($campo === 'codigo_municipio_ibge')
-                                <div class="block text-sm" wire:key="import-municipio-{{ $linhaEdicao }}">
-                                    <livewire:nfse.seletor-municipio wire:model="edicaoEndereco.codigo_municipio_ibge" rotulo="Município (IBGE)" :key="'import-municipio-'.$linhaEdicao" />
+                                <div class="block text-sm" wire:key="import-municipio-{{ $linhaEdicao }}-{{ $revisaoCadastroIa }}">
+                                    <livewire:nfse.seletor-municipio wire:model="edicaoEndereco.codigo_municipio_ibge" rotulo="Município (IBGE)" :key="'import-municipio-'.$linhaEdicao.'-'.$revisaoCadastroIa" />
                                 </div>
                             @else
                             <label class="block text-sm">{{ $rotulo }}

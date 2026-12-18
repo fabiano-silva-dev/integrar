@@ -28,6 +28,7 @@ use Livewire\WithPagination;
 
 class CentralEmissao extends Component
 {
+    use \App\Livewire\Concerns\PreencheCadastroInteligente;
     use WithFileUploads;
     use WithPagination;
 
@@ -516,6 +517,7 @@ class CentralEmissao extends Component
 
     public function voltarListagem(): void
     {
+        $this->limparCadastroIa();
         $this->notaConsultaId = null;
         $this->resetValidation();
         $this->reset('xmlAutorizado');
@@ -582,6 +584,49 @@ class CentralEmissao extends Component
             $this->retemIssqn = filled($this->form['inscricao_municipal'] ?? null);
         }
         $this->resetValidation();
+    }
+
+    public function preencherCadastroIa(): void
+    {
+        $empresa = $this->empresa();
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa()
+            && $this->formularioAberto
+            && ($this->aba === 'tomadores' || ($this->aba === 'notas' && ! $this->resumoNota && $this->cadastroNota === 'tomadores')), 403);
+        $dados = $this->interpretarCadastroIa((int) $empresa->empresa_operadora_id);
+        if (! $dados) {
+            return;
+        }
+        $nome = $dados['razao_social'] ?? $dados['nome'] ?? $dados['nome_fantasia'] ?? null;
+        if ($nome !== null) {
+            $dados['nome'] = $nome;
+        }
+        foreach (['nome', 'email', 'logradouro', 'numero', 'complemento', 'bairro', 'codigo_externo'] as $campo) {
+            if (isset($dados[$campo])) {
+                $this->form[$campo] = $dados[$campo];
+            }
+        }
+        if (isset($dados['documento'])) {
+            $this->form['documento'] = $this->formatarDocumento($dados['documento']);
+            $this->updatedFormDocumento();
+        }
+        if (isset($dados['telefone'])) {
+            $this->form['telefone'] = $this->formatarTelefone($dados['telefone']);
+        }
+        if (isset($dados['cep'])) {
+            $this->form['cep'] = $this->formatarCep($dados['cep']);
+        }
+        if (isset($dados['codigo_municipio_ibge'])) {
+            $this->form['codigo_municipio_ibge'] = $dados['codigo_municipio_ibge'];
+            $this->updatedFormCodigoMunicipioIbge();
+        }
+        // Uma inscrição municipal não determina se o tomador retém ISSQN.
+        if (isset($dados['inscricao_municipal'])) {
+            if ($this->retemIssqn) {
+                $this->form['inscricao_municipal'] = $dados['inscricao_municipal'];
+            } else {
+                $this->mensagemCadastroIa .= ' Inscrição municipal identificada; confira a retenção de ISSQN antes de informá-la.';
+            }
+        }
     }
 
     public function updatedFormDocumento(): void
@@ -1062,6 +1107,7 @@ class CentralEmissao extends Component
         $registro = $tipo === 'tomadores'
             ? Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail($this->nota['tomador_id'] ?? 0)
             : Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($this->nota['servico_id'] ?? 0);
+        $this->limparCadastroIa();
         $this->cadastroNota = $tipo;
         $this->editandoId = $registro->id;
         $this->form = $registro->only($registro->getFillable());
@@ -1070,6 +1116,7 @@ class CentralEmissao extends Component
 
     public function fecharCadastroDaNota(): void
     {
+        $this->limparCadastroIa();
         $this->cadastroNota = '';
         $this->editandoId = null;
         $this->form = [];

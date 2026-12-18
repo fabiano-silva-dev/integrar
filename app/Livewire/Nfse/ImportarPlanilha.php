@@ -26,6 +26,7 @@ use Livewire\WithFileUploads;
 
 class ImportarPlanilha extends Component
 {
+    use \App\Livewire\Concerns\PreencheCadastroInteligente;
     use WithFileUploads;
 
     #[Locked]
@@ -626,6 +627,7 @@ class ImportarPlanilha extends Component
             abort_unless($this->tomadorRevisao($empresa, $linha, $r['linhas'][$linha]), 422, 'Tomador não cadastrado ou identidade divergente.');
         }
         $this->resetValidation();
+        $this->limparCadastroIa();
         $this->linhaEdicao = $linha;
         $this->opcoesCepEdicao = [];
         $this->confirmarEndereco = false;
@@ -655,6 +657,52 @@ class ImportarPlanilha extends Component
                 $this->aplicarMunicipioEdicao();
             }
         }
+    }
+
+    public function preencherCadastroIa(): void
+    {
+        abort_unless($this->linhaEdicao !== null && ! $this->buscaNfseAtiva(), 422);
+        $empresa = $this->revisaoCadastral ? $this->empresaRevisao() : app(PreparacaoNfse::class)->empresa($this->empresaId);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $dados = $this->interpretarCadastroIa((int) $empresa->empresa_operadora_id);
+        if (! $dados) {
+            return;
+        }
+        if ($this->revisaoCadastral) {
+            // Revisão de nota existente permite completar somente o endereço do mesmo tomador.
+            $r = $this->planilhaOriginal();
+            app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
+            abort_unless(isset($r['linhas'][$this->linhaEdicao]), 404);
+            $tomador = $this->tomadorRevisao($empresa, $this->linhaEdicao, $r['linhas'][$this->linhaEdicao]);
+            abort_unless($tomador, 422, 'A identidade do tomador não confere.');
+            if (isset($dados['documento']) && preg_replace('/\D/', '', $tomador->documento) !== $dados['documento']) {
+                $this->addError('textoCadastroIa', 'O documento copiado não corresponde ao tomador em revisão.');
+                $this->mensagemCadastroIa = '';
+                return;
+            }
+        } else {
+            $dados['nome'] = $dados['razao_social'] ?? $dados['nome'] ?? $dados['nome_fantasia'] ?? null;
+            $mapeamento = ['coluna_nome' => 'nome', 'coluna_email' => 'email', 'coluna_telefone' => 'telefone'];
+            $mapeamento['coluna_tomador'] = ($this->config['identificacao'] ?? 'documento') === 'documento' ? 'documento' : 'codigo_externo';
+            foreach ($mapeamento as $coluna => $campo) {
+                $indice = $this->config[$coluna] ?? null;
+                if (isset($dados[$campo]) && $indice !== null && array_key_exists((int) $indice, $this->edicao)) {
+                    $this->edicao[(int) $indice] = $dados[$campo];
+                }
+            }
+        }
+        foreach (EnderecoImportacaoNfse::CAMPOS as $campo) {
+            if (isset($dados[$campo])) {
+                $this->edicaoEndereco[$campo] = $dados[$campo];
+            }
+        }
+        if (! isset($dados['codigo_municipio_ibge']) && (isset($dados['municipio']) || isset($dados['uf']))) {
+            $this->edicaoEndereco['codigo_municipio_ibge'] = app(MunicipiosIbge::class)->porNome(
+                (string) ($this->edicaoEndereco['municipio'] ?? ''), (string) ($this->edicaoEndereco['uf'] ?? '')
+            ) ?? '';
+        }
+        $this->opcoesCepEdicao = [];
+        $this->confirmarEndereco = false;
     }
 
     public function localizarCepEdicao(): void
@@ -839,6 +887,7 @@ class ImportarPlanilha extends Component
 
     public function fecharEdicao(): void
     {
+        $this->limparCadastroIa();
         $this->linhaEdicao = null;
         $this->opcoesCepEdicao = [];
         $this->edicao = $this->edicaoEndereco = [];

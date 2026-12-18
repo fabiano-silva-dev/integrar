@@ -28,6 +28,7 @@ use Livewire\WithPagination;
 
 class GerenciadorEmpresas extends Component
 {
+    use \App\Livewire\Concerns\PreencheCadastroInteligente;
     use WithFileUploads;
     use WithPagination;
 
@@ -221,6 +222,7 @@ class GerenciadorEmpresas extends Component
 
     public function fecharModalCadastro(): void
     {
+        $this->limparCadastroIa();
         $this->modalCadastroAberto = false;
         $this->limparCertificado();
     }
@@ -312,6 +314,44 @@ class GerenciadorEmpresas extends Component
             $this->addError('certificadoSenha', $e->getMessage());
         } finally {
             $this->enviandoCertificado = false;
+        }
+    }
+
+    public function preencherCadastroIa(): void
+    {
+        abort_unless(auth()->user()?->podeAcessarSistema()
+            && (($this->modo_edicao && $this->aba === 'cadastro')
+                || ($this->modalCadastroAberto && $this->modalAba === 'dados')), 403);
+        $operadora = OperadoraContext::requireId();
+        if ($this->modo_edicao) {
+            Empresa::query()->where('empresa_operadora_id', $operadora)->findOrFail($this->empresa_id);
+        }
+        $dados = $this->interpretarCadastroIa($operadora);
+        if (! $dados) {
+            return;
+        }
+        if (isset($dados['documento'])) {
+            if (! CnpjValido::isValid($dados['documento'])) {
+                $this->addError('textoCadastroIa', 'O cadastro de empresas exige CNPJ. Confira os dados copiados.');
+                $this->mensagemCadastroIa = '';
+                return;
+            }
+            if (($this->modo_edicao || $this->cnpjConsultado !== '') && CnpjValido::digits($this->cnpj) !== $dados['documento']) {
+                $this->addError('textoCadastroIa', 'O CNPJ copiado difere do cadastro atual. Confira a empresa antes de continuar.');
+                $this->mensagemCadastroIa = '';
+                return;
+            }
+            $this->cnpj = CnpjValido::format($dados['documento']);
+        }
+        $dados['razao_social'] ??= $dados['nome'] ?? null;
+        foreach (['razao_social', 'nome_fantasia', 'inscricao_estadual', 'inscricao_municipal',
+            'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'email', 'telefone', 'municipio', 'uf', 'codigo_municipio_ibge'] as $campo) {
+            if (isset($dados[$campo]) && ($campo !== 'inscricao_municipal' || mb_strlen($dados[$campo]) <= 32)) {
+                $this->{$campo} = $dados[$campo];
+            }
+        }
+        if (! isset($dados['codigo_municipio_ibge']) && (isset($dados['municipio']) || isset($dados['uf']))) {
+            $this->codigo_municipio_ibge = app(\App\Services\Nfse\MunicipiosIbge::class)->porNome((string) $this->municipio, (string) $this->uf) ?? '';
         }
     }
 
@@ -561,6 +601,7 @@ class GerenciadorEmpresas extends Component
             session(['empresa_selecionada_id' => $empresa->id]);
             return $this->redirectRoute('nfse.empresas', ['empresa' => $empresa->id]);
         }
+        $this->limparCadastroIa();
         $this->empresa_id = $empresa->id;
         $this->nome = $empresa->nome;
         $this->razao_social = $empresa->razao_social ?? '';
@@ -768,6 +809,7 @@ class GerenciadorEmpresas extends Component
 
     private function limparFormulario()
     {
+        $this->limparCadastroIa();
         $this->nome = '';
         $this->razao_social = '';
         $this->nome_fantasia = '';

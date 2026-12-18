@@ -1,3 +1,4 @@
+@include('livewire.partials.preencher-cadastro-ia', ['classes' => 'md:col-span-3'])
 <label class="block text-sm">CPF/CNPJ <span class="text-red-500">*</span>
     <span class="mt-1 flex">
         <input type="text" x-mask:dynamic="$input.replace(/\D/g, '').length > 11 ? '99.999.999/9999-99' : '999.999.999-99'" wire:model.blur="form.documento" inputmode="numeric" maxlength="18" required autocomplete="off" class="min-w-0 flex-1 rounded-l-md rounded-r-none border-gray-300">
@@ -32,7 +33,7 @@
 <label class="block text-sm">Bairro
     <input type="text" wire:model="form.bairro" maxlength="255" class="w-full rounded-md border-gray-300">
 </label>
-@php $chaveMunicipio = 'municipio-tomador-'.($editandoId ?? 'novo').'-'.preg_replace('/\D/', '', (string) ($form['cep'] ?? '')); @endphp
+@php $chaveMunicipio = 'municipio-tomador-'.($editandoId ?? 'novo').'-'.preg_replace('/\D/', '', (string) ($form['cep'] ?? '')).'-'.$revisaoCadastroIa; @endphp
 <div wire:key="{{ $chaveMunicipio }}" class="block text-sm">
     <livewire:nfse.seletor-municipio wire:model="form.codigo_municipio_ibge" rotulo="Município" :key="$chaveMunicipio" />
 </div>
