@@ -8,6 +8,7 @@ use App\Models\Nfse\ValidacaoPortal;
 use App\Services\Nfse\AcessoEmissaoNfse;
 use App\Services\Nfse\DiagnosticoApiNfse;
 use App\Services\Nfse\LogTesteAcessoNfse;
+use App\Services\Nfse\OnboardingAutomacaoNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\ValidacaoPortalNfse;
 use Livewire\Attributes\Locked;
@@ -65,7 +66,12 @@ class Acessos extends Component
         ]);
         $this->certificadoId = $salvo->certificado_digital_id;
         $this->procuracaoAte = $salvo->procuracao_ate?->toDateString() ?? '';
-        session()->flash('nfse_acesso_mensagem', 'Configuração salva. Teste o acesso para confirmar o perfil ativo.');
+        $situacao = app(OnboardingAutomacaoNfse::class)->situacao($this->empresaAtual());
+        session()->flash('nfse_acesso_mensagem', match ($situacao) {
+            'configurada' => 'Configuração salva. A automação de NFS-e emitidas está configurada. Teste o acesso para confirmar o perfil ativo.',
+            'pausada' => 'Configuração salva. A automação de NFS-e emitidas está pausada ou sem agenda ativa.',
+            default => 'Configuração salva. Automação de NFS-e indisponível ou pendente; confira a configuração fiscal.',
+        });
         return true;
     }
 

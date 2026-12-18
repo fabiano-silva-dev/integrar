@@ -5,7 +5,7 @@
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch de referência:** `master`  
 **Código consultado:** `429d6af08cc401a7958984ca8eb41179431c6941`  
-**Situação:** planejamento de implementação. Nenhuma alteração no código ou em produção foi realizada.
+**Situação:** implementação iniciada em branch isolada, sem alterações na master ou em produção. Os itens codificados aguardam validação do CI.
 
 ## 1. Objetivo
 
@@ -420,7 +420,9 @@ Cada fase pode ser desenvolvida, revisada, testada e liberada separadamente, mas
 
 ### Fase 0 | Preparação técnica
 
-- [ ] Atualizar a branch `master` e registrar o SHA de início.
+**Registro de execução (18/12/2026):** base clonada `0ea58e143ee6e37beed63ed70649ee1e961666a5`, branch `feat/onboarding-automatico-nfse`. O acervo incremental do ADN incorporado em commit anterior foi identificado e será reaproveitado na etapa de enriquecimento. Ambiente local sem PHP, Composer, MySQL ou Docker; validação via GitHub Actions autorizada, sem deploy. O baseline de testes e a investigação completa da paginação/contratos permanecem pendentes.
+
+- [x] Atualizar a branch `master` e registrar o SHA de início.
 - [ ] Ler `AGENTS.md` se existir, todas as regras de `.cursor/rules/` relevantes, `docs/PLANO_CENTRAL_EMISSAO_NFSE.md` e documentação de automação fiscal.
 - [ ] Conferir migrations, catálogo de portais/recursos, autorização de cada ação, contrato de períodos/paginação e políticas de fila.
 - [ ] Mapear ambiente Docker e produção nativa, testes atuais e os coletores de detalhes/XML efetivamente disponíveis por modalidade.
@@ -429,6 +431,8 @@ Cada fase pode ser desenvolvida, revisada, testada e liberada separadamente, mas
 **Entrega:** mapa técnico e baseline de testes, sem alterações de produção.
 
 ### Fase 1 | Provisionamento automático da automação
+
+**Registro de execução (18/12/2026):** código inicial em `OnboardingAutomacaoNfse`, integrado ao salvamento do acesso; reusa integração/recurso, cria agenda compartilhada quando necessário, conserva pausas e sincroniza a modalidade sem copiar credenciais. As telas apresentam a origem do acesso e seu estado. Testes de regressão adicionados em `NfseOnboardingAutomacaoTenantTest`. Os itens abaixo seguem abertos até a execução e revisão dos testes, inclusive concorrência real. Ainda não realiza a busca inicial de seis meses, prevista na fase 2.
 
 - [ ] Implementar service de provisionamento granular integrado ao salvamento do acesso.
 - [ ] Garantir criação/reuso de integração do Portal Nacional e recurso emitidas.

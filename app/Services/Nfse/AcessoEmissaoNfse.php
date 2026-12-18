@@ -71,6 +71,8 @@ class AcessoEmissaoNfse
             if (preg_replace('/\D/', '', (string) $empresa->cnpj) !== $documento) {
                 $this->falhar('O documento da empresa mudou. Atualize a tela.');
             }
+            // Bloquear o escritório antes de gravar o acesso e sua agenda compartilhada.
+            EmpresasOperadora::query()->where('ativo', true)->lockForUpdate()->findOrFail($empresa->empresa_operadora_id);
             $r = AcessoEmissao::daEmpresa($empresa)->lockForUpdate()->first() ?? new AcessoEmissao;
             $mesmoModo = $r->exists && $r->modo === $v['modo'] && $r->documento_prestador === $documento;
             if ($cert) {
@@ -104,10 +106,13 @@ class AcessoEmissaoNfse
                 'status_validacao' => 'pendente', 'usuario_id' => auth()->id()]);
             $r->empresa_id = $empresa->id;
             $r->empresa_operadora_id = $empresa->empresa_operadora_id;
+            $acessoAlterado = ! $r->exists || $r->isDirty(['modo', 'canal', 'documento_prestador',
+                'certificado_digital_id', 'usuario_criptografado', 'senha_criptografada', 'procuracao_ate']);
             $r->save();
+            app(OnboardingAutomacaoNfse::class)->provisionar($empresa, $r, $acessoAlterado);
             app(HistoricoNfse::class)->registrar($empresa, 'salvar_acesso', 'acesso_emissao', $r->id, $r->only(['modo', 'canal', 'certificado_digital_id', 'procuracao_ate', 'status_validacao']));
             return $r;
-        });
+        }, 3);
     }
 
     private function falhar(string $mensagem): never

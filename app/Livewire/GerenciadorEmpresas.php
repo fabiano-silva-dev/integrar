@@ -891,6 +891,7 @@ class GerenciadorEmpresas extends Component
         $execucoes = collect();
         $gruposWhatsapp = collect();
         $pastaDriveRaiz = null;
+        $modoAcessoNfse = null;
         if ($this->modo_edicao && $this->empresa_id) {
             $execucoes = AutomacaoExecucao::query()
                 ->with(['portalRecurso.portal'])
@@ -906,6 +907,11 @@ class GerenciadorEmpresas extends Component
                 ->orderBy('nome')
                 ->get();
             $pastaDriveRaiz = EmpresaPastaDrive::raizDaEmpresa((int) $this->empresa_id);
+            if (OperadoraContext::id() !== null) {
+                $modoAcessoNfse = \App\Models\Nfse\AcessoEmissao::query()
+                    ->where('empresa_operadora_id', OperadoraContext::id())
+                    ->where('empresa_id', $this->empresa_id)->value('modo');
+            }
         }
 
         return view('livewire.gerenciador-empresas', [
@@ -916,6 +922,7 @@ class GerenciadorEmpresas extends Component
             'execucoes' => $execucoes,
             'gruposWhatsapp' => $gruposWhatsapp,
             'pastaDriveRaiz' => $pastaDriveRaiz,
+            'modoAcessoNfse' => $modoAcessoNfse,
             'precisaSelecionarEscritorio' => OperadoraContext::superAdminPrecisaSelecionarEscritorio(),
         ]);
     }

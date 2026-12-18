@@ -7,8 +7,10 @@ use App\Models\CertificadoDigital;
 use App\Models\Empresa;
 use App\Models\EmpresaIntegracao;
 use App\Models\EmpresaIntegracaoRecurso;
+use App\Models\Nfse\AcessoEmissao;
 use App\Models\PortalIntegracao;
 use App\Models\PortalRecurso;
+use App\Services\Nfse\OnboardingAutomacaoNfse;
 use App\Services\OperadoraContext;
 use Illuminate\Support\Facades\DB;
 
@@ -32,6 +34,9 @@ class EmpresaIntegracaoService
         }
 
         DB::transaction(function () use ($empresa, $portais, $operadoraId) {
+            // Coordenar alterações manuais e o provisionamento do acesso da Central.
+            $empresa = Empresa::query()->where('empresa_operadora_id', $operadoraId)
+                ->lockForUpdate()->findOrFail($empresa->id);
             foreach ($portais as $portalConfig) {
                 $portal = PortalIntegracao::query()
                     ->where('codigo', $portalConfig['portal_codigo'])
@@ -42,28 +47,40 @@ class EmpresaIntegracaoService
                     continue;
                 }
 
-                $integracao = EmpresaIntegracao::query()->updateOrCreate(
-                    [
-                        'empresa_operadora_id' => $empresa->empresa_operadora_id,
-                        'empresa_id' => $empresa->id,
-                        'portal_integracao_id' => $portal->id,
-                    ],
-                    [
-                        'ativo' => (bool) ($portalConfig['ativo'] ?? false),
+                $integracao = EmpresaIntegracao::query()->firstOrNew([
+                    'empresa_operadora_id' => $operadoraId,
+                    'empresa_id' => $empresa->id,
+                    'portal_integracao_id' => $portal->id,
+                ]);
+                $acessoNfse = $portal->codigo === OnboardingAutomacaoNfse::PORTAL
+                    ? AcessoEmissao::daEmpresa($empresa)->first()
+                    : null;
+                $integracao->fill([
+                    'ativo' => (bool) ($portalConfig['ativo'] ?? false),
+                    'status_configuracao' => ($portalConfig['ativo'] ?? false) ? 'configurado' : 'pendente',
+                ]);
+                if ($acessoNfse) {
+                    $fallback = $portalConfig['certificado_digital_id'] ?? null;
+                    $fallback = $fallback ? (int) $fallback : null;
+                    $integracao->fill(app(OnboardingAutomacaoNfse::class)->atributosAcesso(
+                        $empresa, $integracao, $acessoNfse, $fallback
+                    ));
+                } else {
+                    $integracao->fill([
                         'modo_autenticacao' => 'certificado_a1',
                         'certificado_digital_id' => $this->resolverCertificadoId(
-                            $portalConfig['certificado_digital_id'] ?? null,
-                            $operadoraId
+                            $portalConfig['certificado_digital_id'] ?? null, $operadoraId
                         ),
-                        'status_configuracao' => ($portalConfig['ativo'] ?? false) ? 'configurado' : 'pendente',
-                    ]
-                );
+                    ]);
+                }
+                $integracao->save();
 
                 $recursosInput = $portalConfig['recursos'] ?? [];
 
                 foreach ($portal->recursos()->where('ativo', true)->get() as $recurso) {
                     /** @var PortalRecurso $recurso */
-                    if ($recurso->codigo === 'validar_acesso') {
+                    if ($recurso->codigo === 'validar_acesso'
+                        || ($acessoNfse && ! array_key_exists($recurso->codigo, $recursosInput))) {
                         continue;
                     }
 

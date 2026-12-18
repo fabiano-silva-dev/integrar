@@ -216,7 +216,11 @@
                         @elseif ($aba === 'integracoes')
                             <form wire:submit.prevent="salvarIntegracoes" class="space-y-6">
                                 @foreach($portais as $portal)
-                                    @php $codigo = $portal->codigo; @endphp
+                                    @php
+                                        $codigo = $portal->codigo;
+                                        $acessoCentral = $codigo === 'nfse_nacional' && $modoAcessoNfse;
+                                        $certificadoCentral = $acessoCentral && str_starts_with($modoAcessoNfse, 'certificado_');
+                                    @endphp
                                     <div class="border border-gray-200 rounded-xl p-4">
                                         <label class="flex items-center gap-2 font-semibold text-gray-900">
                                             <input type="checkbox" wire:model.live="integracoesForm.{{ $codigo }}.ativo" class="rounded border-gray-300 text-indigo-600">
@@ -227,8 +231,11 @@
                                             'mt-3',
                                             'opacity-50 pointer-events-none' => ! filter_var($integracoesForm[$codigo]['ativo'] ?? false, FILTER_VALIDATE_BOOLEAN),
                                         ])>
-                                            <label class="block text-sm text-gray-700 mb-1">Certificado</label>
-                                            <select wire:model="integracoesForm.{{ $codigo }}.certificado_digital_id"
+                                            @if($acessoCentral)
+                                                <p class="text-sm text-gray-700 mb-1">Acesso configurado na Central de NFS-e: {{ match($modoAcessoNfse) {'senha_propria' => 'senha própria', 'senha_representante' => 'senha do representante', 'certificado_proprio' => 'certificado próprio', 'certificado_representante' => 'certificado do representante', default => 'modalidade indisponível'} }}.</p>
+                                            @endif
+                                            <label class="block text-sm text-gray-700 mb-1">{{ $acessoCentral && ! $certificadoCentral ? 'Certificado adicional para consulta de XML (opcional)' : 'Certificado' }}</label>
+                                            <select wire:model="integracoesForm.{{ $codigo }}.certificado_digital_id" @disabled($certificadoCentral)
                                                     class="block w-full md:w-1/2 border-gray-300 rounded-md shadow-sm">
                                                 <option value="">Selecione</option>
                                                 @php
@@ -252,7 +259,7 @@
                                                         @endforeach
                                                     </optgroup>
                                                 @endif
-                                                @if($certsOutros->isNotEmpty())
+                                                @if($codigo !== 'nfse_nacional' && $certsOutros->isNotEmpty())
                                                     <optgroup label="Outras empresas do escritório">
                                                         @foreach($certsOutros as $cert)
                                                             <option value="{{ $cert->id }}">{{ $cert->nome }} — {{ $cert->empresa?->nome }} @if($cert->valido_ate) (até {{ $cert->valido_ate->format('d/m/Y') }}) @endif</option>
@@ -261,7 +268,11 @@
                                                 @endif
                                             </select>
                                             <p class="text-xs text-gray-500 mt-1">
-                                                Escritório = entrada como contador; certificado da empresa = responsável legal.
+                                                @if($certificadoCentral)
+                                                    Para alterar o certificado, utilize o acesso para emissão na Central de NFS-e.
+                                                @elseif(!$acessoCentral)
+                                                    Escritório = entrada como contador; certificado da empresa = responsável legal.
+                                                @endif
                                             </p>
 
                                             <div class="mt-4 space-y-3">
