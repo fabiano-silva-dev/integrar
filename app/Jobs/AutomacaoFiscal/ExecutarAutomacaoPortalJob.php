@@ -34,7 +34,8 @@ class ExecutarAutomacaoPortalJob implements ShouldQueue
         // Certificado/sessão e-CAC: uma execução por escritório por vez.
         return [
             (new WithoutOverlapping('automacao-portal-'.$operadoraId))
-                ->releaseAfter(20)
+                ->shared()
+                ->releaseAfter(180)
                 ->expireAfter($this->timeout),
         ];
     }

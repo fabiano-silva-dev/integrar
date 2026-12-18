@@ -8,6 +8,7 @@ use App\Models\EmpresaIntegracaoRecurso;
 use App\Services\AutomacaoFiscal\AgendaAutomacaoProximaExecucaoService;
 use App\Services\OperadoraContext;
 use App\Services\Nfse\CargaInicialNfse;
+use App\Services\Nfse\EnriquecimentoAcervoNfse;
 use Illuminate\Console\Command;
 
 class AutomacoesDespacharCommand extends Command
@@ -112,6 +113,8 @@ class AutomacoesDespacharCommand extends Command
                     ]);
                 }
             }
+
+            $despachadas += app(EnriquecimentoAcervoNfse::class)->reconciliar();
 
             $this->info("Despachadas {$despachadas} execução(ões).");
 

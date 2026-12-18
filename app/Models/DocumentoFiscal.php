@@ -52,6 +52,11 @@ class DocumentoFiscal extends Model
         'xml_baixado_em',
         'xml_fonte',
         'xml_erro',
+        'nfse_enriquecimento_status',
+        'nfse_enriquecimento_em',
+        'nfse_enriquecimento_erro',
+        'nfse_xml_validacao',
+        'nfse_detalhes_portal',
     ];
 
     protected $casts = [
@@ -59,6 +64,8 @@ class DocumentoFiscal extends Model
         'data_entrada_saida' => 'date',
         'cancelado_em' => 'datetime',
         'xml_baixado_em' => 'datetime',
+        'nfse_enriquecimento_em' => 'datetime',
+        'nfse_detalhes_portal' => 'array',
         'valor_total' => 'decimal:2',
         'valor_bc_icms' => 'decimal:2',
         'valor_icms' => 'decimal:2',

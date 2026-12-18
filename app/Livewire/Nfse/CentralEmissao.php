@@ -254,7 +254,7 @@ class CentralEmissao extends Component
         $this->dataInicialNota = $hoje->subDays(30)->toDateString();
         $this->dataFinalNota = $hoje->toDateString();
         $aba = request()->query('aba');
-        if ($this->empresaId && is_string($aba) && in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true)) {
+        if ($this->empresaId && is_string($aba) && in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias', 'acervo'], true)) {
             $this->mudarAba($aba);
             if ($aba === 'conferencia' && request()->query('situacao') === 'em_lote') {
                 $this->situacaoInicial = 'em_lote';
@@ -283,7 +283,7 @@ class CentralEmissao extends Component
     public function mudarAba(string $aba): void
     {
         $this->empresa();
-        abort_unless(in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true), 404);
+        abort_unless(in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias', 'acervo'], true), 404);
         $this->aba = $aba;
         $this->limparSelecaoNotas();
         $this->modalEnderecosAberto = false;

@@ -1,10 +1,10 @@
-<div class="mx-auto {{ $aba === 'importar' || $aba === 'notas' ? 'w-full max-w-none p-2 md:p-4' : 'max-w-7xl p-6' }}">
+<div class="mx-auto {{ in_array($aba, ['importar', 'notas', 'acervo'], true) ? 'w-full max-w-none p-2 md:p-4' : 'max-w-7xl p-6' }}">
     @include('livewire.nfse.partials.mascara-moeda')
     <div class="bg-white rounded-lg {{ $aba === 'notas' ? 'border border-gray-200 p-3 md:p-5' : ($aba === 'importar' ? 'shadow-md p-3 md:p-4' : 'shadow-md p-6') }}">
         <header class="flex flex-wrap items-center justify-between gap-3">
             <div>
-                <h1 class="text-2xl font-semibold text-gray-900">{{ ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'][$aba] ?? 'Emissão de NFS-e' }}</h1>
-                <p class="mt-1 text-sm text-gray-600">{{ $aba === 'notas' && !$formularioAberto ? 'Consulte e acompanhe suas notas fiscais de serviço.' : ($aba === 'notas' && $resumoNota ? 'Consulte os dados e documentos da nota.' : 'Prepare a nota, confira os dados e emita.') }}</p>
+                <h1 class="text-2xl font-semibold text-gray-900">{{ ['notas' => 'Notas de serviço', 'acervo' => 'Acervo de NFS-e', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'][$aba] ?? 'Emissão de NFS-e' }}</h1>
+                <p class="mt-1 text-sm text-gray-600">{{ $aba === 'acervo' ? 'Consulte as notas emitidas recuperadas do histórico fiscal.' : ($aba === 'notas' && !$formularioAberto ? 'Consulte e acompanhe suas notas fiscais de serviço.' : ($aba === 'notas' && $resumoNota ? 'Consulte os dados e documentos da nota.' : 'Prepare a nota, confira os dados e emita.')) }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-3">
                 <a href="{{ route('nfse.painel') }}" class="text-sm font-medium text-blue-700 hover:underline">Visão geral do escritório</a>
@@ -54,6 +54,8 @@
                         @include('livewire.nfse.partials.nota-avulsa')
                     </x-nfse.modal-edicao>
                 @endif
+            @elseif ($aba === 'acervo')
+                <livewire:nfse.acervo-historico :empresa-id="$empresa->id" :key="'nfse-acervo-'.$empresa->id" />
             @elseif ($aba === 'conferencia')
                 <livewire:nfse.conferencia :empresa-id="$empresa->id" :mes-inicial="$competencia" :situacao-inicial="$situacaoInicial" :key="'nfse-conferencia-'.$empresa->id" />
             @elseif ($aba === 'recorrencias')

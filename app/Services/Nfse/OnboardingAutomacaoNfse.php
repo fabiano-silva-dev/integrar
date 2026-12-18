@@ -109,6 +109,9 @@ class OnboardingAutomacaoNfse
             }
 
             app(CargaInicialNfse::class)->registrar($integracao, $vinculo, $acessoAlterado);
+            if ($acessoAlterado) {
+                app(EnriquecimentoAcervoNfse::class)->retomarAcesso($empresa);
+            }
 
             return $vinculo;
         });

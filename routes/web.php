@@ -15,6 +15,8 @@ Route::middleware(['auth'])->group(function () {
     Route::view('/nfse/inicio', 'nfse.inicio')->name('nfse.inicio');
     Route::get('/nfse/empresas', App\Livewire\GerenciadorEmpresas::class)->name('nfse.empresas');
     Route::get('/nfse', App\Livewire\Nfse\CentralEmissao::class)->name('nfse.central');
+    Route::get('/nfse/acervo/{empresa}/{documento}/xml', App\Http\Controllers\Nfse\XmlAcervoController::class)
+        ->whereNumber(['empresa', 'documento'])->middleware('throttle:10,1')->name('nfse.acervo.xml');
     Route::get('/nfse/exportacoes/{exportacao}/download', App\Http\Controllers\Nfse\DownloadExportacaoController::class)
         ->whereNumber('exportacao')->name('nfse.exportacoes.download');
     Route::get('/nfse/notas/{empresa}/{nota}/danfse', App\Http\Controllers\Nfse\DanfseVisualizacaoController::class)

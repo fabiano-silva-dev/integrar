@@ -9,6 +9,7 @@
         'Operação' => [
             ['Página inicial', route('nfse.inicio'), request()->routeIs('nfse.inicio')],
             ['Notas de serviço', route('nfse.central', ['aba' => 'notas']), request()->routeIs('nfse.central') && $abaNfse === 'notas'],
+            ['Acervo de notas', route('nfse.central', ['aba' => 'acervo']), request()->routeIs('nfse.central') && $abaNfse === 'acervo'],
             ['Recorrências', route('nfse.central', ['aba' => 'recorrencias']), request()->routeIs('nfse.central') && $abaNfse === 'recorrencias'],
             ['Importar planilha', route('nfse.central', ['aba' => 'importar']), request()->routeIs('nfse.central') && $abaNfse === 'importar'],
             ['Conferência e lotes', route('nfse.central', ['aba' => 'conferencia']), request()->routeIs('nfse.central') && $abaNfse === 'conferencia'],
