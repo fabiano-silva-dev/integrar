@@ -150,11 +150,29 @@ class Conferencia extends Component
         session()->flash('nfse_conferencia_mensagem', 'Rascunhos atualizados. Revise antes de preparar o lote.');
     }
 
+    public function excluirRascunho(int $id, int $versao): void
+    {
+        app(ConferenciaNfse::class)->descartar($this->empresaId, $this->mes, [$id => $versao]);
+        unset($this->selecionadas[$id]);
+        if (isset($this->versaoEdicao[$id])) {
+            $this->cancelarEdicao();
+        }
+        if ($this->notaDetalhesId === $id) {
+            $this->fecharNota();
+        }
+        $this->resetValidation();
+        $this->resetPage('paginaConferencia');
+        session()->flash('nfse_conferencia_mensagem', 'Rascunho excluído; histórico preservado.');
+    }
+
     public function descartar(): void
     {
         app(ConferenciaNfse::class)->descartar($this->empresaId, $this->mes, $this->selecionadas);
         $this->limparSelecao();
-        session()->flash('nfse_conferencia_mensagem', 'Rascunhos descartados; histórico preservado.');
+        $this->cancelarEdicao();
+        $this->fecharNota();
+        $this->resetPage('paginaConferencia');
+        session()->flash('nfse_conferencia_mensagem', 'Rascunhos excluídos; histórico preservado.');
     }
 
     public function escolherTomadorEdicao(string $id): void
@@ -307,6 +325,9 @@ class Conferencia extends Component
                 $selecaoValida = false;
             }
         }
+        $podeExcluir = app(PreparacaoNfse::class)->podeEmitir();
+        $podeExcluirSelecao = $podeExcluir && $selecaoValida && $selecionadas->isNotEmpty()
+            && $selecionadas->every(fn (Nota $nota) => $service->podeDescartar($nota));
         $rascunhosSelecionaveis = $this->consulta()->where('status', 'rascunho')->whereNull('lote_id');
         $quantidadeSelecionavel = $rascunhosSelecionaveis->count();
         $todasSelecionadas = $selecaoValida && $quantidadeSelecionavel > 0
@@ -387,6 +408,6 @@ class Conferencia extends Component
                 $dadosNota['dados_envio'] = $itemNota['dados_envio'] ?? null;
             }
         }
-        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'quantidadeSelecionavel', 'todasSelecionadas', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes', 'loteDetalhes', 'notasLote', 'notaDetalhes', 'dadosNota', 'itemNota', 'padroesNota', 'errosNota', 'podeAtualizarNota', 'loteAndamento', 'notaAndamento'));
+        return view('livewire.nfse.conferencia', compact('notas', 'detalhes', 'total', 'selecaoValida', 'podeExcluir', 'podeExcluirSelecao', 'quantidadeSelecionavel', 'todasSelecionadas', 'servicos', 'tomadores', 'opcoesTomadorEdicao', 'opcoesServicoEdicao', 'opcoesServicoMassa', 'alertasSelecionados', 'lotes', 'loteDetalhes', 'notasLote', 'notaDetalhes', 'dadosNota', 'itemNota', 'padroesNota', 'errosNota', 'podeAtualizarNota', 'loteAndamento', 'notaAndamento'));
     }
 }

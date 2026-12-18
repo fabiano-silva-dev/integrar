@@ -86,11 +86,25 @@ class ConferenciaNfse
         });
     }
 
+    public function podeDescartar(Nota $nota): bool
+    {
+        $portal = $nota->portal ?? [];
+
+        return $nota->status === 'rascunho' && $nota->lote_id === null
+            && ! in_array($portal['estado'] ?? '', ['salvando', 'emitindo', 'emitida', 'incerta'], true)
+            && empty($portal['tentativa_emissao']) && empty($portal['comando_emissao_registrado'])
+            && empty($portal['chave']);
+    }
+
     public function descartar(int $empresaId, string $mes, array $versoes): void
     {
+        abort_unless($this->preparo->podeEmitir(), 403);
         DB::transaction(function () use ($empresaId, $mes, $versoes) {
             $empresa = $this->bloquear($empresaId);
             foreach ($this->selecionadas($empresaId, $mes, $versoes, true) as $nota) {
+                if (! $this->podeDescartar($nota)) {
+                    $this->falhar('Uma das notas não pode ser excluída com segurança. Revise a seleção.');
+                }
                 $antes = $this->estado($nota);
                 $nota->status = 'descartada';
                 $this->salvarEvento($empresa, $nota, 'descartar', $antes);

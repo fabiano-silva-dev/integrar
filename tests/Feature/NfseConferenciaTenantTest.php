@@ -163,6 +163,54 @@ class NfseConferenciaTenantTest extends TestCase
         $this->assertSame(0, $this->conferencia->consulta($this->empresa->id, '2026-11')->count());
     }
 
+    public function test_tela_exclui_individualmente_e_em_lote_preservando_historico(): void
+    {
+        $a = $this->nota();
+        $b = $this->nota(['valor' => '100.02']);
+        $c = $this->nota(['valor' => '100.03']);
+        $tela = Livewire::test(Conferencia::class, ['empresaId' => $this->empresa->id])->set('mes', '2026-11')
+            ->call('selecionarTodas')
+            ->assertSee('Excluir selecionadas (3)')
+            ->call('excluirRascunho', $a->id, $a->versao)
+            ->assertHasNoErrors()
+            ->assertSet('selecionadas', [$b->id => 1, $c->id => 1])
+            ->assertSee('Excluir selecionadas (2)');
+        $this->assertSame('descartada', $a->refresh()->status);
+        $tela->call('descartar')->assertHasNoErrors()->assertSet('selecionadas', [])
+            ->assertSee('Nenhuma nota encontrada.');
+        foreach ([$a, $b, $c] as $nota) {
+            $this->assertSame('descartada', $nota->refresh()->status);
+            $this->assertDatabaseHas('nfse_conferencia_eventos', ['nota_id' => $nota->id, 'acao' => 'descartar']);
+        }
+    }
+
+    public function test_exclusao_em_lote_e_atomica_quando_ha_tentativa_de_emissao(): void
+    {
+        $a = $this->nota();
+        $b = $this->nota(['valor' => '100.02']);
+        $b->portal = ['estado' => 'erro', 'tentativa_emissao' => true];
+        $b->save();
+        try {
+            $this->conferencia->descartar($this->empresa->id, '2026-11', [$a->id => $a->versao, $b->id => $b->versao]);
+            $this->fail('A exclusão deveria ter sido bloqueada.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('conferencia', $e->errors());
+        }
+        $this->assertSame('rascunho', $a->refresh()->status);
+        $this->assertSame('rascunho', $b->refresh()->status);
+    }
+
+    public function test_exclusao_individual_bloqueia_outra_empresa_e_versao_antiga(): void
+    {
+        $nota = $this->nota();
+        $outra = $this->preparo->salvarRascunho($this->outra->id, (string) Str::uuid(), $this->configurar($this->outra))->refresh();
+        $tela = Livewire::test(Conferencia::class, ['empresaId' => $this->empresa->id])->set('mes', '2026-11');
+        $tela->call('excluirRascunho', $outra->id, $outra->versao)->assertHasErrors('conferencia');
+        $tela->call('excluirRascunho', $nota->id, $nota->versao + 1)->assertHasErrors('conferencia');
+        $this->assertSame('rascunho', $outra->refresh()->status);
+        $this->assertSame('rascunho', $nota->refresh()->status);
+    }
+
     public function test_tela_seleciona_rascunhos_da_competencia(): void
     {
         $a = $this->nota();

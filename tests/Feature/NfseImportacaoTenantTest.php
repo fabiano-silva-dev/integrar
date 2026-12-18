@@ -102,6 +102,22 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame(1, $previa['aptas']);
     }
 
+    public function test_conferencia_exclui_rascunho_importado_preservando_origem(): void
+    {
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Conferencia::class, ['empresaId' => $this->empresa->id])
+            ->set('mes', '2026-11')->assertSee('Excluir')
+            ->call('excluirRascunho', $nota->id, $nota->versao)->assertHasNoErrors()
+            ->assertSee('Nenhuma nota encontrada.');
+        $nota->refresh();
+        $this->assertSame('descartada', $nota->status);
+        $this->assertEquals($importacao->id, $nota->importacao_id);
+        $this->assertSame(2, (int) $nota->linha_importacao);
+        Storage::disk('local')->assertExists($importacao->storage_path);
+        $this->assertDatabaseHas('nfse_conferencia_eventos', ['nota_id' => $nota->id, 'acao' => 'descartar']);
+    }
+
     public function test_listagem_filtra_notas_importadas_e_preserva_isolamento(): void
     {
         $importacao = $this->importarPrimeiro();
