@@ -92,6 +92,42 @@ class NfseConferenciaTenantTest extends TestCase
         $this->assertCount(2, $lote->snapshot);
     }
 
+    public function test_reune_selecao_parcial_de_lotes_sem_mover_notas_restantes(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $a = $this->nota();
+        $b = $this->nota(['valor' => '200.02']);
+        $c = $this->nota(['valor' => '300.03']);
+        $lote1 = $this->conferencia->prepararLote($this->empresa->id, '2026-11', [$a->id => 1], '');
+        $lote2 = $this->conferencia->prepararLote($this->empresa->id, '2026-11', [$b->id => 1, $c->id => 1], '');
+        $novo = $this->conferencia->reunirPreparadas($this->empresa->id, [$a->id => 2, $b->id => 2]);
+        $this->assertSame('300.03', $novo->valor_total);
+        $this->assertEquals($novo->id, $a->refresh()->lote_id);
+        $this->assertEquals($novo->id, $b->refresh()->lote_id);
+        $this->assertEquals($lote2->id, $c->refresh()->lote_id);
+        $this->assertEquals(1, $lote2->refresh()->quantidade);
+        $this->assertSame('300.03', $lote2->valor_total);
+        $this->assertSame('preparado', $lote2->status);
+        $this->assertSame('desfeito', $lote1->refresh()->status);
+        $this->assertSame(3, $a->versao);
+        $this->assertSame(2, $c->versao);
+        $this->assertEquals(2, ConferenciaEvento::daEmpresa($this->empresa)->where('acao', 'reagrupar_lote')->count());
+    }
+
+    public function test_resumo_a_emitir_inclui_notas_em_lote(): void
+    {
+        $a = $this->nota();
+        $b = $this->nota(['valor' => '200.02']);
+        $this->conferencia->prepararLote($this->empresa->id, '2026-11', [$a->id => 1], '');
+        $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar($this->empresa, '2026-11', '', 'a_emitir', '', 'id', 'desc', 20);
+        $this->assertSame(2, $dados['resumo']['a_emitir']);
+        $this->assertSame(1, $dados['resumo']['lotes']);
+        $this->assertSame(1, $dados['resumo']['rascunhos']);
+        $this->assertSame(2, $dados['registros']->total());
+        $this->assertSame(1, $dados['prontas']->count());
+        $this->assertEquals($a->id, $dados['prontas']->first()->id);
+    }
+
     public function test_possivel_duplicidade_exige_justificativa(): void
     {
         $a = $this->nota();

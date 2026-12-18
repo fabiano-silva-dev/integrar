@@ -1,4 +1,4 @@
-<div class="mt-5 space-y-4">
+<div class="mt-5 space-y-4" @if($emissaoEmAndamento) wire:poll.5s @endif>
     @unless($configuracao?->habilitado_preparo)
         <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">A emissão desta empresa ainda não foi habilitada no cadastro.</div>
     @endunless
@@ -39,7 +39,7 @@
         <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Informe datas válidas, com a data final igual ou posterior à inicial.</p>
     @endif
     <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        @foreach(['' => ['Total de notas', $resumoNotas['total'], 'R$ '.number_format($resumoNotas['valor'], 2, ',', '.')], 'emitidas' => ['Emitidas', $resumoNotas['emitidas'], 'R$ '.number_format($resumoNotas['valor_emitido'], 2, ',', '.')], 'rascunhos' => ['Rascunhos', $resumoNotas['rascunhos'], 'Em preparação'], 'pendencias' => ['Com pendências', $resumoNotas['pendencias'], 'Requerem atenção']] as $filtro => [$rotulo, $quantidade, $complemento])
+        @foreach(['' => ['Total de notas', $resumoNotas['total'], 'R$ '.number_format($resumoNotas['valor'], 2, ',', '.')], 'emitidas' => ['Emitidas', $resumoNotas['emitidas'], 'R$ '.number_format($resumoNotas['valor_emitido'], 2, ',', '.')], 'a_emitir' => ['A emitir', $resumoNotas['a_emitir'], 'R$ '.number_format($resumoNotas['valor_a_emitir'], 2, ',', '.').' · '.$resumoNotas['lotes'].' prontas'], 'pendencias' => ['Com pendências', $resumoNotas['pendencias'], 'Requerem atenção']] as $filtro => [$rotulo, $quantidade, $complemento])
             <button type="button" wire:click="$set('situacaoNota', '{{ $filtro }}')" aria-pressed="{{ $situacaoNota === $filtro ? 'true' : 'false' }}" class="rounded-xl border p-4 text-left transition hover:border-blue-400 focus:ring-2 focus:ring-blue-500 {{ $situacaoNota === $filtro ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white' }}">
                 <span class="block text-sm font-medium text-gray-600">{{ $rotulo }}</span>
                 <span class="mt-1 block text-2xl font-semibold tabular-nums {{ $filtro === 'emitidas' ? 'text-emerald-700' : ($filtro === 'pendencias' ? 'text-amber-800' : 'text-gray-900') }}">{{ number_format($quantidade, 0, ',', '.') }}</span>
@@ -48,16 +48,52 @@
         @endforeach
     </div>
     <section class="overflow-hidden rounded-xl border border-gray-200 bg-white" aria-label="Listagem de notas de serviço">
+        <div class="flex flex-wrap gap-3 border-b border-gray-200 px-4 py-3">
+            @foreach(['' => 'Todas', 'a_emitir' => 'A emitir', 'rascunhos' => 'Rascunhos', 'lotes' => 'Prontas para emissão', 'processamento' => 'Em processamento', 'pendencias' => 'Pendências', 'emitidas' => 'Emitidas', 'descartadas' => 'Descartadas'] as $filtro => $rotulo)
+                <button type="button" wire:click="$set('situacaoNota', '{{ $filtro }}')" aria-pressed="{{ $situacaoNota === $filtro ? 'true' : 'false' }}" class="text-sm font-medium {{ $situacaoNota === $filtro ? 'text-blue-700 underline' : 'text-gray-600 hover:text-blue-700' }}">{{ $rotulo }} ({{ $resumoNotas[$filtro ?: 'total'] }})</button>
+            @endforeach
+        </div>
+        @if($emissaoEmAndamento)
+            <div role="status" class="border-b border-gray-200 bg-blue-50 p-3 text-sm text-blue-700">Emissão em andamento. A lista será atualizada automaticamente. Aguarde a conclusão antes de iniciar outra emissão.</div>
+        @endif
+        @if(in_array($situacaoNota, ['', 'a_emitir', 'lotes'], true) && $totalProntas > 0)
+            <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-gray-50 p-4">
+                <div>
+                    <p class="text-sm font-semibold text-blue-700">{{ $totalProntas }} notas prontas para emissão</p>
+                    <p class="text-xs text-gray-600">R$ {{ number_format($valorProntas, 2, ',', '.') }} · {{ $selecionadasListagem->count() }} selecionadas · R$ {{ number_format($selecionadasListagem->sum('valor'), 2, ',', '.') }}</p>
+                </div>
+                @if($configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" wire:click="prepararEmissaoListagem" wire:loading.attr="disabled" @disabled($selecionadasListagem->isEmpty() || $emissaoEmAndamento) class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">Emitir selecionadas ({{ $selecionadasListagem->count() }})</button>
+                        <button type="button" wire:click="prepararEmissaoListagem(true)" wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Emitir todas ({{ $totalProntas }})</button>
+                    </div>
+                @endif
+            </div>
+        @endif
+        @if($confirmacaoEmissao !== [])
+            <div class="border-b border-gray-200 bg-blue-50 p-4" role="region" aria-label="Confirmar emissão">
+                <p class="text-sm font-semibold text-gray-900">Confirmar emissão de {{ count($confirmacaoEmissao) }} notas?</p>
+                <p class="mt-1 text-sm text-gray-700">Valor total: R$ {{ number_format($notasConfirmacao->sum('valor'), 2, ',', '.') }}. As demais notas não serão transmitidas.</p>
+                <div class="mt-3 flex gap-2">
+                    <button type="button" wire:click="cancelarEmissaoListagem" class="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700">Cancelar</button>
+                    <button type="button" wire:click="confirmarEmissaoListagem" wire:loading.attr="disabled" @disabled($emissaoEmAndamento || $notasConfirmacao->count() !== count($confirmacaoEmissao)) class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Confirmar emissão</button>
+                </div>
+            </div>
+        @endif
+        @if(in_array($situacaoNota, ['rascunhos', 'pendencias'], true))
+            <div class="border-b border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">Confira ou corrija os dados em <a href="{{ route('nfse.central', ['aba' => 'conferencia', 'mes' => $competencia, 'situacao' => $situacaoNota === 'pendencias' ? 'em_lote' : 'rascunho']) }}" class="font-medium text-blue-700 hover:underline">Conferência e lotes</a>.</div>
+        @endif
         <div class="flex flex-wrap items-end gap-3 border-b border-gray-200 p-4">
             <label class="min-w-[220px] flex-1 text-xs font-medium text-gray-600">Pesquisar
                 <input type="search" wire:model.live.debounce.350ms="busca" maxlength="100" placeholder="Tomador, CPF/CNPJ, serviço, chave..." class="mt-1 block w-full rounded-lg border-gray-300 text-sm">
             </label>
-            <label class="block text-xs font-medium text-gray-600">Situação
-                <select wire:model.live="situacaoNota" class="mt-1 block rounded-lg border-gray-300 text-sm">
-                    <option value="">Todas as situações</option>
-                    @foreach(\App\Services\Nfse\ListagemNotasNfse::SITUACOES as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $rotulo }}</option>@endforeach
+            <label class="block text-xs font-medium text-gray-600">Lote
+                <select wire:model.live="filtroLoteNota" class="mt-1 block rounded-lg border-gray-300 text-sm">
+                    <option value="">Todos os lotes</option>
+                    @foreach($lotesNotas as $id)<option value="{{ $id }}">#{{ $id }}</option>@endforeach
                 </select>
             </label>
+            <button type="button" wire:click="alternarAgrupamentoNotas" aria-pressed="{{ $agruparNotas ? 'true' : 'false' }}" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">{{ $agruparNotas ? 'Listar notas' : 'Agrupar por lote' }}</button>
             <label class="block text-xs font-medium text-gray-600">Origem
                 <select wire:model.live="origemNota" class="mt-1 block rounded-lg border-gray-300 text-sm">
                     <option value="">Todas as origens</option><option value="avulsa">Avulsa</option><option value="planilha">Planilha</option><option value="recorrencia">Recorrência</option>
@@ -78,7 +114,13 @@
             <table class="w-full divide-y divide-gray-200 text-sm">
                 <thead class="bg-gray-50 text-xs font-semibold text-gray-600">
                     <tr>
-                        @foreach(['id'=>'Registro', 'snapshot->tomador->nome'=>'Tomador', 'servico'=>'Serviço', 'competencia'=>'Competência', 'valor'=>'Valor', 'situacao'=>'Situação', 'origem'=>'Origem', 'acoes'=>'Ações'] as $coluna => $rotulo)
+                        <th scope="col" class="px-4 py-3">
+                            @if($configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+                                @php($prontasPagina = $registros->getCollection()->where('categoria_listagem', 'lotes'))
+                                <input type="checkbox" wire:click="selecionarPaginaNotas" @checked($prontasPagina->isNotEmpty() && $prontasPagina->every(fn ($n) => isset($notasSelecionadas[$n->id]))) @disabled($prontasPagina->isEmpty() || $emissaoEmAndamento) aria-label="Selecionar notas prontas desta página" class="rounded border-gray-300 text-blue-600">
+                            @endif
+                        </th>
+                        @foreach(['id'=>'Registro', 'snapshot->tomador->nome'=>'Tomador', 'servico'=>'Serviço', 'competencia'=>'Competência', 'valor'=>'Valor', 'situacao'=>'Situação', 'lote'=>'Lote', 'origem'=>'Origem', 'acoes'=>'Ações'] as $coluna => $rotulo)
                             <th scope="col" class="whitespace-nowrap px-4 py-3 {{ $coluna === 'valor' ? 'text-right' : 'text-left' }}" @if(in_array($coluna, \App\Services\Nfse\ListagemNotasNfse::ORDENS, true)) aria-sort="{{ $ordemNota === $coluna ? ($direcaoNota === 'asc' ? 'ascending' : 'descending') : 'none' }}" @endif>
                                 @if(in_array($coluna, \App\Services\Nfse\ListagemNotasNfse::ORDENS, true))
                                     <button type="button" wire:click="ordenarNotas('{{ $coluna }}')" class="hover:text-blue-700">{{ $rotulo }} <span aria-hidden="true">{{ $ordemNota === $coluna ? ($direcaoNota === 'asc' ? '↑' : '↓') : '↕' }}</span></button>
@@ -88,7 +130,19 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100">
+                    @php($loteAnterior = null)
                     @forelse($registros as $registro)
+                        @if($agruparNotas && ($loop->first || $loteAnterior !== $registro->lote_id))
+                            <tr wire:key="grupo-notas-{{ $registro->id }}"><td colspan="10" class="bg-gray-50 px-4 py-3 font-semibold text-gray-700">
+                                <div class="flex items-center justify-between gap-3">
+                                    <span>{{ $registro->lote_id ? 'Lote #'.$registro->lote_id : 'Sem lote' }}</span>
+                                    @if($registro->categoria_listagem === 'lotes' && $configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+                                        <button type="button" wire:click="prepararEmissaoListagem(true, null, {{ $registro->lote_id }})" @disabled($emissaoEmAndamento) class="text-xs font-medium text-blue-700 hover:underline disabled:opacity-50">Emitir notas do lote conforme filtros</button>
+                                    @endif
+                                </div>
+                            </td></tr>
+                        @endif
+                        @php($loteAnterior = $registro->lote_id)
                         @php
                             $avulsa = !$registro->importacao_id && !$registro->recorrencia_id;
                             $chave = $registro->portal['chave'] ?? null;
@@ -103,17 +157,26 @@
                             $servicoNome = data_get($registro->snapshot, 'servico.nome');
                         @endphp
                         <tr wire:key="nota-{{ $registro->id }}" class="align-top hover:bg-gray-50">
+                            <td class="px-4 py-3">
+                                @if($registro->categoria_listagem === 'lotes' && $configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+                                    <input type="checkbox" wire:click="alternarNotaSelecionada({{ $registro->id }})" @checked(isset($notasSelecionadas[$registro->id])) @disabled($emissaoEmAndamento) aria-label="Selecionar nota {{ $registro->id }}" class="rounded border-gray-300 text-blue-600">
+                                @endif
+                            </td>
                             <td class="px-4 py-3 font-medium text-gray-700">#{{ $registro->id }}</td>
                             <td class="px-4 py-3"><p class="font-medium text-gray-900">{{ data_get($registro->snapshot, 'tomador.nome') ?: 'Não informado' }}</p><p class="mt-1 whitespace-nowrap text-xs text-gray-500">{{ \App\Rules\CnpjOuCpfValido::format(data_get($registro->snapshot, 'tomador.documento')) }}</p></td>
                             <td class="px-4 py-3"><p class="font-medium text-gray-800">{{ $servicoNome ?: '—' }}</p>@if(filled($registro->descricao) && trim((string) $servicoNome) !== trim($registro->descricao))<p class="mt-1 max-w-xs truncate text-xs text-gray-500" title="{{ $registro->descricao }}">{{ $registro->descricao }}</p>@endif</td>
                             <td class="whitespace-nowrap px-4 py-3 text-gray-700">{{ $registro->competencia->format('d/m/Y') }}</td>
                             <td class="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums text-gray-900">R$ {{ number_format($registro->valor, 2, ',', '.') }}</td>
-                            <td class="px-4 py-3"><span class="inline-block rounded-md px-2 py-1 text-xs font-medium {{ $cor }}">{{ $registro->situacaoOperacional() }}</span></td>
+                            <td class="px-4 py-3"><span class="inline-block rounded-md px-2 py-1 text-xs font-medium {{ $cor }}">{{ match($registro->categoria_listagem) { 'lotes' => 'Pronta para emissão', 'processamento' => 'Em processamento', 'pendencias' => 'Com pendência', default => $registro->situacaoOperacional() } }}</span></td>
+                            <td class="px-4 py-3 text-xs text-gray-600">{{ $registro->lote_id ? '#'.$registro->lote_id : '—' }}</td>
                             <td class="px-4 py-3 text-xs text-gray-600">{{ $origem }} @if($registro->importacao_id)<p class="mt-1">Linha {{ $registro->linha_importacao }}</p>@endif</td>
                             <td class="whitespace-nowrap px-4 py-3">
                                 <div class="flex flex-wrap gap-2 text-xs font-medium">
                                     @if($avulsa)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-700 hover:underline">Abrir</button>
                                     @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
+                                    @if($registro->categoria_listagem === 'lotes' && $configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+                                        <button type="button" wire:click="prepararEmissaoListagem(false, {{ $registro->id }})" @disabled($emissaoEmAndamento) class="text-blue-700 hover:underline disabled:opacity-50">Emitir</button>
+                                    @endif
                                     @if($temDocumento)
                                         <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
                                         <a href="{{ route('nfse.notas.xml', ['empresa' => $empresa->id, 'nota' => $registro->id]) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
@@ -122,7 +185,7 @@
                             </td>
                         </tr>
                         @if(!$avulsa && $notaConsultaId === $registro->id)
-                            <tr wire:key="detalhes-nota-{{ $registro->id }}"><td colspan="8" class="bg-gray-50 p-4">
+                            <tr wire:key="detalhes-nota-{{ $registro->id }}"><td colspan="10" class="bg-gray-50 p-4">
                                 <div class="rounded-lg border border-gray-200 bg-white p-4">
                                     <h3 class="font-semibold text-gray-900">Detalhes do registro #{{ $registro->id }}</h3>
                                     <div class="mt-3 grid gap-3 text-sm md:grid-cols-3">
@@ -136,7 +199,7 @@
                             </td></tr>
                         @endif
                     @empty
-                        <tr><td colspan="8" class="px-4 py-12 text-center"><p class="font-semibold text-gray-800">Nenhuma nota encontrada</p><p class="mt-1 text-sm text-gray-500">Altere os filtros ou a competência para consultar outros registros.</p></td></tr>
+                        <tr><td colspan="10" class="px-4 py-12 text-center"><p class="font-semibold text-gray-800">Nenhuma nota encontrada</p><p class="mt-1 text-sm text-gray-500">Altere os filtros ou a competência para consultar outros registros.</p></td></tr>
                     @endforelse
                 </tbody>
             </table>

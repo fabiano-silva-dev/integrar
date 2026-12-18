@@ -172,6 +172,89 @@ class ConferenciaNfse
         });
     }
 
+    /**
+     * Reúne somente notas já conferidas de lotes preparados, sem alterar seus dados fiscais.
+     */
+    public function reunirPreparadas(int $empresaId, array $versoes): Lote
+    {
+        abort_unless($this->preparo->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
+
+        return DB::transaction(function () use ($empresaId, $versoes) {
+            $empresa = $this->bloquear($empresaId);
+            if ($versoes === [] || Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists()) {
+                $this->falhar('Selecione notas prontas e aguarde outras emissões desta empresa.');
+            }
+            $ids = array_keys($versoes);
+            $selecionadas = Nota::daEmpresa($empresa)->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+            if ($selecionadas->count() !== count($ids) || $selecionadas->contains(fn ($n) =>
+                $n->status !== 'em_lote' || ! $n->lote_id || (int) $n->versao !== (int) $versoes[$n->id]
+                || ! empty($n->portal['tentativa_emissao']) || ! empty($n->portal['comando_emissao_registrado'])
+                || ! empty($n->portal['chave']) || in_array($n->portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida', 'erro'], true))) {
+                $this->falhar('A seleção mudou ou contém notas que não podem ser emitidas. Atualize a lista.');
+            }
+            $loteIds = $selecionadas->pluck('lote_id')->unique();
+            $lotes = Lote::daEmpresa($empresa)->whereIn('id', $loteIds)->orderBy('id')->lockForUpdate()->get();
+            if ($lotes->count() !== $loteIds->count()
+                || $lotes->contains(fn ($l) => $l->status !== 'preparado' || ! empty($l->emissao['token']))
+                || $lotes->map(fn ($l) => $l->competencia->format('Y-m'))->unique()->count() !== 1) {
+                $this->falhar('Selecione notas de lotes preparados da mesma competência mensal.');
+            }
+            $itens = [];
+            $restantesPorLote = [];
+            foreach ($lotes as $lote) {
+                $notas = Nota::daEmpresa($empresa)->where('lote_id', $lote->id)->orderBy('id')->lockForUpdate()->get();
+                $snapshot = collect($lote->snapshot)->keyBy('id');
+                if ($notas->count() !== (int) $lote->quantidade || $snapshot->count() !== $notas->count()
+                    || $notas->contains(fn ($n) => $n->status !== 'em_lote' || ! $snapshot->has($n->id))) {
+                    $this->falhar('Um dos lotes mudou após a conferência. Confira novamente.');
+                }
+                foreach ($notas->whereIn('id', $ids) as $nota) {
+                    $anterior = $lote->emissao['itens'][$nota->id] ?? [];
+                    $item = $snapshot->get($nota->id);
+                    if (! in_array($anterior['status'] ?? 'pendente', ['pendente'], true)
+                        || (int) $nota->versao !== (int) ($anterior['versao'] ?? ((int) $item['versao'] + 1))) {
+                        $this->falhar('Nota alterada após a conferência. Confira novamente.');
+                    }
+                    $itens[] = $this->estado($nota) + ['id' => $nota->id, 'alertas' => $item['alertas'] ?? [],
+                        'lote_origem_id' => $lote->id, 'justificativa_origem' => $lote->justificativa_alertas];
+                }
+                $restantesPorLote[$lote->id] = $notas->whereNotIn('id', $ids);
+            }
+            if ($lotes->count() === 1 && $restantesPorLote[$lotes->first()->id]->isEmpty()) {
+                return $lotes->first();
+            }
+            $novo = new Lote(['competencia' => $lotes->first()->competencia, 'status' => 'preparado',
+                'quantidade' => $selecionadas->count(), 'valor_total' => self::total($selecionadas),
+                'snapshot' => $itens, 'usuario_id' => auth()->id(),
+                'justificativa_alertas' => collect($itens)->contains(fn ($i) => $i['alertas'] !== [])
+                    ? 'Justificativas da conferência preservadas nos itens de origem.' : null]);
+            $novo->empresa_id = $empresa->id;
+            $novo->empresa_operadora_id = $empresa->empresa_operadora_id;
+            $novo->save();
+            foreach ($selecionadas as $nota) {
+                $antes = $this->estado($nota);
+                $nota->lote_id = $novo->id;
+                $this->salvarEvento($empresa, $nota, 'reagrupar_lote', $antes);
+            }
+            foreach ($lotes as $lote) {
+                $restantes = $restantesPorLote[$lote->id];
+                if ($restantes->isEmpty()) {
+                    $lote->update(['status' => 'desfeito', 'desfeito_por' => auth()->id(), 'desfeito_em' => now()]);
+                    continue;
+                }
+                $execucao = $lote->emissao;
+                if (isset($execucao['itens'])) {
+                    $execucao['itens'] = array_diff_key($execucao['itens'], $versoes);
+                }
+                $lote->update(['quantidade' => $restantes->count(), 'valor_total' => self::total($restantes),
+                    'snapshot' => collect($lote->snapshot)->whereIn('id', $restantes->pluck('id'))->values()->all(),
+                    'emissao' => $execucao]);
+            }
+
+            return $novo;
+        });
+    }
+
     public function desfazerLote(int $empresaId, int $loteId): void
     {
         DB::transaction(function () use ($empresaId, $loteId) {

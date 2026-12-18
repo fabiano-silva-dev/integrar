@@ -10,7 +10,7 @@ class ListagemNotasNfse
 {
     public const SITUACOES = [
         'emitidas' => 'Emitidas', 'rascunhos' => 'Rascunhos', 'pendencias' => 'Com pendências',
-        'processamento' => 'Em processamento', 'lotes' => 'Em lote', 'descartadas' => 'Descartadas',
+        'processamento' => 'Em processamento', 'lotes' => 'Prontas para emissão', 'descartadas' => 'Descartadas', 'a_emitir' => 'A emitir',
     ];
 
     public const ORDENS = ['id', 'competencia', 'valor', 'snapshot->tomador->nome'];
@@ -27,7 +27,7 @@ class ListagemNotasNfse
         return $inicio <= $fim;
     }
 
-    public function consultar(Empresa $empresa, string $mes, string $busca, string $situacao, string $origem, string $ordem, string $direcao, int $porPagina, ?string $dataInicial = null, ?string $dataFinal = null): array
+    public function consultar(Empresa $empresa, string $mes, string $busca, string $situacao, string $origem, string $ordem, string $direcao, int $porPagina, ?string $dataInicial = null, ?string $dataFinal = null, ?int $loteId = null, bool $agrupar = false): array
     {
         $query = Nota::daEmpresa($empresa);
         if ($dataInicial !== null || $dataFinal !== null) {
@@ -45,13 +45,16 @@ class ListagemNotasNfse
 
         // Mesma precedência de estados do portal usada por Nota::situacaoOperacional().
         $estado = $query->getQuery()->getGrammar()->wrap('portal->estado');
+        $estadoLote = "(SELECT l.status FROM nfse_lotes l WHERE l.id = nfse_notas.lote_id
+            AND l.empresa_id = nfse_notas.empresa_id AND l.empresa_operadora_id = nfse_notas.empresa_operadora_id)";
         $categoria = "CASE WHEN $estado IN ('salvando', 'emitindo') THEN 'processamento'
             WHEN $estado IN ('incerta', 'erro') THEN 'pendencias'
-            WHEN $estado = 'salva' THEN 'rascunhos'
             WHEN status = 'emitida' THEN 'emitidas'
-            WHEN status = 'rascunho' THEN 'rascunhos'
-            WHEN status = 'em_lote' THEN 'lotes'
             WHEN status = 'descartada' THEN 'descartadas'
+            WHEN status = 'em_lote' AND $estadoLote = 'emitindo' THEN 'processamento'
+            WHEN status = 'em_lote' AND $estadoLote = 'preparado' THEN 'lotes'
+            WHEN status = 'em_lote' THEN 'pendencias'
+            WHEN status = 'rascunho' THEN 'rascunhos'
             ELSE 'pendencias' END";
 
         $indicadores = (clone $query)->selectRaw("$categoria AS categoria_listagem, COUNT(*) AS quantidade, SUM(valor) AS valor_total")
@@ -61,6 +64,9 @@ class ListagemNotasNfse
             $resumo[$codigo] = (int) ($indicadores->get($codigo)?->quantidade ?? 0);
         }
         $resumo['valor_emitido'] = $indicadores->get('emitidas')?->valor_total ?? 0;
+        $abertas = $indicadores->only(['rascunhos', 'lotes', 'pendencias', 'processamento']);
+        $resumo['a_emitir'] = (int) $abertas->sum('quantidade');
+        $resumo['valor_a_emitir'] = $abertas->sum('valor_total');
 
         $busca = trim(mb_substr($busca, 0, 100));
         if ($busca !== '') {
@@ -80,7 +86,9 @@ class ListagemNotasNfse
                 }
             });
         }
-        if (array_key_exists($situacao, self::SITUACOES)) {
+        if ($situacao === 'a_emitir') {
+            $query->whereRaw("($categoria) IN ('rascunhos', 'lotes', 'pendencias', 'processamento')");
+        } elseif (array_key_exists($situacao, self::SITUACOES)) {
             $query->whereRaw("($categoria) = ?", [$situacao]);
         }
         match ($origem) {
@@ -93,11 +101,19 @@ class ListagemNotasNfse
         $direcao = $direcao === 'asc' ? 'asc' : 'desc';
         $porPagina = in_array($porPagina, [20, 50, 100], true) ? $porPagina : 20;
 
+        $lotes = (clone $query)->whereNotNull('lote_id')->distinct()->orderBy('lote_id')->pluck('lote_id');
+        if ($loteId !== null) {
+            $query->where('lote_id', $loteId);
+        }
+        $prontas = (clone $query)->whereRaw("($categoria) = 'lotes'");
+        if ($agrupar) {
+            $query->orderBy('lote_id');
+        }
         $query->select('nfse_notas.*')->selectRaw("$categoria AS categoria_listagem")->orderBy($ordem, $direcao);
         if ($ordem !== 'id') {
             $query->orderByDesc('id');
         }
 
-        return ['registros' => (clone $query)->paginate($porPagina), 'resumo' => $resumo, 'consulta' => $query];
+        return ['registros' => (clone $query)->paginate($porPagina), 'resumo' => $resumo, 'consulta' => $query, 'prontas' => $prontas, 'lotes' => $lotes];
     }
 }

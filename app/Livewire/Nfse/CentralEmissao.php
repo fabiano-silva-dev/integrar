@@ -64,6 +64,16 @@ class CentralEmissao extends Component
 
     public string $origemNota = '';
 
+    public ?int $filtroLoteNota = null;
+
+    public bool $agruparNotas = false;
+
+    #[Locked]
+    public array $notasSelecionadas = [];
+
+    #[Locked]
+    public array $confirmacaoEmissao = [];
+
     public int $notasPorPagina = 20;
 
     #[Locked]
@@ -249,6 +259,12 @@ class CentralEmissao extends Component
                 $this->situacaoInicial = 'em_lote';
             }
         }
+        if ($this->empresaId && $this->aba === 'notas') {
+            $resumo = $this->consultaListagemNotas()['resumo'];
+            if ($resumo['a_emitir'] > 0) {
+                $this->situacaoNota = 'a_emitir';
+            }
+        }
         $notaInicial = request()->query('nota');
         if ($this->empresaId && $aba === 'notas' && is_string($notaInicial) && ctype_digit($notaInicial)) {
             $this->abrirNota((int) $notaInicial);
@@ -268,6 +284,7 @@ class CentralEmissao extends Component
         $this->empresa();
         abort_unless(in_array($aba, ['notas', 'tomadores', 'servicos', 'importar', 'conferencia', 'recorrencias'], true), 404);
         $this->aba = $aba;
+        $this->limparSelecaoNotas();
         $this->modalEnderecosAberto = false;
         $this->somenteEnderecoIncompleto = false;
         $this->progressoEnderecos = [];
@@ -280,12 +297,14 @@ class CentralEmissao extends Component
 
     public function updatedBusca(): void
     {
+        $this->limparSelecaoNotas();
         $this->notaConsultaId = null;
         $this->resetPage();
     }
 
     public function updatedCompetencia(): void
     {
+        $this->limparSelecaoNotas();
         $this->notaConsultaId = null;
         $this->resetPage();
     }
@@ -328,20 +347,125 @@ class CentralEmissao extends Component
 
     public function updatedSituacaoNota(): void
     {
+        $this->filtroLoteNota = null;
+        $this->limparSelecaoNotas();
         $this->notaConsultaId = null;
         $this->resetPage();
     }
 
     public function updatedOrigemNota(): void
     {
+        $this->limparSelecaoNotas();
         $this->notaConsultaId = null;
         $this->resetPage();
     }
 
     public function updatedNotasPorPagina(): void
     {
+        $this->limparSelecaoNotas();
         $this->notaConsultaId = null;
         $this->resetPage();
+    }
+
+    private function consultaListagemNotas(): array
+    {
+        return app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar(
+            $this->empresa(), $this->competencia, $this->busca, $this->situacaoNota, $this->origemNota,
+            $this->ordemNota, $this->direcaoNota, $this->notasPorPagina,
+            $this->modoPeriodoNota === 'personalizado' ? $this->dataInicialNota : null,
+            $this->modoPeriodoNota === 'personalizado' ? $this->dataFinalNota : null,
+            $this->filtroLoteNota, $this->agruparNotas
+        );
+    }
+
+    public function limparSelecaoNotas(): void
+    {
+        $this->notasSelecionadas = $this->confirmacaoEmissao = [];
+    }
+
+    public function updatedFiltroLoteNota(): void
+    {
+        $this->limparSelecaoNotas();
+        $this->notaConsultaId = null;
+        $this->resetPage();
+    }
+
+    public function alternarAgrupamentoNotas(): void
+    {
+        $this->agruparNotas = ! $this->agruparNotas;
+        $this->resetPage();
+    }
+
+    public function alternarNotaSelecionada(int $id): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $nota = $this->consultaListagemNotas()['prontas']->whereKey($id)->firstOrFail();
+        $this->confirmacaoEmissao = [];
+        if (isset($this->notasSelecionadas[$id])) {
+            unset($this->notasSelecionadas[$id]);
+        } else {
+            $this->notasSelecionadas[$id] = (int) $nota->versao;
+        }
+    }
+
+    public function selecionarPaginaNotas(): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $notas = $this->consultaListagemNotas()['registros']->getCollection()->where('categoria_listagem', 'lotes');
+        $marcadas = $notas->isNotEmpty() && $notas->every(fn ($n) => isset($this->notasSelecionadas[$n->id]));
+        foreach ($notas as $nota) {
+            if ($marcadas) {
+                unset($this->notasSelecionadas[$nota->id]);
+            } else {
+                $this->notasSelecionadas[$nota->id] = (int) $nota->versao;
+            }
+        }
+        $this->confirmacaoEmissao = [];
+    }
+
+    public function prepararEmissaoListagem(bool $todas = false, ?int $id = null, ?int $loteId = null): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $query = $this->consultaListagemNotas()['prontas'];
+        if ($loteId !== null) {
+            $query->where('lote_id', $loteId);
+        }
+        if ($id !== null) {
+            $query->whereKey($id);
+        } elseif (! $todas) {
+            $query->whereIn('id', array_keys($this->notasSelecionadas));
+        }
+        $notas = $query->get();
+        if ($notas->isEmpty() || (! $todas && $id === null && ($notas->count() !== count($this->notasSelecionadas)
+            || $notas->contains(fn ($n) => (int) $n->versao !== $this->notasSelecionadas[$n->id])))) {
+            throw ValidationException::withMessages(['emissao' => 'A seleção mudou. Atualize e selecione novamente.']);
+        }
+        if ($notas->map(fn ($n) => $n->competencia->format('Y-m'))->unique()->count() !== 1) {
+            throw ValidationException::withMessages(['emissao' => 'Selecione notas de uma mesma competência mensal para emitir.']);
+        }
+        $this->confirmacaoEmissao = $notas->mapWithKeys(fn ($n) => [$n->id => (int) $n->versao])->all();
+    }
+
+    public function cancelarEmissaoListagem(): void
+    {
+        $this->confirmacaoEmissao = [];
+    }
+
+    public function confirmarEmissaoListagem(): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && $this->confirmacaoEmissao !== []
+            && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $empresa = $this->empresa();
+        $versoes = $this->confirmacaoEmissao;
+        \Illuminate\Support\Facades\DB::transaction(function () use ($empresa, $versoes) {
+            $lote = app(\App\Services\Nfse\ConferenciaNfse::class)->reunirPreparadas($empresa->id, $versoes);
+            app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($empresa->id, $lote->id);
+        });
+        $this->limparSelecaoNotas();
+        $this->filtroLoteNota = null;
+        $this->situacaoNota = 'a_emitir';
+        $this->resetPage();
+        session()->flash('nfse_mensagem', 'Emissão solicitada. Acompanhe o processamento e as pendências nesta tela.');
     }
 
     public function exportarNotas(string $formato): void
@@ -349,12 +473,7 @@ class CentralEmissao extends Component
         abort_unless($this->aba === 'notas' && ! $this->formularioAberto, 422);
         $empresa = $this->empresa();
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
-        $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar(
-            $empresa, $this->competencia, $this->busca, $this->situacaoNota, $this->origemNota,
-            $this->ordemNota, $this->direcaoNota, $this->notasPorPagina,
-            $this->modoPeriodoNota === 'personalizado' ? $this->dataInicialNota : null,
-            $this->modoPeriodoNota === 'personalizado' ? $this->dataFinalNota : null
-        );
+        $dados = $this->consultaListagemNotas();
         try {
             app(\App\Services\Nfse\ExportacaoNotasNfse::class)->solicitar($empresa, $dados['consulta'], $formato);
             session()->flash('nfse_mensagem', 'Exportação solicitada. Acompanhe o progresso e baixe o arquivo pelo sino de notificações.');
@@ -369,6 +488,9 @@ class CentralEmissao extends Component
         abort_unless($this->aba === 'notas', 422);
         $this->empresa();
         $this->busca = $this->situacaoNota = $this->origemNota = '';
+        $this->filtroLoteNota = null;
+        $this->agruparNotas = false;
+        $this->limparSelecaoNotas();
         $this->notaConsultaId = null;
         $this->resetPage();
     }
@@ -972,6 +1094,10 @@ class CentralEmissao extends Component
         $empresa = $this->empresaId ? $this->empresa() : null;
         $registros = null;
         $resumoNotas = [];
+        $lotesNotas = $selecionadasListagem = $notasConfirmacao = collect();
+        $totalProntas = 0;
+        $valorProntas = 0;
+        $emissaoEmAndamento = false;
         $tomadores = collect();
         $servicos = collect();
         $configuracao = null;
@@ -989,14 +1115,15 @@ class CentralEmissao extends Component
                     $opcoesTomador = ComboboxNfse::filtrar($tomadores, $this->buscaTomador, fn ($t) => $t->id, fn ($t) => $t->nome, fn ($t) => $t->documento);
                     $opcoesServico = ComboboxNfse::filtrar($servicos, $this->buscaServico, fn ($s) => $s->id, fn ($s) => $s->codigo.' — '.$s->nome);
                 }
-                $dados = app(\App\Services\Nfse\ListagemNotasNfse::class)->consultar(
-                    $empresa, $this->competencia, $this->busca, $this->situacaoNota, $this->origemNota,
-                    $this->ordemNota, $this->direcaoNota, $this->notasPorPagina,
-                    $this->modoPeriodoNota === 'personalizado' ? $this->dataInicialNota : null,
-                    $this->modoPeriodoNota === 'personalizado' ? $this->dataFinalNota : null
-                );
+                $dados = $this->consultaListagemNotas();
                 $registros = $dados['registros'];
                 $resumoNotas = $dados['resumo'];
+                $lotesNotas = $dados['lotes'];
+                $totalProntas = (clone $dados['prontas'])->count();
+                $valorProntas = (clone $dados['prontas'])->sum('valor');
+                $selecionadasListagem = (clone $dados['prontas'])->whereIn('id', array_keys($this->notasSelecionadas))->get();
+                $notasConfirmacao = (clone $dados['prontas'])->whereIn('id', array_keys($this->confirmacaoEmissao))->get();
+                $emissaoEmAndamento = \App\Models\Nfse\Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists();
             } elseif (in_array($this->aba, ['tomadores', 'servicos'], true)) {
                 $query = $this->aba === 'tomadores' ? Tomador::daEmpresa($empresa) : Servico::daEmpresa($empresa);
                 if ($this->aba === 'tomadores' && $this->somenteEnderecoIncompleto) $query->enderecoIncompleto();
@@ -1044,7 +1171,7 @@ class CentralEmissao extends Component
             }
         }
 
-        return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'resumoNotas', 'tomadores', 'servicos', 'configuracao',
+        return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'resumoNotas', 'lotesNotas', 'totalProntas', 'valorProntas', 'selecionadasListagem', 'notasConfirmacao', 'emissaoEmAndamento', 'tomadores', 'servicos', 'configuracao',
             'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente'))
             ->layout($this->layout);
     }
