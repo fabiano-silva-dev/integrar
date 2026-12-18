@@ -1,11 +1,12 @@
 # IntegraExpert | Onboarding automático da Central de NFS-e
 
-**Versão:** 1.2  
+**Versão:** 1.3
+
 **Data:** 18/12/2026  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch de referência:** `master`  
 **Código consultado:** `429d6af08cc401a7958984ca8eb41179431c6941`  
-**Situação:** implementação iniciada em branch isolada, sem alterações na master ou em produção. Provisionamento aprovado nos testes específicos; carga histórica em validação. Não liberado para produção.
+**Situação:** implementação iniciada em branch isolada, sem alterações na master ou em produção. Provisionamento e carga histórica aprovados nos testes específicos automatizados (PHP/MySQL e Chromium com portal simulado). Homologação integrada e portal real pendentes; não liberado para produção.
 
 ## 1. Objetivo
 
@@ -446,17 +447,19 @@ Cada fase pode ser desenvolvida, revisada, testada e liberada separadamente, mas
 
 ### Fase 2 | Primeira carga de seis meses em background
 
-**Registro de execução (18/12/2026):** implementação inicial de `CargaInicialNfse` na mesma branch. Janela inicial fixa por integração, intervalos inclusivos de até 30 dias, execuções duráveis e chave idempotente. Usar a fila database já instalada, com gravação atômica do job e estado após a transação do acesso. O scheduler reconcilia períodos ainda pendentes a cada cinco minutos. A carga é sequencial por escritório e suspende as próximas janelas da empresa quando houver falha ou cobertura parcial; alteração do acesso permite retomar períodos não concluídos. A consulta real não é substituída por resultados do modo simulado. Coletor diferencia retorno vazio explícito, total confirmado e cobertura não comprovada. Testes específicos acrescentados para período, reenvio, pausa, falha de despacho, fila persistida e retorno vazio, além de fixtures de paginação no Chromium. A aprovação do novo CI, a concorrência real, retomada manual independente de edição de acesso e a cobertura efetiva em portal real ainda precisam ser verificadas. Nenhum item é marcado como validado antes dos resultados.
+**Registro de execução (18/12/2026):** implementação inicial de `CargaInicialNfse` na mesma branch. Janela inicial fixa por integração, intervalos inclusivos de até 30 dias, execuções duráveis e chave idempotente. Usar a fila database já instalada, com gravação atômica do job e estado após a transação do acesso. O scheduler reconcilia períodos ainda pendentes a cada cinco minutos. A carga é sequencial por escritório e suspende as próximas janelas da empresa quando houver falha ou cobertura parcial; alteração do acesso permite retomar períodos não concluídos. A consulta real não é substituída por resultados do modo simulado. Coletor diferencia retorno vazio explícito, total confirmado e cobertura não comprovada. Testes específicos acrescentados para período, reenvio, pausa, falha de despacho, fila persistida e retorno vazio, além de fixtures de paginação no Chromium. **Evidência:** commit `1861b3176c481c548741d174dc6e64475e9e3dfb`; CI https://github.com/fabiano-silva-dev/integrar/actions/runs/50345729822. Todos os 14 testes de `NfseOnboardingAutomacaoTenantTest` e o teste unitário `CargaInicialNfseTest` passaram. Suíte PHP: 672 aprovados (5663 asserções) e as mesmas 15 falhas do baseline. O runner passou, inclusive quatro novos cenários reais no Chromium contra portal simulado: paginação completa, página repetida, total não informado e estado vazio não confirmado. O frontend e os scripts passaram. As caixas assinaladas abaixo correspondem ao código e aos testes específicos executados, não à homologação no portal real. A concorrência real, retomada manual independente da edição de acesso e a cobertura efetiva em portal real ainda precisam ser verificadas.
 
-- [ ] Implementar cálculo do período inclusivo e divisão por limites de cada coletor.
-- [ ] Persistir identificador da carga e execuções por intervalo usando estrutura existente.
-- [ ] Despachar após commit via fila `automacoes`, com recuperação de falha de despacho.
-- [ ] Priorizar períodos recentes e limitar concorrência.
-- [ ] Reutilizar o driver e importador de extrato fiscal atuais.
-- [ ] Registrar janela vazia confirmada, cobertura incompleta ou falha.
-- [ ] Implementar retomada de períodos pendentes e idempotência.
+- [x] Implementar cálculo do período inclusivo e divisão por limites de cada coletor.
+- [x] Persistir identificador da carga e execuções por intervalo usando estrutura existente.
+- [x] Despachar após commit via fila `automacoes`, com recuperação de falha de despacho.
+- [x] Priorizar períodos recentes e limitar concorrência.
+- [x] Reutilizar o driver e importador de extrato fiscal atuais.
+- [x] Registrar janela vazia confirmada, cobertura incompleta ou falha.
+- [x] Implementar retomada de períodos pendentes e idempotência.
 
 **Critério de aceite:** após salvar acesso válido, a consulta ocorre sem ação adicional. Todos os dias do intervalo obrigatório são cobertos sem truncamento, inclusive quando há zero notas, e não há duplicidade ao salvar novamente.
+
+**Pendências da homologação:** executar com múltiplos workers/salvamentos simultâneos; verificar autenticação e cobertura de uma empresa autorizada no portal real; disponibilizar reprocessamento explícito de intervalos falhos sem exigir alteração do acesso (fase 5). O importador já enfileira o XML elegível; a fase 3 deve concluir a visibilidade do acervo da Central e o acompanhamento do enriquecimento, sem duplicar documentos.
 
 ### Fase 3 | XML e histórico disponível na Central
 
