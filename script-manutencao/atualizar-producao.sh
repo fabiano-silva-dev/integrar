@@ -39,7 +39,7 @@ Atualiza a aplicação após git pull (composer, assets, migrate, cache).
 Padrão: modo nativo (Apache/PHP-FPM).
 Composer e npm rodam como dono do projeto (quem fez git pull).
 Artisan e permissões de runtime usam www-data quando necessário.
-O sudo é solicitado automaticamente quando necessário.
+No modo nativo, o sudo é solicitado uma única vez, antes da atualização.
 
 Opções:
   --docker          Usa Docker (desenvolvimento)
@@ -142,31 +142,31 @@ warn_missing_pypdf2() {
 }
 run_as_deploy_user() {
     if is_root; then
-        sudo -u "$DEPLOY_USER" "$@"
+        sudo -n -u "$DEPLOY_USER" "$@"
     elif [[ "$(current_user)" == "$DEPLOY_USER" ]]; then
         "$@"
     else
-        sudo -u "$DEPLOY_USER" "$@"
+        sudo -n -u "$DEPLOY_USER" "$@"
     fi
 }
 
 # Artisan em runtime: www-data (mesmo usuário do PHP-FPM).
 run_as_app_user() {
     if is_root; then
-        sudo -u "$APP_USER" "$@"
+        sudo -n -u "$APP_USER" "$@"
     elif [[ "$(current_user)" == "$APP_USER" ]]; then
         "$@"
     else
-        sudo -u "$APP_USER" "$@"
+        sudo -n -u "$APP_USER" "$@"
     fi
 }
 
-# Executa com privilégios de root; pede sudo se necessário.
+# Executa com privilégios de root, sem solicitar nova autenticação.
 run_as_root() {
     if is_root; then
         "$@"
     else
-        sudo "$@"
+        sudo -n "$@"
     fi
 }
 
@@ -320,6 +320,10 @@ validate_environment() {
 main() {
     parse_args "$@"
     validate_environment
+    if [[ "$MODE" == native ]] && ! is_root; then
+        log "Solicitando privilégios administrativos para toda a atualização..."
+        exec sudo --preserve-env=APP_ENV,PLAYWRIGHT_BROWSERS_PATH -- /bin/bash "$SCRIPT_DIR/atualizar-producao.sh" "$@"
+    fi
     load_app_env
     if [[ "$MODE" == native ]]; then
         detect_deploy_user
