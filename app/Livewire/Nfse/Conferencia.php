@@ -55,6 +55,16 @@ class Conferencia extends Component
         $this->empresaId = app(PreparacaoNfse::class)->empresa($empresaId)->id;
         $this->mes = $mesInicial && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mesInicial) ? $mesInicial : now()->format('Y-m');
         $this->status = $situacaoInicial === 'em_lote' ? 'em_lote' : 'rascunho';
+        if ($this->status === 'em_lote') {
+            $lote = request()->query('lote');
+            $nota = request()->query('registro');
+            if (is_string($lote) && ctype_digit($lote)) {
+                $this->visualizarLote((int) $lote);
+                if (is_string($nota) && ctype_digit($nota)) {
+                    $this->visualizarNota((int) $nota, (int) $lote);
+                }
+            }
+        }
     }
 
     public function updated(string $campo): void

@@ -447,6 +447,25 @@ class CentralEmissao extends Component
         $this->confirmacaoEmissao = $notas->mapWithKeys(fn ($n) => [$n->id => (int) $n->versao])->all();
     }
 
+    public function emitirNotaDoLote(int $id, int $versao): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $empresa = $this->empresa();
+        $nota = Nota::daEmpresa($empresa)->whereNotNull('lote_id')->findOrFail($id);
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($empresa->id, $nota->lote_id, $nota->id, $versao);
+        $this->limparSelecaoNotas();
+        session()->flash('nfse_mensagem', 'Solicitação registrada. Confira o andamento e as pendências nesta tela.');
+    }
+
+    public function reprocessarLoteListagem(int $id): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $empresa = $this->empresa();
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($empresa->id, $id);
+        $this->limparSelecaoNotas();
+        session()->flash('nfse_mensagem', 'Reprocessamento solicitado. Confira o andamento e as pendências nesta tela.');
+    }
+
     public function cancelarEmissaoListagem(): void
     {
         $this->confirmacaoEmissao = [];
@@ -1141,7 +1160,7 @@ class CentralEmissao extends Component
         $empresa = $this->empresaId ? $this->empresa() : null;
         $registros = null;
         $resumoNotas = [];
-        $lotesNotas = $selecionadasListagem = $notasConfirmacao = collect();
+        $lotesNotas = $selecionadasListagem = $notasConfirmacao = $lotesDaPagina = collect();
         $totalProntas = 0;
         $valorProntas = 0;
         $emissaoEmAndamento = false;
@@ -1166,6 +1185,8 @@ class CentralEmissao extends Component
                 $registros = $dados['registros'];
                 $resumoNotas = $dados['resumo'];
                 $lotesNotas = $dados['lotes'];
+                $lotesDaPagina = \App\Models\Nfse\Lote::daEmpresa($empresa)
+                    ->whereIn('id', $registros->getCollection()->pluck('lote_id')->filter()->unique())->get()->keyBy('id');
                 $totalProntas = (clone $dados['prontas'])->count();
                 $valorProntas = (clone $dados['prontas'])->sum('valor');
                 $selecionadasListagem = (clone $dados['prontas'])->whereIn('id', array_keys($this->notasSelecionadas))->get();
@@ -1218,7 +1239,7 @@ class CentralEmissao extends Component
             }
         }
 
-        return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'resumoNotas', 'lotesNotas', 'totalProntas', 'valorProntas', 'selecionadasListagem', 'notasConfirmacao', 'emissaoEmAndamento', 'tomadores', 'servicos', 'configuracao',
+        return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'resumoNotas', 'lotesNotas', 'lotesDaPagina', 'totalProntas', 'valorProntas', 'selecionadasListagem', 'notasConfirmacao', 'emissaoEmAndamento', 'tomadores', 'servicos', 'configuracao',
             'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente'))
             ->layout($this->layout);
     }

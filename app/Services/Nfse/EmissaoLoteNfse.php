@@ -17,14 +17,26 @@ use Illuminate\Validation\ValidationException;
 
 class EmissaoLoteNfse
 {
-    public function iniciar(int $empresaId, int $loteId): void
+    public static function podeEmitirNota(Lote $lote, Nota $nota): bool
+    {
+        $item = $lote->emissao['itens'][$nota->id] ?? [];
+        $portal = $nota->portal ?? [];
+
+        return (int) $nota->lote_id === $lote->id && $nota->status === 'em_lote'
+            && in_array($lote->status, ['preparado', 'com_pendencias', 'interrompido'], true)
+            && in_array($item['status'] ?? 'pendente', ['pendente', 'erro'], true)
+            && ! in_array($portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true)
+            && empty($portal['tentativa_emissao']) && empty($portal['comando_emissao_registrado']) && empty($portal['chave']);
+    }
+
+    public function iniciar(int $empresaId, int $loteId, ?int $notaId = null, ?int $versao = null): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
         $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
         $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
         $hash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
         unset($entrada);
-        DB::transaction(function () use ($empresa, $loteId, $hash) {
+        DB::transaction(function () use ($empresa, $loteId, $hash, $notaId, $versao) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
             if (! in_array($lote->status, ['preparado', 'com_pendencias', 'interrompido'], true)
@@ -39,12 +51,27 @@ class EmissaoLoteNfse
                 $this->falhar('Os itens do lote mudaram. Confira antes de emitir.');
             }
             $versoes = collect($lote->snapshot)->keyBy('id');
+            if ($notaId !== null) {
+                $selecionada = $notas->find($notaId);
+                if (! $selecionada || ! self::podeEmitirNota($lote, $selecionada)
+                    || (int) $selecionada->versao !== $versao
+                    || ! $versoes->has($notaId)
+                    || (int) $selecionada->versao !== (int) ($itens[$notaId]['versao'] ?? ((int) $versoes->get($notaId)['versao'] + 1))) {
+                    $this->falhar('Nota indisponível ou alterada. Confira antes de emitir.');
+                }
+            }
             foreach ($notas as $nota) {
+                if ($notaId !== null && $nota->id !== $notaId) {
+                    // Preservar o estado das outras notas, sem colocá-las nesta execução.
+                    $itens[$nota->id] = $nota->status === 'emitida' ? ['status' => 'emitida']
+                        : ($itens[$nota->id] ?? ['status' => 'pendente', 'versao' => (int) $versoes->get($nota->id, ['versao' => 0])['versao'] + 1]);
+                    continue;
+                }
                 $anterior = $itens[$nota->id]['status'] ?? '';
                 $portal = $nota->portal ?? [];
                 if ($nota->status === 'emitida') {
                     $itens[$nota->id] = ['status' => 'emitida'];
-                } elseif (in_array($anterior, ['incerta', 'processando'], true) || in_array($portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($portal['tentativa_emissao'])) {
+                } elseif (in_array($anterior, ['incerta', 'processando'], true) || in_array($portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($portal['tentativa_emissao']) || ! empty($portal['comando_emissao_registrado']) || ! empty($portal['chave'])) {
                     $itens[$nota->id] = ['status' => 'incerta', 'mensagem' => 'Confira a emissão diretamente no portal. Reenvio bloqueado.'];
                 } elseif ($nota->status !== 'em_lote' || ! $versoes->has($nota->id) || (int) $nota->versao !== (int) ($itens[$nota->id]['versao'] ?? ((int) $versoes->get($nota->id)['versao'] + 1))) {
                     $itens[$nota->id] = ['status' => 'erro', 'mensagem' => 'Nota alterada após a preparação do lote.', 'versao' => $itens[$nota->id]['versao'] ?? ((int) $versoes->get($nota->id, ['versao' => 0])['versao'] + 1)];
@@ -63,6 +90,9 @@ class EmissaoLoteNfse
             $token = (string) Str::uuid();
             $execucao = ['token' => $token, 'usuario_id' => (int) auth()->id(), 'acesso_hash' => $hash,
                 'inicio' => now()->toDateTimeString(), 'itens' => $itens];
+            if ($notaId !== null) {
+                $execucao['nota_individual_id'] = $notaId;
+            }
             $proxima = $this->proxima($execucao);
             if ($proxima === null) {
                 $execucao['fim'] = now()->toDateTimeString();
@@ -171,7 +201,7 @@ class EmissaoLoteNfse
     private function proxima(array $execucao): ?int
     {
         foreach ($execucao['itens'] as $id => $item) {
-            if ($item['status'] === 'pendente') {
+            if ($item['status'] === 'pendente' && (! isset($execucao['nota_individual_id']) || (int) $id === (int) $execucao['nota_individual_id'])) {
                 return (int) $id;
             }
         }

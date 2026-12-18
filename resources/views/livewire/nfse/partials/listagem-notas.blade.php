@@ -150,7 +150,12 @@
                             $loteAnterior = $registro->lote_id;
                         @endphp
                         @php
-                            $avulsa = !$registro->importacao_id && !$registro->recorrencia_id;
+                            $avulsa = !$registro->importacao_id && !$registro->recorrencia_id && !$registro->lote_id;
+                            $loteRegistro = $lotesDaPagina->get($registro->lote_id);
+                            $itemLote = $loteRegistro?->emissao['itens'][$registro->id] ?? [];
+                            $podeOperarLote = $loteRegistro && $configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir();
+                            $podeEmitirIndividual = $podeOperarLote && \App\Services\Nfse\EmissaoLoteNfse::podeEmitirNota($loteRegistro, $registro);
+                            $urlLote = $loteRegistro ? route('nfse.central', ['aba' => 'conferencia', 'mes' => $loteRegistro->competencia->format('Y-m'), 'situacao' => 'em_lote', 'lote' => $loteRegistro->id]) : null;
                             $chave = $registro->portal['chave'] ?? null;
                             $temDocumento = $registro->status === 'emitida' && is_string($chave) && preg_match('/^[A-Za-z0-9]{50}$/D', $chave);
                             $cor = match($registro->categoria_listagem) {
@@ -180,8 +185,8 @@
                                 <div class="flex flex-wrap gap-2 text-xs font-medium">
                                     @if($avulsa)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-700 hover:underline ie-list-action">Abrir</button>
                                     @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline ie-list-action">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
-                                    @if($registro->categoria_listagem === 'lotes' && $configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
-                                        <button type="button" wire:click="prepararEmissaoListagem(false, {{ $registro->id }})" @disabled($emissaoEmAndamento) class="text-blue-700 hover:underline disabled:opacity-50 ie-list-action ie-list-action-primary">Emitir</button>
+                                    @if($podeEmitirIndividual)
+                                        <button type="button" wire:click="emitirNotaDoLote({{ $registro->id }}, {{ $registro->versao }})" wire:confirm="Confirma a emissão real somente da nota #{{ $registro->id }}, no valor de R$ {{ number_format($registro->valor, 2, ',', '.') }}? As outras notas permanecerão no lote sem emissão." wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="ie-list-action ie-list-action-primary">Emitir nota</button>
                                     @endif
                                     @if($temDocumento)
                                         <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline ie-list-action" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
@@ -199,7 +204,31 @@
                                         <div><p class="text-xs text-gray-500">Serviço</p><p class="whitespace-pre-wrap">{{ $registro->descricao }}</p></div>
                                         <div><p class="text-xs text-gray-500">Valor</p><p class="font-medium">R$ {{ number_format($registro->valor, 2, ',', '.') }}</p><p>{{ $registro->situacaoOperacional() }}</p></div>
                                         @if($temDocumento)<div class="md:col-span-3"><p class="text-xs text-gray-500">Chave de acesso</p><p class="break-all">{{ $chave }}</p></div>@endif
-                                        @if(filled($registro->portal['mensagem'] ?? null) && $registro->categoria_listagem === 'pendencias')<div class="md:col-span-3"><p class="text-xs font-medium text-amber-800">Retorno do portal</p><p class="whitespace-pre-wrap break-words">{{ $registro->portal['mensagem'] }}</p></div>@endif
+                                        @if($registro->categoria_listagem === 'pendencias')
+                                            @if(filled($itemLote['mensagem'] ?? null))
+                                                <div class="md:col-span-3"><p class="text-xs font-medium text-amber-800">Motivo da pendência</p><p class="whitespace-pre-wrap break-words">{{ $itemLote['mensagem'] }}</p></div>
+                                            @endif
+                                            @if(filled($registro->portal['mensagem'] ?? null) && ($registro->portal['mensagem'] ?? null) !== ($itemLote['mensagem'] ?? null))
+                                                <div class="md:col-span-3"><p class="text-xs font-medium text-amber-800">Retorno do portal</p><p class="whitespace-pre-wrap break-words">{{ $registro->portal['mensagem'] }}</p></div>
+                                            @endif
+                                        @endif
+                                        @if($loteRegistro)
+                                            <div class="md:col-span-3">
+                                                <p class="text-xs text-gray-500">Lote #{{ $loteRegistro->id }}</p>
+                                                <div class="mt-3 flex flex-wrap gap-2">
+                                                    @if($podeEmitirIndividual)
+                                                        <button type="button" wire:click="emitirNotaDoLote({{ $registro->id }}, {{ $registro->versao }})" wire:confirm="Confirma a emissão real somente desta nota? As demais não serão transmitidas." wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="ie-list-action ie-list-action-primary">Emitir nota</button>
+                                                    @endif
+                                                    @if($podeOperarLote && in_array($loteRegistro->status, ['preparado', 'com_pendencias', 'interrompido'], true))
+                                                        <button type="button" wire:click="reprocessarLoteListagem({{ $loteRegistro->id }})" wire:confirm="Confirma a emissão real de todas as notas elegíveis do lote #{{ $loteRegistro->id }}, inclusive fora dos filtros atuais? Notas emitidas ou com retorno incerto não serão reenviadas." wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="ie-list-action">Reprocessar lote</button>
+                                                    @endif
+                                                    @if($podeEmitirIndividual && $registro->categoria_listagem === 'pendencias')
+                                                        <a href="{{ $urlLote.'&registro='.$registro->id }}" class="ie-list-action">Corrigir pendência</a>
+                                                    @endif
+                                                    <a href="{{ $urlLote }}" class="ie-list-action">Abrir lote #{{ $loteRegistro->id }}</a>
+                                                </div>
+                                            </div>
+                                        @endif
                                     </div>
                                 </div>
                             </td></tr>
