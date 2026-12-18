@@ -204,36 +204,36 @@
                                             @if ($item['tipo'] === 'arquivo')
                                                 @if (! empty($item['url_visualizar']))
                                                     <a href="{{ $item['url_visualizar'] }}" target="_blank" rel="noopener"
-                                                       class="text-indigo-600 font-semibold mr-3">Visualizar</a>
+                                                       class="text-indigo-600 font-semibold mr-3 ie-list-action">Visualizar</a>
                                                 @endif
                                                 @if ($podeAbrirNoDrive && ! empty($item['url_drive']))
                                                     <a href="{{ $item['url_drive'] }}" target="_blank" rel="noopener"
-                                                       class="text-gray-700 font-semibold mr-3">Abrir no Drive</a>
+                                                       class="text-gray-700 font-semibold mr-3 ie-list-action">Abrir no Drive</a>
                                                 @endif
                                                 <button type="button" wire:click="abrirMoverItem('{{ $item['chave'] }}')"
-                                                        class="text-gray-700 font-semibold mr-3">
+                                                        class="text-gray-700 font-semibold mr-3 ie-list-action">
                                                     Mover
                                                 </button>
                                                 <button type="button" wire:click="pedirExcluirItem('{{ $item['chave'] }}')"
-                                                        class="text-red-600 font-semibold mr-3">
+                                                        class="text-red-600 font-semibold mr-3 ie-list-action ie-list-action-danger">
                                                     Excluir
                                                 </button>
                                                 @if (! empty($item['url_download']))
                                                     <a href="{{ $item['url_download'] }}"
-                                                       class="text-gray-700 font-semibold">Baixar</a>
+                                                       class="text-gray-700 font-semibold ie-list-action">Baixar</a>
                                                 @else
                                                     <button type="button" wire:click="baixarItem('{{ $item['chave'] }}')"
-                                                            class="text-gray-700 font-semibold">
+                                                            class="text-gray-700 font-semibold ie-list-action">
                                                         Baixar
                                                     </button>
                                                 @endif
                                             @else
                                                 @if ($podeAbrirNoDrive && ! empty($item['url_drive']))
                                                     <a href="{{ $item['url_drive'] }}" target="_blank" rel="noopener"
-                                                       class="text-indigo-600 font-semibold mr-3">Abrir no Drive</a>
+                                                       class="text-indigo-600 font-semibold mr-3 ie-list-action">Abrir no Drive</a>
                                                 @endif
                                                 <button type="button" wire:click="baixarItem('{{ $item['chave'] }}')"
-                                                        class="text-gray-700 font-semibold">
+                                                        class="text-gray-700 font-semibold ie-list-action">
                                                     Baixar
                                                 </button>
                                             @endif
@@ -246,14 +246,14 @@
                                                 Nenhuma empresa com pasta no Drive.
                                                 @if ($podeConfigurar)
                                                     <div class="mt-2">
-                                                        <a href="{{ route('documentos.drive') }}" class="text-indigo-600 font-semibold">Configurar Google Drive</a>
+                                                        <a href="{{ route('documentos.drive') }}" class="text-indigo-600 font-semibold ie-list-action">Configurar Google Drive</a>
                                                     </div>
                                                 @endif
                                             @elseif ($nivel === 'anos')
                                                 As pastas desta empresa ainda não foram criadas no Drive.
                                                 @if ($podeConfigurar)
                                                     <div class="mt-2">
-                                                        <a href="{{ route('documentos.drive') }}" class="text-indigo-600 font-semibold">Configurar Google Drive</a>
+                                                        <a href="{{ route('documentos.drive') }}" class="text-indigo-600 font-semibold ie-list-action">Configurar Google Drive</a>
                                                     </div>
                                                 @endif
                                             @elseif ($nivel === 'arquivos')

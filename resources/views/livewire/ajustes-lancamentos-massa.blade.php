@@ -96,7 +96,7 @@
                                                 <button
                                                     type="button"
                                                     wire:click="prepararReversao({{ $lote->id }})"
-                                                    class="text-sm text-amber-700 hover:text-amber-900 font-medium"
+                                                    class="text-sm text-amber-700 hover:text-amber-900 font-medium ie-list-action ie-list-action-danger"
                                                 >
                                                     Reverter
                                                 </button>

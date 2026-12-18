@@ -9,7 +9,7 @@
         @else
             <div class="flex flex-wrap justify-between gap-3 mt-4">
                 <strong>{{ $empresa->razao_social ?: $empresa->nome }} · {{ $empresa->cnpj }}</strong>
-                <div class="flex gap-4"><a href="{{ route('nfse.acessos') }}" class="text-blue-600">Configurar acesso</a><a href="{{ route('nfse.central', ['aba'=>'conferencia','mes'=>$mes]) }}" class="text-blue-600">Conferência</a></div>
+                <div class="flex gap-4"><a href="{{ route('nfse.acessos') }}" class="text-blue-600 ie-list-action">Configurar acesso</a><a href="{{ route('nfse.central', ['aba'=>'conferencia','mes'=>$mes]) }}" class="text-blue-600">Conferência</a></div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3 text-sm">
                 <div class="border rounded-md p-3"><strong>Preparação local</strong><p>{{ $local ? 'Liberada para o piloto' : 'Desabilitada ou prestador fora do piloto' }}</p></div>
@@ -34,7 +34,7 @@
                 @forelse($notas as $n)
                     <div wire:key="hom-nota-{{ $n->id }}" class="flex flex-wrap gap-2 justify-between border-b p-3 text-sm">
                         <div><strong>#{{ $n->id }} · {{ data_get($n->snapshot, 'tomador.nome') }}</strong><p>Lote #{{ $n->lote_id }} · {{ $n->competencia->format('d/m/Y') }} · R$ {{ $n->valor }}</p><p>{{ $n->descricao }}</p></div>
-                        @if($local && $seq && $xsd)<button type="button" wire:click="selecionarNota({{ $n->id }})" wire:loading.attr="disabled" class="text-blue-600">Preparar DPS de teste</button>@endif
+                        @if($local && $seq && $xsd)<button type="button" wire:click="selecionarNota({{ $n->id }})" wire:loading.attr="disabled" class="text-blue-600 ie-list-action ie-list-action-primary">Preparar DPS de teste</button>@endif
                     </div>
                 @empty<p class="mt-2 text-sm text-gray-600">Nenhuma nota em lote preparado nesta competência.</p>@endforelse
                 {{ $notas->links() }}
@@ -44,7 +44,7 @@
                         @if($perfil)
                             <p class="text-sm">Perfil #{{ $perfil->id }} · {{ $perfil->servico_id ? 'Serviço específico' : 'Padrão da empresa' }} · vigência {{ $perfil->vigencia->format('m/Y') }}. Valores recuperados automaticamente; confirme o caso de teste.</p>
                             @foreach($impedimentosPerfil as $impedimento)<p class="text-sm text-red-700">{{ $impedimento }}</p>@endforeach
-                            <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-600 text-sm">Consultar perfis tributários</a>
+                            <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-600 text-sm ie-list-action">Consultar perfis tributários</a>
                         @else
                             <p class="text-sm text-gray-600">Sem perfil vigente. Preenchimento manual de homologação.</p>
                         @endif
@@ -63,7 +63,7 @@
                 @endif
                 <h2 class="font-bold mt-6">DPS locais (histórico da competência)</h2>
                 @forelse($historico as $h)
-                    <div wire:key="hom-dps-{{ $h->id }}" class="flex flex-wrap justify-between gap-2 p-3 border-b text-sm"><p>Nota #{{ $h->nota_id }} · versão {{ $h->versao_nota }} · DPS {{ $h->numero }} · {{ $h->created_at->format('d/m/Y H:i') }}</p><button type="button" wire:click="abrirDps({{ $h->id }})" class="text-blue-600">Revisar / histórico</button></div>
+                    <div wire:key="hom-dps-{{ $h->id }}" class="flex flex-wrap justify-between gap-2 p-3 border-b text-sm"><p>Nota #{{ $h->nota_id }} · versão {{ $h->versao_nota }} · DPS {{ $h->numero }} · {{ $h->created_at->format('d/m/Y H:i') }}</p><button type="button" wire:click="abrirDps({{ $h->id }})" class="text-blue-600 ie-list-action">Revisar / histórico</button></div>
                 @empty<p class="text-sm text-gray-600 mt-2">Nenhuma DPS local registrada.</p>@endforelse
                 {{ $historico->links() }}
             @endif
@@ -73,7 +73,7 @@
                     <p class="break-all text-sm">ID: {{ $dps->id_dps }}</p>
                     <p class="break-all text-sm">SHA-256: {{ $dps->xml_hash }}</p>
                     <dl class="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">@foreach($resumo as $label=>$valor)<div><dt class="text-gray-600">{{ $label }}</dt><dd class="font-medium break-words">{{ $valor !== '' ? $valor : '—' }}</dd></div>@endforeach</dl>
-                    <a href="{{ route('nfse.homologacao.dps', ['empresa'=>$empresa->id,'dps'=>$dps->id]) }}" class="text-blue-600">Baixar XML integral da DPS de teste para revisão</a>
+                    <a href="{{ route('nfse.homologacao.dps', ['empresa'=>$empresa->id,'dps'=>$dps->id]) }}" class="text-blue-600 ie-list-action">Baixar XML integral da DPS de teste para revisão</a>
                     @if(!$transmissao && $rede && $xsd)
                         <form wire:submit="aprovar" class="space-y-2">
                             <label class="block text-sm"><input type="checkbox" wire:model="revisado" required> Revisei o XML integral e confirmei os dados e poderes do certificado para o teste.</label>
@@ -94,8 +94,8 @@
                     @if($transmissao?->status==='confirmada_teste')
                         <p class="text-sm break-all">Chave de teste: {{ $transmissao->chave_acesso }}</p>
                         <div class="flex flex-wrap gap-4">
-                            <a href="{{ route('nfse.homologacao.retorno', ['empresa'=>$empresa->id,'transmissao'=>$transmissao->id,'formato'=>'xml']) }}" class="text-blue-600">Baixar XML de homologação</a>
-                            <a href="{{ route('nfse.homologacao.retorno', ['empresa'=>$empresa->id,'transmissao'=>$transmissao->id,'formato'=>'pdf']) }}" class="text-blue-600">Baixar DANFSe sem valor fiscal</a>
+                            <a href="{{ route('nfse.homologacao.retorno', ['empresa'=>$empresa->id,'transmissao'=>$transmissao->id,'formato'=>'xml']) }}" class="text-blue-600 ie-list-action">Baixar XML de homologação</a>
+                            <a href="{{ route('nfse.homologacao.retorno', ['empresa'=>$empresa->id,'transmissao'=>$transmissao->id,'formato'=>'pdf']) }}" class="text-blue-600 ie-list-action">Baixar DANFSe sem valor fiscal</a>
                         </div>
                     @endif
                     @if($transmissao)

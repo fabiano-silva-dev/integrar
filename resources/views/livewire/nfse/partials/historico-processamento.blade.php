@@ -20,7 +20,7 @@
                             @if(($info['tentativa_emissao'] ?? null) === false)<p>Nenhum comando de emissão registrado nesta tentativa.</p>@endif
                             @if($info['captura'] ?? false)
                                 <div x-data="{ aberto: false }" wire:key="nfse-print-{{ $evento->id }}">
-                                    <button type="button" class="text-blue-700 font-medium underline" x-on:click="aberto = true">Visualizar print do erro</button>
+                                    <button type="button" class="text-blue-700 font-medium underline ie-list-action" x-on:click="aberto = true">Visualizar print do erro</button>
                                     <template x-if="aberto">
                                         <div class="fixed inset-0 z-[80] bg-black/50 p-4 flex items-center justify-center" role="dialog" aria-modal="true" aria-label="Captura do portal" x-trap.noscroll="aberto" x-on:keydown.escape.prevent.stop="aberto = false">
                                             <div class="bg-white rounded-xl w-full max-w-6xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -30,7 +30,7 @@
                                                 </div>
                                                 <div class="overflow-y-auto p-4">
                                                     <img class="w-full h-auto" alt="Captura do Portal Nacional" src="{{ route('nfse.diagnostico.captura', ['empresa'=>$historicoEmpresaId, 'nota'=>$historicoNotaId, 'atividade'=>$evento->id]) }}">
-                                                    <a class="text-blue-700 underline" target="_blank" rel="noopener noreferrer" href="{{ route('nfse.diagnostico.captura', ['empresa'=>$historicoEmpresaId, 'nota'=>$historicoNotaId, 'atividade'=>$evento->id]) }}">Abrir imagem em nova aba</a>
+                                                    <a class="text-blue-700 underline ie-list-action" target="_blank" rel="noopener noreferrer" href="{{ route('nfse.diagnostico.captura', ['empresa'=>$historicoEmpresaId, 'nota'=>$historicoNotaId, 'atividade'=>$evento->id]) }}">Abrir imagem em nova aba</a>
                                                 </div>
                                             </div>
                                         </div>

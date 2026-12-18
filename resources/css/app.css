@@ -51,3 +51,59 @@
     align-items: end !important;
     width: auto !important;
 }
+
+/* Ações operacionais em listagens: manter rótulo, foco e área de clique visíveis. */
+.ie-list-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-height: 2rem;
+    padding: 0.375rem 0.625rem;
+    margin: 0.125rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 0.375rem;
+    background-color: #fff;
+    color: #1e40af;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    text-decoration: none;
+    vertical-align: middle;
+    white-space: nowrap;
+    transition: background-color 150ms, border-color 150ms;
+}
+.ie-list-action:hover:not(:disabled) {
+    background-color: #eff6ff;
+    border-color: #93c5fd;
+    color: #1e40af;
+    text-decoration: none;
+}
+.ie-list-action-primary {
+    background-color: #2563eb;
+    border-color: #2563eb;
+    color: #fff;
+}
+.ie-list-action-primary:hover:not(:disabled) {
+    background-color: #1d4ed8;
+    border-color: #1d4ed8;
+    color: #fff;
+}
+.ie-list-action-danger {
+    background-color: #fff;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+.ie-list-action-danger:hover:not(:disabled) {
+    background-color: #fef2f2;
+    border-color: #ef4444;
+    color: #991b1b;
+}
+.ie-list-action:focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+}
+.ie-list-action:disabled, .ie-list-action[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: not-allowed;
+}

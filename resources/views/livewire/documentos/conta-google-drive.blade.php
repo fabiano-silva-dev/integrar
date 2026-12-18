@@ -144,7 +144,7 @@
                                 </button>
                                 @if ($googleConfigurado)
                                     <button type="button" wire:click="$set('editandoApp', false)"
-                                            class="w-full text-sm text-gray-600">
+                                            class="w-full text-sm text-gray-600 ie-list-action ie-list-action-danger">
                                         Cancelar
                                     </button>
                                 @endif
@@ -160,7 +160,7 @@
                                class="inline-flex w-full h-14 items-center justify-center rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
                                 Conectar conta Google
                             </a>
-                            <button type="button" wire:click="editarAplicativo" class="mt-4 w-full text-sm text-gray-600">
+                            <button type="button" wire:click="editarAplicativo" class="mt-4 w-full text-sm text-gray-600 ie-list-action">
                                 Alterar aplicativo Google
                             </button>
                         </div>
@@ -186,7 +186,7 @@
                         </p>
 
                         <div class="flex justify-end mb-3">
-                            <button type="button" wire:click="reprocessarPendentes" class="text-sm text-indigo-600 font-semibold">
+                            <button type="button" wire:click="reprocessarPendentes" class="text-sm text-indigo-600 font-semibold ie-list-action">
                                 Reprocessar documentos pendentes
                             </button>
                         </div>
@@ -291,7 +291,7 @@
                                 class="w-full h-12 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-semibold">
                             Agora não
                         </button>
-                        <button type="button" wire:click="voltarParaNomePasta" class="w-full text-sm text-gray-600">
+                        <button type="button" wire:click="voltarParaNomePasta" class="w-full text-sm text-gray-600 ie-list-action">
                             Alterar nome
                         </button>
                     </div>

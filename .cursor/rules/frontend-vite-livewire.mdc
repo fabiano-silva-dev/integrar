@@ -52,6 +52,14 @@ Resumo: equivalente ao **gulp** do legado = **`docker compose exec app npm run b
 - Em importadores (wizard), o passo **Arquivo** começa só com a seleção do arquivo; estratégia, delimitador e demais opções aparecem **depois** que o arquivo foi escolhido.
 - **Layout de importação:** seguir o padrão de `importador-avancado.blade.php` — `max-w-2xl`, card `shadow-xl`, barras de progresso indigo, `<x-zona-upload>`, títulos numerados por etapa, botões `h-14 rounded-xl`. Ver também `ux-fluxos-guiados.mdc`.
 
+## Ações visíveis nas listagens (padrão obrigatório)
+
+- Toda ação operacional em tabelas, listas e cards de registros deve ser um botão visualmente identificável, não apenas texto colorido ou sublinhado.
+- Reutilizar `ie-list-action` para ações secundárias, `ie-list-action ie-list-action-primary` para a ação principal e `ie-list-action ie-list-action-danger` para ações destrutivas. Botões já claramente delimitados podem manter o padrão existente.
+- Manter rótulo claro, ícone quando útil, contorno ou preenchimento, espaçamento, foco de teclado e estado desabilitado. Não substituir texto por ícone sem identificação acessível.
+- Preservar a semântica: links de destino/download continuam âncoras; ações Livewire continuam botões, com as mesmas permissões, confirmações e estados de carregamento. Links de navegação, nomes de registros e edição inline não precisam virar botões.
+- Conferir as ações de todas as listagens novas ou alteradas, inclusive cards e versões responsivas; evitar ações destrutivas visualmente confundidas com a principal.
+
 ## Checklist antes de finalizar mudança de UI
 
 - [ ] Lógica pesada está no Livewire/Service, não inline na view?

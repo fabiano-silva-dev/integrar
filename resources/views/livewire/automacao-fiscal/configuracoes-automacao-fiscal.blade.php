@@ -162,7 +162,7 @@
                                         <td class="px-4 py-2">{{ $cert->ativo ? 'Ativo' : 'Inativo' }}</td>
                                         <td class="px-4 py-2">
                                             @if($cert->ativo)
-                                                <button type="button" wire:click="confirmarDesativarCertificado({{ $cert->id }})" class="text-red-600 hover:text-red-800">Desativar</button>
+                                                <button type="button" wire:click="confirmarDesativarCertificado({{ $cert->id }})" class="text-red-600 hover:text-red-800 ie-list-action ie-list-action-danger">Desativar</button>
                                             @endif
                                         </td>
                                     </tr>
@@ -243,9 +243,9 @@
                                     @unless($agenda->ativo)<span class="text-amber-600"> (inativa)</span>@endunless
                                 </div>
                                 <div class="space-x-3">
-                                    <button type="button" wire:click="editarAgenda({{ $agenda->id }})" class="text-indigo-600">Editar</button>
-                                    <button type="button" wire:click="duplicarAgenda({{ $agenda->id }})" class="text-gray-700">Duplicar</button>
-                                    <button type="button" wire:click="confirmarExcluirAgenda({{ $agenda->id }})" class="text-red-600">Excluir</button>
+                                    <button type="button" wire:click="editarAgenda({{ $agenda->id }})" class="text-indigo-600 ie-list-action">Editar</button>
+                                    <button type="button" wire:click="duplicarAgenda({{ $agenda->id }})" class="text-gray-700 ie-list-action">Duplicar</button>
+                                    <button type="button" wire:click="confirmarExcluirAgenda({{ $agenda->id }})" class="text-red-600 ie-list-action ie-list-action-danger">Excluir</button>
                                 </div>
                             </li>
                         @empty

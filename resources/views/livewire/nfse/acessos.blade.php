@@ -72,7 +72,7 @@
                     <div wire:key="teste-portal-{{ $v->id }}" class="mt-3 border rounded-md p-3 text-sm">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <strong>Teste #{{ $v->id }} · {{ $v->created_at->format('d/m/Y H:i') }}</strong>
-                            <button type="button" wire:click="baixarLog('portal',{{ $v->id }})" wire:loading.attr="disabled" class="text-blue-700 font-medium">Baixar log (.json)</button>
+                            <button type="button" wire:click="baixarLog('portal',{{ $v->id }})" wire:loading.attr="disabled" class="text-blue-700 font-medium ie-list-action">Baixar log (.json)</button>
                         </div>
                         <p role="status" class="mt-1 {{ $v->status === 'confirmada' ? 'text-green-700' : (in_array($v->status,['pendente','iniciada']) ? 'text-gray-700' : 'text-red-700') }}">{{ $v->mensagem() }}</p>
                         @if($v->concluida_em)<p class="text-gray-600">Concluído: {{ $v->concluida_em->format('d/m/Y H:i:s') }}</p>@endif
@@ -101,7 +101,7 @@
                     <div wire:key="teste-api-{{ $d->id }}" class="mt-3 border rounded-md p-3 text-sm">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <strong>Consulta #{{ $d->id }} · {{ $d->created_at->format('d/m/Y H:i') }} · {{ $d->ambiente }}</strong>
-                            <button type="button" wire:click="baixarLog('api',{{ $d->id }})" wire:loading.attr="disabled" class="text-blue-700 font-medium">Baixar log (.json)</button>
+                            <button type="button" wire:click="baixarLog('api',{{ $d->id }})" wire:loading.attr="disabled" class="text-blue-700 font-medium ie-list-action">Baixar log (.json)</button>
                         </div>
                         <p class="mt-1 {{ $d->status === 'consulta_confirmada' ? 'text-green-700' : 'text-red-700' }}">{{ $d->mensagem() }}</p>
                         <p class="text-gray-600">Certificado #{{ $d->certificado_id }}</p>

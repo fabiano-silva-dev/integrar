@@ -139,7 +139,7 @@
                                 </button>
                             </td>
                             <td class="px-3 py-2 text-sm text-right">
-                                <button wire:click="abrirModal({{ $conta->id }})" class="text-indigo-600 hover:text-indigo-900">Editar</button>
+                                <button wire:click="abrirModal({{ $conta->id }})" class="text-indigo-600 hover:text-indigo-900 ie-list-action">Editar</button>
                             </td>
                         </tr>
                     @empty

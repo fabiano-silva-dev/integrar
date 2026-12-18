@@ -21,7 +21,7 @@
                 @forelse($candidatas as $dps)
                     <div wire:key="fila-dps-{{ $dps->id }}" class="flex flex-wrap items-center justify-between gap-3 p-3 border-b text-sm">
                         <div><strong>DPS {{ $dps->numero }} · nota #{{ $dps->nota_id }}</strong><p class="break-all">{{ $dps->id_dps }}</p><p>Versão {{ $dps->versao_nota }}</p></div>
-                        <a href="{{ route('nfse.homologacao.dps',['empresa'=>$empresa->id,'dps'=>$dps->id]) }}" class="text-blue-600">Baixar XML</a>
+                        <a href="{{ route('nfse.homologacao.dps',['empresa'=>$empresa->id,'dps'=>$dps->id]) }}" class="text-blue-600 ie-list-action">Baixar XML</a>
                         @if($liberada)<button type="button" wire:click="selecionar({{ $dps->id }})" wire:loading.attr="disabled" class="border rounded-md px-3 py-2 {{ isset($selecionadas[$dps->id]) ? 'bg-blue-600 text-white' : 'text-blue-600' }}">{{ isset($selecionadas[$dps->id]) ? 'Selecionada — remover' : 'Selecionar após revisão' }}</button>@endif
                     </div>
                 @empty<p class="mt-3 text-gray-600">Nenhuma DPS disponível.</p>@endforelse
@@ -39,14 +39,14 @@
                         @php($itens = $resultados->get($fila->id, collect()))
                         <section wire:key="fila-hist-{{ $fila->id }}" class="border rounded-md p-4 mt-3">
                             <div class="flex flex-wrap justify-between gap-3"><strong>Fila #{{ $fila->id }} · {{ $fila->quantidade }} DPS · {{ $fila->created_at->format('d/m/Y H:i') }}</strong>
-                                @if($liberada && $itens->contains('fila_status','pendente'))<button type="button" wire:click="reenfileirar({{ $fila->id }})" wire:confirm="Despachar apenas os itens ainda pendentes e sem tentativa?" wire:loading.attr="disabled" class="text-blue-600">Despachar pendentes</button>@endif
+                                @if($liberada && $itens->contains('fila_status','pendente'))<button type="button" wire:click="reenfileirar({{ $fila->id }})" wire:confirm="Despachar apenas os itens ainda pendentes e sem tentativa?" wire:loading.attr="disabled" class="text-blue-600 ie-list-action ie-list-action-primary">Despachar pendentes</button>@endif
                             </div>
                             @foreach($itens as $item)
                                 <div class="p-2 border-b text-sm"><strong>Nota #{{ $item->nota_id }} · DPS interna #{{ $item->dps_local_id }}</strong>
                                     <p>Fila: {{ $item->fila_status }} · resultado fiscal de teste: {{ $item->status }}</p>
                                     @if($item->fila_status==='bloqueado' || $item->fila_status==='processando')<p class="text-amber-900">Se interrompido ou bloqueado, revise o histórico individual. Não reenfileire este item automaticamente.</p>@endif
-                                    @if($item->envio_iniciado_em && in_array($item->status,['envio_iniciado','incerta','rejeitada_teste'],true))<p><a href="{{ route('nfse.homologacao',['dps'=>$item->dps_local_id]) }}" class="text-blue-600">Consultar resultado individual sem reenviar</a></p>@endif
-                                    @if($item->status==='confirmada_teste')<p class="flex flex-wrap gap-3"><a href="{{ route('nfse.homologacao.retorno',['empresa'=>$empresa->id,'transmissao'=>$item->id,'formato'=>'xml']) }}" class="text-blue-600">XML teste</a><a href="{{ route('nfse.homologacao.retorno',['empresa'=>$empresa->id,'transmissao'=>$item->id,'formato'=>'pdf']) }}" class="text-blue-600">DANFSe teste</a></p>@endif
+                                    @if($item->envio_iniciado_em && in_array($item->status,['envio_iniciado','incerta','rejeitada_teste'],true))<p><a href="{{ route('nfse.homologacao',['dps'=>$item->dps_local_id]) }}" class="text-blue-600 ie-list-action">Consultar resultado individual sem reenviar</a></p>@endif
+                                    @if($item->status==='confirmada_teste')<p class="flex flex-wrap gap-3"><a href="{{ route('nfse.homologacao.retorno',['empresa'=>$empresa->id,'transmissao'=>$item->id,'formato'=>'xml']) }}" class="text-blue-600 ie-list-action">XML teste</a><a href="{{ route('nfse.homologacao.retorno',['empresa'=>$empresa->id,'transmissao'=>$item->id,'formato'=>'pdf']) }}" class="text-blue-600 ie-list-action">DANFSe teste</a></p>@endif
                                 </div>
                             @endforeach
                         </section>

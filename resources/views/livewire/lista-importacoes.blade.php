@@ -121,14 +121,14 @@
                                 <div class="flex space-x-2">
                                     <button 
                                         wire:click.stop="abrirImportacao({{ $importacao->id }})"
-                                        class="text-blue-600 hover:text-blue-900"
+                                        class="text-blue-600 hover:text-blue-900 ie-list-action"
                                     >
                                         Abrir
                                     </button>
                                     <button 
                                         wire:click.stop="excluirImportacao({{ $importacao->id }})"
                                         wire:confirm="Tem certeza que deseja excluir esta importação? Todos os {{ $importacao->lancamentos_count ?? 0 }} lançamentos serão removidos permanentemente."
-                                        class="text-red-600 hover:text-red-900"
+                                        class="text-red-600 hover:text-red-900 ie-list-action ie-list-action-danger"
                                     >
                                         Excluir
                                     </button>

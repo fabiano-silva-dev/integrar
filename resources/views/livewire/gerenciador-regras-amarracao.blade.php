@@ -194,10 +194,10 @@
                                                     </span>
                                                 </td>
                                                 <td class="px-4 py-2 text-sm">
-                                                    <button wire:click="toggleAtivo({{ $regra->id }})" class="text-blue-600 hover:underline mr-1">Ativar/Desativar</button>
-                                                    <button wire:click="editarRegra({{ $regra->id }})" class="text-green-600 hover:underline mr-1">Editar</button>
-                                                    <button wire:click="duplicarRegra({{ $regra->id }})" class="text-indigo-600 hover:underline mr-1" title="Duplicar para personalizar com parte digitável específica">Duplicar</button>
-                                                    <button wire:click="excluir({{ $regra->id }})" onclick="return confirm('Excluir esta regra?')" class="text-red-600 hover:underline">Excluir</button>
+                                                    <button wire:click="toggleAtivo({{ $regra->id }})" class="text-blue-600 hover:underline mr-1 ie-list-action">Ativar/Desativar</button>
+                                                    <button wire:click="editarRegra({{ $regra->id }})" class="text-green-600 hover:underline mr-1 ie-list-action">Editar</button>
+                                                    <button wire:click="duplicarRegra({{ $regra->id }})" class="text-indigo-600 hover:underline mr-1 ie-list-action" title="Duplicar para personalizar com parte digitável específica">Duplicar</button>
+                                                    <button wire:click="excluir({{ $regra->id }})" onclick="return confirm('Excluir esta regra?')" class="text-red-600 hover:underline ie-list-action ie-list-action-danger">Excluir</button>
                                                 </td>
                                             @endif
                                         </tr>

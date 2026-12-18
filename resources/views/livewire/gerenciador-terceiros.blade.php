@@ -103,10 +103,10 @@
                             </td>
                             <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                 <div class="flex space-x-2">
-                                    <button wire:click="abrirModal({{ $terceiro->id }})" class="text-blue-600 hover:text-blue-900">
+                                    <button wire:click="abrirModal({{ $terceiro->id }})" class="text-blue-600 hover:text-blue-900 ie-list-action">
                                         Editar
                                     </button>
-                                    <button wire:click="excluir({{ $terceiro->id }})" class="text-red-600 hover:text-red-900" onclick="return confirm('Tem certeza que deseja excluir este terceiro?')">
+                                    <button wire:click="excluir({{ $terceiro->id }})" class="text-red-600 hover:text-red-900 ie-list-action ie-list-action-danger" onclick="return confirm('Tem certeza que deseja excluir este terceiro?')">
                                         Excluir
                                     </button>
                                 </div>

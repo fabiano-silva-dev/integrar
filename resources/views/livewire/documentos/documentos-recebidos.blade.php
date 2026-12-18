@@ -108,15 +108,15 @@
                                         </td>
                                         <td class="px-3 py-2">
                                             @if ($doc->drive_file_id)
-                                                <a href="{{ route('documentos.visualizar', ['documento' => $doc->id, 'empresa' => $doc->empresa_id]) }}" target="_blank" class="text-indigo-600">Visualizar</a>
-                                                <a href="{{ route('documentos.download', ['documento' => $doc->id, 'empresa' => $doc->empresa_id]) }}" class="text-gray-700 ml-2">Baixar</a>
+                                                <a href="{{ route('documentos.visualizar', ['documento' => $doc->id, 'empresa' => $doc->empresa_id]) }}" target="_blank" class="text-indigo-600 ie-list-action">Visualizar</a>
+                                                <a href="{{ route('documentos.download', ['documento' => $doc->id, 'empresa' => $doc->empresa_id]) }}" class="text-gray-700 ml-2 ie-list-action">Baixar</a>
                                                 <div class="text-xs text-gray-400">{{ $doc->drive_path }}</div>
                                             @else
                                                 —
                                             @endif
                                         </td>
                                         <td class="px-3 py-2">
-                                            <button type="button" wire:click="reprocessar({{ $doc->id }})" class="text-indigo-600 text-xs font-semibold">
+                                            <button type="button" wire:click="reprocessar({{ $doc->id }})" class="text-indigo-600 text-xs font-semibold ie-list-action">
                                                 Reprocessar
                                             </button>
                                         </td>

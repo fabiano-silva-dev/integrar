@@ -51,7 +51,7 @@
                                             <td class="px-4 py-2 text-sm">{{ $c->empresa?->nome ?? '—' }}</td>
                                             <td class="px-4 py-2 text-sm">{{ $c->descricoes_count }}</td>
                                             <td class="px-4 py-2">
-                                                <button wire:click="editar({{ $c->id }})" type="button" class="text-blue-600 hover:text-blue-800 text-sm font-medium">
+                                                <button wire:click="editar({{ $c->id }})" type="button" class="text-blue-600 hover:text-blue-800 text-sm font-medium ie-list-action">
                                                     Editar
                                                 </button>
                                             </td>

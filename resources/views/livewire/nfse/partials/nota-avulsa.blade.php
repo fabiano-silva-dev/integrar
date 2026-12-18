@@ -4,7 +4,7 @@
         @if($notaSalva?->podeExcluirRascunho() && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
             <button type="button" wire:click="excluirRascunhoNota" wire:loading.attr="disabled"
                 wire:confirm="{{ filled($notaSalva->portal['idr'] ?? null) ? 'Excluir este rascunho do IntegraExpert? O rascunho salvo no Portal Nacional continuará lá. Esta ação não cancela uma NFS-e.' : 'Excluir este rascunho do IntegraExpert?' }}"
-                class="text-sm font-medium text-red-700 hover:underline disabled:opacity-50">Excluir rascunho</button>
+                class="text-sm font-medium text-red-700 hover:underline disabled:opacity-50 ie-list-action ie-list-action-danger">Excluir rascunho</button>
         @endif
     </div>
 </div>
@@ -58,7 +58,7 @@
                 <div class="rounded-xl border border-gray-200 bg-white p-4">
                     <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Valor do serviço registrado</p>
                     <p class="mt-2 text-2xl font-semibold tabular-nums text-gray-900">R$ {{ number_format($notaSalva->valor, 2, ',', '.') }}</p>
-                    @if($editavel)<button type="button" wire:click="editarSecaoNota('valores')" class="mt-2 text-sm font-medium text-blue-700 hover:underline">Editar competência e valor</button>@endif
+                    @if($editavel)<button type="button" wire:click="editarSecaoNota('valores')" class="mt-2 text-sm font-medium text-blue-700 hover:underline ie-list-action">Editar competência e valor</button>@endif
                 </div>
                 <div class="rounded-xl border border-gray-200 bg-white p-4">
                     <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Competência fiscal</p>
@@ -91,14 +91,14 @@
             <h3 class="text-base font-semibold text-gray-900">{{ $emitida ? 'Dados da nota' : 'Confira os dados da nota' }}</h3>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="border border-gray-200 rounded-xl p-5">
-                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold text-gray-900">Tomador</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('tomador')" class="text-blue-700 text-sm font-medium hover:underline">Editar tomador</button>@endif</div>
+                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold text-gray-900">Tomador</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('tomador')" class="text-blue-700 text-sm font-medium hover:underline ie-list-action">Editar tomador</button>@endif</div>
                 <p class="mt-2">{{ data_get($notaSalva->snapshot, 'tomador.nome') }}</p>
                 <p class="text-sm text-gray-600">{{ \App\Rules\CnpjOuCpfValido::format(data_get($notaSalva->snapshot, 'tomador.documento')) }}</p>
                 <p class="text-sm text-gray-600">{{ collect(data_get($notaSalva->snapshot, 'tomador'))->only(['logradouro', 'numero', 'complemento', 'bairro', 'cep', 'uf'])->filter()->implode(' · ') }}</p>
                 <p class="text-sm text-gray-600">{{ data_get($notaSalva->snapshot, 'tomador.email') }} {{ data_get($notaSalva->snapshot, 'tomador.telefone') }}</p>
             </div>
             <div class="border border-gray-200 rounded-xl p-5">
-                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold text-gray-900">Serviço</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('servico')" class="text-blue-700 text-sm font-medium hover:underline">Editar serviço</button>@endif</div>
+                <div class="flex items-center justify-between gap-3"><h3 class="font-semibold text-gray-900">Serviço</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('servico')" class="text-blue-700 text-sm font-medium hover:underline ie-list-action">Editar serviço</button>@endif</div>
                 <p class="mt-2">{{ data_get($notaSalva->snapshot, 'servico.nome') }}</p>
                 <p class="whitespace-pre-wrap text-sm text-gray-600">{{ $notaSalva->descricao }}</p>
                 @php
@@ -149,7 +149,7 @@
                 <div class="block text-sm md:col-span-2">Tomador
                     @php $tomadorNota = $tomadores->firstWhere('id', (int) ($nota['tomador_id'] ?? 0)); @endphp
                     <x-nfse.combobox :selecionado="filled($nota['tomador_id'] ?? null)" :rotulo="$tomadorNota ? $tomadorNota->nome.' — '.$tomadorNota->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomadorNota" limpar-method="limparTomadorNota" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($nota['tomador_id'] ?? null) && $opcoesTomador === []" />
-                    @if($tomadorNota)<button type="button" wire:click="editarCadastroDaNota('tomadores')" class="mt-2 text-blue-600">Editar dados do tomador</button>@endif
+                    @if($tomadorNota)<button type="button" wire:click="editarCadastroDaNota('tomadores')" class="mt-2 text-blue-600 ie-list-action">Editar dados do tomador</button>@endif
                 </div>
             @endif
             @if(in_array($secaoNota, ['todas', 'servico'], true))
@@ -157,7 +157,7 @@
                 <div class="block text-sm md:col-span-2">Serviço
                     @php $servicoNota = $servicos->firstWhere('id', (int) ($nota['servico_id'] ?? 0)); @endphp
                     <x-nfse.combobox :selecionado="filled($nota['servico_id'] ?? null)" :rotulo="$servicoNota ? $servicoNota->codigo.' — '.$servicoNota->nome : ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServicoNota" limpar-method="limparServicoNota" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($nota['servico_id'] ?? null) && $opcoesServico === []" />
-                    @if($servicoNota)<button type="button" wire:click="editarCadastroDaNota('servicos')" class="mt-2 text-blue-600">Editar cadastro do serviço</button>@endif
+                    @if($servicoNota)<button type="button" wire:click="editarCadastroDaNota('servicos')" class="mt-2 text-blue-600 ie-list-action">Editar cadastro do serviço</button>@endif
                 </div>
                 @error('nota.descricao')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="nota.descricao" rows="3" required class="w-full rounded-md border-gray-300"></textarea></label>

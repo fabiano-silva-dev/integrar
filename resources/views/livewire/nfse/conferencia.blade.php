@@ -187,12 +187,12 @@
                                 <button wire:loading.attr="disabled" type="button" wire:click="liberarNotaLote({{ $loteDetalhes->id }}, {{ $n->id }})" wire:confirm="Liberar esta nota para correção? As demais notas permanecem no lote." class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-2 text-xs font-medium transition focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed border-gray-300 bg-white text-blue-700 hover:border-blue-400 hover:bg-blue-50"><svg aria-hidden="true" class="w-4 h-4 shrink-0 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5-6 6 6 6M3 11h10a7 7 0 0 1 7 7"/></svg>Liberar para correção</button>
                             @endif
                             @if(($item['status'] ?? '') === 'incerta' && !$recuperavel)
-                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional" class="text-blue-600">Consultar no Portal Nacional</a>
+                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional" class="text-blue-600 ie-list-action">Consultar no Portal Nacional</a>
                             @endif
                             @if($n->status === 'emitida' && preg_match('/^[A-Za-z0-9]{50}$/D', $n->portal['chave'] ?? ''))
-                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $n->portal['chave'] }}" class="text-blue-600">Visualizar no portal</a>
-                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $n->portal['chave'] }}" class="text-blue-600">XML</a>
-                                <a target="_blank" rel="noopener" href="{{ route('nfse.notas.danfse', ['empresa' => $n->empresa_id, 'nota' => $n->id]) }}" class="text-blue-600">PDF</a>
+                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Visualizar/Index/{{ $n->portal['chave'] }}" class="text-blue-600 ie-list-action">Visualizar no portal</a>
+                                <a target="_blank" rel="noopener" href="https://www.nfse.gov.br/EmissorNacional/Notas/Download/NFSe/{{ $n->portal['chave'] }}" class="text-blue-600 ie-list-action">XML</a>
+                                <a target="_blank" rel="noopener" href="{{ route('nfse.notas.danfse', ['empresa' => $n->empresa_id, 'nota' => $n->id]) }}" class="text-blue-600 ie-list-action">PDF</a>
                             @endif
                         </td>
                     </tr>

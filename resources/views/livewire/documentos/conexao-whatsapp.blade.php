@@ -64,7 +64,7 @@
                                 <span wire:loading wire:target="conectar">Gerando...</span>
                             </button>
                             <button type="button" wire:click="desconectar" wire:loading.attr="disabled"
-                                    class="mt-4 w-full text-sm text-gray-600">
+                                    class="mt-4 w-full text-sm text-gray-600 ie-list-action ie-list-action-danger">
                                 Cancelar
                             </button>
                         @else

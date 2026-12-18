@@ -141,7 +141,7 @@
                                 <div class="flex items-center justify-between gap-3">
                                     <span>{{ $registro->lote_id ? 'Lote #'.$registro->lote_id : 'Sem lote' }}</span>
                                     @if($registro->categoria_listagem === 'lotes' && $configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
-                                        <button type="button" wire:click="prepararEmissaoListagem(true, null, {{ $registro->lote_id }})" @disabled($emissaoEmAndamento) class="text-xs font-medium text-blue-700 hover:underline disabled:opacity-50">Emitir notas do lote conforme filtros</button>
+                                        <button type="button" wire:click="prepararEmissaoListagem(true, null, {{ $registro->lote_id }})" @disabled($emissaoEmAndamento) class="text-xs font-medium text-blue-700 hover:underline disabled:opacity-50 ie-list-action ie-list-action-primary">Emitir notas do lote conforme filtros</button>
                                     @endif
                                 </div>
                             </td></tr>
@@ -178,14 +178,14 @@
                             <td class="px-4 py-3 text-xs text-gray-600">{{ $origem }} @if($registro->importacao_id)<p class="mt-1">Linha {{ $registro->linha_importacao }}</p>@endif</td>
                             <td class="whitespace-nowrap px-4 py-3">
                                 <div class="flex flex-wrap gap-2 text-xs font-medium">
-                                    @if($avulsa)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-700 hover:underline">Abrir</button>
-                                    @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
+                                    @if($avulsa)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-700 hover:underline ie-list-action">Abrir</button>
+                                    @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline ie-list-action">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
                                     @if($registro->categoria_listagem === 'lotes' && $configuracao?->habilitado_preparo && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
-                                        <button type="button" wire:click="prepararEmissaoListagem(false, {{ $registro->id }})" @disabled($emissaoEmAndamento) class="text-blue-700 hover:underline disabled:opacity-50">Emitir</button>
+                                        <button type="button" wire:click="prepararEmissaoListagem(false, {{ $registro->id }})" @disabled($emissaoEmAndamento) class="text-blue-700 hover:underline disabled:opacity-50 ie-list-action ie-list-action-primary">Emitir</button>
                                     @endif
                                     @if($temDocumento)
-                                        <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
-                                        <a href="{{ route('nfse.notas.xml', ['empresa' => $empresa->id, 'nota' => $registro->id]) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
+                                        <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline ie-list-action" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
+                                        <a href="{{ route('nfse.notas.xml', ['empresa' => $empresa->id, 'nota' => $registro->id]) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline ie-list-action" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
                                     @endif
                                 </div>
                             </td>

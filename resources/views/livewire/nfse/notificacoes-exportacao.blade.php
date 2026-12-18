@@ -20,7 +20,7 @@
                                 @if(isset($progresso[$e->id]))<progress class="mt-1 w-full" max="{{ $e->total }}" value="{{ $progresso[$e->id] }}" aria-label="Progresso"></progress>@endif
                             @elseif(in_array($e->status, ['concluido', 'parcial'], true))
                                 <p class="mt-2 {{ $e->status === 'parcial' ? 'text-amber-800' : 'text-emerald-700' }}">{{ $e->sucesso }} de {{ $e->total }} exportadas{{ $e->status === 'parcial' ? ' · com pendências' : '' }}</p>
-                                <a class="mt-1 inline-block font-medium text-blue-700 hover:underline" href="{{ route('nfse.exportacoes.download', $e->id) }}">Baixar {{ $e->formato === 'xls' ? 'Excel' : 'ZIP' }}</a>
+                                <a class="mt-1 inline-block font-medium text-blue-700 hover:underline ie-list-action" href="{{ route('nfse.exportacoes.download', $e->id) }}">Baixar {{ $e->formato === 'xls' ? 'Excel' : 'ZIP' }}</a>
                                 <p class="text-xs text-gray-500">Disponível até {{ $e->expira_em->format('d/m/Y') }}</p>
                             @else
                                 <p class="mt-2 text-red-700">Não foi possível gerar o arquivo. Confira os dados e o acesso ao portal e tente novamente.</p>

@@ -134,7 +134,7 @@
                             <button type="button"
                                     wire:click="desativarCertificadoEscritorio({{ $cert->id }})"
                                     wire:confirm="Desativar este certificado do escritório?"
-                                    class="text-red-600 hover:underline text-xs font-semibold">
+                                    class="text-red-600 hover:underline text-xs font-semibold ie-list-action ie-list-action-danger">
                                 Desativar
                             </button>
                         </li>
@@ -179,14 +179,14 @@
                                     </span>
                                 </td>
                                 <td class="px-4 py-2 flex flex-wrap gap-2">
-                                    <button wire:click="editarEmpresa({{ $empresa->id }})" class="text-blue-700 hover:underline font-semibold">Editar</button>
+                                    <button wire:click="editarEmpresa({{ $empresa->id }})" class="text-blue-700 hover:underline font-semibold ie-list-action">Editar</button>
                                     <button
                                         wire:click="toggleAtivo({{ $empresa->id }})"
                                         wire:confirm="{{ $empresa->ativo ? 'Desativar este escritório? Os usuários não poderão entrar até reativá-lo.' : 'Ativar este escritório novamente?' }}"
                                         class="{{ $empresa->ativo ? 'text-amber-700' : 'text-green-700' }} hover:underline font-semibold">
                                         {{ $empresa->ativo ? 'Desativar' : 'Ativar' }}
                                     </button>
-                                    <button wire:click="excluirEmpresa({{ $empresa->id }})" class="text-red-600 hover:underline font-semibold" onclick="return confirm('Tem certeza que deseja excluir?')">Excluir</button>
+                                    <button wire:click="excluirEmpresa({{ $empresa->id }})" class="text-red-600 hover:underline font-semibold ie-list-action ie-list-action-danger" onclick="return confirm('Tem certeza que deseja excluir?')">Excluir</button>
                                 </td>
                             </tr>
                         @empty

@@ -150,21 +150,21 @@
                                     @if($conversao->status === 'concluida' && $conversao->nome_arquivo_ofx)
                                         <button
                                             wire:click="downloadOfx({{ $conversao->id }})"
-                                            class="text-indigo-600 hover:text-indigo-900 text-left"
+                                            class="text-indigo-600 hover:text-indigo-900 text-left ie-list-action"
                                         >
                                             Baixar OFX
                                         </button>
                                     @elseif($conversao->status === 'erro' && $conversao->nome_arquivo_pdf && $podeGerenciarPdfErro)
                                         <button
                                             wire:click="downloadPdfErro({{ $conversao->id }})"
-                                            class="text-indigo-600 hover:text-indigo-900 text-left"
+                                            class="text-indigo-600 hover:text-indigo-900 text-left ie-list-action"
                                         >
                                             Baixar PDF
                                         </button>
                                         <button
                                             wire:click="limparPdfErro({{ $conversao->id }})"
                                             wire:confirm="Remover o PDF armazenado para debug desta conversão?"
-                                            class="text-red-600 hover:text-red-900 text-left"
+                                            class="text-red-600 hover:text-red-900 text-left ie-list-action ie-list-action-danger"
                                         >
                                             Limpar PDF
                                         </button>
