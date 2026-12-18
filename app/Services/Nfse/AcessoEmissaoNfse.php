@@ -107,7 +107,7 @@ class AcessoEmissaoNfse
             $r->empresa_id = $empresa->id;
             $r->empresa_operadora_id = $empresa->empresa_operadora_id;
             $acessoAlterado = ! $r->exists || $r->isDirty(['modo', 'canal', 'documento_prestador',
-                'certificado_digital_id', 'usuario_criptografado', 'senha_criptografada', 'procuracao_ate']);
+                'certificado_digital_id', 'usuario_criptografado', 'senha_criptografada', 'procuracao_ate', 'usuario_id']);
             $r->save();
             app(OnboardingAutomacaoNfse::class)->provisionar($empresa, $r, $acessoAlterado);
             app(HistoricoNfse::class)->registrar($empresa, 'salvar_acesso', 'acesso_emissao', $r->id, $r->only(['modo', 'canal', 'certificado_digital_id', 'procuracao_ate', 'status_validacao']));

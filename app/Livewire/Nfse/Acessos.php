@@ -68,7 +68,7 @@ class Acessos extends Component
         $this->procuracaoAte = $salvo->procuracao_ate?->toDateString() ?? '';
         $situacao = app(OnboardingAutomacaoNfse::class)->situacao($this->empresaAtual());
         session()->flash('nfse_acesso_mensagem', match ($situacao) {
-            'configurada' => 'Configuração salva. A automação de NFS-e emitidas está configurada. Teste o acesso para confirmar o perfil ativo.',
+            'configurada' => 'Configuração salva. A automação de NFS-e emitidas está configurada. A carga dos seis meses permanece registrada para processamento em segundo plano.',
             'pausada' => 'Configuração salva. A automação de NFS-e emitidas está pausada ou sem agenda ativa.',
             default => 'Configuração salva. Automação de NFS-e indisponível ou pendente; confira a configuração fiscal.',
         });

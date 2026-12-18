@@ -80,7 +80,19 @@ async function fixture(input: WebAccessInput, scenario = 'ok', query = false, ti
                 const represented = input.mode.endsWith('_representante');
                 const active = !represented || scenario === 'lost_representation' ? own : `Representante: ${own}; Representado: ${company}`;
                 const alert = represented ? '<p role="alert">Atuando em nome de terceiros</p>' : '';
-                html = `<header><span>${active}</span><a href="/EmissorNacional/Logout">Sair</a></header>${alert}<p>Nenhum registro encontrado</p>`;
+                html = `<header><span>${active}</span><a href="/EmissorNacional/Logout">Sair</a></header>${alert}`;
+                if (['paginated', 'incomplete', 'no_total', 'missing_empty'].includes(scenario)) {
+                    const pg = new URL(req.url()).searchParams.get('pg') ?? '1';
+                    const key = (scenario === 'incomplete' ? '1' : pg).repeat(50);
+                    if (scenario !== 'missing_empty') {
+                        html += `<table><tr data-chave="${key}"><td>15/10/2026</td><td>Cliente</td><td>10/2026</td><td>Santa Maria/RS</td><td>100,00</td><td><a href="/EmissorNacional/Notas/Visualizar/Index/${key}">Visualizar</a></td></tr></table>`;
+                    }
+                    if (scenario === 'paginated' || scenario === 'incomplete') {
+                        html += '<span>Total de 2 registros</span><a href="?pg=2">Página 2</a>';
+                    }
+                } else {
+                    html += '<p>Nenhum registro encontrado</p>';
+                }
             }
             if (scenario === 'hostile_action' && !authenticated)
                 html = html.replace(
@@ -197,12 +209,14 @@ test('consulta por certificado do procurador confirma perfil antes de retornar e
     assert.equal(result.code, 'ACCESS_CONFIRMED');
     assert.equal(result.representationConfirmed, true);
     assert.ok('quantidade' in result && result.quantidade === 0);
+    assert.ok('coberturaConfirmada' in result && result.coberturaConfirmada === true);
 });
 test('consulta recebidas por senha própria confirma identidade', async () => {
     const { result } = await fixture(own, 'ok', true, 'recebidas');
     assert.equal(result.code, 'ACCESS_CONFIRMED');
     assert.equal(result.representationConfirmed, false);
     assert.ok('quantidade' in result && result.quantidade === 0);
+    assert.ok('coberturaConfirmada' in result && result.coberturaConfirmada === true);
 });
 test('consulta com procuração recusada não retorna extrato', async () => {
     const input: WebAccessInput = { mode: 'certificado_representante', companyDocument: company, loginDocument: representative, certificate };
@@ -245,4 +259,26 @@ test('download XML preserva a chave alfanumérica', async () => {
     assert.equal(downloads.length, 1);
     assert.ok(downloads[0]?.endsWith('1'.repeat(45) + 'D0KS3'));
     assert.ok('xmlBase64' in result && typeof result.xmlBase64 === 'string');
+});
+
+test('consulta confirma cobertura quando todas as páginas e o total coincidem', async () => {
+    const { result } = await fixture(own, 'paginated', true);
+    assert.equal(result.code, 'ACCESS_CONFIRMED');
+    assert.ok('quantidade' in result && result.quantidade === 2);
+    assert.ok('coberturaConfirmada' in result && result.coberturaConfirmada === true);
+});
+test('consulta com página repetida não confirma cobertura', async () => {
+    const { result } = await fixture(own, 'incomplete', true);
+    assert.equal(result.code, 'LAYOUT_CHANGED');
+    assert.ok(!('extrato' in result));
+});
+test('consulta sem total explícito não comprova cobertura integral', async () => {
+    const { result } = await fixture(own, 'no_total', true);
+    assert.equal(result.code, 'ACCESS_CONFIRMED');
+    assert.ok('coberturaConfirmada' in result && result.coberturaConfirmada === false);
+});
+test('consulta sem notas nem estado vazio explícito é falha de layout', async () => {
+    const { result } = await fixture(own, 'missing_empty', true);
+    assert.equal(result.code, 'LAYOUT_CHANGED');
+    assert.ok(!('extrato' in result));
 });

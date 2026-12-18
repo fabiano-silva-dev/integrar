@@ -7,6 +7,7 @@ use App\Models\AutomacaoExecucao;
 use App\Models\EmpresaIntegracaoRecurso;
 use App\Services\AutomacaoFiscal\AgendaAutomacaoProximaExecucaoService;
 use App\Services\OperadoraContext;
+use App\Services\Nfse\CargaInicialNfse;
 use Illuminate\Console\Command;
 
 class AutomacoesDespacharCommand extends Command
@@ -35,9 +36,19 @@ class AutomacoesDespacharCommand extends Command
                 ->limit(100)
                 ->get();
 
-            $despachadas = 0;
+            $despachadas = app(CargaInicialNfse::class)->reconciliar();
 
             foreach ($vinculos as $vinculo) {
+                // Não duplicar consultas periódicas do mesmo recurso durante
+                // uma janela histórica já em fila ou execução.
+                if (AutomacaoExecucao::withoutGlobalScope('operadora')
+                    ->where('empresa_operadora_id', $vinculo->empresa_operadora_id)
+                    ->where('empresa_integracao_id', $vinculo->empresa_integracao_id)
+                    ->where('portal_recurso_id', $vinculo->portal_recurso_id)
+                    ->where('gatilho', CargaInicialNfse::GATILHO)
+                    ->whereIn('status', ['na_fila', 'executando'])->exists()) {
+                    continue;
+                }
                 $agenda = $vinculo->agenda;
                 if (! $agenda) {
                     continue;

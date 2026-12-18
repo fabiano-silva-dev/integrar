@@ -11,6 +11,7 @@ use App\Services\AutomacaoFiscal\Contratos\ResultadoAutomacao;
 use App\Services\AutomacaoFiscal\Contratos\ResultadoValidacao;
 use App\Services\AutomacaoFiscal\ImportadorExtratoNfseService;
 use App\Services\AutomacaoFiscal\Logs\AutomacaoLogService;
+use App\Services\Nfse\CargaInicialNfse;
 
 class NfseNacionalPortal implements PortalAutomacao
 {
@@ -55,12 +56,16 @@ class NfseNacionalPortal implements PortalAutomacao
         if (! $empresa) {
             return ResultadoAutomacao::falha('Empresa indisponível para consulta NFS-e.');
         }
+        $onboarding = $execucao->gatilho === CargaInicialNfse::GATILHO;
+        if ($onboarding && ! app(CargaInicialNfse::class)->habilitada($execucao)) {
+            return new ResultadoAutomacao('pendente', 'Consulta inicial pausada.');
+        }
         $operation = $recurso === 'validar_acesso' ? 'validate-access' : 'extract-nfse';
         try {
             $access = app(\App\Services\Nfse\ValidacaoPortalNfse::class)->entradaParaConsulta(
                 (int) $execucao->empresa_operadora_id, (int) $execucao->empresa_id,
                 $execucao->solicitado_por_user_id ? (int) $execucao->solicitado_por_user_id : null,
-                $execucao->gatilho === 'agendado'
+                in_array($execucao->gatilho, ['agendado', CargaInicialNfse::GATILHO], true)
             );
             $representante = str_ends_with($access['mode'], '_representante');
             $this->logs->registrar($execucao, 'info', 'Autenticando com o acesso configurado para emissão de NFS-e.', 'AUTHENTICATION_STARTED');
@@ -100,6 +105,24 @@ class NfseNacionalPortal implements PortalAutomacao
             return ResultadoAutomacao::falha('O coletor não retornou um extrato válido.');
         }
         try {
+            // Não importar linhas de outro tipo/período; um extrato apenas com
+            // chaves pode ser útil, mas não comprova a cobertura da janela.
+            $linhasCompletas = true;
+            if ($onboarding) {
+                $parsed = app(\App\Services\AutomacaoFiscal\ExtratoNfseParser::class)->parse($result['extrato']);
+                foreach ($parsed['documentos'] as $doc) {
+                    $data = $doc['data_emissao'];
+                    if ($doc['entrada_saida'] !== 'S' || ($data && ($data < $params['periodoInicial'] || $data > $params['periodoFinal']))) {
+                        return ResultadoAutomacao::falha('O extrato retornou documentos fora da consulta solicitada.');
+                    }
+                    if (! $data || ! $doc['chave_acesso']) {
+                        $linhasCompletas = false;
+                    }
+                }
+                if (! app(CargaInicialNfse::class)->habilitada($execucao)) {
+                    return new ResultadoAutomacao('pendente', 'Consulta inicial pausada.');
+                }
+            }
             $arquivo = $this->artefatos->gravar($execucao, 'download', 'extratonfse.txt', $result['extrato'], 'text/plain');
             $caminho = $this->artefatos->caminhoAbsoluto($arquivo);
             if (! $caminho || ! is_readable($caminho)) {
@@ -113,6 +136,10 @@ class NfseNacionalPortal implements PortalAutomacao
             $total = (int) ($import['coleta']->quantidade_documentos ?? ($novos + $atualizados + $ignorados));
             $mensagem = "Extrato NFS-e importado: {$total} documento(s) ({$novos} novos, {$atualizados} atualizados).";
             $this->logs->registrar($execucao, 'info', $mensagem, 'IMPORT_FINISHED');
+            if ($onboarding && (($result['coberturaConfirmada'] ?? false) !== true || ! $linhasCompletas || $total !== $result['quantidade'])) {
+                return new ResultadoAutomacao('sucesso_parcial', 'Extrato importado, mas a cobertura completa do período não foi confirmada.', $total, $novos + $atualizados, $ignorados, 1);
+            }
+
             return new ResultadoAutomacao('sucesso', $mensagem, $total, $novos + $atualizados, $ignorados);
         } catch (\Throwable) {
             return ResultadoAutomacao::falha('Consulta concluída, mas a importação do extrato NFS-e falhou.');
@@ -135,7 +162,7 @@ class NfseNacionalPortal implements PortalAutomacao
             default => 'emitidas',
         };
 
-        $usarPeriodoExecucao = $execucao->gatilho === 'agendado';
+        $usarPeriodoExecucao = in_array($execucao->gatilho, ['agendado', CargaInicialNfse::GATILHO], true);
 
         $periodoInicial = $usarPeriodoExecucao
             ? optional($execucao->periodo_inicio)->format('Y-m-d')
@@ -147,6 +174,15 @@ class NfseNacionalPortal implements PortalAutomacao
             : ($p['periodo_final']
                 ?? $p['periodo_fim']
                 ?? optional($execucao->periodo_fim)->format('Y-m-d'));
+
+        if ($execucao->gatilho === CargaInicialNfse::GATILHO) {
+            if (! $periodoInicial || ! $periodoFinal || $periodoInicial > $periodoFinal
+                || \Carbon\Carbon::parse($periodoInicial)->diffInDays(\Carbon\Carbon::parse($periodoFinal)) > 29) {
+                throw new \RuntimeException('Janela inicial de consulta inválida.');
+            }
+
+            return ['tipo' => 'emitidas', 'periodoInicial' => $periodoInicial, 'periodoFinal' => $periodoFinal, 'busca' => ''];
+        }
 
         // Portal Nacional: períodos superiores a 30 dias são rejeitados.
         if ($periodoInicial && $periodoFinal) {

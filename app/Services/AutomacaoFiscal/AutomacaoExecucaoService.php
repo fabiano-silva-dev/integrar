@@ -195,7 +195,8 @@ class AutomacaoExecucaoService
                 ->with(['empresaIntegracao.portal', 'empresaIntegracao.certificadoDigital', 'portalRecurso', 'empresa'])
                 ->findOrFail($execucao->id);
 
-            if (in_array($execucao->status, ['sucesso', 'sucesso_parcial', 'executando'], true)) {
+            if (in_array($execucao->status, ['sucesso', 'sucesso_parcial'], true)
+                || ($execucao->status === 'executando' && $execucao->gatilho !== \App\Services\Nfse\CargaInicialNfse::GATILHO)) {
                 return $execucao;
             }
 

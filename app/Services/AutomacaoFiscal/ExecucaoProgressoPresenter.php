@@ -82,6 +82,7 @@ class ExecucaoProgressoPresenter
     public function labelStatus(string $status): string
     {
         return match ($status) {
+            'pendente' => 'Aguardando processamento',
             'na_fila' => 'Na fila',
             'executando' => 'Em execução',
             'sucesso' => 'Sucesso',

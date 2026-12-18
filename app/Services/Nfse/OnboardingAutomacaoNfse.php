@@ -108,6 +108,8 @@ class OnboardingAutomacaoNfse
                 ]);
             }
 
+            app(CargaInicialNfse::class)->registrar($integracao, $vinculo, $acessoAlterado);
+
             return $vinculo;
         });
     }

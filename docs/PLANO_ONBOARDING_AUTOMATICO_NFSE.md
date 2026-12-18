@@ -5,7 +5,7 @@
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch de referência:** `master`  
 **Código consultado:** `429d6af08cc401a7958984ca8eb41179431c6941`  
-**Situação:** implementação iniciada em branch isolada, sem alterações na master ou em produção. Os itens codificados aguardam validação do CI.
+**Situação:** implementação iniciada em branch isolada, sem alterações na master ou em produção. Provisionamento aprovado nos testes específicos; carga histórica em validação. Não liberado para produção.
 
 ## 1. Objetivo
 
@@ -420,31 +420,33 @@ Cada fase pode ser desenvolvida, revisada, testada e liberada separadamente, mas
 
 ### Fase 0 | Preparação técnica
 
-**Registro de execução (18/12/2026):** base clonada `0ea58e143ee6e37beed63ed70649ee1e961666a5`, branch `feat/onboarding-automatico-nfse`. O acervo incremental do ADN incorporado em commit anterior foi identificado e será reaproveitado na etapa de enriquecimento. Ambiente local sem PHP, Composer, MySQL ou Docker; validação via GitHub Actions autorizada, sem deploy. O baseline de testes e a investigação completa da paginação/contratos permanecem pendentes.
+**Registro de execução (18/12/2026):** base clonada `0ea58e143ee6e37beed63ed70649ee1e961666a5`, branch `feat/onboarding-automatico-nfse`. O acervo incremental do ADN incorporado em commit anterior foi identificado e será reaproveitado na etapa de enriquecimento. Ambiente local sem PHP, Composer, MySQL ou Docker; validação via GitHub Actions autorizada, sem deploy. Baseline do CI em https://github.com/fabiano-silva-dev/integrar/actions/runs/50342227434: 657 testes PHP aprovados, 15 falhas preexistentes. A homologação Docker já falhava. A confirmação do contrato no portal real permanece pendente.
 
 - [x] Atualizar a branch `master` e registrar o SHA de início.
 - [ ] Ler `AGENTS.md` se existir, todas as regras de `.cursor/rules/` relevantes, `docs/PLANO_CENTRAL_EMISSAO_NFSE.md` e documentação de automação fiscal.
 - [ ] Conferir migrations, catálogo de portais/recursos, autorização de cada ação, contrato de períodos/paginação e políticas de fila.
 - [ ] Mapear ambiente Docker e produção nativa, testes atuais e os coletores de detalhes/XML efetivamente disponíveis por modalidade.
-- [ ] Executar testes de referência antes das alterações.
+- [x] Executar testes de referência antes das alterações.
 
 **Entrega:** mapa técnico e baseline de testes, sem alterações de produção.
 
 ### Fase 1 | Provisionamento automático da automação
 
-**Registro de execução (18/12/2026):** código inicial em `OnboardingAutomacaoNfse`, integrado ao salvamento do acesso; reusa integração/recurso, cria agenda compartilhada quando necessário, conserva pausas e sincroniza a modalidade sem copiar credenciais. As telas apresentam a origem do acesso e seu estado. Testes de regressão adicionados em `NfseOnboardingAutomacaoTenantTest`. Os itens abaixo seguem abertos até a execução e revisão dos testes, inclusive concorrência real. Ainda não realiza a busca inicial de seis meses, prevista na fase 2.
+**Registro de execução (18/12/2026):** código inicial em `OnboardingAutomacaoNfse`, integrado ao salvamento do acesso; reusa integração/recurso, cria agenda compartilhada quando necessário, conserva pausas e sincroniza a modalidade sem copiar credenciais. As telas apresentam a origem do acesso e seu estado. Testes de regressão adicionados em `NfseOnboardingAutomacaoTenantTest`. Commit de provisionamento: `2c1b856287d65b4e9626637c034d4ec968e7a850`. CI https://github.com/fabiano-silva-dev/integrar/actions/runs/50343862223: sete testes novos aprovados; suíte PHP com 664 aprovados e as mesmas 15 falhas do baseline. Build frontend, runner e scripts aprovados. Docker/MySQL 5.7 bloqueado por default inválido na migration histórica `2026_12_01_104000_create_nfse_exportacoes`. Homologação visual e concorrência real ainda pendentes.
 
-- [ ] Implementar service de provisionamento granular integrado ao salvamento do acesso.
-- [ ] Garantir criação/reuso de integração do Portal Nacional e recurso emitidas.
-- [ ] Sincronizar a referência segura de acesso, modalidade e portal.
-- [ ] Vincular agenda válida existente ou padrão por escritório, preservando pausas explícitas.
-- [ ] Corrigir/adaptar o comportamento genérico que força certificado A1 ou desativa recursos omitidos.
+- [x] Implementar service de provisionamento granular integrado ao salvamento do acesso.
+- [x] Garantir criação/reuso de integração do Portal Nacional e recurso emitidas.
+- [x] Sincronizar a referência segura de acesso, modalidade e portal.
+- [x] Vincular agenda válida existente ou padrão por escritório, preservando pausas explícitas.
+- [x] Corrigir/adaptar o comportamento genérico que força certificado A1 ou desativa recursos omitidos.
 - [ ] Exibir o provisionamento na rotina de automações e registrar auditoria.
 - [ ] Validar salvamento repetido, mudança de modalidade e conflitos simultâneos.
 
 **Critério de aceite:** salvar uma configuração válida na Central deixa NFS-e emitidas configurada na rotina de automações, sem novo cadastro manual nem efeito em outros recursos.
 
 ### Fase 2 | Primeira carga de seis meses em background
+
+**Registro de execução (18/12/2026):** implementação inicial de `CargaInicialNfse` na mesma branch. Janela inicial fixa por integração, intervalos inclusivos de até 30 dias, execuções duráveis e chave idempotente. Usar a fila database já instalada, com gravação atômica do job e estado após a transação do acesso. O scheduler reconcilia períodos ainda pendentes a cada cinco minutos. A carga é sequencial por escritório e suspende as próximas janelas da empresa quando houver falha ou cobertura parcial; alteração do acesso permite retomar períodos não concluídos. A consulta real não é substituída por resultados do modo simulado. Coletor diferencia retorno vazio explícito, total confirmado e cobertura não comprovada. Testes específicos acrescentados para período, reenvio, pausa, falha de despacho, fila persistida e retorno vazio, além de fixtures de paginação no Chromium. A aprovação do novo CI, a concorrência real, retomada manual independente de edição de acesso e a cobertura efetiva em portal real ainda precisam ser verificadas. Nenhum item é marcado como validado antes dos resultados.
 
 - [ ] Implementar cálculo do período inclusivo e divisão por limites de cada coletor.
 - [ ] Persistir identificador da carga e execuções por intervalo usando estrutura existente.
