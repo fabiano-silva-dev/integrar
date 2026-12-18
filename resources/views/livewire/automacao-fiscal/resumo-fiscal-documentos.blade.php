@@ -371,7 +371,7 @@
                         </div>
                         @if ($analiseEhNfse)
                             <div class="px-4 py-3 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                                <p class="text-sm text-gray-600">XML e DANFSe (PDF) da competência. O download utiliza o acesso de emissão no Portal Nacional ou a Sefin.</p>
+                                <p class="text-sm text-gray-600">XML e DANFSe (PDF) da competência. Os arquivos são recuperados do acervo local ou dos webservices Sefin e ADN com certificado.</p>
                                 <button type="button"
                                         wire:click="baixarXmlsDoPeriodo"
                                         wire:loading.attr="disabled"
@@ -458,9 +458,13 @@
                                                                 wire:loading.attr="disabled"
                                                                 wire:target="baixarXml({{ $doc->id }})"
                                                                 class="inline-flex items-center rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
-                                                                title="{{ $doc->xml_erro ? $doc->xml_erro : 'Baixar XML no Portal Nacional e gerar o DANFSe' }}">
+                                                                title="{{ $doc->xml_erro ? $doc->xml_erro : 'Recuperar XML pelo acervo ou webservice e gerar o DANFSe' }}">
                                                             <span wire:loading.remove wire:target="baixarXml({{ $doc->id }})">{{ $doc->xml_erro ? 'Tentar de novo' : 'XML/PDF' }}</span>
                                                             <span wire:loading wire:target="baixarXml({{ $doc->id }})">…</span>
+                                                        </button>
+                                                        <button type="button" wire:click="abrirImportacaoXml({{ $doc->id }})"
+                                                                class="inline-flex items-center rounded-md bg-white border border-indigo-200 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50">
+                                                            Importar XML
                                                         </button>
                                                     @else
                                                         <span class="text-gray-300">—</span>
@@ -513,6 +517,26 @@
             @endif
         @endif
     </div>
+
+    @if ($xmlImportacaoDocumentoId)
+        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" wire:click.self="fecharImportacaoXml">
+            <div class="bg-white rounded-xl shadow-2xl w-full max-w-5xl p-5">
+                <h2 class="text-lg font-semibold text-gray-900">Importar XML da NFS-e</h2>
+                <p class="text-sm text-gray-600 mb-3">Selecione o XML autorizado da nota. A chave, a empresa, o ambiente e a integridade da assinatura serão conferidos.</p>
+                <form wire:submit="importarXmlNfse">
+                    <input type="file" wire:model="xmlImportacaoArquivo" accept=".xml,application/xml,text/xml" class="block text-sm text-gray-700">
+                    @error('xmlImportacaoArquivo')
+                        <p class="text-sm text-red-600">{{ $message }}</p>
+                    @enderror
+                    <div class="flex justify-end gap-2 mt-3">
+                        <button type="button" wire:click="fecharImportacaoXml" class="inline-flex items-center rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-200">Cancelar</button>
+                        <button type="submit" wire:loading.attr="disabled" wire:target="xmlImportacaoArquivo, importarXmlNfse"
+                                class="inline-flex items-center rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-60">Importar XML</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
 
     @if ($xmlModalAberto)
         <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"

@@ -101,6 +101,34 @@ class NfseDocumentosAutorizadosTenantTest extends TestCase
         $this->assertSame($xml, \Illuminate\Support\Facades\Storage::get($doc->fresh()->xml_storage_path));
     }
 
+    public function test_importacao_na_automacao_disponibiliza_xml_e_pdf_na_central_sem_certificado(): void
+    {
+        $xml = $this->xmlAssinado();
+        $doc = \App\Models\DocumentoFiscal::create([
+            'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
+            'empresa_id' => $this->empresa->id, 'tipo_documento' => 'nfse',
+            'chave_acesso' => $this->nota->portal['chave'], 'competencia' => '2026-12',
+            'valor_total' => 10, 'entrada_saida' => 'S', 'origem' => 'nfse_nacional_extrato_txt',
+        ]);
+        $this->mock(\App\Services\Nfse\ValidacaoPortalNfse::class)->shouldNotReceive('entradaParaConsulta');
+        $this->mock(\App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient::class)->shouldNotReceive('baixarXmlPorChave', 'baixarXmlNoAdn');
+
+        $service = app(\App\Services\AutomacaoFiscal\NfseXmlDownloadService::class);
+        try {
+            $service->importarXml($doc, str_replace('<nNFSe>57</nNFSe>', '<nNFSe>99</nNFSe>', $xml));
+            $this->fail('XML adulterado foi aceito.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('assinatura', $e->getMessage());
+        }
+        $this->assertFalse($doc->fresh()->temXmlPersistido());
+
+        $service->importarXml($doc, $xml);
+        $this->assertSame('importacao-xml-nfse', $doc->fresh()->xml_fonte);
+        $this->assertSame($xml, \Illuminate\Support\Facades\Storage::get($doc->fresh()->xml_storage_path));
+        $this->get(route('nfse.notas.xml', [$this->empresa->id, $this->nota->id]))->assertOk()->assertContent($xml);
+        $this->get(route('nfse.notas.danfse', [$this->empresa->id, $this->nota->id]))->assertOk()->assertHeader('Content-Type', 'application/pdf');
+    }
+
     public function test_rejeita_xml_sem_assinatura_ou_adulterado(): void
     {
         $xml = str_replace('<nNFSe>57</nNFSe>', '<nNFSe>58</nNFSe>', $this->xmlAssinado());

@@ -20,10 +20,13 @@ use Carbon\Carbon;
 use Illuminate\Support\Str;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Livewire\WithFileUploads;
+use Livewire\Attributes\Locked;
 
 class ResumoFiscalDocumentos extends Component
 {
     use WithPagination;
+    use WithFileUploads;
 
     protected $layout = 'components.layouts.app';
 
@@ -53,6 +56,11 @@ class ResumoFiscalDocumentos extends Component
     public ?string $analiseCompetenciaLabel = null;
     public ?string $analiseTipoListagemLabel = null;
     public bool $analiseEhNfse = false;
+
+    #[Locked]
+    public ?int $xmlImportacaoDocumentoId = null;
+
+    public $xmlImportacaoArquivo = null;
 
     public bool $xmlModalAberto = false;
     public ?string $xmlToken = null;
@@ -239,6 +247,42 @@ class ResumoFiscalDocumentos extends Component
             $formato,
             $this->analiseEhNfse ? $this->filtro_tomador : null
         );
+    }
+
+    public function abrirImportacaoXml(int $documentoId): void
+    {
+        abort_unless(auth()->check() && ! OperadoraContext::superAdminPrecisaSelecionarEscritorio(), 403);
+        $documento = DocumentoFiscal::query()->whereKey($documentoId)->where('tipo_documento', 'nfse')->firstOrFail();
+        abort_unless(app(NfseXmlDownloadService::class)->chaveNfseValida($documento), 422);
+        $this->resetValidation();
+        $this->xmlImportacaoArquivo = null;
+        $this->xmlImportacaoDocumentoId = $documento->id;
+    }
+
+    public function fecharImportacaoXml(): void
+    {
+        $this->resetValidation();
+        $this->xmlImportacaoDocumentoId = null;
+        $this->xmlImportacaoArquivo = null;
+    }
+
+    public function importarXmlNfse(): void
+    {
+        abort_unless(auth()->check() && ! OperadoraContext::superAdminPrecisaSelecionarEscritorio(), 403);
+        $documento = DocumentoFiscal::query()->whereKey($this->xmlImportacaoDocumentoId)->where('tipo_documento', 'nfse')->firstOrFail();
+        $this->validate(['xmlImportacaoArquivo' => 'required|file|max:8192']);
+
+        try {
+            $xml = $this->xmlImportacaoArquivo->get();
+            app(NfseXmlDownloadService::class)->importarXml($documento, $xml);
+        } catch (\RuntimeException $e) {
+            $this->addError('xmlImportacaoArquivo', $e->getMessage());
+
+            return;
+        }
+
+        $this->fecharImportacaoXml();
+        session()->flash('message', 'XML importado. Os downloads de XML e PDF estão disponíveis.');
     }
 
     public function baixarXml(int $documentoId): void

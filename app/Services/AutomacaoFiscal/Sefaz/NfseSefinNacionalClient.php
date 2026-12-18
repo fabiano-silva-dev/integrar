@@ -6,6 +6,8 @@ use App\Models\CertificadoDigital;
 use App\Services\AutomacaoFiscal\AnaliseFiscalService;
 use App\Services\AutomacaoFiscal\CertificadoDigitalService;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use RuntimeException;
 
 /**
@@ -76,41 +78,72 @@ class NfseSefinNacionalClient
     public function baixarXmlNoAdn(string $chaveAcesso, string $cnpj, CertificadoDigital $certificado): string
     {
         $chave = $this->normalizarChave($chaveAcesso);
-        if (! preg_match('/^\d{14}$/D', $cnpj)) throw new RuntimeException('CNPJ de consulta ao ADN inválido.');
-        return $this->consultarComTentativas('adn', $chave, fn (int $limite): string => $this->buscarNoAdn($chave, $cnpj, $certificado, $limite));
+        $acervo = new NfseAdnAcervo($certificado, $cnpj);
+
+        if (($xml = $acervo->xml($chave)) !== null) {
+            return $xml;
+        }
+
+        try {
+            return Cache::lock($acervo->chaveLock(), 120)->block(45, function () use ($chave, $cnpj, $certificado, $acervo): string {
+                // Outro worker pode ter preenchido o acervo enquanto aguardávamos o lock.
+                if (($xml = $acervo->xml($chave)) !== null) {
+                    return $xml;
+                }
+
+                return $this->consultarComTentativas('adn', $chave, fn (int $limite): string => $this->buscarNoAdn($chave, $cnpj, $certificado, $limite, $acervo));
+            });
+        } catch (LockTimeoutException) {
+            throw new NfseConsultaXmlException('ADN_EM_SINCRONIZACAO', 'O ADN está sendo sincronizado por outra consulta. Tente novamente em instantes.', true);
+        }
     }
 
-    private function buscarNoAdn(string $chave, string $cnpj, CertificadoDigital $certificado, int $limite): string
+    private function buscarNoAdn(string $chave, string $cnpj, CertificadoDigital $certificado, int $limite, NfseAdnAcervo $acervo): string
     {
-        $nsu = 0;
-        // O NSU é do contribuinte consultado, não o NSU do certificado procurador.
+        $nsu = $acervo->nsu();
+        // O cursor só avança depois de armazenar TODOS os XMLs do lote.
         for ($pagina = 0; $pagina < 20; $pagina++) {
             $url = 'https://adn.nfse.gov.br/contribuintes/DFe/'.$nsu.'?'.http_build_query(['cnpjConsulta' => $cnpj, 'lote' => 'true']);
             $raw = $this->getJson($url, $certificado, false, $limite);
             $json = $this->decodificarJson($raw['body']);
             $this->verificarHttpTransitorio($raw['http']);
-            if ($raw['http'] === 404 && ($json['StatusProcessamento'] ?? '') === 'NENHUM_DOCUMENTO_LOCALIZADO') break;
+            if ($raw['http'] === 429) {
+                throw new NfseConsultaXmlException('ADN_LIMITE_CONSUMO', 'O ADN atingiu o limite de consultas. O último NSU foi preservado; aguarde antes de tentar novamente.', http: 429);
+            }
+            if ($raw['http'] === 404 && ($json['StatusProcessamento'] ?? '') === 'NENHUM_DOCUMENTO_LOCALIZADO') {
+                break;
+            }
             if ($raw['http'] !== 200 || ($json['StatusProcessamento'] ?? '') !== 'DOCUMENTOS_LOCALIZADOS'
                 || ! is_array($json['LoteDFe'] ?? null)) {
                 throw new NfseConsultaXmlException('ADN_CONSULTA_RECUSADA', 'O ADN não permitiu recuperar o XML autorizado (HTTP '.$raw['http'].'). Confira a procuração para distribuição de documentos.', http: $raw['http']);
             }
             $proximo = $nsu;
             foreach ($json['LoteDFe'] as $documento) {
-                if (! is_array($documento)) throw new NfseConsultaXmlException('ADN_DOCUMENTO_INVALIDO', 'O ADN retornou um documento inválido.', http: 200);
+                if (! is_array($documento)) {
+                    throw new NfseConsultaXmlException('ADN_DOCUMENTO_INVALIDO', 'O ADN retornou um documento inválido.', http: 200);
+                }
                 $numero = (string) ($documento['NSU'] ?? '');
-                if (! ctype_digit($numero) || strlen($numero) > 18) throw new NfseConsultaXmlException('ADN_NSU_INVALIDO', 'O ADN retornou um NSU inválido.', http: 200);
+                if (! ctype_digit($numero) || strlen($numero) > 18) {
+                    throw new NfseConsultaXmlException('ADN_NSU_INVALIDO', 'O ADN retornou um NSU inválido.', http: 200);
+                }
                 $proximo = max($proximo, (int) $numero);
-                if (($documento['ChaveAcesso'] ?? '') === $chave && ($documento['TipoDocumento'] ?? '') === 'NFSE') {
-                    return $this->decodificarXmlGzipBase64((string) ($documento['ArquivoXml'] ?? ''));
+                if (($documento['TipoDocumento'] ?? '') === 'NFSE') {
+                    $chaveLote = $this->normalizarChave((string) ($documento['ChaveAcesso'] ?? ''));
+                    $xml = $this->decodificarXmlGzipBase64((string) ($documento['ArquivoXml'] ?? ''));
+                    $acervo->guardar($chaveLote, $xml);
                 }
             }
             if ($proximo <= $nsu) {
                 throw new NfseConsultaXmlException('ADN_SEM_AVANCO_NSU', 'A distribuição do ADN não avançou o NSU.', http: 200);
             }
+            $acervo->avancar($proximo);
             $nsu = $proximo;
+            if (($xml = $acervo->xml($chave)) !== null) {
+                return $xml;
+            }
         }
         if ($pagina === 20) {
-            throw new NfseConsultaXmlException('ADN_LIMITE_PAGINACAO', 'A nota está emitida, mas o XML não foi localizado no limite de páginas da distribuição do ADN.');
+            throw new NfseConsultaXmlException('ADN_LIMITE_PAGINACAO', 'O XML ainda não foi localizado nos lotes do ADN. O progresso foi salvo; tente novamente para continuar a partir do último NSU.');
         }
         throw new NfseConsultaXmlException('XML_AINDA_NAO_DISTRIBUIDO', 'A nota está emitida, mas o XML não foi localizado na distribuição do ADN. A disponibilização pode estar pendente; tente novamente mais tarde.', true, 404);
     }

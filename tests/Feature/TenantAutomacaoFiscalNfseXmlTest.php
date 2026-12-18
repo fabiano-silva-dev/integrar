@@ -280,6 +280,21 @@ class TenantAutomacaoFiscalNfseXmlTest extends TestCase
         }
     }
 
+    public function test_automacao_reutiliza_xml_coletado_em_lote_adn_antes_de_consultar_sefin(): void
+    {
+        config(['automacao_fiscal.fake_mode' => false]);
+        $doc = $this->documentoComAcessoPortal();
+        $certificado = $this->criarIntegracaoComCertificado();
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$doc->chave_acesso.'"><emit><CNPJ>16679526000180</CNPJ></emit></infNFSe></NFSe>';
+        $acervo = new \App\Services\AutomacaoFiscal\Sefaz\NfseAdnAcervo($certificado, '16679526000180');
+        $acervo->guardar($doc->chave_acesso, $xml);
+        $this->mock(\App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient::class)->shouldNotReceive('baixarXmlPorChave', 'baixarXmlNoAdn');
+
+        $ret = app(NfseXmlDownloadService::class)->baixar($doc);
+        $this->assertSame(NfseXmlDownloadService::FONTE_ADN, $ret['fonte']);
+        $this->assertSame($xml, Storage::get($doc->fresh()->xml_storage_path));
+    }
+
     private function documentoComAcessoPortal(): DocumentoFiscal
     {
         $acesso = new \App\Models\Nfse\AcessoEmissao([

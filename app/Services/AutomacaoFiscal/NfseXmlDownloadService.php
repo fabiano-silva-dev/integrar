@@ -9,9 +9,11 @@ use App\Models\Empresa;
 use App\Models\EmpresaIntegracao;
 use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Nota;
+use App\Services\AutomacaoFiscal\Sefaz\NfseAdnAcervo;
 use App\Services\AutomacaoFiscal\Sefaz\NfseChaveNaoSuportadaException;
 use App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException;
 use App\Services\Nfse\ValidacaoPortalNfse;
+use App\Services\Nfse\NfseXmlAssinatura;
 use App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient;
 use App\Services\OperadoraStorage;
 use Illuminate\Support\Facades\Storage;
@@ -27,6 +29,8 @@ class NfseXmlDownloadService
     public const FONTE_ADN = 'ws-adn-nacional';
 
     public const FONTE_CENTRAL = 'central-nfse';
+
+    public const FONTE_IMPORTACAO = 'importacao-xml-nfse';
 
     public function __construct(
         private readonly NfseSefinNacionalClient $sefin,
@@ -174,7 +178,13 @@ class NfseXmlDownloadService
                 throw new RuntimeException('Download pelo navegador desativado devido ao CAPTCHA. Configure um certificado A1 próprio ou do escritório com procuração para distribuição de NFS-e.');
             }
 
-            if ($representante) {
+            $acervo = new NfseAdnAcervo($certificado, $cnpj);
+            $xmlAcervo = $acervo->xml($chave);
+            if ($xmlAcervo !== null) {
+                $resultado = ['xml' => $xmlAcervo, 'nome_arquivo' => $chave.'-nfse.xml', 'chave' => $chave,
+                    'certificado_id' => (int) $certificado->id, 'fonte' => self::FONTE_ADN];
+                $this->emitirEvento($onEvent, 'info', 'RUN_FINISHED', 'XML recuperado do lote de distribuição já armazenado pelo ADN.', ['fonte' => self::FONTE_ADN]);
+            } elseif ($representante) {
                 $resultado = $this->baixarPeloAdn($chave, $cnpj, $certificado, $onEvent);
             } else {
                 try {
@@ -269,7 +279,7 @@ class NfseXmlDownloadService
             'certificado_id' => (int) $certificado->id, 'fonte' => self::FONTE_ADN];
     }
 
-    private function validarXml(string $xml, string $chave): void
+    private function validarXml(string $xml, string $chave): \DOMXPath
     {
         if ($xml === '' || strlen($xml) > 8388608 || stripos($xml, '<!DOCTYPE') !== false) {
             throw new RuntimeException('O download retornou XML inválido.');
@@ -284,6 +294,50 @@ class NfseXmlDownloadService
         if (! $nodes || $nodes->length !== 1 || $nodes->item(0)->getAttribute('Id') !== 'NFS'.$chave) {
             throw new RuntimeException('O XML retornado não corresponde à chave de acesso solicitada.');
         }
+
+        return $xp;
+    }
+
+    public function importarXml(DocumentoFiscal $documento, string $xml): string
+    {
+        if ($documento->tipo_documento !== 'nfse' || ! $this->chaveNfseValida($documento)) {
+            throw new RuntimeException('Selecione uma NFS-e com chave de acesso válida.');
+        }
+        if ($documento->temXmlPersistido()) {
+            throw new RuntimeException('Já existe um XML armazenado para esta nota.');
+        }
+
+        $empresa = Empresa::withoutGlobalScope('operadora')
+            ->where('empresa_operadora_id', $documento->empresa_operadora_id)
+            ->where('ativo', true)->findOrFail($documento->empresa_id);
+        $cnpj = preg_replace('/\D/', '', (string) $empresa->cnpj);
+        $chave = AnaliseFiscalService::normalizarChaveNfse($documento->chave_acesso);
+        $xp = $this->validarXml($xml, $chave);
+        $base = '/n:NFSe/n:infNFSe';
+        $dps = $base.'/n:DPS/n:infDPS';
+        if ($xp->evaluate('string('.$dps.'/n:tpAmb)') !== '1' || $xp->evaluate('string('.$base.'/n:cStat)') !== '100') {
+            throw new RuntimeException('Importe o XML autorizado em ambiente de produção.');
+        }
+        $identidades = $xp->query($base.'/n:emit/n:CNPJ | '.$dps.'/n:prest/n:CNPJ | '.$dps.'/n:toma/n:CNPJ | '.$dps.'/n:interm/n:CNPJ');
+        $participante = false;
+        foreach ($identidades as $identidade) {
+            if (trim($identidade->textContent) === $cnpj && strlen($cnpj) === 14) {
+                $participante = true;
+                break;
+            }
+        }
+        if (! $participante) {
+            throw new RuntimeException('O XML não identifica a empresa como participante da NFS-e.');
+        }
+        $competencia = $xp->evaluate('string('.$dps.'/n:dCompet)');
+        $valor = $xp->evaluate('string('.$dps.'/n:valores/n:vServPrest/n:vServ)');
+        if (($documento->competencia && substr($competencia, 0, 7) !== (string) $documento->competencia)
+            || ($documento->valor_total !== null && (! is_numeric($valor) || number_format((float) $valor, 2, '.', '') !== (string) $documento->valor_total))) {
+            throw new RuntimeException('A competência ou o valor do XML não corresponde à nota listada.');
+        }
+        app(NfseXmlAssinatura::class)->validar($xp, $chave);
+
+        return $this->persistirXml($documento, $xml, self::FONTE_IMPORTACAO);
     }
 
     public function resolverCertificadoEmpresa(DocumentoFiscal $documento): ?CertificadoDigital
@@ -318,6 +372,10 @@ class NfseXmlDownloadService
             $xml,
             (int) $documento->empresa_operadora_id
         );
+
+        if (! Storage::exists($relative) || Storage::get($relative) !== $xml) {
+            throw new RuntimeException('Não foi possível armazenar o XML da NFS-e.');
+        }
 
         $documento->forceFill([
             'xml_storage_path' => $relative,
