@@ -27,6 +27,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
+use App\Models\DocumentoFiscal;
+use App\Models\Nfse\Servico;
+use App\Models\Nfse\Tomador;
+use App\Services\Nfse\CadastrosAcervoNfse;
+use App\Services\Nfse\XmlAcervoNfse;
+use App\Livewire\Nfse\AcervoHistorico;
+use Livewire\Livewire;
 
 class NfseOnboardingAutomacaoTenantTest extends TestCase
 {
@@ -346,5 +353,110 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->salvarSenha();
         $this->assertSame('indisponivel', app(OnboardingAutomacaoNfse::class)->situacao($this->empresa));
         $this->assertFalse(EmpresaIntegracao::query()->where('empresa_id', $this->empresa->id)->exists());
+    }
+    private function analisarXml(string $nome = 'Cliente teste', string $email = '', string $situacao = 'P100_GERADA', string $retencao = '2'): DocumentoFiscal
+    {
+        $nota = DocumentoFiscal::create([
+            'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
+            'empresa_id' => $this->empresa->id, 'tipo_documento' => 'nfse', 'entrada_saida' => 'S',
+            'situacao' => $situacao, 'nfse_xml_validacao' => 'confirmado', 'nfse_enriquecimento_status' => 'xml_confirmado',
+            'numero' => '123', 'data_emissao' => '2026-10-10', 'valor_total' => 150,
+        ]);
+        $xml = <<<XML
+        <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe><DPS><infDPS>
+            <prest><CNPJ>11222333000181</CNPJ></prest>
+            <toma><CPF>52998224725</CPF><xNome>{$nome}</xNome><email>{$email}</email></toma>
+            <serv><locPrest><cLocPrestacao>4316907</cLocPrestacao></locPrest><cServ><cTribNac>170101</cTribNac><xDescServ>Consultoria</xDescServ></cServ></serv>
+            <valores><trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>{$retencao}</tpRetISSQN></tribMun></trib></valores>
+        </infDPS></DPS></infNFSe></NFSe>
+        XML;
+        $mock = $this->mock(XmlAcervoNfse::class);
+        $mock->shouldReceive('ler')->andReturn($xml);
+        $mock->shouldReceive('verificar')->andReturn('confirmado');
+        app(CadastrosAcervoNfse::class)->processar($this->empresa, $nota->id);
+
+        return $nota->refresh();
+    }
+
+    public function test_enriquece_sem_sobrescrever_e_sem_reativar(): void
+    {
+        $this->salvarSenha();
+        $nota = $this->analisarXml();
+        $this->assertSame('criado', $nota->nfse_cadastro);
+        $this->assertSame('2', $nota->nfse_evidencia['iss']['retencao']);
+        $this->assertSame('complementado', $this->analisarXml(email: 'teste@example.org')->nfse_cadastro);
+        $this->assertSame('divergente', $this->analisarXml('Outra pessoa')->nfse_cadastro);
+        $tomador = Tomador::daEmpresa($this->empresa)->sole();
+        $this->assertSame('Cliente teste', $tomador->nome);
+        $this->assertSame('teste@example.org', $tomador->email);
+        $tomador->update(['ativo' => false]);
+        $this->assertSame('inativo', $this->analisarXml()->nfse_cadastro);
+        $this->assertFalse($tomador->refresh()->ativo);
+    }
+
+    public function test_cancelada_e_acesso_revogado_nao_criam_tomador(): void
+    {
+        $this->salvarSenha();
+        $this->assertNull($this->analisarXml(situacao: 'P100_CANCELADA')->nfse_cadastro);
+        auth()->user()->update(['ativo' => false]);
+        $this->assertSame('revisar', $this->analisarXml()->nfse_cadastro);
+        $this->assertSame(0, Tomador::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_acervo_exige_empresa_selecionada_e_confirma_grupo_uma_vez(): void
+    {
+        $this->salvarSenha();
+        $nota = $this->analisarXml();
+        $outra = $this->analisarXml();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('Preparação da empresa')->assertSee('Consultoria')
+            ->call('abrirDetalhes', $nota->id)->assertSee('Retido pelo tomador')
+            ->call('editarSugestao', $outra->id)
+            ->set('selecionados', [$outra->id])->call('confirmarServicos')->assertHasNoErrors();
+        $this->assertNotNull($nota->refresh()->nfse_servico_id);
+        $this->assertSame($nota->nfse_servico_id, $outra->refresh()->nfse_servico_id);
+        $this->assertSame(1, Servico::daEmpresa($this->empresa)->count());
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id + 1])->assertForbidden();
+    }
+
+    public function test_retencao_exige_confirmacao_respeita_vigencia_e_heranca(): void
+    {
+        $this->salvarSenha();
+        $nota = $this->analisarXml();
+        $this->analisarXml(retencao: '1');
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        app(CadastrosAcervoNfse::class)->confirmar($this->empresa, $nota->id, []);
+        $nota->refresh();
+        $iss = app(\App\Services\Nfse\RetencaoAcervoNfse::class);
+        $resolver = fn ($data, $cidade = '4316907') => $iss->resolver($this->empresa, $nota->nfse_tomador_id, $nota->nfse_servico_id, $data, $cidade);
+        $this->assertCount(2, $iss->historico($this->empresa, $nota));
+        $this->assertNull($resolver('2026-12-01'));
+        Livewire::test(AcervoHistorico::class, ['empresaId'=>$this->empresa->id])->call('abrirDetalhes', $nota->id)
+            ->call('confirmarRetencao')->assertForbidden();
+        auth()->user()->update(['role'=>'admin']);
+        $tela = Livewire::test(AcervoHistorico::class, ['empresaId'=>$this->empresa->id])->call('abrirDetalhes', $nota->id)
+            ->assertSee('Há tratamentos diferentes')->set('vigencia', '2026-10-01');
+        foreach (['empresa'=>'0','servico'=>'2','tomador'=>'0','combinacao'=>'2'] as $escopo=>$decisao) {
+            $tela->set('escopoIss', $escopo)->set('decisao', $decisao)->call('confirmarRetencao')->assertHasNoErrors();
+            $this->assertSame($escopo === 'tomador' ? 'revisar' : $decisao, $resolver('2026-12-01'));
+        }
+        $preparo = app(\App\Services\Nfse\PreparacaoNfse::class);
+        $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo'=>true]);
+        $dados = ['tomador_id'=>$nota->nfse_tomador_id, 'servico_id'=>$nota->nfse_servico_id,
+            'competencia'=>'2026-11-01', 'descricao'=>'Consultoria', 'valor'=>'100.00',
+            'tributacao'=>['municipio_prestacao'=>'4316907']];
+        $rascunho = $preparo->salvarRascunho($this->empresa->id, (string) \Illuminate\Support\Str::uuid(), $dados);
+        $this->assertSame('2', $rascunho->snapshot['tributacao']['iss_retido']);
+        $dados['tributacao']['iss_retido'] = '0';
+        $ajuste = $preparo->salvarRascunho($this->empresa->id, (string) \Illuminate\Support\Str::uuid(), $dados);
+        $this->assertSame('0', $ajuste->snapshot['tributacao']['iss_retido']);
+        $this->assertNull($resolver('2026-09-01'));
+        $this->assertNull($resolver('2026-12-01', '4314902'));
+        $tela->set('decisao','herdar')->set('vigencia','2026-12-01')->call('confirmarRetencao')->assertHasNoErrors();
+        $this->assertSame('revisar', $resolver('2026-12-01'));
+        $this->assertSame('2', $resolver('2026-11-01'));
+        $nota->update(['situacao'=>'P100_CANCELADA']);
+        $this->assertSame('revisar', $resolver('2026-12-01'));
     }
 }

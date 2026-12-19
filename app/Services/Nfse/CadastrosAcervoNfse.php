@@ -1,0 +1,194 @@
+<?php
+
+namespace App\Services\Nfse;
+
+use App\Models\DocumentoFiscal;
+use App\Models\Empresa;
+use App\Models\Nfse\Servico;
+use App\Models\Nfse\Tomador;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
+
+class CadastrosAcervoNfse
+{
+    public function __construct(private EvidenciaNfse $extrator, private PreparacaoNfse $preparo) {}
+
+    public function emitidas(Empresa $empresa): Builder
+    {
+        return app(AcervoHistoricoNfse::class)->notas($empresa)
+            ->where('situacao', 'P100_GERADA')->whereNull('cancelado_em')
+            ->where('nfse_xml_validacao', 'confirmado')->where('nfse_enriquecimento_status', 'xml_confirmado');
+    }
+
+    public function processar(Empresa $empresa, int $id): void
+    {
+        DB::transaction(function () use ($empresa, $id) {
+            $this->bloquear($empresa);
+            $nota = $this->emitidas($empresa)->whereKey($id)->lockForUpdate()->first();
+            if (! $nota) {
+                return;
+            }
+            $xmls = app(XmlAcervoNfse::class);
+            $xml = $xmls->ler($empresa, $nota);
+            if (! $xml || $xmls->verificar($empresa, $nota, $xml) !== XmlAcervoNfse::CONFIRMADO) {
+                $nota->nfse_xml_validacao = 'inconclusivo';
+                $nota->nfse_enriquecimento_status = 'falha';
+                $nota->nfse_enriquecimento_erro = 'XML_NAO_CONFIRMADO';
+                $nota->save();
+
+                return;
+            }
+            $this->registrar($empresa, $nota, $xml);
+        }, 3);
+    }
+
+    private function registrar(Empresa $empresa, DocumentoFiscal $nota, string $xml): void
+    {
+        $grupoAnterior = $nota->nfse_grupo;
+        $servicoAnterior = $nota->nfse_servico_id;
+        $nota->nfse_tomador_id = $nota->nfse_servico_id = $nota->nfse_grupo = $nota->nfse_evidencia = null;
+        try {
+            $dados = $this->extrator->extrair($xml);
+            $grupo = $this->extrator->grupo($dados['servico']);
+            if ($grupo) {
+                $nota->nfse_grupo = $grupo;
+                $vinculos = $this->emitidas($empresa)->where('nfse_grupo', $grupo)->whereNotNull('nfse_servico_id')
+                    ->distinct()->limit(2)->pluck('nfse_servico_id');
+                $vinculo = $grupoAnterior === $grupo && $servicoAnterior ? $servicoAnterior
+                    : ($vinculos->count() === 1 ? $vinculos->first() : null);
+                $servico = $vinculo ? Servico::daEmpresa($empresa)->where('ativo', true)->find($vinculo) : null;
+                $servico ??= $this->correspondente($empresa, $dados['servico']);
+                $nota->nfse_servico_id = $servico?->ativo ? $servico->id : null;
+            }
+            $nota->nfse_cadastro = $this->tomador($empresa, $nota, $dados);
+            $nota->nfse_evidencia = $dados;
+        } catch (InvalidArgumentException) {
+            $nota->nfse_cadastro = 'ambiguo';
+        }
+        $nota->save();
+    }
+
+    private function tomador(Empresa $empresa, DocumentoFiscal $nota, array &$dados): string
+    {
+        $campos = array_filter($dados['tomador'], fn ($v) => $v !== null);
+        $documento = $campos['documento'] ?? '';
+        if (! preg_match('/^(?:[0-9]{11}|[0-9]{14})$/D', $documento)
+            || $documento === preg_replace('/\D/', '', (string) $empresa->cnpj) || empty($campos['nome'])) {
+            return 'incompleto';
+        }
+        if (isset($campos['codigo_municipio_ibge'])) {
+            $uf = app(MunicipiosIbge::class)->uf($campos['codigo_municipio_ibge']);
+            if (! $uf) {
+                return 'incompleto';
+            }
+            $campos['uf'] = $uf;
+        }
+        $encontrados = Tomador::daEmpresa($empresa)->whereIn('documento', [$documento, \App\Rules\CnpjOuCpfValido::format($documento)])
+            ->lockForUpdate()->limit(2)->get();
+        if ($encontrados->count() > 1) {
+            return 'ambiguo';
+        }
+        $atual = $encontrados->first();
+        if ($atual) {
+            $nota->nfse_tomador_id = $atual->id;
+            if (! $atual->ativo) {
+                return 'inativo';
+            }
+            $novos = [];
+            foreach ($campos as $campo => $valor) {
+                if (blank($atual->$campo)) {
+                    $novos[$campo] = $valor;
+                } elseif (mb_strtolower(trim($atual->$campo)) !== mb_strtolower($valor)) {
+                    $dados['divergencias'][] = $campo;
+                }
+            }
+            if (! empty($dados['divergencias'])) {
+                return 'divergente';
+            }
+            if (! $novos) {
+                return 'vinculado';
+            }
+            $campos = $novos + $atual->only($atual->getFillable());
+        }
+        try {
+            $tomador = $this->preparo->importarTomador($empresa, $atual?->id, $campos + ['ativo' => true], $nota->id);
+        } catch (ValidationException $e) {
+            $dados['divergencias'] = array_keys($e->errors());
+
+            return 'revisar';
+        }
+        $nota->nfse_tomador_id = $tomador->id;
+
+        return $atual ? 'complementado' : 'criado';
+    }
+
+    private function bloquear(Empresa $empresa): void
+    {
+        Empresa::where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+    }
+
+    private function correspondente(Empresa $empresa, array $dados, bool $confirmando = false): ?Servico
+    {
+        $grupo = $this->extrator->grupo($dados);
+        if (! $grupo) {
+            return null;
+        }
+        $candidatos = Servico::daEmpresa($empresa)->where('codigo_tributacao_nacional', $dados['codigo_tributacao_nacional'])
+            ->get()->filter(fn ($s) => $this->extrator->grupo($s->only(array_keys($dados))) === $grupo);
+
+        if ($candidatos->count() > 1) {
+            if (! $confirmando) {
+                return null;
+            }
+            throw ValidationException::withMessages(['servico' => 'Há vários serviços equivalentes. Revise os cadastros existentes.']);
+        }
+
+        return $candidatos->first();
+    }
+
+    public function grupos(Empresa $empresa): Builder
+    {
+        return $this->emitidas($empresa)->whereNotNull('nfse_grupo')->whereNull('nfse_servico_id')
+            ->selectRaw('nfse_grupo, MAX(id) as origem, COUNT(*) as quantidade, MIN(valor_total) as minimo, MAX(valor_total) as maximo')
+            ->groupBy('nfse_grupo')->orderByDesc('quantidade')->orderBy('nfse_grupo');
+    }
+
+    public function sugestao(DocumentoFiscal $nota): array
+    {
+        $s = $nota->nfse_evidencia['servico'];
+
+        return $s + ['nome' => mb_substr($s['descricao'], 0, 100), 'codigo' => 'HIST-'.$nota->id];
+    }
+
+    public function confirmar(Empresa $empresa, int $id, array $edicao): void
+    {
+        DB::transaction(function () use ($empresa, $id, $edicao) {
+            $this->bloquear($empresa);
+            $nota = $this->emitidas($empresa)->whereNull('nfse_servico_id')->whereNotNull('nfse_grupo')
+                ->lockForUpdate()->find($id);
+            if (! $nota) {
+                throw ValidationException::withMessages(['servico' => 'A sugestão mudou. Atualize a lista.']);
+            }
+            $dados = array_replace($this->sugestao($nota), array_intersect_key($edicao, $this->sugestao($nota)));
+            $chaves = $nota->nfse_evidencia['servico'];
+            $identidade = array_intersect_key($dados, $chaves);
+            foreach ($identidade as $valor) {
+                if (! is_string($valor) && $valor !== null) {
+                    throw ValidationException::withMessages(['servico' => 'Revise os campos do serviço.']);
+                }
+            }
+            $servico = $this->correspondente($empresa, $identidade, true);
+            if ($servico && ! $servico->ativo) {
+                throw ValidationException::withMessages(['servico' => 'Serviço inativo. Revise o cadastro antes de vincular.']);
+            }
+            $servico ??= $this->preparo->salvarServico($empresa->id, null, $dados + ['ativo' => true]);
+            $this->emitidas($empresa)->where('nfse_grupo', $nota->nfse_grupo)
+                ->whereNull('nfse_servico_id')->update(['nfse_servico_id' => $servico->id]);
+            app(HistoricoNfse::class)->registrar($empresa, 'vincular_servico', 'nfse_servicos', $servico->id,
+                ['documento_fiscal_id' => $id, 'grupo' => $nota->nfse_grupo]);
+        });
+    }
+}

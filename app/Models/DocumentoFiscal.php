@@ -12,6 +12,8 @@ class DocumentoFiscal extends Model
 
     protected $table = 'documentos_fiscais';
 
+    protected $hidden = ['nfse_evidencia'];
+
     protected $fillable = [
         'empresa_operadora_id',
         'empresa_id',
@@ -60,6 +62,7 @@ class DocumentoFiscal extends Model
     ];
 
     protected $casts = [
+        'nfse_evidencia' => 'encrypted:array',
         'data_emissao' => 'date',
         'data_entrada_saida' => 'date',
         'cancelado_em' => 'datetime',

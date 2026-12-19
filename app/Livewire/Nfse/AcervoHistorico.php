@@ -2,9 +2,16 @@
 
 namespace App\Livewire\Nfse;
 
+use App\Models\AutomacaoExecucao;
+use App\Models\Empresa;
 use App\Models\Nfse\Nota;
 use App\Services\Nfse\AcervoHistoricoNfse;
+use App\Services\Nfse\CadastrosAcervoNfse;
+use App\Services\Nfse\CargaInicialNfse;
 use App\Services\Nfse\EnriquecimentoAcervoNfse;
+use App\Services\Nfse\OnboardingAutomacaoNfse;
+use App\Services\Nfse\PreparacaoNfse;
+use App\Services\Nfse\RetencaoAcervoNfse;
 use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
@@ -40,11 +47,33 @@ class AcervoHistorico extends Component
         $this->resetPage();
     }
 
+    #[Locked]
+    public int $versaoIss = 0;
+
+    public string $escopoIss = 'combinacao';
+
+    public string $decisao = '';
+
+    public string $vigencia = '';
+
+    public function confirmarRetencao(): void
+    {
+        $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
+        $regras = app(RetencaoAcervoNfse::class);
+        $regras->confirmar($empresa, (int) $this->documentoId, $this->escopoIss, $this->decisao, $this->vigencia, $this->versaoIss);
+        $this->versaoIss = $regras->versao($empresa);
+        $this->decisao = '';
+        $this->mensagem = 'Regra de retenção registrada para a vigência selecionada.';
+    }
+
     public function abrirDetalhes(int $id): void
     {
         $acervo = app(AcervoHistoricoNfse::class);
         $nota = $acervo->notas($acervo->empresaSelecionada($this->empresaId))->findOrFail($id);
         $this->documentoId = $nota->id;
+        $this->reset('decisao', 'escopoIss', 'vigencia', 'mensagem');
+        $this->resetValidation();
+        $this->versaoIss = app(RetencaoAcervoNfse::class)->versao($acervo->empresaSelecionada($this->empresaId));
     }
 
     public function fecharDetalhes(): void
@@ -62,6 +91,74 @@ class AcervoHistorico extends Component
         });
     }
 
+    public array $selecionados = [];
+
+    public array $ajustes = [];
+
+    public string $mensagem = '';
+
+    public function editarSugestao(int $id): void
+    {
+        $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
+        $cadastros = app(CadastrosAcervoNfse::class);
+        $nota = $cadastros->emitidas($empresa)->whereNotNull('nfse_grupo')->whereNull('nfse_servico_id')->findOrFail($id);
+        $this->ajustes[$id] = $cadastros->sugestao($nota);
+    }
+
+    public function confirmarServicos(): void
+    {
+        $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
+        $ids = $this->validate(['selecionados' => 'required|array|min:1|max:10', 'selecionados.*' => 'integer|distinct',
+            'ajustes.*' => 'array', 'ajustes.*.*' => 'nullable|string|max:2000'])['selecionados'];
+        DB::transaction(function () use ($empresa, $ids) {
+            foreach ($ids as $id) {
+                app(CadastrosAcervoNfse::class)->confirmar($empresa, (int) $id, $this->ajustes[$id] ?? []);
+            }
+        });
+        $this->mensagem = count($ids).' grupo(s) de serviços vinculado(s).';
+        $this->reset('selecionados', 'ajustes');
+        $this->resetPage('grupos');
+    }
+
+    public function revisar(int $id): void
+    {
+        $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
+        app(CadastrosAcervoNfse::class)->processar($empresa, $id);
+        $this->mensagem = 'Conferência atualizada.';
+    }
+
+    public function analisarAnteriores(): void
+    {
+        $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
+        abort_unless(app(OnboardingAutomacaoNfse::class)->situacao($empresa) === 'configurada', 422);
+        $quantidade = app(CadastrosAcervoNfse::class)->emitidas($empresa)->whereNull('nfse_cadastro')
+            ->update(['nfse_enriquecimento_status' => 'pendente']);
+        app(EnriquecimentoAcervoNfse::class)->tentarDespachar($empresa->empresa_operadora_id);
+        $this->mensagem = "$quantidade XML(s) aguardando reanálise na fila.";
+    }
+
+    public function retomar(): void
+    {
+        $acervo = app(AcervoHistoricoNfse::class);
+        $empresa = $acervo->empresaSelecionada($this->empresaId);
+        abort_unless(app(OnboardingAutomacaoNfse::class)->situacao($empresa) === 'configurada', 422);
+        $falhas = $acervo->notas($empresa)->whereIn('nfse_enriquecimento_status', ['acesso_pendente', 'falha'])
+            ->update(['nfse_enriquecimento_status' => 'pendente', 'nfse_enriquecimento_erro' => null]);
+        $periodos = $this->periodos($empresa)->whereIn('status', ['falha', 'sucesso_parcial'])->update([
+            'status' => 'pendente', 'etapa_atual' => 'aguardando_fila', 'tentativa' => DB::raw('tentativa + 1'),
+            'iniciada_em' => null, 'finalizada_em' => null, 'mensagem_usuario' => 'Aguardando nova consulta.',
+        ]);
+        app(CargaInicialNfse::class)->despachar($empresa->empresa_operadora_id);
+        app(EnriquecimentoAcervoNfse::class)->tentarDespachar($empresa->empresa_operadora_id);
+        $this->mensagem = "$periodos período(s) e $falhas documento(s) devolvidos à fila.";
+    }
+
+    private function periodos(Empresa $empresa)
+    {
+        return AutomacaoExecucao::where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('empresa_id', $empresa->id)->where('gatilho', CargaInicialNfse::GATILHO);
+    }
+
     public function render()
     {
         $acervo = app(AcervoHistoricoNfse::class);
@@ -74,7 +171,9 @@ class AcervoHistorico extends Component
                 ->orWhere('numero', 'like', '%'.$busca.'%')
                 ->orWhere('chave_acesso', 'like', '%'.$busca.'%'));
         }
-        if ($this->filtro === 'pendentes') {
+        if ($this->filtro === 'revisao') {
+            $query->whereIn('nfse_cadastro', ['revisar', 'divergente', 'incompleto', 'inativo', 'ambiguo']);
+        } elseif ($this->filtro === 'pendentes') {
             $query->where(fn ($q) => $q->whereNull('nfse_enriquecimento_status')->orWhereIn('nfse_enriquecimento_status', ['pendente', 'na_fila', 'executando']));
         } elseif (in_array($this->filtro, ['xml_confirmado', 'detalhes_portal', 'acesso_pendente', 'falha'], true)) {
             $query->where('nfse_enriquecimento_status', $this->filtro);
@@ -83,12 +182,27 @@ class AcervoHistorico extends Component
         $centrais = Nota::daEmpresa($empresa)->whereIn('portal->chave', $notas->pluck('chave_acesso')->all())
             ->where('status', 'emitida')->get(['id', 'portal', 'competencia'])->keyBy(fn ($n) => data_get($n->portal, 'chave'));
 
-        return view('livewire.nfse.acervo-historico', [
+        $cadastros = app(CadastrosAcervoNfse::class);
+        $janelas = $this->periodos($empresa)->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim']);
+        $grupos = $cadastros->grupos($empresa)->paginate(10, ['*'], 'grupos');
+        $origens = $cadastros->emitidas($empresa)->whereIn('id', $grupos->pluck('origem'))->get()->keyBy('id');
+        $contagens = $cadastros->emitidas($empresa)->selectRaw('nfse_cadastro, count(*) as total')
+            ->groupBy('nfse_cadastro')->pluck('total', 'nfse_cadastro');
+        $revisar = $contagens->only(['revisar', 'divergente', 'incompleto', 'inativo', 'ambiguo'])->sum();
+        $vinculos = $cadastros->emitidas($empresa)->whereIn('nfse_cadastro', ['criado', 'vinculado', 'complementado'])
+            ->distinct()->count('nfse_tomador_id');
+
+        $detalhe = $this->documentoId ? $acervo->notas($empresa)->findOrFail($this->documentoId) : null;
+
+        return view('livewire.nfse.acervo-historico', compact('janelas', 'grupos', 'origens', 'revisar', 'vinculos', 'contagens') + [
             'notas' => $notas,
             'resumo' => $acervo->resumo($empresa),
             'situacaoAutomacao' => app(\App\Services\Nfse\OnboardingAutomacaoNfse::class)->situacao($empresa),
             'centrais' => $centrais,
-            'detalhe' => $this->documentoId ? $acervo->notas($empresa)->findOrFail($this->documentoId) : null,
+            'detalhe' => $detalhe,
+            'padroes' => $detalhe && $cadastros->emitidas($empresa)->whereKey($detalhe->id)->exists()
+                ? app(RetencaoAcervoNfse::class)->historico($empresa, $detalhe) : [],
+            'podeDefinir' => app(PreparacaoNfse::class)->podeGerenciarPerfis(),
         ]);
     }
 }

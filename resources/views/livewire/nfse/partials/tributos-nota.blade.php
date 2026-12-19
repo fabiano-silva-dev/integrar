@@ -9,6 +9,11 @@
         @endif
     </div>
     <p class="text-sm text-gray-600">Confira os parâmetros recuperados da empresa e do serviço. Retenções e valores específicos dependem desta operação.</p>
+    @if ($retencaoSugerida ?? null)
+        <p class="text-sm text-blue-800">{{ $retencaoSugerida === 'revisar' ? 'Revise a retenção antes de continuar.' : 'Retenção sugerida por regra confirmada no acervo. Confira a operação.' }}</p>
+    @elseif (($retencaoSugerida ?? null) === '0')
+        <p class="text-sm text-blue-800">Sem retenção conforme regra confirmada no acervo. Confira a operação.</p>
+    @endif
     @foreach(\App\Services\Nfse\NotaPortalNfse::ROTULOS_TRIBUTARIOS as $campo => $rotulo)
         @error('nota.tributacao.'.$campo)<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
     @endforeach

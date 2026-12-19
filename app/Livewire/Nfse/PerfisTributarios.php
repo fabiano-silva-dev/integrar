@@ -90,7 +90,8 @@ class PerfisTributarios extends Component
         }
         if ($servicoFixoId !== null) {
             abort_unless($empresaEsperadaId && $this->empresaId === $empresaEsperadaId, 403);
-            $this->servicoFixoId = Servico::daEmpresa($this->empresa())->findOrFail($servicoFixoId)->id;
+            abort_unless(Servico::daEmpresa($this->empresa())->whereKey($servicoFixoId)->exists(), 404);
+            $this->servicoFixoId = $servicoFixoId;
             $this->servicoId = (string) $this->servicoFixoId;
             if (Servico::daEmpresa($this->empresa())->whereKey($this->servicoFixoId)->where('ativo', true)->exists()) {
                 $this->abrirConfiguracaoAtual();

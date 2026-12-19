@@ -1,4 +1,5 @@
 <div class="mt-5 space-y-4">
+    @include('livewire.nfse.partials.onboarding-acervo')
     <div class="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
         @foreach (['total' => 'Notas únicas', 'xml' => 'XML conferidos', 'detalhes' => 'Detalhes parciais', 'pendentes' => 'A preparar', 'acesso' => 'Pendência de acesso', 'falhas' => 'Falhas'] as $campo => $titulo)
             <div class="rounded-lg border border-gray-200 p-3">
@@ -14,7 +15,7 @@
     <div class="flex flex-wrap gap-3 items-end">
         <label class="text-sm text-gray-700">Pesquisar<input type="search" wire:model.live.debounce.400ms="busca" maxlength="100" placeholder="Tomador, documento, número ou chave" class="block w-80 max-w-full rounded-lg border-gray-300 text-sm"></label>
         <label class="text-sm text-gray-700">Enriquecimento<select wire:model.live="filtro" class="block rounded-lg border-gray-300 text-sm">
-            @foreach (['todos'=>'Todos', 'xml_confirmado'=>'XML conferido', 'detalhes_portal'=>'Detalhes parciais', 'pendentes'=>'A preparar', 'acesso_pendente'=>'Pendência de acesso', 'falha'=>'Falha'] as $valor => $label)
+            @foreach (['todos'=>'Todos', 'revisao'=>'Revisar tomador', 'xml_confirmado'=>'XML conferido', 'detalhes_portal'=>'Detalhes parciais', 'pendentes'=>'A preparar', 'acesso_pendente'=>'Pendência de acesso', 'falha'=>'Falha'] as $valor => $label)
                 <option value="{{ $valor }}">{{ $label }}</option>
             @endforeach
         </select></label>
@@ -48,6 +49,12 @@
                             @if ($nota->nfse_xml_validacao === 'confirmado' && $nota->temXmlPersistido())
                                 <a class="block text-blue-700 hover:underline" href="{{ route('nfse.acervo.xml', ['empresa'=>$empresaId,'documento'=>$nota->id]) }}">Baixar XML</a>
                             @endif
+                            @if ($nota->nfse_enriquecimento_status === 'xml_confirmado' && $nota->situacao === 'P100_GERADA' && !$nota->cancelado_em)
+                                <p>Tomador {{ $nota->nfse_cadastro ?: 'aguardando análise' }}</p>
+                                @if (!in_array($nota->nfse_cadastro, ['criado','complementado','vinculado']))
+                                    <button type="button" wire:click="revisar({{ $nota->id }})" class="text-blue-700 underline">Reanalisar XML</button>
+                                @endif
+                            @endif
                             @if (!$nota->nfse_enriquecimento_status && $situacaoAutomacao === 'configurada')
                                 <button type="button" wire:click="preparar({{ $nota->id }})" wire:loading.attr="disabled" class="block text-blue-700 hover:underline">Preparar</button>
                             @endif
@@ -64,6 +71,61 @@
         <section class="rounded-lg border border-gray-300 bg-gray-50 p-4 space-y-3">
             <div class="flex items-center justify-between"><h2 class="font-semibold">Detalhes da nota {{ $detalhe->numero }}</h2><button type="button" wire:click="fecharDetalhes" class="text-sm text-blue-700">Fechar</button></div>
             <p class="text-sm break-all">Chave: {{ $detalhe->chave_acesso }}</p>
+            @if ($evidencia = $detalhe->nfse_evidencia)
+                <h3 class="font-medium">Tomador no XML de {{ $detalhe->data_emissao?->format('d/m/Y') }}</h3>
+                <dl class="grid gap-2 md:grid-cols-3 text-sm">
+                    @foreach ($evidencia['tomador'] as $campo => $valor)
+                        @if (filled($valor))
+                            <div class="break-words"><dt class="text-gray-600">{{ ucfirst(str_replace('_',' ',$campo)) }}</dt><dd>{{ $valor }}</dd></div>
+                        @endif
+                    @endforeach
+                </dl>
+                @if (!empty($evidencia['divergencias']))
+                    <p class="text-amber-900">Confira no cadastro os campos {{ implode(', ', $evidencia['divergencias']) }}. Os valores existentes foram preservados.</p>
+                @endif
+                <h3 class="font-medium">ISS observado nesta nota</h3>
+                <p>{{ $evidencia['servico']['descricao'] }} · {{ ['1'=>'Sem retenção','2'=>'Retido pelo tomador','3'=>'Retido pelo intermediário'][$evidencia['iss']['retencao']] ?? 'Retenção não identificada' }} · Alíquota {{ isset($evidencia['iss']['aliquota']) ? $evidencia['iss']['aliquota'].'%' : 'não informada' }} · Município {{ $evidencia['iss']['municipio'] ?: 'não informado' }}</p>
+                <p class="text-sm text-gray-600">Dados históricos para conferência. O histórico por si só não altera as regras fiscais.</p>
+                @if ($padroes)
+                    <h3 class="font-medium">Mesmo tomador, serviço e contexto fiscal</h3>
+                    @foreach ($padroes as $padrao => $exemplo)
+                        <p>{{ $padrao }} · {{ $exemplo['total'] }} nota(s)
+                            <button type="button" class="text-blue-700 underline" wire:click="abrirDetalhes({{ $exemplo['id'] }})">Nota {{ $exemplo['numero'] }} de {{ $exemplo['data'] }}</button>
+                        </p>
+                    @endforeach
+                    @if (count($padroes) > 1)
+                        <p class="text-amber-900">Há tratamentos diferentes neste histórico. Confira as origens e a vigência antes de definir uma regra.</p>
+                    @endif
+                    @if ($podeDefinir && in_array($detalhe->nfse_cadastro, ['criado','vinculado','complementado']))
+                        <div class="rounded-lg bg-white p-4 space-y-3 text-sm" wire:key="regra-{{ $detalhe->id }}">
+                            <h4 class="font-semibold">Definir retenção para novas notas neste município</h4>
+                            <p>Apenas a retenção será sugerida. Alíquotas e valores continuam sujeitos à conferência da operação.</p>
+                            <div class="grid gap-3 md:grid-cols-3">
+                                <label>Aplicar a<select wire:model.live="escopoIss" class="block w-full rounded-md border-gray-300 text-sm">
+                                    <option value="combinacao">Este tomador e este serviço</option>
+                                    <option value="tomador">Todos os serviços deste tomador</option>
+                                    <option value="servico">Todos os tomadores deste serviço</option>
+                                    <option value="empresa">Toda a prestadora</option>
+                                </select></label>
+                                <label>Retenção<select wire:model="decisao" class="block w-full rounded-md border-gray-300 text-sm">
+                                    <option value="">Escolha após revisar</option>
+                                    @foreach (\App\Services\Nfse\RetencaoAcervoNfse::OPCOES as $valor => $nome)
+                                        <option value="{{ $valor }}">{{ $nome }}</option>
+                                    @endforeach
+                                </select></label>
+                                <label>Válida a partir de<input type="date" wire:model="vigencia" class="block w-full rounded-md border-gray-300 text-sm"></label>
+                            </div>
+                            @if ($escopoIss !== 'combinacao')
+                                <p class="text-amber-900">Esta escolha alcança outras operações. Regras mais específicas continuam prioritárias.</p>
+                            @endif
+                            @if ($errors->any())<p role="alert" class="text-red-700">{{ $errors->first() }}</p>@endif
+                            <button type="button" class="rounded-md bg-blue-700 px-4 py-2 text-white" wire:click="confirmarRetencao" wire:loading.attr="disabled" wire:confirm="Confirma o alcance, a retenção e a data de início selecionados?">Confirmar regra</button>
+                            @if ($mensagem)<p role="status">{{ $mensagem }}</p>@endif
+                        </div>
+                    @endif
+                @endif
+
+            @endif
             @if ($detalhe->nfse_detalhes_portal)
                 <p class="text-sm text-gray-600">Visualização do portal, informações parciais obtidas em {{ data_get($detalhe->nfse_detalhes_portal, 'consultado_em') }}.</p>
                 @foreach (data_get($detalhe->nfse_detalhes_portal, 'secoes', []) as $secao)

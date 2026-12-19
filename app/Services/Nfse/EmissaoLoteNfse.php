@@ -95,6 +95,9 @@ class EmissaoLoteNfse
             }
             $proxima = $this->proxima($execucao);
             if ($proxima === null) {
+                if (collect($itens)->contains('status', 'incerta') && $lote->status === 'com_pendencias') {
+                    $this->falhar('Nenhuma nota disponível para reenvio. Confira as emissões incertas diretamente no portal.');
+                }
                 $execucao['fim'] = now()->toDateTimeString();
                 $lote->update(['status' => 'com_pendencias', 'emissao' => $execucao]);
                 return;

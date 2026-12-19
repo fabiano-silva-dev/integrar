@@ -130,6 +130,7 @@ class EnriquecimentoAcervoNfse
             $xml = $verificador->ler($empresa, $nota);
             if ($xml !== null && $this->verificar($empresa, $nota, $xml)) {
                 $this->concluir($nota, 'xml_confirmado');
+                app(CadastrosAcervoNfse::class)->processar($empresa, $nota->id);
 
                 return;
             }
@@ -142,13 +143,15 @@ class EnriquecimentoAcervoNfse
                     $xmls->baixar($nota);
                     $nota->refresh();
                     $baixado = $verificador->ler($empresa, $nota);
-                    if ($baixado !== null && $this->verificar($empresa, $nota, $baixado)) {
-                        $this->concluir($nota, 'xml_confirmado');
-
-                        return;
-                    }
                 } catch (\Throwable) {
                     // A visualização autenticada pode fornecer detalhes sem fornecer o XML.
+                    $baixado = null;
+                }
+                if ($baixado !== null && $this->verificar($empresa, $nota, $baixado)) {
+                    $this->concluir($nota, 'xml_confirmado');
+                    app(CadastrosAcervoNfse::class)->processar($empresa, $nota->id);
+
+                    return;
                 }
             }
             $representante = str_ends_with($entrada['mode'], '_representante');

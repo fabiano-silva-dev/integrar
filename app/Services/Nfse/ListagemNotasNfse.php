@@ -59,14 +59,14 @@ class ListagemNotasNfse
 
         $indicadores = (clone $query)->selectRaw("$categoria AS categoria_listagem, COUNT(*) AS quantidade, SUM(valor) AS valor_total")
             ->groupBy('categoria_listagem')->toBase()->get()->keyBy('categoria_listagem');
-        $resumo = ['total' => (int) $indicadores->sum('quantidade'), 'valor' => $indicadores->sum('valor_total')];
+        $resumo = ['total' => (int) $indicadores->sum('quantidade'), 'valor' => round($indicadores->sum('valor_total'), 2)];
         foreach (self::SITUACOES as $codigo => $rotulo) {
             $resumo[$codigo] = (int) ($indicadores->get($codigo)?->quantidade ?? 0);
         }
         $resumo['valor_emitido'] = $indicadores->get('emitidas')?->valor_total ?? 0;
         $abertas = $indicadores->only(['rascunhos', 'lotes', 'pendencias', 'processamento']);
         $resumo['a_emitir'] = (int) $abertas->sum('quantidade');
-        $resumo['valor_a_emitir'] = $abertas->sum('valor_total');
+        $resumo['valor_a_emitir'] = round($abertas->sum('valor_total'), 2);
 
         $busca = trim(mb_substr($busca, 0, 100));
         if ($busca !== '') {

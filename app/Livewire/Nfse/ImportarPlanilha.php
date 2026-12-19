@@ -849,9 +849,7 @@ class ImportarPlanilha extends Component
                 if ($this->confirmarEndereco) {
                     $e['aviso'] = '';
                 } elseif (array_intersect_key($manual, array_flip(['cep', 'municipio', 'uf', 'codigo_municipio_ibge']))) {
-                    $e['aviso'] = filled($e['codigo_municipio_ibge'])
-                        ? 'Confira se o CEP corresponde ao município informado.'
-                        : 'CEP ou município alterado. Consulte o CEP ou confirme os dados revisados.';
+                    $e['aviso'] = 'CEP ou município alterado. Consulte o CEP ou confirme os dados revisados.';
                 }
                 $this->enderecosProcessados[$linha] = true;
             } else {

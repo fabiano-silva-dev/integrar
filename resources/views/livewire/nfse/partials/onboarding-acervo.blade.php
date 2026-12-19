@@ -1,0 +1,88 @@
+@php
+    $total = $janelas->count();
+    $prontas = $janelas->where('status','sucesso')->count();
+    $erros = $janelas->whereIn('status',['falha','sucesso_parcial'])->count();
+    $emCurso = $situacaoAutomacao === 'configurada' && ($janelas->whereIn('status',['na_fila','executando'])->isNotEmpty() || ($total > $prontas && !$erros) || $resumo['pendentes']);
+@endphp
+<section class="rounded-xl border border-gray-200 bg-white p-5 space-y-4" @if($emCurso && !$ajustes && !$selecionados) wire:poll.visible.15s @endif>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-lg font-semibold text-gray-900">Preparação da empresa</h2>
+        <span class="text-sm text-gray-600">Automação {{ $situacaoAutomacao }}</span>
+    </div>
+    <div class="grid gap-5 md:grid-cols-3 text-sm">
+        <div>
+            <h3 class="font-medium">1. Consulta dos seis meses</h3>
+            @if ($total)
+                <p class="mt-1">{{ $prontas }} de {{ $total }} períodos completos</p>
+                <progress class="w-full accent-blue-700" value="{{ $prontas }}" max="{{ $total }}">{{ $prontas }}/{{ $total }}</progress>
+                <details class="mt-1"><summary class="cursor-pointer text-blue-700">Conferir períodos</summary>
+                    @foreach ($janelas as $janela)
+                        <p class="py-1">{{ $janela->periodo_inicio?->format('d/m/Y') }} a {{ $janela->periodo_fim?->format('d/m/Y') }} · {{ str_replace('_',' ', $janela->status) }}</p>
+                    @endforeach
+                </details>
+            @else
+                <p class="mt-1 text-gray-600">Carga inicial ainda não registrada.</p>
+            @endif
+        </div>
+        <div>
+            <h3 class="font-medium">2. Documentos do acervo</h3>
+            <p class="mt-1">{{ $resumo['xml'] }} de {{ $resumo['total'] }} com XML conferido</p>
+            @if ($resumo['total'])
+                <progress class="w-full accent-blue-700" value="{{ $resumo['xml'] }}" max="{{ $resumo['total'] }}"></progress>
+            @endif
+            <p class="text-gray-600">Detalhes parciais ficam fora do cadastro automático.</p>
+        </div>
+        <div>
+            <h3 class="font-medium">3. Cadastros</h3>
+            <p class="mt-1">{{ $vinculos }} tomadores vinculados · {{ $grupos->total() }} sugestões de serviço</p>
+            @if ($revisar)
+                <button type="button" class="text-amber-800 underline" wire:click="$set('filtro','revisao')">Revisar tomadores de {{ $revisar }} nota(s)</button>
+            @endif
+            @if ($contagens->get(''))
+                <p>{{ $contagens->get('') }} XML(s) aguardando análise cadastral.</p>
+                @if ($situacaoAutomacao === 'configurada')
+                    <button type="button" class="text-blue-700 underline" wire:click="analisarAnteriores" wire:loading.attr="disabled">Analisar XMLs anteriores</button>
+                @endif
+            @endif
+        </div>
+    </div>
+    @if ($erros || $resumo['falhas'] || $resumo['acesso'])
+        <div class="bg-amber-50 text-amber-900 rounded-lg p-3 text-sm">
+            {{ $erros }} período(s) incompleto(s) e {{ $resumo['falhas'] + $resumo['acesso'] }} documento(s) com falha ou acesso pendente.
+            @if ($situacaoAutomacao === 'configurada')
+                <button type="button" wire:click="retomar" wire:loading.attr="disabled" class="font-semibold underline">Tentar novamente após corrigir o acesso</button>
+            @endif
+        </div>
+    @endif
+    @if ($mensagem)<p role="status" class="text-sm text-blue-800">{{ $mensagem }}</p>@endif
+</section>
+@if ($grupos->total())
+<section class="rounded-xl border border-gray-200 bg-white p-5 space-y-3 text-sm">
+    <h2 class="text-lg font-semibold">Serviços identificados</h2>
+    <p>Confira os códigos e a descrição antes de confirmar. O valor histórico não será definido como preço padrão.</p>
+    @foreach ($grupos as $grupo)
+        @php($origem = $origens->get($grupo->origem))
+        @continue(!$origem)
+        @php($s = $origem->nfse_evidencia['servico'])
+        <div wire:key="sugestao-{{ $origem->id }}" class="border-t pt-3 space-y-2">
+            <label class="flex gap-3 items-start">
+                <input type="checkbox" wire:model.live="selecionados" value="{{ $origem->id }}" class="rounded border-gray-300">
+                <span class="font-semibold break-words">{{ $s['codigo_tributacao_nacional'] }} · {{ $s['descricao'] }}</span>
+            </label>
+            <p class="text-gray-600">{{ $grupo->quantidade }} nota(s) · R$ {{ number_format($grupo->minimo,2,',','.') }} a R$ {{ number_format($grupo->maximo,2,',','.') }} · Municipal {{ $s['codigo_tributacao_municipal'] ?: 'não informado' }} · NBS {{ $s['nbs'] ?: 'não informada' }}</p>
+            <button type="button" wire:click="abrirDetalhes({{ $origem->id }})" class="text-blue-700 underline">Ver nota {{ $origem->numero }}</button>
+            <button type="button" wire:click="editarSugestao({{ $origem->id }})" class="ml-3 text-blue-700 underline">Ajustar cadastro</button>
+            @if (isset($ajustes[$origem->id]))
+                <div class="grid gap-3 md:grid-cols-3">
+                    @foreach (['codigo'=>'Código interno','nome'=>'Nome','codigo_tributacao_nacional'=>'Código nacional','codigo_tributacao_municipal'=>'Código municipal','nbs'=>'NBS','descricao'=>'Descrição'] as $campo => $rotulo)
+                        <label>{{ $rotulo }}<input wire:model="ajustes.{{ $origem->id }}.{{ $campo }}" class="block w-full rounded-md border-gray-300 text-sm"></label>
+                    @endforeach
+                </div>
+            @endif
+        </div>
+    @endforeach
+    @if ($errors->any())<p role="alert" class="text-red-700">{{ $errors->first() }}</p>@endif
+    <button type="button" wire:click="confirmarServicos" wire:loading.attr="disabled" @disabled(!$selecionados) class="rounded-lg bg-blue-700 text-white px-4 py-2 disabled:opacity-50">Confirmar selecionados ({{ count($selecionados) }})</button>
+    {{ $grupos->links() }}
+</section>
+@endif

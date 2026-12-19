@@ -52,16 +52,13 @@ class AnaliseFiscalService
         $tipoListagemExpr = $this->expressaoTipoListagem();
         $tipoListagem = self::normalizarTipoListagem($tipoListagem);
 
-        $query = DocumentoFiscal::query()
+        $base = DocumentoFiscal::query()
             ->select([
                 'documentos_fiscais.empresa_id',
                 'documentos_fiscais.portal_integracao_id',
                 DB::raw("{$competenciaExpr} as competencia"),
                 DB::raw("{$tipoListagemExpr} as tipo_listagem"),
-                DB::raw('COUNT(*) as quantidade_documentos'),
-                DB::raw('COALESCE(SUM(documentos_fiscais.valor_total), 0) as valor_total'),
-                DB::raw('MAX(documentos_fiscais.updated_at) as atualizado_em'),
-                DB::raw('MAX(documentos_fiscais.tipo_documento) as tipo_documento_amostra'),
+                'documentos_fiscais.valor_total', 'documentos_fiscais.updated_at', 'documentos_fiscais.tipo_documento',
             ])
             ->whereNotNull('documentos_fiscais.portal_integracao_id')
             ->whereRaw("{$competenciaExpr} IS NOT NULL")
@@ -74,14 +71,15 @@ class AnaliseFiscalService
             ->when(
                 $tipoListagem !== null,
                 fn (Builder $q) => $q->whereRaw("{$tipoListagemExpr} = ?", [$tipoListagem])
-            )
-            ->groupBy([
-                'documentos_fiscais.empresa_id',
-                'documentos_fiscais.portal_integracao_id',
-                DB::raw($competenciaExpr),
-                DB::raw($tipoListagemExpr),
-            ])
-            ->orderByDesc(DB::raw('MAX(documentos_fiscais.updated_at)'));
+            );
+
+        // Agrupe os valores calculados sem depender da resolução de aliases pelo banco.
+        $query = DB::query()->fromSub($base->toBase(), 'documentos')
+            ->select(['empresa_id', 'portal_integracao_id', 'competencia', 'tipo_listagem'])
+            ->selectRaw('COUNT(*) as quantidade_documentos, COALESCE(SUM(valor_total), 0) as valor_total')
+            ->selectRaw('MAX(updated_at) as atualizado_em, MAX(tipo_documento) as tipo_documento_amostra')
+            ->groupBy('empresa_id', 'portal_integracao_id', 'competencia', 'tipo_listagem')
+            ->orderByDesc('atualizado_em');
 
         /** @var LengthAwarePaginator<int, object> $paginator */
         $paginator = $query->paginate($perPage, ['*'], $pageName);

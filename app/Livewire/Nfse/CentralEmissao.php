@@ -807,6 +807,7 @@ class CentralEmissao extends Component
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         $tomador = Tomador::daEmpresa($this->empresa())->where('ativo', true)->findOrFail((int) $id);
         $this->nota['tomador_id'] = $tomador->id;
+        $this->sugerirRetencao();
         $this->buscaTomador = '';
     }
 
@@ -814,6 +815,7 @@ class CentralEmissao extends Component
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         $this->nota['tomador_id'] = '';
+        $this->sugerirRetencao();
         $this->buscaTomador = '';
     }
 
@@ -826,6 +828,7 @@ class CentralEmissao extends Component
 
     public function limparServicoNota(): void
     {
+        $this->retencaoSugerida = null;
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         $this->nota['servico_id'] = '';
         $this->nota['tributacao'] = $this->tributacaoVazia();
@@ -910,6 +913,7 @@ class CentralEmissao extends Component
 
     public function novaNota(): void
     {
+        $this->retencaoSugerida = null;
         $empresa = $this->empresa();
         abort_unless($this->aba === 'notas' && Configuracao::daEmpresa($empresa)->value('habilitado_preparo'), 422);
         $this->voltarListagem();
@@ -938,6 +942,45 @@ class CentralEmissao extends Component
         ]);
     }
 
+    #[Locked]
+    public ?string $retencaoSugerida = null;
+
+    private function resolverRetencao(): ?string
+    {
+        return app(\App\Services\Nfse\RetencaoAcervoNfse::class)->resolver(
+            $this->empresa(), (int) ($this->nota['tomador_id'] ?? 0), (int) ($this->nota['servico_id'] ?? 0),
+            (string) ($this->nota['competencia'] ?? ''), (string) ($this->nota['tributacao']['municipio_prestacao'] ?? '')
+        );
+    }
+
+    private function sugerirRetencao(): void
+    {
+        if (empty($this->nota['servico_id'])) {
+            $this->retencaoSugerida = null;
+
+            return;
+        }
+        $anterior = $this->retencaoSugerida;
+        $this->retencaoSugerida = $this->resolverRetencao();
+        if ($this->retencaoSugerida !== null) {
+            $this->nota['tributacao']['iss_retido'] = $this->retencaoSugerida === 'revisar' ? '' : $this->retencaoSugerida;
+        } elseif ($anterior !== null) {
+            $this->nota['tributacao']['iss_retido'] = '';
+        }
+    }
+
+    public function updatedNotaTributacaoMunicipioPrestacao(): void
+    {
+        if ($this->formularioAberto && ! $this->resumoNota) {
+            $this->sugerirRetencao();
+        }
+    }
+
+    public function updatedNotaTributacaoIssRetido(): void
+    {
+        $this->retencaoSugerida = null;
+    }
+
     public function aplicarPerfilNota(): void
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas' && ! $this->resumoNota, 422);
@@ -945,6 +988,8 @@ class CentralEmissao extends Component
         $this->nota['tributacao'] = array_replace($this->tributacaoVazia(), filled($this->nota['servico_id'] ?? null)
             ? app(PerfisTributariosNfse::class)->dadosParaNota($empresa, (int) $this->nota['servico_id'], (string) ($this->nota['competencia'] ?? ''))
             : []);
+        $this->retencaoSugerida = null;
+        $this->sugerirRetencao();
         $this->resetValidation();
     }
 
@@ -1007,6 +1052,9 @@ class CentralEmissao extends Component
                 $this->nota['tributacao'] = app(PerfisTributariosNfse::class)->completarMunicipioNota(
                     $empresa, (int) $this->nota['servico_id'], (string) $this->nota['competencia'], $this->nota['tributacao'] ?? []
                 );
+            }
+            if ($this->retencaoSugerida !== null && $this->retencaoSugerida !== $this->resolverRetencao()) {
+                throw ValidationException::withMessages(['nota.tributacao.iss_retido' => 'O contexto da retenção mudou. Recarregue o perfil ou indique a retenção desta nota.']);
             }
             if ($conferir && $preparo->podeEmitir()) {
                 $tributacao = $portal->validarTributacao($this->nota['tributacao'] ?? [], true);
@@ -1075,6 +1123,7 @@ class CentralEmissao extends Component
 
     private function carregarNota(Nota $registro): void
     {
+        $this->retencaoSugerida = null;
         $this->notaId = $registro->id;
         $this->notaVersao = (int) $registro->versao;
         $this->intencao = $registro->intencao;

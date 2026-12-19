@@ -186,8 +186,10 @@ class ImportadorExtratoNfseService
                     || $existente->cnpj_destinatario !== $payload['cnpj_destinatario']
                     || $existente->cnpj_emitente !== $payload['cnpj_emitente']) {
                     $existente->fill($payload);
-                    if ($existente->nfse_xml_validacao !== null && $existente->isDirty(['competencia', 'valor_total', 'cnpj_emitente', 'cnpj_destinatario', 'entrada_saida'])) {
+                    if ($existente->nfse_xml_validacao !== null && $existente->isDirty(['competencia', 'valor_total', 'cnpj_emitente', 'cnpj_destinatario', 'entrada_saida', 'situacao', 'cancelado_em'])) {
                         $existente->nfse_xml_validacao = null;
+                        $existente->nfse_grupo = $existente->nfse_cadastro = $existente->nfse_evidencia = null;
+                        $existente->nfse_servico_id = $existente->nfse_tomador_id = null;
                         if (! in_array($existente->nfse_enriquecimento_status, ['na_fila', 'executando'], true)) {
                             $existente->nfse_enriquecimento_status = null;
                         }

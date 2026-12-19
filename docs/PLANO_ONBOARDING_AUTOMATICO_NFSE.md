@@ -1,12 +1,25 @@
 # IntegraExpert | Onboarding automático da Central de NFS-e
 
-**Versão:** 1.3
+**Versão:** 1.4
 
 **Data:** 18/12/2026  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch de referência:** `master`  
-**Código consultado:** `429d6af08cc401a7958984ca8eb41179431c6941`  
-**Situação:** implementação iniciada em branch isolada, sem alterações na master ou em produção. Provisionamento e carga histórica aprovados nos testes específicos automatizados (PHP/MySQL e Chromium com portal simulado). Homologação integrada e portal real pendentes; não liberado para produção.
+**Base desta etapa** `master` em `5b0e9bf`. O provisionamento, a carga de seis meses e o acervo já estavam publicados. Esta etapa acrescenta o acompanhamento, os cadastros derivados de XML e a revisão de retenção. Homologação real pendente.
+
+### Roteiro de validação local
+
+1. Aplique as migrations, gere os assets com `npm run build` e reinicie o consumidor da fila `automacoes`. Mantenha o agendador ativo. Utilize uma base de teste, sem enviar notas.
+2. Selecione a empresa e abra **Central de NFS-e > Acervo**. Confira os períodos consultados, inclusive os vazios. O segundo indicador conta XMLs de todo o acervo da empresa. As duas contagens têm denominadores diferentes.
+3. Para XMLs confirmados antes da atualização, use **Analisar XMLs anteriores** com a automação ativa. Novas notas entram pelo fluxo de enriquecimento. Só XML conferido de saída com situação `P100_GERADA` e sem cancelamento alimenta os cadastros. A visualização parcial do portal serve para consulta.
+4. Confira CPF/CNPJ, nome, campos preenchidos e origem. Compare notas repetidas e divergentes. Corrija o tomador manualmente, se necessário, e use **Reanalisar XML**. Um cadastro inativo deve permanecer inativo. O responsável pelo acesso precisa permanecer autorizado no escritório. Se o usuário não tiver vínculo direto com o escritório, o cadastro automático fica para revisão.
+5. Em **Serviços identificados**, confira a descrição, códigos e faixa de valores. Edite os campos desejados e selecione até dez sugestões. A confirmação reutiliza os validadores do cadastro. Um erro invalida todo o lote selecionado. O preço padrão não é inferido.
+6. Em **Detalhes**, compare o ISS observado para o mesmo tomador, serviço e contexto. Um administrador pode confirmar escopo, retenção e início de vigência. O município da prestação limita a regra. Confira a aplicação em um rascunho, a exceção por combinação, a herança, o conflito entre serviço e tomador e a preservação de ajuste explícito. A alíquota histórica é informativa. As restrições do canal de emissão permanecem em vigor.
+7. Teste a troca de empresa e a retomada de falhas após corrigir o acesso. Verifique cancelamentos e substituições em nova consulta. A atualização do acervo não desfaz cadastros já criados.
+
+**Validação em 18/12/2026**. PHP 8.4, MariaDB 11.8 em banco isolado, migrations, build Vite e PHPUnit com filtro `Nfse|NFSe`. Foram aprovados 393 testes com 4.763 asserções. O ambiente bloqueou HTTP externo, com proteção temporária contra chamadas sem simulação. Os testes de cadastro usaram XML sintético com verificação simulada. O consumidor de teste da fila foi reiniciado com a fila vazia. Não houve transmissão fiscal, teste em navegador ou implantação em produção nesta etapa.
+
+**Pontos em aberto** incluem validar senha, certificado e representação no portal, compatibilidade em telas menores, concorrência em escala e agenda recorrente. O histórico de ISS aparece nos detalhes da nota. A edição direta das regras em cada cadastro, a revisão conjunta de todo o escritório e a sugestão de recorrências ficam fora desta entrega.
 
 ## 1. Objetivo
 
@@ -463,10 +476,10 @@ Cada fase pode ser desenvolvida, revisada, testada e liberada separadamente, mas
 
 ### Fase 3 | XML e histórico disponível na Central
 
-- [ ] Reutilizar pipeline de XML da Central e Automação Fiscal.
+- [x] Reutilizar pipeline de XML da Central e Automação Fiscal.
 - [ ] Confirmar possibilidade de obter detalhes por senha e por certificado, sem prometer cobertura não suportada.
-- [ ] Acionar enriquecimento assíncrono após cada importação.
-- [ ] Expor acervo histórico na Central com origem clara, sem converter em rascunho ou emitir nota.
+- [x] Acionar enriquecimento assíncrono após cada importação.
+- [x] Expor acervo histórico na Central com origem clara, sem converter em rascunho ou emitir nota.
 - [ ] Consolidar notas únicas, quantidade de XML válidos e pendências por tipo.
 - [ ] Garantir que cancelamentos/substituições posteriores atualizem a situação do acervo.
 
@@ -475,25 +488,25 @@ Cada fase pode ser desenvolvida, revisada, testada e liberada separadamente, mas
 ### Fase 4 | Tomadores, serviços e padrões tributários (primeira versão)
 
 - [ ] Extrair campos fiscais e dados cadastrais dos detalhes/XML disponíveis.
-- [ ] Cadastrar automaticamente tomadores elegíveis e deduplicar pelo documento normalizado no escopo da empresa.
-- [ ] Complementar campos vazios com evidência consistente; criar pendência para dados divergentes ou incompletos.
+- [x] Cadastrar automaticamente tomadores elegíveis e deduplicar pelo documento normalizado no escopo da empresa.
+- [x] Complementar campos vazios com evidência consistente; criar pendência para dados divergentes ou incompletos.
 - [ ] Identificar retenção do ISS, responsável, alíquota e demais elementos explícitos por combinação tomador, serviço e contexto.
 - [ ] Implementar prévia e confirmação das regras tributárias da prestadora, serviço, tomador e combinação; reutilizar/estender perfis existentes com vigência, herança, precedência e tratamento de conflitos definidos.
 - [ ] Pré-preencher a futura preparação de nota apenas com regra confirmada, compatível e vigente; não emitir automaticamente.
-- [ ] Agrupar serviços com critérios conservadores e rastreáveis.
-- [ ] Comparar com os serviços já cadastrados.
+- [x] Agrupar serviços com critérios conservadores e rastreáveis.
+- [x] Comparar com os serviços já cadastrados.
 - [ ] Implementar ação e prévia no cadastro de serviços da Central.
-- [ ] Permitir selecionar, ajustar e confirmar sugestões individuais ou múltiplas.
-- [ ] Validar os campos usando a rotina de cadastro e catálogo existentes.
+- [x] Permitir selecionar, ajustar e confirmar sugestões individuais ou múltiplas.
+- [x] Validar os campos usando a rotina de cadastro e catálogo existentes.
 - [ ] Atualizar sugestões sem duplicação após novas consultas.
 
 **Critério de aceite:** tomador elegível de uma nota importada é cadastrado automaticamente, sem duplicação; o usuário consegue cadastrar um serviço e revisar/confirmar a retenção no contexto previsto. Duas operações do mesmo tomador com retenções diferentes não são tratadas como uma única regra global.
 
 ### Fase 5 | Acompanhamento, recuperação e agenda definitiva
 
-- [ ] Exibir progresso e ações de retomada na Central.
+- [x] Exibir progresso e ações de retomada na Central.
 - [ ] Unificar visão das execuções na rotina de automações fiscais.
-- [ ] Evidenciar diferenças entre listagem completa e enriquecimento parcial.
+- [x] Evidenciar diferenças entre listagem completa e enriquecimento parcial.
 - [ ] Tratar credencial expirada, acesso revogado, falha temporária, timeout, portal que exige intervenção e fila indisponível.
 - [ ] Confirmar manutenção regular do mês atual/anterior sem conflito com carga inicial.
 - [ ] Homologar experiência desktop/mobile, troca de empresa e navegação durante execução.

@@ -76,7 +76,23 @@ class PreparacaoNfse
 
     public function salvarTomador(int $empresaId, ?int $id, array $dados): Tomador
     {
-        $empresa = $this->empresa($empresaId);
+        return $this->gravarTomador($this->empresa($empresaId), $id, $dados);
+    }
+
+    public function importarTomador(Empresa $empresa, ?int $id, array $dados, int $origem): Tomador
+    {
+        $acesso = \App\Models\Nfse\AcessoEmissao::daEmpresa($empresa)->lockForUpdate()->first();
+        $autor = $acesso ? \App\Models\User::where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->lockForUpdate()->find($acesso->usuario_id) : null;
+        if (! $autor?->podeAcessarSistema() || ! in_array($autor->role, ['operador', 'gerente', 'admin', 'super_admin'], true)) {
+            throw ValidationException::withMessages(['acesso' => 'Revisar autorização do responsável pelo acesso.']);
+        }
+
+        return $this->gravarTomador($empresa, $id, $dados, $origem, $autor->id);
+    }
+
+    private function gravarTomador(Empresa $empresa, ?int $id, array $dados, ?int $origem = null, ?int $autor = null): Tomador
+    {
         $dados['documento'] = preg_replace('/[.\/\-\s]/', '', (string) ($dados['documento'] ?? ''));
         $codigoExterno = trim((string) ($dados['codigo_externo'] ?? ''));
         $dados['codigo_externo'] = $codigoExterno === '' ? null : $codigoExterno;
@@ -84,7 +100,7 @@ class PreparacaoNfse
         $dados['cep'] = preg_replace('/\D/', '', (string) ($dados['cep'] ?? '')) ?: null;
         $dados['uf'] = strtoupper(trim((string) ($dados['uf'] ?? ''))) ?: null;
 
-        return DB::transaction(function () use ($empresa, $id, $dados) {
+        return DB::transaction(function () use ($empresa, $id, $dados, $origem, $autor) {
             $this->bloquearEmpresa($empresa);
             $registro = $id ? Tomador::daEmpresa($empresa)->findOrFail($id) : new Tomador;
             $validos = Validator::make($dados, [
@@ -104,7 +120,7 @@ class PreparacaoNfse
                 'cep.digits' => 'Informe o CEP com 8 dígitos.',
             ])->validate();
 
-            return $this->persistir($registro, $empresa, $validos);
+            return $this->persistir($registro, $empresa, $validos, $origem, $autor);
         });
     }
 
@@ -241,14 +257,26 @@ class PreparacaoNfse
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($validos['servico_id']);
             $antes = $registro->exists ? $registro->toArray() : null;
             $contextoAlterado = $registro->exists && ((int) $registro->servico_id !== (int) $servico->id
+                || (int) $registro->tomador_id !== (int) $tomador->id
                 || $registro->competencia->toDateString() !== $validos['competencia']);
             $tributacao = $validos['tributacao'] ?? ($contextoAlterado ? null : ($registro->snapshot['tributacao'] ?? null));
+            $retencaoManual = filled($tributacao['iss_retido'] ?? null);
             if ($tributacao === null) {
                 $tributacao = app(PerfisTributariosNfse::class)->dadosParaNota($empresa, $servico->id, $validos['competencia']);
                 $tributacao = $tributacao ? app(NotaPortalNfse::class)->validarTributacao($tributacao) : null;
             }
             $tributacao = app(PerfisTributariosNfse::class)->completarTributacaoNota($empresa, $servico->id, $validos['competencia'], $tributacao ?? []);
             $tributacao = $tributacao ? app(NotaPortalNfse::class)->validarTributacao($tributacao) : null;
+            if (! $retencaoManual) {
+                $decisao = app(RetencaoAcervoNfse::class)->resolver($empresa, $tomador->id, $servico->id,
+                    $validos['competencia'], (string) ($tributacao['municipio_prestacao'] ?? ''));
+                if ($decisao === 'revisar') {
+                    throw ValidationException::withMessages(['nota.tributacao.iss_retido'=>'Revise a retenção do ISS para esta operação.']);
+                }
+                if ($decisao !== null) {
+                    $tributacao['iss_retido'] = $decisao;
+                }
+            }
             unset($validos['tributacao']);
             $snapshot = $this->snapshot($empresa, $tomador, $servico);
             if ($tributacao !== null) {
@@ -315,7 +343,7 @@ class PreparacaoNfse
         return $id ? $rule->ignore($id) : $rule;
     }
 
-    private function persistir(Model $registro, Empresa $empresa, array $dados): Model
+    private function persistir(Model $registro, Empresa $empresa, array $dados, ?int $origem = null, ?int $autor = null): Model
     {
         $antes = $registro->exists ? $registro->toArray() : [];
         $registro->fill($dados);
@@ -323,7 +351,9 @@ class PreparacaoNfse
         $registro->empresa_operadora_id = $empresa->empresa_operadora_id;
         $registro->save();
         if ($registro instanceof Configuracao || $registro instanceof Tomador || $registro instanceof Servico) {
-            app(HistoricoNfse::class)->registrar($empresa, 'salvar_cadastro', $registro->getTable(), $registro->id, ['antes' => $antes, 'depois' => $registro->toArray()]);
+            app(HistoricoNfse::class)->registrar($empresa, $origem ? 'importar_tomador' : 'salvar_cadastro',
+                $registro->getTable(), $registro->id, ['antes' => $antes, 'depois' => $registro->toArray()]
+                + ($origem ? ['documento_fiscal_id' => $origem] : []), $autor);
         }
 
         return $registro;

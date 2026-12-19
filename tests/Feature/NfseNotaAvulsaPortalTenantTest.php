@@ -34,7 +34,11 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $this->actingAs(User::factory()->create(['empresa_operadora_id' => $op->id, 'role' => 'admin', 'ativo' => true]));
         $preparo = app(PreparacaoNfse::class);
         $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true]);
-        $tomador = $preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Cliente fictício', 'ativo' => true]);
+        $tomador = $preparo->salvarTomador($this->empresa->id, null, [
+            'documento' => '52998224725', 'nome' => 'Cliente fictício', 'ativo' => true,
+            'cep' => '97010000', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS',
+            'logradouro' => 'Rua de Teste', 'numero' => '100', 'bairro' => 'Centro',
+        ]);
         $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => '1', 'nome' => 'Serviço fictício', 'descricao' => 'Serviço fictício', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
         $this->dados = ['tomador_id' => $tomador->id, 'servico_id' => $servico->id, 'competencia' => '2026-11-29', 'descricao' => 'Serviço fictício', 'valor' => '10.00',
             'tributacao' => ['municipio_prestacao' => '4308003', 'ibscbs' => '1', 'ind_op' => '100301', 'cst' => '200', 'cclass_trib' => '200052',
@@ -453,6 +457,17 @@ class NfseNotaAvulsaPortalTenantTest extends TestCase
         $lote->update(['status'=>'emitindo','emissao'=>$execucao]);
         $svc->interromper($this->empresa->empresa_operadora_id,$this->empresa->id,$lote->id,$this->nota->id,$execucao['token']);
         $this->assertSame('emitindo', $lote->fresh()->status, 'Falha de um job anterior não interrompe a continuação.');
+    }
+
+    public function test_lote_com_tomador_sem_endereco_nao_chama_portal(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Queue::fake();
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-11', [$this->nota->id => $this->nota->versao], '');
+        \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($this->nota->tomador_id)->update(['cep' => null]);
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($this->empresa->id, $lote->id);
+        $this->assertSame('ENDERECO_INCOMPLETO', $lote->fresh()->emissao['itens'][$this->nota->id]['codigo']);
     }
 
     public function test_emissao_incerta_do_lote_nao_e_reenviada(): void
