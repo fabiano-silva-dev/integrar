@@ -1,6 +1,6 @@
 <div class="relative shrink-0" @if($disponivel) wire:poll.10s.visible @endif>
     @if($disponivel)
-        <button type="button" wire:click="alternar" aria-label="Notificações de exportação" aria-expanded="{{ $aberto ? 'true' : 'false' }}" title="Notificações" class="relative flex h-10 w-10 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100">
+        <button type="button" wire:click="alternar" aria-label="Notificações" aria-expanded="{{ $aberto ? 'true' : 'false' }}" title="Notificações" class="relative flex h-10 w-10 items-center justify-center rounded-lg text-gray-600 hover:bg-gray-100">
             <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" stroke-linecap="round" stroke-linejoin="round"/></svg>
             @if($naoLidas)<span class="absolute right-0 top-0 rounded-full bg-blue-600 px-1.5 text-xs font-semibold text-white">{{ $naoLidas > 99 ? '99+' : $naoLidas }}</span>@endif
         </button>
@@ -11,6 +11,16 @@
                     <button type="button" wire:click="marcarLidas" class="text-xs font-medium text-blue-700">Marcar como lidas</button>
                 </div>
                 <div class="max-h-96 divide-y divide-gray-100 overflow-y-auto">
+                    @foreach($onboardings as $o)
+                        <div wire:key="onboarding-{{ $o->empresa_id }}-{{ $o->fim }}" class="p-3 text-sm {{ !$o->lida_em ? 'bg-blue-50' : '' }}">
+                            <p class="font-medium text-gray-900">Processamento histórico finalizado · {{ $o->razao_social ?: $o->nome }}</p>
+                            <p class="text-xs text-gray-500">{{ \Illuminate\Support\Carbon::parse($o->inicio)->format('d/m/Y') }} a {{ \Illuminate\Support\Carbon::parse($o->fim)->format('d/m/Y') }}</p>
+                            <p class="mt-2">{{ $o->notas }} notas · {{ $o->xmls }} XMLs conferidos · {{ $o->tomadores }} tomadores vinculados</p>
+                            <p class="mt-1 text-amber-800">{{ $o->servicos }} sugestões de serviços e {{ $o->pendencias }} notas com pendências identificadas.</p>
+                            <p class="text-xs text-gray-500">Confira as sugestões tributárias e demais pendências antes da emissão.</p>
+                            <a class="mt-2 inline-block rounded-lg bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700" href="{{ route('trocar-empresa', ['id'=>$o->empresa_id, 'redirect'=>route('nfse.central',['aba'=>'acervo'])]) }}">Revisar acervo</a>
+                        </div>
+                    @endforeach
                     @forelse($exportacoes as $e)
                         <div wire:key="exportacao-{{ $e->id }}" class="p-3 text-sm {{ !$e->lida_em && in_array($e->status, ['concluido', 'parcial', 'erro'], true) ? 'bg-blue-50' : '' }}">
                             <p class="font-medium text-gray-900">{{ $e->formato === 'xls' ? 'Listagem Excel' : 'PDFs das NFS-e' }} · {{ $e->empresa_nome }}</p>
@@ -27,7 +37,7 @@
                             @endif
                         </div>
                     @empty
-                        <p class="p-4 text-sm text-gray-500">Nenhuma exportação recente.</p>
+                        @if($onboardings->isEmpty())<p class="p-4 text-sm text-gray-500">Nenhuma notificação recente.</p>@endif
                     @endforelse
                 </div>
             </div>

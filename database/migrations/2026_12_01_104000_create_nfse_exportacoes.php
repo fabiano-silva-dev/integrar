@@ -21,7 +21,7 @@ return new class extends Migration
             $table->unsignedInteger('sucesso')->default(0);
             $table->string('batch_id', 36)->nullable();
             $table->timestamp('lida_em')->nullable();
-            $table->timestamp('expira_em');
+            $table->dateTime('expira_em');
             $table->timestamps();
             $table->index(['empresa_operadora_id', 'usuario_id', 'created_at'], 'nfse_exp_usuario_idx');
             $table->index('expira_em', 'nfse_exp_expira_idx');

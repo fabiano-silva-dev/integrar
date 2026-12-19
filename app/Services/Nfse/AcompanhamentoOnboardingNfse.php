@@ -30,6 +30,8 @@ class AcompanhamentoOnboardingNfse
         $fim = $janelas->first()?->periodo_fim;
         $atualizacao = $janelas->max('updated_at');
         $concluida = $total > 0 && $prontas === $total;
+        $documentos = $concluida ? app(AcervoHistoricoNfse::class)->resumo($empresa) : null;
+        $preparando = $concluida && $documentos['pendentes'] > 0;
         $simulacao = (bool) config('automacao_fiscal.fake_mode', true);
         $certificado = $acesso?->certificado_digital_id
             ? CertificadoDigital::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
@@ -42,6 +44,8 @@ class AcompanhamentoOnboardingNfse
 
         $estado = match (true) {
             ! $acesso => 'sem_acesso',
+            $preparando && $simulacao => 'simulacao',
+            $preparando => 'preparando_documentos',
             $concluida => 'consulta_concluida',
             $simulacao => 'simulacao',
             $procuracaoExpirada => 'procuracao_expirada',
@@ -56,6 +60,7 @@ class AcompanhamentoOnboardingNfse
 
         $titulo = match ($estado) {
             'sem_acesso' => 'Acesso ainda não configurado',
+            'preparando_documentos' => 'Preparando documentos do acervo',
             'consulta_concluida' => 'Consulta histórica concluída',
             'simulacao' => 'Modo de simulação ativo',
             'procuracao_expirada' => 'Procuração expirada',
@@ -73,6 +78,7 @@ class AcompanhamentoOnboardingNfse
 
         $mensagem = match ($estado) {
             'sem_acesso' => 'Configure o acesso para preparar a empresa.',
+            'preparando_documentos' => 'Todos os períodos foram consultados. A recuperação e conferência dos documentos ainda estão pendentes.',
             'consulta_concluida' => 'Todos os períodos foram consultados. Confira a recuperação dos documentos e as pendências cadastrais no acervo.',
             'simulacao' => 'Novas consultas históricas reais não são despachadas enquanto a simulação estiver ativa.',
             'procuracao_expirada', 'certificado_indisponivel' => 'Revise a configuração do acesso antes de retomar as consultas.',
@@ -109,7 +115,7 @@ class AcompanhamentoOnboardingNfse
             'atualizada_em' => $atualizacao?->format('d/m/Y H:i'),
             'consulta_concluida_em' => $concluida ? $janelas->max('finalizada_em')?->format('d/m/Y H:i') : null,
             'acompanhar' => $acesso !== null || $total > 0,
-            'em_curso' => in_array($estado, ['registrada', 'na_fila', 'executando'], true),
+            'em_curso' => in_array($estado, ['registrada', 'na_fila', 'executando', 'preparando_documentos'], true),
         ];
     }
 }

@@ -624,3 +624,10 @@ Considerar a melhoria entregue somente quando:
 - Estado compartilhado, somente leitura, derivado de acesso, automação e execuções persistidas; feedback após salvar, indicador Livewire independente na Central e link direto ao acervo.
 - Exibição de cobertura real, datas de registro/início/atualização/conclusão da consulta e alertas de simulação, procuração/certificado, worker local e ausência de avanço. Ausência de atualização não é prova de interrupção. A conclusão da consulta não equivale à conclusão do enriquecimento.
 - Regressão adicionada para distinguir fila, execução, simulação, cobertura parcial e sucesso. Validação de testes e build depende do CI e homologação local. Ainda pendentes: notificação de conclusão com deduplicação, métricas cadastrais/tributárias detalhadas, diagnóstico por heartbeat de scheduler/worker, e homologação desktop/mobile e portal real.
+
+
+### Registro incremental | Notificações e preparação documental
+
+- A campainha existente inclui a preparação histórica após cobertura integral e ausência de documentos em processamento, inclusive XML elegível ainda sem análise cadastral. Indicadores do intervalo histórico; documentos sem data impedem conclusão enquanto não preparados. Notificação destinada ao usuário atualmente responsável pelo acesso, leitura persistida por escritório, empresa, usuário e fim da carga. Não implica aprovação tributária ou emissão habilitada.
+- Interface distingue consulta concluída de recuperação documental pendente. Corrigida a definição de `expira_em` na migration histórica de exportações para permitir criação em MySQL 5.7 (`DATETIME` sem default implícito inválido); instalações já migradas não são alteradas.
+- CI anterior: 699 aprovados, duas falhas preexistentes em conferência/importação, frontend e runner aprovados; Docker bloqueado na migration de exportações. Nova regressão adicionada, ainda sem execução confirmada. Heartbeat operacional e homologação real permanecem pendentes.

@@ -27,6 +27,8 @@
             'Documentos' => $resumo['xml'].' XMLs conferidos · '.$resumo['pendentes'].' a preparar',
             'Tomadores' => $vinculos.' vinculados · '.$revisar.' notas para revisão',
             'Serviços' => $grupos->total().' sugestões aguardando confirmação',
+            'Análise tributária' => 'Revisar evidências de retenção nos detalhes das notas elegíveis',
+            'Preparação' => $andamento['prontas'] !== $andamento['total'] || !$andamento['total'] ? 'Histórico ainda não concluído' : ($resumo['pendentes'] ? 'Documentos aguardando processamento' : 'Revisar cadastros e configurações fiscais'),
         ] as $etapa => $descricao)
             <div class="rounded-lg border border-gray-200 p-3">
                 <p class="font-medium">{{ $etapa }}</p>

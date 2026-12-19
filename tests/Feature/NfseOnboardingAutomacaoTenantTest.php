@@ -252,6 +252,24 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertNotNull($andamento['consulta_concluida_em']);
     }
 
+    public function test_notificacao_onboarding_so_apos_cobertura_e_leitura_idempotente(): void
+    {
+        $notificacoes = app(\App\Services\Nfse\NotificacoesOnboardingNfse::class);
+        $this->salvarSenha();
+        $this->assertSame(0, $notificacoes->naoLidas());
+        $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $this->assertSame(1, $notificacoes->naoLidas());
+        $this->assertSame($this->empresa->id, (int) $notificacoes->recentes()->first()->empresa_id);
+        $notificacoes->marcarLidas();
+        $notificacoes->marcarLidas();
+        $this->assertSame(0, $notificacoes->naoLidas());
+        $this->assertCount(1, $notificacoes->recentes());
+        $this->assertNotNull($notificacoes->recentes()->first()->lida_em);
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]));
+        $this->assertSame(0, $notificacoes->naoLidas());
+        $this->assertCount(0, $notificacoes->recentes());
+    }
+
     private function janelas(): \Illuminate\Database\Eloquent\Builder
     {
         return AutomacaoExecucao::query()->where('empresa_id', $this->empresa->id)
