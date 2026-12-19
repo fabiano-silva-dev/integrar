@@ -197,6 +197,7 @@ class AcervoHistorico extends Component
         return view('livewire.nfse.acervo-historico', compact('janelas', 'grupos', 'origens', 'revisar', 'vinculos', 'contagens') + [
             'notas' => $notas,
             'resumo' => $acervo->resumo($empresa),
+            'andamento' => app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa),
             'situacaoAutomacao' => app(\App\Services\Nfse\OnboardingAutomacaoNfse::class)->situacao($empresa),
             'centrais' => $centrais,
             'detalhe' => $detalhe,

@@ -229,6 +229,29 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame(1, $integracao->recursos()->count());
     }
 
+    public function test_acompanhamento_distingue_configuracao_fila_execucao_e_simulacao(): void
+    {
+        $servico = app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class);
+        $this->assertSame('sem_acesso', $servico->consultar($this->empresa)['estado']);
+        $this->salvarSenha();
+        $andamento = $servico->consultar($this->empresa);
+        $this->assertSame('na_fila', $andamento['estado']);
+        $this->assertSame(7, $andamento['total']);
+        $this->assertSame(0, $andamento['prontas']);
+        $this->janelas()->where('status', 'na_fila')->update(['status' => 'executando']);
+        $this->assertSame('executando', $servico->consultar($this->empresa)['estado']);
+        config(['automacao_fiscal.fake_mode' => true]);
+        $this->assertSame('simulacao', $servico->consultar($this->empresa)['estado']);
+        config(['automacao_fiscal.fake_mode' => false]);
+        $this->janelas()->where('status', 'executando')->update(['status' => 'sucesso_parcial']);
+        $this->assertSame('parcial', $servico->consultar($this->empresa)['estado']);
+        $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $andamento = $servico->consultar($this->empresa);
+        $this->assertSame('consulta_concluida', $andamento['estado']);
+        $this->assertSame(7, $andamento['prontas']);
+        $this->assertNotNull($andamento['consulta_concluida_em']);
+    }
+
     private function janelas(): \Illuminate\Database\Eloquent\Builder
     {
         return AutomacaoExecucao::query()->where('empresa_id', $this->empresa->id)

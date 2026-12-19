@@ -2,12 +2,37 @@
     $total = $janelas->count();
     $prontas = $janelas->where('status','sucesso')->count();
     $erros = $janelas->whereIn('status',['falha','sucesso_parcial'])->count();
-    $emCurso = $situacaoAutomacao === 'configurada' && ($janelas->whereIn('status',['na_fila','executando'])->isNotEmpty() || ($total > $prontas && !$erros) || $resumo['pendentes']);
+    $emCurso = $andamento['em_curso'] || ($situacaoAutomacao === 'configurada' && $resumo['pendentes'] && !config('automacao_fiscal.fake_mode', true));
 @endphp
 <section class="rounded-xl border border-gray-200 bg-white p-5 space-y-4" @if($emCurso && !$ajustes && !$selecionados) wire:poll.visible.15s @endif>
     <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold text-gray-900">Preparação da empresa</h2>
-        <span class="text-sm text-gray-600">Automação {{ $situacaoAutomacao }}</span>
+        <button type="button" wire:click="$refresh" class="rounded-lg border border-gray-300 px-3 py-2 text-sm text-blue-700">Atualizar situação</button>
+    </div>
+    <div role="status" class="rounded-lg bg-blue-50 p-3 text-sm text-blue-800">
+        <p class="font-semibold">{{ $andamento['titulo'] }}</p>
+        <p>{{ $andamento['mensagem'] }}</p>
+        @if($andamento['inicio'])<p class="mt-1">Período: {{ $andamento['inicio'] }} a {{ $andamento['fim'] }}</p>@endif
+    </div>
+    @if($andamento['avisos'])
+        <div class="bg-amber-50 text-amber-900 rounded-lg p-3 text-sm">
+            @foreach($andamento['avisos'] as $aviso)<p>{{ $aviso }}</p>@endforeach
+        </div>
+    @endif
+    <div class="grid gap-3 md:grid-cols-3 text-sm">
+        @foreach([
+            'Acesso' => $andamento['acesso_configurado'] ? 'Configurado' : 'Não configurado',
+            'Integração e agenda' => ucfirst($situacaoAutomacao),
+            'Histórico' => $prontas.' de '.$total.' períodos completos',
+            'Documentos' => $resumo['xml'].' XMLs conferidos · '.$resumo['pendentes'].' a preparar',
+            'Tomadores' => $vinculos.' vinculados · '.$revisar.' notas para revisão',
+            'Serviços' => $grupos->total().' sugestões aguardando confirmação',
+        ] as $etapa => $descricao)
+            <div class="rounded-lg border border-gray-200 p-3">
+                <p class="font-medium">{{ $etapa }}</p>
+                <p class="text-gray-600">{{ $descricao }}</p>
+            </div>
+        @endforeach
     </div>
     <div class="grid gap-5 md:grid-cols-3 text-sm">
         <div>
@@ -54,6 +79,12 @@
             @endif
         </div>
     @endif
+    <div class="text-sm text-gray-600">
+        @if($andamento['registrada_em'])<p>Consulta registrada: {{ $andamento['registrada_em'] }}</p>@endif
+        @if($andamento['iniciada_em'])<p>Primeira execução: {{ $andamento['iniciada_em'] }}</p>@endif
+        @if($andamento['atualizada_em'])<p>Última atualização dos períodos: {{ $andamento['atualizada_em'] }}</p>@endif
+        @if($andamento['consulta_concluida_em'])<p>Consulta histórica concluída em: {{ $andamento['consulta_concluida_em'] }}</p>@endif
+    </div>
     @if ($mensagem)<p role="status" class="text-sm text-blue-800">{{ $mensagem }}</p>@endif
 </section>
 @if ($grupos->total())

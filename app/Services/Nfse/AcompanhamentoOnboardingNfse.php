@@ -1,0 +1,115 @@
+<?php
+
+namespace App\Services\Nfse;
+
+use App\Models\AutomacaoExecucao;
+use App\Models\CertificadoDigital;
+use App\Models\Empresa;
+use App\Models\Nfse\AcessoEmissao;
+use App\Services\AutomacaoFiscal\FilaAutomacoesStatus;
+use App\Services\OperadoraContext;
+
+class AcompanhamentoOnboardingNfse
+{
+    public function consultar(Empresa $empresa): array
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir()
+            && OperadoraContext::requireId() === (int) $empresa->empresa_operadora_id, 403);
+
+        $acesso = AcessoEmissao::daEmpresa($empresa)->first(['id', 'modo', 'certificado_digital_id', 'procuracao_ate', 'status_validacao']);
+        $automacao = app(OnboardingAutomacaoNfse::class)->situacao($empresa);
+        $janelas = AutomacaoExecucao::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('empresa_id', $empresa->id)->where('gatilho', CargaInicialNfse::GATILHO)
+            ->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim', 'iniciada_em', 'finalizada_em', 'created_at', 'updated_at']);
+        $total = $janelas->count();
+        $prontas = $janelas->where('status', 'sucesso')->count();
+        $erros = $janelas->whereIn('status', ['falha', 'sucesso_parcial'])->count();
+        $executando = $janelas->where('status', 'executando')->isNotEmpty();
+        $naFila = $janelas->where('status', 'na_fila')->isNotEmpty();
+        $inicio = $janelas->last()?->periodo_inicio;
+        $fim = $janelas->first()?->periodo_fim;
+        $atualizacao = $janelas->max('updated_at');
+        $concluida = $total > 0 && $prontas === $total;
+        $simulacao = (bool) config('automacao_fiscal.fake_mode', true);
+        $certificado = $acesso?->certificado_digital_id
+            ? CertificadoDigital::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+                ->whereKey($acesso->certificado_digital_id)->where(fn ($q) => $q->whereNull('empresa_id')->orWhere('empresa_id', $empresa->id))
+                ->first(['ativo', 'valido_ate'])
+            : null;
+        $procuracaoExpirada = $acesso?->procuracao_ate && $acesso->procuracao_ate->toDateString() < now()->toDateString();
+        $certificadoInvalido = $acesso && str_starts_with($acesso->modo, 'certificado_')
+            && (! $certificado?->ativo || ($certificado->valido_ate && $certificado->valido_ate->isPast()));
+
+        $estado = match (true) {
+            ! $acesso => 'sem_acesso',
+            $concluida => 'consulta_concluida',
+            $simulacao => 'simulacao',
+            $procuracaoExpirada => 'procuracao_expirada',
+            $certificadoInvalido => 'certificado_indisponivel',
+            $executando => 'executando',
+            $naFila => 'na_fila',
+            $automacao !== 'configurada' => $automacao,
+            $erros > 0 => $janelas->where('status', 'sucesso_parcial')->isNotEmpty() || $prontas > 0 ? 'parcial' : 'falha',
+            $total > 0 => 'registrada',
+            default => 'configurada',
+        };
+
+        $titulo = match ($estado) {
+            'sem_acesso' => 'Acesso ainda não configurado',
+            'consulta_concluida' => 'Consulta histórica concluída',
+            'simulacao' => 'Modo de simulação ativo',
+            'procuracao_expirada' => 'Procuração expirada',
+            'certificado_indisponivel' => 'Certificado indisponível ou vencido',
+            'executando' => 'Busca automática de NFS-e em execução',
+            'na_fila' => 'Consulta encaminhada para a fila',
+            'pausada' => 'Automação pausada ou sem agenda ativa',
+            'indisponivel' => 'Automação fiscal indisponível',
+            'parcial' => 'Consulta histórica incompleta',
+            'falha' => 'Consulta histórica com falha',
+            'registrada' => 'Consulta registrada, aguardando despacho',
+            'pendente' => 'Integração pendente',
+            default => 'Automação configurada',
+        };
+
+        $mensagem = match ($estado) {
+            'sem_acesso' => 'Configure o acesso para preparar a empresa.',
+            'consulta_concluida' => 'Todos os períodos foram consultados. Confira a recuperação dos documentos e as pendências cadastrais no acervo.',
+            'simulacao' => 'Novas consultas históricas reais não são despachadas enquanto a simulação estiver ativa.',
+            'procuracao_expirada', 'certificado_indisponivel' => 'Revise a configuração do acesso antes de retomar as consultas.',
+            'executando' => 'Recuperando o histórico de NFS-e. Você pode continuar utilizando o sistema normalmente.',
+            'na_fila', 'registrada' => 'A solicitação está registrada. Você pode continuar utilizando o sistema normalmente.',
+            'parcial', 'falha' => 'Confira os períodos e revise o acesso antes de tentar novamente.',
+            'pausada', 'indisponivel', 'pendente' => 'Confira a configuração da automação fiscal.',
+            default => 'A automação está configurada, mas ainda não há consulta histórica registrada.',
+        };
+
+        $avisos = [];
+        if ($simulacao && $estado !== 'simulacao') {
+            $avisos[] = 'Modo de simulação ativo: novas consultas históricas reais não são despachadas.';
+        }
+        if (! $simulacao && ! $concluida && $total && in_array($estado, ['registrada', 'na_fila', 'executando'], true)) {
+            if (app(FilaAutomacoesStatus::class)->avisoDesenvolvimento()) {
+                $avisos[] = 'Worker da automação não detectado neste ambiente de desenvolvimento. Confira o processamento da fila.';
+            }
+            if ($atualizacao && $atualizacao->lt(now()->subMinutes(20))) {
+                $avisos[] = 'Nenhuma atualização dos períodos nos últimos 20 minutos. Verifique a fila e o agendador; isso não confirma uma interrupção.';
+            }
+        }
+        if ($acesso && $acesso->status_validacao !== 'portal_confirmado') {
+            $avisos[] = 'A configuração de acesso ainda não possui confirmação de teste do Emissor Web.';
+        }
+
+        return [
+            'estado' => $estado, 'titulo' => $titulo, 'mensagem' => $mensagem,
+            'avisos' => $avisos, 'acesso_configurado' => $acesso !== null, 'automacao' => $automacao,
+            'total' => $total, 'prontas' => $prontas, 'erros' => $erros,
+            'inicio' => $inicio?->format('d/m/Y'), 'fim' => $fim?->format('d/m/Y'),
+            'registrada_em' => $janelas->min('created_at')?->format('d/m/Y H:i'),
+            'iniciada_em' => $janelas->whereNotNull('iniciada_em')->min('iniciada_em')?->format('d/m/Y H:i'),
+            'atualizada_em' => $atualizacao?->format('d/m/Y H:i'),
+            'consulta_concluida_em' => $concluida ? $janelas->max('finalizada_em')?->format('d/m/Y H:i') : null,
+            'acompanhar' => $acesso !== null || $total > 0,
+            'em_curso' => in_array($estado, ['registrada', 'na_fila', 'executando'], true),
+        ];
+    }
+}

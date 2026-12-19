@@ -8,6 +8,9 @@
             <p class="mt-4">Selecione a empresa prestadora no cabeçalho.</p>
         @else
             <p class="mt-4 bg-gray-50 rounded-md p-3"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}</p>
+            <div class="mt-4">
+                <livewire:nfse.acompanhamento-onboarding :empresa-id="$empresa->id" :compacto="false" :key="'nfse-acesso-onboarding-'.$empresa->id" />
+            </div>
             <div class="mt-4 border rounded-md p-3 text-sm space-y-2">
                 @if($status)
                     <p><strong>Configuração salva:</strong> {{ match($status->modo) {'senha_propria'=>'Usuário e senha do prestador','senha_representante'=>'Usuário e senha do representante','certificado_proprio'=>'Certificado da empresa','certificado_representante'=>'Certificado do escritório',default=>'Modalidade desconhecida'} }} · {{ $status->canal === 'portal' ? 'Emissor Web' : 'API nacional' }}</p>

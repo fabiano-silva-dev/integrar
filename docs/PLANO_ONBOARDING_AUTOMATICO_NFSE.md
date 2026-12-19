@@ -617,3 +617,10 @@ Considerar a melhoria entregue somente quando:
 **Histórico de revisão:** v1.1 incorpora a aprovação do cadastro automático de tomadores, a identificação contextual de retenção do ISS e o cadastro assistido de padrões fiscais. v1.2 inclui padrões de retenção por prestadora, serviço e tomador, exceções por combinação, herança e precedência funcional proposta, preservando a revisão humana.
 
 **Instrução para execução:** implementar em etapas, priorizando fases 1 e 2, entregando evidências e registrando as decisões tomadas. Não executar commit/push ou modificar produção sem autorização específica.
+
+
+### Registro incremental | Acompanhamento do onboarding (19/12/2026)
+
+- Estado compartilhado, somente leitura, derivado de acesso, automação e execuções persistidas; feedback após salvar, indicador Livewire independente na Central e link direto ao acervo.
+- Exibição de cobertura real, datas de registro/início/atualização/conclusão da consulta e alertas de simulação, procuração/certificado, worker local e ausência de avanço. Ausência de atualização não é prova de interrupção. A conclusão da consulta não equivale à conclusão do enriquecimento.
+- Regressão adicionada para distinguir fila, execução, simulação, cobertura parcial e sucesso. Validação de testes e build depende do CI e homologação local. Ainda pendentes: notificação de conclusão com deduplicação, métricas cadastrais/tributárias detalhadas, diagnóstico por heartbeat de scheduler/worker, e homologação desktop/mobile e portal real.
