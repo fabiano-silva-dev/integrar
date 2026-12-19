@@ -185,7 +185,7 @@ class NfseConferenciaTenantTest extends TestCase
             $this->assertSame('Serviço teste', $n->descricao);
             $this->assertSame('em_lote', $n->status);
             $this->assertSame($item['versao'] + 1, $n->versao);
-            $this->assertSame($item['snapshot'], $n->snapshot);
+            $this->assertSame($this->normalizarObjetoJson($item['snapshot']), $this->normalizarObjetoJson($n->snapshot));
             $this->assertDatabaseHas('nfse_conferencia_eventos', ['nota_id' => $n->id, 'acao' => 'atualizar_tributacao']);
         }
         $this->assertSame('100.01', $nota->valor);

@@ -270,6 +270,45 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertCount(0, $notificacoes->recentes());
     }
 
+    public function test_monitor_usa_sinais_reais_e_identifica_ausencia_de_confirmacao(): void
+    {
+        \Illuminate\Support\Facades\Cache::forget('fila:monitor');
+        \Illuminate\Support\Facades\Cache::forget('automacoes:monitor:ultimo_despacho_agendado');
+        $monitor = app(\App\Services\AutomacaoFiscal\MonitorOperacionalAutomacoes::class);
+        $this->assertSame('sem_sinal', $monitor->consultar()['worker']);
+        $this->assertSame('sem_sinal', $monitor->consultar()['agendador']);
+        \App\Services\MonitorFila::sinalizar('database', 'automacoes,default');
+        $this->assertSame('disponivel', $monitor->consultar()['worker']);
+        \App\Services\MonitorFila::sinalizar('database', 'default', true, 900);
+        $this->assertSame('ocupado', $monitor->consultar()['worker']);
+        \App\Services\AutomacaoFiscal\MonitorOperacionalAutomacoes::sinalizarAgendador();
+        $this->assertSame('recente', $monitor->consultar()['agendador']);
+        \Illuminate\Support\Facades\Cache::put('automacoes:monitor:ultimo_despacho_agendado', now()->subMinutes(13)->timestamp, 86400);
+        $this->assertSame('atrasado', $monitor->consultar()['agendador']);
+        \Illuminate\Support\Facades\Cache::forget('fila:monitor');
+        \Illuminate\Support\Facades\Cache::forget('automacoes:monitor:ultimo_despacho_agendado');
+    }
+
+    public function test_resumo_tributario_preserva_divergencias_e_nao_cria_regras(): void
+    {
+        $this->salvarSenha();
+        $nota = $this->analisarXml(retencao: '2');
+        $this->analisarXml(retencao: '1');
+        $this->analisarXml(retencao: '3');
+        app(CadastrosAcervoNfse::class)->confirmar($this->empresa, $nota->id, []);
+        $resumo = app(\App\Services\Nfse\RetencaoAcervoNfse::class)->resumoHistorico($this->empresa);
+        $this->assertSame(3, $resumo['notas']);
+        $this->assertSame(2, $resumo['retidas']);
+        $this->assertSame(1, $resumo['sem_retencao']);
+        $this->assertSame(3, $resumo['sem_aliquota']);
+        $this->assertSame(1, $resumo['contextos']);
+        $this->assertSame(1, $resumo['conflitos']);
+        $this->assertSame(0, $resumo['regras_registradas']);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->call('alternarResumoTributario')->assertSee('Contextos divergentes')->assertSee('Retido pelo intermediário');
+    }
+
     private function janelas(): \Illuminate\Database\Eloquent\Builder
     {
         return AutomacaoExecucao::query()->where('empresa_id', $this->empresa->id)

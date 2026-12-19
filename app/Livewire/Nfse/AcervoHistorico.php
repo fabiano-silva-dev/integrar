@@ -31,6 +31,14 @@ class AcervoHistorico extends Component
 
     public string $filtro = 'todos';
 
+    public bool $exibirResumoTributario = false;
+
+    public function alternarResumoTributario(): void
+    {
+        app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
+        $this->exibirResumoTributario = ! $this->exibirResumoTributario;
+    }
+
     public function mount(int $empresaId): void
     {
         app(AcervoHistoricoNfse::class)->empresaSelecionada($empresaId);
@@ -203,6 +211,7 @@ class AcervoHistorico extends Component
             'detalhe' => $detalhe,
             'padroes' => $detalhe && $cadastros->emitidas($empresa)->whereKey($detalhe->id)->exists()
                 ? app(RetencaoAcervoNfse::class)->historico($empresa, $detalhe) : [],
+            'resumoTributario' => $this->exibirResumoTributario ? app(RetencaoAcervoNfse::class)->resumoHistorico($empresa) : null,
             'podeDefinir' => app(PreparacaoNfse::class)->podeGerenciarPerfis(),
         ]);
     }

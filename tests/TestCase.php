@@ -26,6 +26,22 @@ abstract class TestCase extends BaseTestCase
         return $app;
     }
 
+    protected function normalizarObjetoJson(array $dados): array
+    {
+        // O banco pode reorganizar chaves de objetos JSON. Preservar tipos
+        // escalares e a ordem das listas; ordenar somente chaves associativas.
+        if (! array_is_list($dados)) {
+            ksort($dados);
+        }
+        foreach ($dados as $chave => $valor) {
+            if (is_array($valor)) {
+                $dados[$chave] = $this->normalizarObjetoJson($valor);
+            }
+        }
+
+        return $dados;
+    }
+
     protected function usesMysqlDatabase(): bool
     {
         return str_contains(static::class, 'Tenant');

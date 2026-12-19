@@ -6,7 +6,7 @@ use App\Models\AutomacaoExecucao;
 use App\Models\CertificadoDigital;
 use App\Models\Empresa;
 use App\Models\Nfse\AcessoEmissao;
-use App\Services\AutomacaoFiscal\FilaAutomacoesStatus;
+use App\Services\AutomacaoFiscal\MonitorOperacionalAutomacoes;
 use App\Services\OperadoraContext;
 
 class AcompanhamentoOnboardingNfse
@@ -90,14 +90,21 @@ class AcompanhamentoOnboardingNfse
         };
 
         $avisos = [];
+        $operacao = $acesso && ! $simulacao ? app(MonitorOperacionalAutomacoes::class)->consultar() : null;
         if ($simulacao && $estado !== 'simulacao') {
             $avisos[] = 'Modo de simulação ativo: novas consultas históricas reais não são despachadas.';
         }
-        if (! $simulacao && ! $concluida && $total && in_array($estado, ['registrada', 'na_fila', 'executando'], true)) {
-            if (app(FilaAutomacoesStatus::class)->avisoDesenvolvimento()) {
-                $avisos[] = 'Worker da automação não detectado neste ambiente de desenvolvimento. Confira o processamento da fila.';
+        if ($operacao && in_array($estado, ['registrada', 'na_fila', 'executando', 'preparando_documentos'], true)) {
+            if (! in_array($operacao['worker'], ['disponivel', 'ocupado'], true)) {
+                $avisos[] = 'Sem confirmação recente do worker da fila de automações. Verifique o serviço e o cache compartilhado.';
             }
-            if ($atualizacao && $atualizacao->lt(now()->subMinutes(20))) {
+            if ($operacao['agendador'] !== 'recente') {
+                $avisos[] = 'Sem confirmação recente do despacho agendado. Verifique o agendador.';
+            }
+            if ($operacao['retry_inadequado']) {
+                $avisos[] = 'A configuração da fila requer revisão técnica para evitar interrupções.';
+            }
+            if (! $concluida && $atualizacao && $atualizacao->lt(now()->subMinutes(20))) {
                 $avisos[] = 'Nenhuma atualização dos períodos nos últimos 20 minutos. Verifique a fila e o agendador; isso não confirma uma interrupção.';
             }
         }
@@ -107,7 +114,7 @@ class AcompanhamentoOnboardingNfse
 
         return [
             'estado' => $estado, 'titulo' => $titulo, 'mensagem' => $mensagem,
-            'avisos' => $avisos, 'acesso_configurado' => $acesso !== null, 'automacao' => $automacao,
+            'operacao' => $operacao, 'avisos' => $avisos, 'acesso_configurado' => $acesso !== null, 'automacao' => $automacao,
             'total' => $total, 'prontas' => $prontas, 'erros' => $erros,
             'inicio' => $inicio?->format('d/m/Y'), 'fim' => $fim?->format('d/m/Y'),
             'registrada_em' => $janelas->min('created_at')?->format('d/m/Y H:i'),

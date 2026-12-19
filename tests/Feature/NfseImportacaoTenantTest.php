@@ -752,7 +752,7 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame('120', $tomador->fresh()->numero);
         $this->assertSame('Centro', $tomador->fresh()->bairro);
         $this->assertSame($antes, $nota->fresh()->getRawOriginal());
-        $this->assertSame($relatorio, $registro->fresh()->relatorio);
+        $this->assertSame($this->normalizarObjetoJson($relatorio), $this->normalizarObjetoJson($registro->fresh()->relatorio));
         $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
         $tela->call('importar')->assertStatus(422);
         $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());

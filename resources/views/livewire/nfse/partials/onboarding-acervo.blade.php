@@ -4,7 +4,7 @@
     $erros = $janelas->whereIn('status',['falha','sucesso_parcial'])->count();
     $emCurso = $andamento['em_curso'] || ($situacaoAutomacao === 'configurada' && $resumo['pendentes'] && !config('automacao_fiscal.fake_mode', true));
 @endphp
-<section class="rounded-xl border border-gray-200 bg-white p-5 space-y-4" @if($emCurso && !$ajustes && !$selecionados) wire:poll.visible.15s @endif>
+<section class="rounded-xl border border-gray-200 bg-white p-5 space-y-4" @if($emCurso && !$ajustes && !$selecionados && !$exibirResumoTributario) wire:poll.visible.15s @endif>
     <div class="flex flex-wrap items-center justify-between gap-3">
         <h2 class="text-lg font-semibold text-gray-900">Preparação da empresa</h2>
         <button type="button" wire:click="$refresh" class="rounded-lg border border-gray-300 px-3 py-2 text-sm text-blue-700">Atualizar situação</button>
@@ -18,6 +18,19 @@
         <div class="bg-amber-50 text-amber-900 rounded-lg p-3 text-sm">
             @foreach($andamento['avisos'] as $aviso)<p>{{ $aviso }}</p>@endforeach
         </div>
+    @endif
+    @if($andamento['operacao'])
+        <div class="grid gap-3 md:grid-cols-2 text-sm">
+            <div class="rounded-lg border border-gray-200 p-3">
+                <p class="font-medium">Worker de automações</p>
+                <p>{{ match($andamento['operacao']['worker']) {'disponivel'=>'Sinal recente de worker disponível','ocupado'=>'Worker sinalizou execução em andamento','indisponivel'=>'Monitoramento indisponível',default=>'Sem sinal recente'} }}</p>
+            </div>
+            <div class="rounded-lg border border-gray-200 p-3">
+                <p class="font-medium">Agendador</p>
+                <p>{{ match($andamento['operacao']['agendador']) {'recente'=>'Despacho agendado confirmado recentemente','atrasado'=>'Último despacho agendado atrasado','indisponivel'=>'Monitoramento indisponível',default=>'Sem confirmação de despacho'} }}</p>
+            </div>
+        </div>
+        <p class="text-sm text-gray-600">A ausência de sinal exige conferência do serviço e do cache compartilhado; não comprova que o processo está parado.</p>
     @endif
     <div class="grid gap-3 md:grid-cols-3 text-sm">
         @foreach([
@@ -81,6 +94,38 @@
             @endif
         </div>
     @endif
+    <div class="rounded-lg border border-gray-200 p-3 text-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <h3 class="font-medium">Evidências tributárias do acervo</h3>
+            <button type="button" wire:click="alternarResumoTributario" wire:loading.attr="disabled" class="rounded-lg border border-gray-300 px-3 py-2 text-sm text-blue-700">{{ $exibirResumoTributario ? 'Recolher análise' : 'Conferir análise tributária' }}</button>
+        </div>
+        @if($resumoTributario !== null)
+            <p class="text-gray-600">Notas emitidas elegíveis com evidência histórica. Os resultados não definem alíquota nem retenção automaticamente.</p>
+            <div class="grid gap-3 grid-cols-2 md:grid-cols-4">
+                @foreach(['notas'=>'Notas analisadas','retidas'=>'Com ISS retido','sem_retencao'=>'Sem retenção','indefinidas'=>'Retenção indefinida','sem_aliquota'=>'Sem alíquota informada','contextos'=>'Contextos vinculados','conflitos'=>'Contextos divergentes','sem_contexto'=>'Notas sem vínculo suficiente','regras_registradas'=>'Registros de regras de retenção'] as $campo => $rotulo)
+                    <div class="rounded-lg border border-gray-200 p-3">
+                        <p class="text-gray-600">{{ $rotulo }}</p>
+                        <p class="text-xl font-semibold">{{ $resumoTributario[$campo] }}</p>
+                    </div>
+                @endforeach
+            </div>
+            @if($resumoTributario['conflitos'])<p class="text-amber-800">Há tratamentos diferentes em contextos comparáveis. Confira as notas de origem e a vigência antes de definir uma regra.</p>@endif
+            @if($resumoTributario['distribuicao'])
+                <div class="overflow-x-auto">
+                    <table class="min-w-full text-sm text-left">
+                        <thead class="bg-gray-50"><tr><th class="px-3 py-2">Retenção e alíquota histórica</th><th class="px-3 py-2">Notas</th></tr></thead>
+                        <tbody class="divide-y divide-gray-200">
+                            @foreach(array_slice($resumoTributario['distribuicao'], 0, 20, true) as $rotulo => $quantidade)
+                                <tr><td class="px-3 py-2">{{ $rotulo }}</td><td class="px-3 py-2">{{ $quantidade }}</td></tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                @if(count($resumoTributario['distribuicao']) > 20)<p class="text-gray-600">Exibindo os 20 tratamentos mais frequentes; {{ count($resumoTributario['distribuicao']) - 20 }} adicionais compõem os totais.</p>@endif
+            @endif
+            <p class="text-gray-600">As regras registradas podem ter vigências e escopos distintos. Revise as evidências nos detalhes de cada nota. O painel não confirma configurações fiscais.</p>
+        @endif
+    </div>
     <div class="text-sm text-gray-600">
         @if($andamento['registrada_em'])<p>Consulta registrada: {{ $andamento['registrada_em'] }}</p>@endif
         @if($andamento['iniciada_em'])<p>Primeira execução: {{ $andamento['iniciada_em'] }}</p>@endif

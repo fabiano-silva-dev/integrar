@@ -47,6 +47,65 @@ class RetencaoAcervoNfse
         return $grupos;
     }
 
+    public function resumoHistorico(Empresa $empresa): array
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir()
+            && \App\Services\OperadoraContext::requireId() === (int) $empresa->empresa_operadora_id, 403);
+
+        $resumo = ['notas' => 0, 'retidas' => 0, 'sem_retencao' => 0, 'indefinidas' => 0,
+            'sem_aliquota' => 0, 'sem_contexto' => 0, 'contextos' => 0, 'conflitos' => 0,
+            'regras_registradas' => RegraRetencao::daEmpresa($empresa)->count(), 'distribuicao' => []];
+        $contextos = [];
+        $notas = $this->cadastros->emitidas($empresa)->whereNotNull('nfse_evidencia')
+            ->select(['id', 'nfse_evidencia', 'nfse_tomador_id', 'nfse_servico_id', 'nfse_grupo'])->lazyById(200);
+        foreach ($notas as $nota) {
+            $resumo['notas']++;
+            try {
+                $iss = $nota->nfse_evidencia['iss'] ?? [];
+            } catch (\Illuminate\Contracts\Encryption\DecryptException) {
+                $iss = [];
+            }
+            $retencao = $iss['retencao'] ?? null;
+            $tipo = match ($retencao) {
+                '1' => 'Sem retenção', '2' => 'Retido pelo tomador', '3' => 'Retido pelo intermediário', default => 'Indefinido',
+            };
+            $campo = match ($retencao) {
+                '1' => 'sem_retencao', '2', '3' => 'retidas', default => 'indefinidas',
+            };
+            $resumo[$campo]++;
+            $aplicada = $iss['aplicada'] ?? null;
+            $declarada = $iss['aliquota'] ?? null;
+            $taxa = $aplicada ?? $declarada;
+            $taxa = is_numeric($taxa) && (float) $taxa >= 0 ? rtrim(rtrim(number_format((float) $taxa, 6, '.', ''), '0'), '.') : null;
+            if ($taxa === null) {
+                $resumo['sem_aliquota']++;
+            }
+            $rotulo = $tipo.' · '.($taxa === null ? 'alíquota não informada' : $taxa.'% '.($aplicada !== null ? '(aplicada)' : '(declarada)'));
+            $resumo['distribuicao'][$rotulo] = ($resumo['distribuicao'][$rotulo] ?? 0) + 1;
+
+            if (! $nota->nfse_tomador_id || ! $nota->nfse_servico_id || ! $nota->nfse_grupo || empty($iss['municipio'])) {
+                $resumo['sem_contexto']++;
+
+                continue;
+            }
+            $chave = json_encode([$nota->nfse_tomador_id, $nota->nfse_servico_id, $nota->nfse_grupo,
+                $iss['municipio'], $iss['incidencia'] ?? null, $iss['tributacao'] ?? null, $iss['regime'] ?? null, $iss['simples'] ?? null], JSON_THROW_ON_ERROR);
+            $contextos[$chave] ??= ['retencao' => [], 'aplicada' => [], 'declarada' => []];
+            if (in_array($retencao, ['1', '2', '3'], true)) {
+                $contextos[$chave]['retencao'][$retencao] = true;
+            }
+            if ($taxa !== null) {
+                $contextos[$chave][$aplicada !== null ? 'aplicada' : 'declarada'][$taxa] = true;
+            }
+        }
+        $resumo['contextos'] = count($contextos);
+        $resumo['conflitos'] = count(array_filter($contextos, fn ($c) => count($c['retencao']) > 1
+            || count($c['aplicada']) > 1 || count($c['declarada']) > 1));
+        arsort($resumo['distribuicao']);
+
+        return $resumo;
+    }
+
     public function confirmar(Empresa $empresa, int $id, string $escopo, string $decisao, string $vigencia, int $versao): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeGerenciarPerfis(), 403);

@@ -37,7 +37,7 @@
                             @endif
                         </div>
                     @empty
-                        @if($onboardings->isEmpty())<p class="p-4 text-sm text-gray-500">Nenhuma notificação recente.</p>@endif
+                        @if($onboardings->isEmpty())<p class="p-4 text-sm text-gray-500">Nenhuma exportação recente.</p>@endif
                     @endforelse
                 </div>
             </div>

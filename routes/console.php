@@ -8,7 +8,8 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Schedule::command('automacoes:despachar')->everyFiveMinutes();
+Schedule::command('automacoes:despachar')->everyFiveMinutes()
+    ->onSuccess(fn () => \App\Services\AutomacaoFiscal\MonitorOperacionalAutomacoes::sinalizarAgendador());
 Schedule::command('automacao-fiscal:limpar-temporarios')->dailyAt('03:15');
 Schedule::call(function () {
     \App\Models\Nfse\Exportacao::withoutGlobalScope('operadora')->where('expira_em', '<', now())
