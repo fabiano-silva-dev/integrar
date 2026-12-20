@@ -1,8 +1,9 @@
 # Emissor Virtual de NFS-e | EV-01: levantamento técnico
 
-**Data:** 20/12/2026 · **Revisão:** 1.2 (adendos de escopo)  
+**Data:** 20/12/2026 · **Revisão:** 1.3 (adendos de escopo e autorização individual)  
 **Repositório:** fabiano-silva-dev/integrar · **Branch:** master  
 **Base auditada:** [47fc54af31e16605ec0d8bc8964b998fe70f57f9](https://github.com/fabiano-silva-dev/integrar/commit/47fc54af31e16605ec0d8bc8964b998fe70f57f9)  
+**Base complementar de acesso:** [bc0856d228c3023613d1c88f824413037a2881cb](https://github.com/fabiano-silva-dev/integrar/commit/bc0856d228c3023613d1c88f824413037a2881cb)  
 **Status:** levantamento estático substancial concluído; inventário integral e ambiente pendentes. Não equivale a homologação.
 
 ## 1. Resumo executivo
@@ -234,4 +235,63 @@ Verificação dirigida no SHA 47fc54af:
 - Revisar configuração, onboarding e simulação com flags por mídia; reunir métricas de extração, falhas, custo e limpeza. Não reaproveitar pipeline de grupos com arquivamento permanente para imagens de identidade.
 - Planos de entrega I1/I2 incluem configuração de mídias e extração documental; I5 valida OCR, PDF digital/digitalizado, foto ilegível, conflito cadastral e privacidade antes de habilitar. Plano v0.4 consolida CT-01 a CT-66. Nenhuma integração externa, mensagem ou emissão real foi testada nesta etapa.
 
-Fonte atual de requisitos: PLANO_EMISSOR_VIRTUAL_NFSE.md v0.4.
+Fonte histórica deste adendo: PLANO_EMISSOR_VIRTUAL_NFSE.md v0.4. A versão 0.5 acrescenta os requisitos da seção 14.
+
+## 14. Adendo v0.5: acesso individual, consumo, produtividade e modelos por segmento (20/12/2026)
+
+### 14.1 Evidências de reaproveitamento e lacunas de acesso
+
+Revisão dirigida da master no SHA `bc0856d228c3023613d1c88f824413037a2881cb` (Adiciona acesso individual às empresas e protege operações por usuário). O código consultado adiciona uma camada de autorização por empresa dentro da operadora. Não foi executado neste levantamento.
+
+| Arquivo / evidência | Aplicação no Emissor Virtual |
+|---|---|
+| `database/migrations/2026_12_20_212000_add_acesso_empresas_to_users.php` | Modos todas, exceto, somente; tabela `usuario_empresa_acessos`, campos `modo_acesso_empresas`, `gerencia_acesso_empresas`, `versao_acesso_empresas`. Reutilizar em vez de criar política paralela de acesso web. |
+| `app/Services/AcessoEmpresas.php` | `idsPermitidos(User)`, `acesso(User, int)`, autorização e alteração de política com versão; validar usuário/tenant explícitos em jobs. Mudança de política é motivo de revalidação, não justificativa para ampliar autorização. |
+| `app/Models/User.php` | Métodos `modoAcessoEmpresas`, `temAcessoIntegralEmpresas`, `podeGerenciarAcessosEmpresas`; administração de vínculos não é permissão fiscal. |
+| `app/Models/Concerns/RestringeAcessoEmpresa.php` | Escopo `acesso_empresa` e guardas de gravação/exclusão aplicáveis aos modelos conhecidos. Sem usuário autenticado restrito o escopo pode não filtrar; novas tabelas, joins, agregações, Query Builder, downloads e workers exigem proteção explícita. |
+| `app/Rules/EmpresaDoEscritorio.php`, `app/Services/Nfse/PreparacaoNfse.php` e `app/Services/Nfse/AcessoEmissaoNfse.php` | A regra de empresa e a autorização fiscal existentes devem ser reaproveitadas; revisar contrato sem sessão conforme seção 5.3. |
+| `tests/Feature/TenantAcessoEmpresasTest.php` | Testes existentes para administrador restrito, acesso somente/sem empresas, alteração de política, painel fiscal e revogação de download; base para novas regressões, não prova de cobertura do emissor nem de execução neste levantamento. |
+
+As duas camadas são complementares: isolamento por operadora e acesso individual por empresa. O serviço de autorização proposto deve resolver o vínculo WhatsApp/empresa/usuário responsável, verificar usuário ativo, operadora, empresa, política atual, permissão específica do módulo/ação e estado de ativação. A seleção de empresa por remetente consulta apenas vínculos efetivamente autorizados; desconhecidos não recebem dados nem disparam processamento de mídia/IA. Vínculo por telefone não concede papel de usuário web. Não usar uma identidade global com acesso irrestrito para emissão.
+
+Registrar, nas solicitações e confirmações, IDs de operadora, empresa, vínculo, usuário e versão de acesso/configuração, hash fiscal e correlação. Revalidar autorização no ingresso, confirmação, despacho e worker imediatamente antes da transmissão, retentativas, reenvio e download. Em alteração relevante, invalidar confirmação pendente e solicitar novo aceite; em caso de perda de autorização, cancelar/bloquear emissão não iniciada. Para transmissão já tentada com situação desconhecida, preservar o estado e permitir conciliação interna auditada com identidade técnica de escopo mínimo, sem repetir a emissão nem divulgar ao revogado. A operação externa não é atômica com a revogação; tratar essa janela como estado indeterminado. Isolar o guard/contexto sempre que necessário e restaurá-lo no finally.
+
+Revisar explicitamente proteção de todos os modelos/rotas do emissor, inclusive contexto, modelos privados, dados de arquivo, consulta por ID, exportação e totais. Uma listagem filtrada não garante proteção de APIs, endpoints de documento ou painel agregado. Para super_admin de plataforma, manter o mecanismo de seleção de operadora nas rotinas que exigem tenant; não delegar ao WhatsApp o papel global. Criar capacidades do Emissor Virtual alinhadas ao mecanismo de permissões do sistema após inventário, sem presumir nomes de permissões já existentes.
+
+### 14.2 Contratos candidatos de controle de consumo IA (a implementar)
+
+| Componente lógico (nome sugerido, não código existente) | Responsabilidade |
+|---|---|
+| Medidor de uso e orçamento IA | Registrar solicitação/tentativa/provedor/modelo/modalidade/unidades, moeda, fonte e versão de preço; custo observado ou estimado explicitamente, estado e latência. Sem payload pessoal. |
+| Reserva de orçamento | Reserva transacional única por tentativa antes de chamadas externas; validar limites configurados da empresa e, opcionalmente, operadora; proteger corridas entre workers com bloqueios transacionais em ordem estável; liberar/liquidar reservas com estados rastreáveis. |
+| Adaptadores de IA | Contrato estruturado de resultado, unidades e identificadores do provedor; distinguir falha anterior à chamada, chamada faturável, retry, custo desconhecido e confirmação de cobrança. Priorizar parser determinístico e cache isolado. |
+| Conciliação de consumo | Deduplicar eventos do provedor quando disponíveis; reconciliar lançamentos e reservas com dados de cobrança; preservar diferença entre custo estimado, observado e desconhecido; sinalizar divergências/excedentes para correção. |
+| Configuração/alertas | Limites por período e modalidade, orçamento diário/mensal por empresa, teto opcional por operadora, alertas e permissões de alteração; auditar mudanças. Valores iniciais a definir em piloto com base em consumo real. |
+
+Estruturas candidatas: `emissor_virtual_limites_ia`, `emissor_virtual_consumos_ia` (tentativas e correlação), reserva/contabilização por janela com índices únicos e referência ao ID externo quando disponível. Definir migrações definitivas apenas após revisão da stack, dos serviços de IA existentes e dos contratos do provedor. Ações de entrada, parsing e retry passam por autorização e reserva prévias, sem manter lock de banco durante chamada externa. Se orçamento não permitir nova chamada de IA, usar entrada textual determinística ou encaminhar ao fluxo manual. Conciliação fiscal, consulta, DANFSe e entrega previamente autorizada não dependem do teto de IA. Gestão comercial de faturamento ao cliente permanece fora desta entrega.
+
+### 14.3 Modelos de onboarding e contexto (a implementar)
+
+Proposta de catálogo versionado com modelos públicos curados e privados de cada operadora, e snapshots de versão selecionada por empresa. Exemplos iniciais: clínica/consultório, agência/consultoria, oficina/manutenção e serviços gerais. Templates só sugerem linguagem, exemplos fictícios, aliases e preferências não fiscais. Não atribuir Códigos Tributários, alíquotas, retenções, credenciais ou serviços de outra empresa por segmentação.
+
+O wizard permite selecionar modelo, pré-visualizar/copiar campos permitidos de empresa autorizada na mesma operadora, remapear IDs para serviços ativos da empresa destino, revisar contexto, testar e ativar expressamente. Não copiar usuários/números, credenciais, dados de tomadores, notas, dados pessoais, parâmetros fiscais ou limites comerciais. Nenhuma atualização de template propaga automaticamente para configuração ativa. Validar permissões de criação/publicação/adoção; suporte a revisão com origem/versão/responsável; reaproveitar padrões Livewire/Blade e componentes atuais. Cadastro/edição/detalhes a partir de listagem preferencialmente em modal (página própria quando a complexidade justificar), nunca abaixo da listagem; preservar filtros, paginação, foco e responsividade conforme AGENTS e regras UI.
+
+### 14.4 Instrumentação de produtividade (a implementar)
+
+Definir eventos versionados idempotentes por solicitação, com IDs de escopo, modalidade, tipo, timestamp e metadados mínimos: ingresso elegível, pergunta de esclarecimento, resumo válido, confirmação válida, início/transmissão, autorização fiscal comprovada, rejeição, falha, resultado indeterminado, cancelamento/expiração e resultados de entrega. Identificar simulação/teste e deduplicar nota por chave fiscal. Métricas devem usar eventos e estados consistentes, período/fuso explícito, coorte pelo momento de início para taxas e custo unitário, período de autorização para total de notas; indicar maturidade e pendências da coorte. Não confundir entrega com autorização.
+
+Painel EV-10: volume, conversão, resolução sem esclarecimentos (confirmação final não conta como pergunta), mediana/p90 dos intervalos, falhas por tipo, custo IA de todas as tentativas (inclusive sem autorização), custo por solicitação/nota e produtividade. Fórmulas e denominadores constam na seção 3.7 do plano. Sem denominador, baseline manual comparável ou dados suficientes, mostrar "não disponível". Medir tempo humano ativo em amostras manuais e do emissor durante piloto, incluindo retrabalho/pendências; estimativa da economia não usa tempo de espera assíncrona. Guardar amostra, versão do método e complexidade; não inventar metas ou benefício monetário. Métricas agregadas, listagens e exportações compartilham filtro de autorização; não expor dados pessoais nos agregados.
+
+### 14.5 Sequência incremental e evidências requeridas
+
+| Incremento | Reforço necessário |
+|---|---|
+| I1 / EV-02 a EV-03 | Fundar escopo e capacidades do módulo, autorização individual, vínculos, templates versionados e configuração guiada, sem emissão habilitada. |
+| I2 / EV-04 a EV-07 | Parser determinístico, texto/áudio/imagem/PDF, reservas de uso e eventos; instrumentar esclarecimento e resumo. |
+| I3 / EV-08 | Fiscal bloqueado até homologar identidade/contexto explícitos, revogação, atualização de versão, confirmação e conciliação. |
+| I4 / EV-09 a EV-11 | Entrega, auditoria, indicadores e controle de consumo; downloads e agregados autorizados. |
+| I5 / EV-12 | Piloto com templates de segmentos e onboarding guiado, baseline manual, limites e parâmetros revisados com evidências. |
+
+Executar futuramente `docker compose exec app php artisan test --filter=TenantAcessoEmpresasTest` e novos testes unitários/Feature do emissor, com cobertura de workers sem sessão, política alterada após confirmação, concorrência e reenvio; homologar integração real de WhatsApp, IA, fiscal e navegador em ambiente apropriado, inclusive telas responsivas. A matriz do plano v0.5 mantém os 66 cenários anteriores e adiciona CT-67 a CT-90 (total 90). Nenhum dos 24 novos cenários foi executado. O acesso individual existe no código inspecionado; a integração com Emissor Virtual e os contratos aqui descritos são especificação, não implementação. Não alterar produção, fiscal ou dados reais nesta revisão.
+
+Fonte vigente: `PLANO_EMISSOR_VIRTUAL_NFSE.md` v0.5. As revisões anteriores permanecem como histórico de evidência; os requisitos mais recentes prevalecem.

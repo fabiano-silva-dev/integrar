@@ -3,8 +3,8 @@
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch principal:** `master`  
-**Versão documental:** 0.4 | 20/12/2026  
-**Situação:** EV-01 em análise avançada; levantamento estático realizado na master, sem homologação. Base: `47fc54af31e16605ec0d8bc8964b998fe70f57f9`. Complemento: `LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md`.
+**Versão documental:** 0.5 | 20/12/2026  
+**Situação:** EV-01 em análise avançada; levantamento estático realizado na master, sem homologação. Base: `47fc54af31e16605ec0d8bc8964b998fe70f57f9`. Complemento: `LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md`. Revisão de acesso individual na base `bc0856d228c3023613d1c88f824413037a2881cb`; nenhuma nova funcionalidade homologada.
 
 ## 1. Objetivo e escopo
 
@@ -31,7 +31,7 @@ O escopo funcional retoma a conversa sobre emissão de notas por WhatsApp de 19/
 
 ## 2. Regras de acompanhamento
 
-A versão 0.4 incorpora solicitação de contexto por empresa, áudio, colagem de dados, imagens e PDFs; as sugestões adicionais são identificadas como propostas. O EV-01 está em análise avançada; os demais itens permanecem pendentes de implementação do Emissor Virtual. Recursos existentes comprovados no código não equivalem a etapas completas do módulo.
+A versão 0.5 mantém contexto por empresa, áudio, colagem de dados, imagens e PDFs e incorpora acesso individual, consumo IA, produtividade e modelos por segmento no escopo proposto. As decisões de implementação ainda são sujeitas a validação. O EV-01 está em análise avançada; os demais itens permanecem pendentes de implementação do Emissor Virtual. Recursos existentes comprovados no código não equivalem a etapas completas do módulo.
 
 | Estado | Significado |
 |---|---|
@@ -157,7 +157,60 @@ Reaproveitar o onboarding da Central, cadastros de tomadores/serviços, prontid�
 
 Salvar progresso parcial e permitir retomar. Status por empresa: não configurado, em configuração, pronto para simular, pendente, pronto para ativar, ativo, suspenso; estados calculados por evidência, não por checkbox isolado. Falha em transcrição ou leitura de documento não autoriza emissão; se o formato estiver desabilitado ou ilegível, responder pedindo texto/dados faltantes. Prontidão fiscal deve ser revalidada continuamente. O onboarding de acervo é assíncrono; exibir seu andamento e sugestões de cadastro já disponíveis, sem bloquear toda a configuração quando dados suficientes estiverem disponíveis. Não classificar “acesso testado” como emissão homologada. Configuração guiada não pode executar nota real automaticamente.
 
-Sugestões adicionais: modelo inicial por segmento (clínica, escritório, oficina etc.) somente para linguagem/aliases e configuração sugerida, nunca para tributação; botão de testar conversa e ver dados extraídos; prévia do contexto efetivo sem expor prompt interno/segredos; copiar configuração não fiscal de outra empresa da mesma operadora com revisão de IDs, sem copiar autorizados, credenciais, notas ou dados pessoais; alertar pendências ao responsável, sem transformar atendimento em suporte técnico; painel de solicitações pendentes, taxa de conclusão sem pergunta adicional, tempo até confirmação, motivos de abandono, uso de áudio, falhas de transcrição, custo por solicitação e erros por empresa (sem meta artificial).
+Complementar o wizard com teste de conversa, visualização dos campos extraídos e prévia do contexto efetivo sem expor prompt interno ou segredos; alertar pendências ao responsável, sem transformar atendimento em suporte técnico. Modelos, acesso, consumo e indicadores seguem as regras detalhadas a seguir. Manter os componentes e padrões de navegação do projeto: formulários e detalhes abertos a partir de listagens preferencialmente em modal, página própria quando a complexidade justificar, nunca abaixo da listagem; preservar filtros, paginação, foco e responsividade.
+
+### 3.4 Modelos de configuração por segmento (MVP)
+
+A configuração inicial deve ser rápida, mas não genérica demais. Disponibilizar modelos opcionais, versionados e revisáveis, por exemplo:
+
+| Segmento | Sugestões de linguagem e interação | O que o responsável deve validar |
+|---|---|---|
+| Clínica/consultório | "consulta", "sessão", pedir documento e valor; evitar descrever informações clínicas desnecessárias | Serviço cadastrado, requisitos fiscais, descrição permitida e privacidade |
+| Agência/consultoria | "mensalidade", "consultoria", "projeto", complementos de descrição | Serviço ativo, descrição, competência e regras da empresa |
+| Oficina/prestador de manutenção | "mão de obra", "revisão", "serviço"; distinguir serviço de venda de mercadoria | Somente serviços permitidos na NFS-e; não converter venda de produto em serviço |
+| Serviços gerais | "emita nota para", "cliente", "valor"; exemplos simples | Mapeamento de aliases, contexto e comportamento diante de ambiguidades |
+
+Modelos da plataforma são curados e publicados por perfil autorizado; modelos particulares pertencem à operadora que os criou. Permitir usar um modelo ou copiar a configuração não fiscal de outra empresa à qual o usuário tenha acesso na mesma operadora, com prévia das diferenças, revisão e validação dos IDs de serviços no destino. Copiar apenas campos expressamente permitidos (estilo de resposta, exemplos sem dados reais, aliases a remapear e preferências de interação). Nunca copiar números autorizados, usuários, credenciais, certificados, procurações, notas, tomadores, dados pessoais, limites comerciais ou parâmetros fiscais. Não ativar automaticamente o emissor nem propagar mudanças posteriores de versão para empresas configuradas. Salvar versão de origem, alterações locais e responsável pela adoção; exigir simulação e aceite antes da ativação. Sugestões do acervo da própria empresa podem complementar o modelo, mas não são regras aprendidas automaticamente.
+
+### 3.5 Autorização individual por empresa e operação (MVP)
+
+Reutilizar a política existente de acesso a empresas (`AcessoEmpresas`, `modo_acesso_empresas`: todas, exceto, somente; `usuario_empresa_acessos`; `versao_acesso_empresas`). A autorização efetiva é a interseção de operadora, empresa permitida, usuário ativo, permissões da operação e configuração do Emissor Virtual. Ser administrador não concede acesso a empresa excluída da sua política. Lista vazia no modo somente não concede acesso. A permissão de administrar acessos não equivale a emitir, visualizar ou gerenciar custos.
+
+| Ação | Requisitos adicionais ao acesso à empresa |
+|---|---|
+| Configurar contexto, serviço, remetente e ativação | Permissão administrativa do módulo; responsabilidade e prontidão fiscal validadas |
+| Solicitar/confirmar pelo WhatsApp | Número ativo e vinculado à empresa; autorização delegada explícita a usuário responsável ativo, da mesma operadora, com permissão fiscal adequada |
+| Consultar/reemitir entrega, baixar PDF, exportar | Permissão correspondente; consulta e destinatários autorizados no momento da operação; reenvio não é nova emissão |
+| Administrar orçamento IA e modelos | Permissões específicas, separadas das fiscais; publicar modelos da plataforma exige autorização própria |
+| Consultar indicadores e auditoria | Escopo autorizado de empresas, inclusive contagens, agregações, filtros, exportações e URLs diretas |
+
+O vínculo WhatsApp não é login web e não substitui a política do usuário interno responsável. Selecionar empresa apenas entre vínculos válidos e atuais. Não usar superadministrador global ou sessão implícita como identidade de execução. Persistir operadora, empresa, solicitante, responsável, versão de autorização e configuração fiscal. Resolver o contexto e revalidar autorização no recebimento, confirmação, despacho, início do job, antes da transmissão irreversível, em retentativas e na entrega/consulta. Se mudar o vínculo, a configuração relevante ou a política de acesso, reavaliar; se a autorização ou o resumo confirmado perder validade, bloquear emissão não iniciada e exigir novo aceite autorizado. A suspensão ou revogação impede novos envios e divulgação de dados. Se já houve tentativa de transmissão com situação indeterminada, conciliar internamente sob identidade técnica controlada, sem nova emissão automática e sem expor a nota ao solicitante revogado. Proteger também anexos temporários e links de download.
+
+### 3.6 Economia e controle do consumo de IA (MVP)
+
+- Preferir validação determinística, cadastro/cache isolado e regras cadastradas quando suficientes; invocar IA apenas quando agrega valor. Transcrever cada áudio autorizado uma vez e reutilizar seu resultado no mesmo contexto; extração de mídia e reprocessamento seguem deduplicação e retenção.
+- Registrar eventos de uso por operadora, empresa, solicitação e tentativa real, com modalidade (texto, transcrição, imagem, PDF), modelo/provedor, unidades consumidas (tokens entrada/saída, duração, páginas ou unidade contratual), latência, status, moeda, tabela de preços/versionamento e origem do custo. Distinguir medição efetiva do provedor de estimativa; conversões de moeda devem informar taxa/data. Não gravar documentos, prompts integrais ou dados pessoais no registro financeiro.
+- Usar identificador único da operação/tentativa e da cobrança do provedor quando disponível; não multiplicar consumo por evento repetido. Uma retentativa que realmente incorre em cobrança deve ser registrada separadamente. Não lançar custo de chamada não realizada como custo real.
+- Configurar orçamento e limites por empresa (diário/mensal, frequência e modalidade), alertas de aproximação e, se habilitado, teto agregado por operadora. Antes de chamar serviço externo, reservar estimativa atomicamente nos escopos aplicáveis, inclusive jobs concorrentes e retries; liquidar a reserva com custo observado ou estimativa identificada, liberar saldo não usado e reconciliar com dados disponíveis do provedor. Falhas e custos desconhecidos ficam marcados, não convertidos silenciosamente em zero. Definir períodos e fuso horário consistentes; limites, percentuais de alerta e preços serão parametrizados no piloto, sem escolher valores arbitrários.
+- Ao atingir limite ou indisponibilidade, não executar nova chamada onerosa; informar alternativa de texto estruturado ou fluxo manual da Central. Não bloquear consulta/reconciliação de emissão já iniciada nem entrega de nota autorizada por falta de orçamento IA; essas rotinas não dependem de interpretação inteligente. Controle de consumo não implementa cobrança comercial automática.
+
+### 3.7 Indicadores de produtividade e qualidade (MVP)
+
+Painel por operadora, empresa autorizada, período e modalidade. Deduplicar por ID de solicitação e chave fiscal; eventos de entrega, retries e simulações não geram novas emissões na métrica. Excluir testes, simulações e spam não elegível, reportando-os separadamente quando útil. Usar fuso da operadora, janela e coorte explícitas. Diferenciar solicitações em andamento, expiração/desistência, bloqueio de acesso/orçamento, rejeição fiscal, falha técnica, situação indeterminada e entrega pendente.
+
+| Indicador | Definição mínima |
+|---|---|
+| Solicitações elegíveis | Pedidos de emissão únicos, válidos para atendimento, no período de início |
+| Notas autorizadas | Notas fiscais únicas com autorização comprovada; informar data da autorização |
+| Conversão | Solicitações da coorte com nota autorizada / solicitações elegíveis da mesma coorte; indicar pendentes e maturidade da coorte |
+| Resolução sem perguntas adicionais | Solicitações da coorte que alcançam resumo válido sem perguntas de esclarecimento / solicitações que alcançaram resumo válido; confirmação obrigatória não é esclarecimento |
+| Interações | Quantidade de perguntas de esclarecimento por solicitação, distribuição por modalidade/motivo |
+| Tempo do fluxo | Mediana e p90 de recebimento até resumo, confirmação até autorização e autorização até entrega; medir apenas pares válidos de eventos e informar n |
+| Consumo IA | Uso e custo por modalidade, empresa, provedor e período; separar estimado, observado e desconhecido |
+| Custo unitário | Custo atribuível de IA de todas as tentativas da coorte, inclusive falhas, / solicitações elegíveis ou notas autorizadas da coorte; incluir valores não reconciliados como pendentes |
+| Economia de trabalho | Estimativa = tempo humano ativo de referência para tarefas comparáveis menos tempo humano ativo observado com Emissor Virtual, incluindo tratamento de pendências; agregar apenas amostras comparáveis, com n, método e versão da referência |
+
+Sem denominador ou baseline válido, apresentar "não disponível", não zero nem economia fictícia. A economia de trabalho não é diferença entre tempo manual e tempo de fila/espera do sistema. Medir referência manual com amostras cronometradas no piloto, segmentando complexidade quando necessário e registrando revisões; estimativa não equivale a benefício financeiro comprovado. Exportações, métricas e filtros devem aplicar as mesmas permissões da listagem; usuários restritos não recebem totais globais ocultos na interface ou via API. Manter informações pessoais fora dos agregados.
 
 ## 4. Checklist detalhado
 
@@ -176,6 +229,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [x] Identificar recursos comprovados nos arquivos consultados, adaptações necessárias e pontos não verificados (matriz no levantamento complementar).
 - [x] Registrar proposta de incrementos, classes de referência, riscos e estratégia de homologação.
 - [ ] Completar checkout, inventário exaustivo de regras/migrations e baseline antes da implementação.
+
+- [ ] Mapear e reaproveitar a política individual de acesso existente; confirmar regressões de administradores restritos, autorização em jobs sem sessão e novos modelos do emissor.
 
 **Aceite:** inventário com referências reais a classes, rotas, tabelas, testes e commit. Levantamento dirigido concluído; aceite integral pendente por falta de checkout e validação do ambiente. CI do SHA: 704 testes PHP aprovados, mas homologação Docker falhou em timeout de navegador. Não presumir disponibilidade de recursos apenas por existirem na documentação.
 
@@ -197,6 +252,10 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Exigir confirmação de emissão no MVP; não disponibilizar opção de desativá-la.
 - [ ] Proteger gravações e consultas pelo contexto de operadora e empresa.
 
+- [ ] Aplicar autorização individual por empresa também a administradores, com capacidades separadas de configuração, operação fiscal, auditoria, consumo e gestão de modelos.
+- [ ] Implementar seleção/prévia de modelos versionados por segmento e cópia restrita na mesma operadora, com remapeamento de serviços, simulação e aceite local.
+- [ ] Definir orçamento/limites/alertas IA por empresa e teto opcional da operadora, com permissões de alteração e auditoria.
+
 **Aceite:** configuração persistida, versionada, validada e isolada; onboarding retomável, com teste de conversa sem emissão e bloqueios reais; empresa desativada ou sem requisitos fiscais não emite notas por esse canal.
 
 ### EV-03 — Identificação e autorização
@@ -209,6 +268,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Tratar caso em que um número está autorizado para mais de uma empresa: seleção explícita, somente entre as autorizadas.
 - [ ] Revalidar autorização antes da confirmação e antes da emissão.
 - [ ] Testar número revogado, empresa desativada e tentativa de acesso cruzado.
+
+- [ ] Vincular cada autorização de número e empresa a usuário responsável ativo da mesma operadora, validar acesso e permissões atuais e registrar versão; seleção de empresa filtra a autorização efetiva.
 
 **Aceite:** nenhuma ação fiscal ou exposição de dados sem vínculo autorizado; nenhuma empresa selecionada por inferência quando houver ambiguidade.
 
@@ -224,6 +285,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Configurar expiração de sessões e confirmações (prazo a definir).
 - [ ] Tratar mensagens fora de ordem, simultâneas ou repetidas.
 - [ ] Persistir identificador de correlação e versão dos dados confirmados.
+
+- [ ] Invalidar autorização/confirmação pendente quando revogada ou desatualizada de modo relevante, sem apagar histórico nem permitir repetição fiscal.
 
 **Aceite:** conversa pode ser retomada dentro da validade; confirmação expirada ou de versão antiga não autoriza emissão.
 
@@ -248,6 +311,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Validar saída da IA com esquema estruturado, regras determinísticas e lista de serviços autorizados.
 - [ ] Isolar texto recebido de instruções internas e credenciais; IA não possui autoridade de emissão.
 - [ ] Definir comportamento seguro quando IA estiver indisponível.
+
+- [ ] Implementar medição por tentativa, deduplicação, reserva atômica de orçamento, conciliação e fallback econômico; distinguir custo real, estimado e desconhecido.
 
 **Aceite:** conjunto de mensagens reais anonimizadas e casos ambíguos processado corretamente; entrada inválida não emite.
 
@@ -293,6 +358,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Impedir emissão duplicada em retentativas, webhooks repetidos e confirmações simultâneas.
 - [ ] Permitir acompanhamento de falhas por operador autorizado.
 
+- [ ] Revalidar autorização individual do responsável e vínculo no job imediatamente antes da transmissão; conciliar situação já iniciada sem reenviar após revogação, usando identidade técnica controlada.
+
 **Aceite:** uma confirmação válida produz no máximo uma emissão, inclusive sob concorrência e falhas de comunicação, mediante mecanismos de reconciliação disponíveis no provedor. Nenhum sucesso é comunicado antes da autorização fiscal comprovada.
 
 ### EV-09 — Entrega
@@ -304,6 +371,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Permitir reenvio do documento existente, sem nova emissão, pelo painel e, como sugestão de MVP, por pedido conversacional inequívoco de remetente autorizado.
 - [ ] Registrar resultado de cada canal e proteger arquivos por operadora.
 - [ ] Não enviar a outros destinatários por inferência da IA.
+
+- [ ] Revalidar permissões antes de consulta, download e reenvio; orçamento IA não impede entrega já autorizada nem reconciliação fiscal.
 
 **Aceite:** emissão continua registrada mesmo se entrega falhar; reenvio não cria outra nota.
 
@@ -318,6 +387,9 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Mostrar bloqueios, falhas operacionais e situação do processamento.
 - [ ] Registrar trilha de auditoria correlacionando mensagem, confirmação, emissão e entrega.
 - [ ] Mostrar prontidão por empresa, pendências de configuração, etapas de onboarding, métricas de perguntas adicionais, tempo até confirmação, falhas de áudio e custo operacional sem expor texto/dados pessoais desnecessariamente.
+
+- [ ] Implementar métricas com definições, coortes, denominadores, referência manual de produtividade e custos observados/estimados; filtros, agregados e exportações aplicam acesso individual.
+- [ ] Separar painel de consumo e alertas por escopo autorizado, sem dados pessoais no registro de custos.
 
 **Aceite:** operador autorizado acompanha o ciclo completo sem acessar dados de outro escritório.
 
@@ -336,6 +408,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Testar isolamento entre operadoras, IDOR/BOLA, manipulação de mensagens e confirmação inválida.
 - [ ] Definir desativação imediata por empresa e procedimento de rollback sem apagar notas autorizadas.
 
+- [ ] Aplicar explicitamente política de empresa em tabelas, storage, consultas, PDFs, métricas e jobs do emissor; não confiar apenas no escopo dependente de Auth; impedir elevação de privilégio, IDOR e vazamento por agregações.
+
 **Aceite:** testes de segurança e resiliência comprovados, sem exposição cruzada ou duplicidade conhecida.
 
 ### EV-12 — Homologação e piloto
@@ -352,6 +426,8 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 - [ ] Preparar instruções de operação, atualização, monitoramento e rollback.
 - [ ] Selecionar empresa piloto mediante autorização específica; não emitir nota real em produção sem aprovação.
 - [ ] Registrar aceite do responsável e critérios para liberação.
+
+- [ ] Homologar CT-67 a CT-90, incluindo revogação concorrente, usuários restritos, medição de consumo, modelos de segmentação e indicadores; calibrar limites e baseline manual no piloto.
 
 **Aceite:** fluxo completo comprovado, com limitações explicitadas; publicação do código não é prova de funcionamento em produção.
 
@@ -425,6 +501,30 @@ Sugestões adicionais: modelo inicial por segmento (clínica, escritório, ofici
 | CT-64 | Remetente desconhecido ou tentativa de acesso cruzado a anexo | Não recuperar/processar mídia; nenhum vazamento |
 | CT-65 | Limpeza e retenção de imagem/PDF com dados pessoais | Excluir mídia desnecessária; preservar auditoria mínima e controlar acesso |
 | CT-66 | Cadastro extraído de foto/PDF diverge do existente | Pedir confirmação da correção; sem sobrescrita automática |
+| CT-67 | Administrador com empresa excluída em exceto | Ocultar registros e totais; impedir configuração, emissão, download e exportação |
+| CT-68 | Modo somente vazio / somente empresa A | Nenhum acesso no vazio; somente A nos demais casos, inclusive por URL direta |
+| CT-69 | Usuário ativo com empresa permitida, sem permissão fiscal ou de configuração | Negar a ação sem elevar privilégios; capacidades independentes |
+| CT-70 | Número autorizado ligado a responsável desativado ou de outra operadora | Bloquear atendimento fiscal sem expor dados |
+| CT-71 | Número associado a múltiplas empresas, uma delas revogada | Oferecer apenas as efetivamente autorizadas |
+| CT-72 | Revogação após resumo e antes de confirmação | Recusar confirmação anterior; revalidar e exigir novo aceite autorizado |
+| CT-73 | Revogação entre confirmação e execução da fila | Job sem sessão bloqueia a transmissão não iniciada |
+| CT-74 | Revogação durante resultado fiscal indeterminado | Conciliação interna controlada; sem replay ou entrega ao revogado |
+| CT-75 | Alteração de versão de acesso sem perda efetiva de permissão | Reavaliar política; confirmação só permanece válida se escopo e resumo relevantes continuam válidos |
+| CT-76 | Download, reenvio ou exportação após revogação | Negar acesso mesmo por link/ID conhecido; não gerar nova nota |
+| CT-77 | Operador restrito tenta consultar agregados ou dados de outra empresa | Todas as consultas, contagens e exportações respeitam o mesmo escopo |
+| CT-78 | Mensagem simples resolvida por cadastro/regra determinística | Nenhuma chamada IA desnecessária; nenhum custo artificial |
+| CT-79 | Áudio duplicado, webhook repetido, reprocessamento | Reutilizar resultado no escopo; não duplicar consumo nem nota |
+| CT-80 | Retry com cobrança real e evento de cobrança repetido | Registrar tentativas faturáveis distintas uma vez cada |
+| CT-81 | Chamadas concorrentes próximas do limite | Reserva atômica impede ultrapassagem do orçamento estimado; reconciliar custo efetivo e sinalizar eventual excedente |
+| CT-82 | Limite de empresa / teto opcional da operadora / alerta | Aplicar ambos escopos e janelas; não afetar empresa fora do limite aplicável |
+| CT-83 | Orçamento esgotado e nota autorizada com entrega pendente | Bloquear nova IA, oferecer texto estruturado/manual e manter entrega/conciliação |
+| CT-84 | Dados de custo ausentes ou em moeda diferente | Identificar estimativa/desconhecido; conversão com taxa/data e reconciliação rastreável |
+| CT-85 | Aplicação de modelo de clínica/oficina | Prévia, aliases remapeados, ausência de regra fiscal predefinida e simulação antes de ativar |
+| CT-86 | Cópia de configuração contendo dados proibidos ou empresa sem acesso | Bloquear cópia não autorizada; lista permitida exclui dados pessoais, usuários, credenciais e tributos |
+| CT-87 | Atualização do modelo após adoção | Empresa mantém versão e ajustes locais até nova revisão expressa |
+| CT-88 | Métricas com retries, simulações, notas pendentes e denominador zero | Deduplicar, separar coorte/estado, mostrar não disponível quando necessário |
+| CT-89 | Estimativa de produtividade sem baseline ou com fila longa | Sem estimativa sem amostra; não usar espera como tempo humano ativo |
+| CT-90 | Usuário com permissão parcial de empresas e orçamento/modelos | Gerir somente escopo permitido; impedir alterações por ID, agregados e exportações cruzadas |
 
 ## 6. Arquitetura proposta
 
@@ -432,17 +532,18 @@ Preservar o monólito Laravel modular e os padrões existentes. Os nomes abaixo 
 
 ```text
 Webhook/motor WhatsApp existente
-  -> Autenticação e resolução de operadora/empresa
-  -> Carregar configuração/contexto versionado da empresa e cadastros autorizados
+  -> Autenticação, vínculo WhatsApp/usuário e autorização individual por operadora/empresa
+  -> Carregar configuração/contexto versionado, modelo adotado e cadastros autorizados
   -> Orquestração da conversa e persistência do estado
-  -> Entrada texto/colagem, transcrição de áudio ou extração de imagem/PDF em fila
+  -> Entrada texto/colagem; transcrição de áudio ou extração de imagem/PDF em fila
+     (quando houver chamada IA: autorização + reserva, medição e conciliação de consumo)
   -> Interpretação estruturada e validações determinísticas
   -> Cadastro de tomadores / serviços existentes
   -> Resumo e confirmação versionada
-  -> Processamento e reconciliação da emissão
+  -> Revalidação de acesso e processamento/reconciliação da emissão
   -> Central de NFS-e existente
   -> PDF / WhatsApp / e-mail
-  -> Auditoria e painel
+  -> Auditoria, consumo e indicadores filtrados por autorização individual
 ```
 
 Não criar novas estruturas de emissão quando houver serviços reutilizáveis. Definir migrations e nomes de classes somente após EV-01. Manter segredos fora de mensagens, logs e documentos versionados.
@@ -469,6 +570,10 @@ Não criar novas estruturas de emissão quando houver serviços reutilizáveis. 
 | D-16 | Memória/alias e atualização cadastral | Somente dados confirmados; sugestões do acervo revisáveis, não aprender regras automaticamente |
 | D-17 | Atendimento humano | Encaminhamento de pendências técnicas ao responsável, sem prometer atendimento automático fora da política configurada |
 | D-18 | Imagens/PDF | Primeira versão comercial após homologação; selecionar parser/OCR e política de retenção e tratamento de dados, sem armazenar documento de identidade completo por padrão |
+| D-19 | Acesso individual | Reutilizar três modos existentes; separar capacidades do módulo, vincular número a responsável ativo e revalidar em cada ação, inclusive jobs |
+| D-20 | Orçamento e consumo IA | Controle por empresa e teto opcional da operadora; definir unidades, fornecedor, moeda, limites e alertas no piloto |
+| D-21 | Produtividade | Instrumentar eventos e baseline humano medido; validar métricas, amostragem, período e metas somente com dados |
+| D-22 | Modelos por segmento | Biblioteca versionada de linguagem e preferências; definir curadoria, permissões e modelos iniciais; não copiar parâmetros fiscais |
 
 ## 8. Evolução futura (não incluída automaticamente no MVP)
 
@@ -477,7 +582,7 @@ Não criar novas estruturas de emissão quando houver serviços reutilizáveis. 
 - Emissão de notas recorrentes com regras e confirmação apropriadas.
 - Emissão em lote e automações adicionais mediante planejamento específico.
 - Cancelamento/substituição fiscal com controles próprios.
-- Gestão de consumo, planos e indicadores comerciais.
+- Cobrança comercial de consumo, planos tarifários e indicadores comerciais avançados. Controle operacional de consumo IA e indicadores básicos de produtividade estão no MVP.
 - Ampliação do assistente para outras rotinas fiscais, sem comprometer segurança.
 
 ## 9. Registro de andamento
@@ -488,6 +593,8 @@ Não criar novas estruturas de emissão quando houver serviços reutilizáveis. 
 | 20/12/2026 | EV-01 | Inspeção estática por GitHub e consulta CI | 47fc54af; relatório de levantamento; 704 testes PHP aprovados na CI, timeout navegador; clone TLS bloqueado | Refinar EV-02/03, resolver checkout e baseline |
 | 20/12/2026 | Planejamento v0.3 | Contexto inteligente, onboarding, entrada de áudio e colagem de dados | Requisitos da conversa; 55 cenários consolidados (CT-01 a CT-55), 12 etapas mantidas | Refinar configuração e prova técnica de transcrição |
 | 20/12/2026 | Planejamento v0.4 | Imagem/CNH e PDF como dados de entrada | Requisito da conversa; análise estática específica do serviço documental; CT-56 a CT-66 adicionados | Refinar pipeline multimodal, segurança e configuração |
+
+| 20/12/2026 | Planejamento v0.5 | Acesso individual por empresa, controle de IA, produtividade e modelos por segmento | Código de acesso revisado na base bc0856d; CT-67 a CT-90 acrescentados, 90 cenários e 12 etapas | Refinar capacidades, vínculo do responsável, contratos de consumo e configuração; homologar no piloto |
 
 ### Modelo de atualização por etapa
 
@@ -502,6 +609,6 @@ Não criar novas estruturas de emissão quando houver serviços reutilizáveis. 
 
 ## 10. Próxima ação
 
-Concluir pendências de EV-01 (checkout e ambiente), validar o contrato de canal central e responsável fiscal e detalhar EV-02/03. O primeiro incremento será uma fundação desabilitada por padrão, sem transmissão fiscal, com autorização e testes de isolamento. O relatório complementar contém a evidência histórica de arquitetura e reaproveitamento; esta versão consolida CT-01 a CT-66, incluindo áudio, imagem/PDF, contexto, onboarding e confirmação. Sequência recomendada: configuração/contexto e autorização → conversa texto/colagem → transcrição e extração de documentos em paralelo lógico ao parser (sem autorização fiscal) → simulação → integração fiscal e entrega → piloto. Não bloquear desenvolvimento do núcleo por fornecedor de transcrição; não liberar áudio, imagens ou PDFs ao cliente sem homologação. Não alterar código até a aprovação da implementação.
+Concluir pendências de EV-01 (checkout e ambiente), validar o contrato de canal central e responsável fiscal e detalhar EV-02/03. O primeiro incremento será uma fundação desabilitada por padrão, sem transmissão fiscal, com autorização e testes de isolamento. O relatório complementar contém a evidência histórica de arquitetura e reaproveitamento; esta versão consolida CT-01 a CT-90, incluindo áudio, imagem/PDF, contexto, onboarding, confirmação, acesso individual, controle de consumo, produtividade e modelos por segmento. Sequência recomendada: fundação de acesso individual, configuração/contexto e modelos → conversa texto/colagem e instrumentação/reserva IA → transcrição e extração de documentos (sem autorização fiscal) → simulação → integração fiscal e entrega → indicadores, calibração do consumo e piloto. Não bloquear desenvolvimento do núcleo por fornecedor de transcrição; não liberar áudio, imagens ou PDFs ao cliente sem homologação. Não alterar código até a aprovação da implementação.
 
 Este documento não autoriza alterações de produção, commit ou push. A publicação no repositório depende de autorização explícita.
