@@ -1,0 +1,237 @@
+# Emissor Virtual de NFS-e | EV-01: levantamento técnico
+
+**Data:** 20/12/2026 · **Revisão:** 1.2 (adendos de escopo)  
+**Repositório:** fabiano-silva-dev/integrar · **Branch:** master  
+**Base auditada:** [47fc54af31e16605ec0d8bc8964b998fe70f57f9](https://github.com/fabiano-silva-dev/integrar/commit/47fc54af31e16605ec0d8bc8964b998fe70f57f9)  
+**Status:** levantamento estático substancial concluído; inventário integral e ambiente pendentes. Não equivale a homologação.
+
+## 1. Resumo executivo
+
+O Emissor Virtual deve ser uma camada de atendimento da Central de Emissão de NFS-e. O projeto já disponibiliza infraestrutura Evolution/WhatsApp, cadastros de tomadores e serviços, preparação fiscal versionada, emissão pelo Portal Nacional, processamento assíncrono de lotes, enriquecimento do acervo e geração de DANFSe por XML autorizado. Essas capacidades existem no código consultado; sua disponibilidade e operação na produção não foram verificadas.
+
+As principais lacunas identificadas são o atendimento privado de texto, o envio de mensagens e arquivos pelo adaptador consultado, a autorização delegada ao remetente, a orquestração persistente da conversa e a entrega com controle independente por canal. A arquitetura atual do WhatsApp pressupõe uma conexão por operadora; um número central compartilhado entre escritórios demanda desenho explícito de roteamento, não apenas uma flag no cadastro da empresa.
+
+A emissão normal examinada usa o Portal Nacional, com rascunho confirmado no portal e hash de resumo antes de emitir. Existe também uma implementação de DPS via SEFIN em ambiente restrito; ela não deve ser transformada em emissão de produção simplesmente removendo travas. A evolução da API deve ser integrada por contrato quando homologada.
+
+Recomendação: começar com configuração e autorização desabilitadas por padrão, recepção privada somente para remetente autorizado, simulação completa com transportes falsos e, depois, integração à emissão e entrega. Não começar pela IA nem por um motor fiscal separado.
+
+## 2. Método e limitações
+
+- Escopo-base do projeto e plano original v0.1 foram usados como requisitos, não como prova de código.
+- Identificado o SHA atual da master pelo conector GitHub. Arquivos consultados por conteúdo, fixados nesse SHA. Referências nas próximas seções são caminhos relativos a esse commit.
+- Tentativa de clone Git HTTPS falhou por validação da cadeia TLS; não foi desabilitada. O conector GitHub permitiu inspeção estática dirigida. Não houve checkout completo, execução local, acesso a credenciais, configuração real do servidor ou envio de mensagem/nota.
+- AGENTS.md na raiz e docs/PLANO_EMISSOR_VIRTUAL_NFSE.md retornaram 404 no SHA consultado. Isso não comprova ausência de instruções em subdiretórios. Foram consultadas as regras .cursor/rules/integrar.mdc, multi-tenant.mdc, qualidade-mudancas.mdc, ambiente-dev-producao.mdc, escopo-repositorio.mdc, frontend-vite-livewire.mdc, ux-fluxos-guiados.mdc, assets-build-vite.mdc e deploy-producao.mdc. Inventário exaustivo de regras permanece pendente.
+- A busca de código retornou resultados incompletos/erros para alguns termos. Ausência de resultado não prova ausência no repositório; escopo de cada lacuna indicado abaixo.
+- CI existente consultada separadamente (seção 10). Nenhum teste novo executado por esta análise.
+
+## 3. Matriz de reaproveitamento
+
+Classificação: **C** = capacidade confirmada estaticamente; **A** = exige adaptação; **N** = capacidade requerida não encontrada nos arquivos auditados; **V** = ainda requer investigação/validação.
+
+| Componente | Estado | Evidência e destino |
+|---|---|---|
+| Conexão Evolution/QR/status | C | app/Services/Documentos/EvolutionAdaptador.php; EvolutionConexaoService.php; app/Models/Documentos/ConexaoWhatsapp.php |
+| Recepção autenticada | C/A | routes/web.php, app/Http/Controllers/Webhooks/WebhookEvolutionController.php; validar instância e endurecer segregação do novo canal |
+| Ingestão de privados de texto | A | WebhookEvolutionService::receber/processar e ReceberMidiaWhatsappService::avaliarMensagem rejeitam privados; novo despacho seletivo |
+| Texto e PDF de saída | N/V | EvolutionAdaptador.php inspecionado não oferece método específico de envio; requisicao() é infraestrutura HTTP; validar contrato do provedor instalado |
+| Vínculo central remetente → empresa | A/N | conexoes_whatsapp pertence à operadora (uma por operadora na migration original); registros de autorização dedicados |
+| Contexto/estado da conversa | N/V | não identificado no fluxo de Documentos; projetar persistência própria |
+| Credenciais e interpretação IA | C/A | CredenciaisIaDocumentoService e CadastroInteligenteService; extração de intenção fiscal ainda requer contrato |
+| Cadastros | C/A | Models Nfse/Tomador e Servico; PreparacaoNfse; consultas e acervo; acesso de job necessita adaptação segura |
+| Tributação e ISS retido | C | PerfisTributariosNfse, RetencaoAcervoNfse e PreparacaoNfse; reutilizar vigência e revisão |
+| Rascunho e emissão Portal | C/A | PreparacaoNfse::salvarRascunho; NotaPortalNfse::executar; ValidacaoPortalNfse |
+| Emissão API/DPS produção | V | EmissaoRestrita e FilaEmissaoRestrita comprovam base restrita; plano API SEFIN não comprova produção |
+| Processamento em fila | C/A | EmitirNotaLoteJob; EmissaoLoteNfse; config/queue.php; criar fluxo individual apropriado |
+| DANFSe autorizado | C/A | DanfseNotaNfse::gerar; DocumentosAutorizadosNfse; reaproveitar XML autorizado e permissões |
+| E-mail com nota | V/N | config/mail.php tem infraestrutura Laravel; fluxo transacional específico de envio ao tomador não confirmado |
+| Auditoria e painel | C/A | CentralEmissao, Histórico/diagnóstico NFS-e, FilaProcessamento e painel de onboarding; nova correlação conversacional |
+| Homologação | V | testes existentes e CI; novo fluxo de ponta a ponta não existe como evidência |
+
+## 4. WhatsApp: diagnóstico e proposta
+
+### 4.1 Código identificado
+- routes/web.php:232, POST /webhooks/evolution.
+- WebhookEvolutionController::apikeyValida verifica chave configurada com hash_equals; sem chave aceita fora de production e recusa em production. Aceita também chave por query string. Para o novo canal fiscal, exigir autenticação em qualquer ambiente integrado, segredo via header e verificação de instância/canal; não registrar segredo ou colocar em URL. Manter comportamento legado isolado até decisão específica.
+- WebhookEvolutionService::receber resolve nome_instancia sem global scope. MESSAGES_UPSERT é descartado antes de persistir se ReceberMidiaWhatsappService::payloadRelevante for falso. ::processar encaminha mensagens ao mesmo serviço de mídias.
+- ReceberMidiaWhatsappService::avaliarMensagem exige remoteJid + id, grupo @g.us, mídia, grupo cadastrado/monitorado e empresas vinculadas. Não processa texto particular. A regressão deve ser evitada: tests/Feature/DocumentosWebhookTest.php testa que conversa particular/grupo não monitorado não enfileira e que texto particular não é registrado em debug.
+- EvolutionAdaptador configura QR, conexão, MESSAGES_UPSERT, baixa mídia e lista chats/grupos. Há requisicao() genérica; não foram encontrados métodos dedicados de sendText/sendMedia no arquivo. Não pressupor endpoints da versão instalada. telefoneDeJid extrai dígitos antes de @, insuficiente como única prova de identidade (ex.: JIDs não telefônicos).
+- Migration 2026_08_25_151000_create_documentos_whatsapp_drive_tables.php cria conexoes_whatsapp com índice único por empresa_operadora_id e por nome_instancia, eventos_webhook_whatsapp com payload JSON e chave_idempotencia única. ConexaoWhatsapp cifra credenciais. A chave de evento atual considera primeiro ID do lote e header eventid; não garante deduplicação por mensagem em todos os formatos. Job ProcessarWebhookEvolutionJob tem 5 tentativas, fila documentos, timeout 120 s; desabilita scope e restaura no finally. Não reutilizar política de retentativa em emissão fiscal.
+
+### 4.2 Topologia de número único (proposta)
+
+Manter o número único do Emissor Virtual separado da conexão documental de cada escritório. Um canal de plataforma, administrado e autenticado internamente, recebe mensagens privadas; o vínculo de remetente autorizado resolve especificamente operadora + empresa. Alternativamente, canal dedicado por operadora pode ser usado no piloto se aprovado, sem fingir que isso já atende o número único de produção. A decisão deve verificar configuração/versão Evolution, política de compartilhamento e como a instância será isolada de Documentos.
+
+Chave de identidade do remetente: instância/canal confiável + identificador canônico do provedor. Se houver múltiplas empresas autorizadas, oferecer seleção explícita somente dessas empresas. Bloquear IDs ambíguos sem associação verificável; não confiar em nome de contato, CNPJ digitado, conteúdo da mensagem ou número extraído de JID não confirmado. Autorizações devem ser revogáveis e auditadas com responsável cadastrado. Ignorar grupos, broadcasts/status e mensagens do próprio bot nesse canal. Preservar tratamento legado dos grupos monitorados.
+
+## 5. Central fiscal: contrato a reaproveitar
+
+### 5.1 Cadastros, acervo e retenção
+
+- app/Models/Nfse/RegistroNfse.php::scopeDaEmpresa filtra explicitamente empresa_operadora_id e empresa_id. Tomador possui documento/nome/email/endereço/ativo; Servico possui código, descrição, tributação nacional/municipal, NBS, valor padrão e ativo.
+- PreparacaoNfse::salvarTomador delega a gravarTomador; valida CPF/CNPJ, nome, unicidade por empresa, e-mail e campos de endereço. Campos de endereço no cadastro podem ser nulos; isso não garante que sejam dispensáveis na emissão. Tomador::enderecoIncompleto e EmissaoLoteNfse::camposEnderecoFaltantes são evidência de controles adicionais. Reusar validação real conforme canal, prestador e operação; se exigido, solicitar complemento, sem inventar endereço.
+- ConsultaDocumentoNfse::consultar valida documento; consulta CNPJ em fontes existentes e CNC, com cache por documento. Rever autorização, escopo/privacidade do cache e identidade dos dados antes de reutilizar para conversas, especialmente CPF. CompletarEnderecoTomadorNfse dispõe de busca no acervo/XML. Preferir cadastro da empresa antes de consulta externa.
+- CargaInicialNfse, OnboardingAutomacaoNfse, EnriquecimentoAcervoNfse, CadastrosAcervoNfse e AcompanhamentoOnboardingNfse são recursos reais. Enriquecem o histórico e cadastros; acervo incompleto não é impeditivo universal, mas configuração fiscal indefinida impede emissão.
+- PreparacaoNfse::salvarRascunho usa PerfisTributariosNfse para perfil vigente e RetencaoAcervoNfse::resolver. Ao resultado revisar, levanta pendência. Nenhuma IA pode escolher retenção, código, alíquota ou regime para suprir configuração desconhecida.
+
+### 5.2 Emissão individual e controle de versão
+
+- app/Livewire/Nfse/CentralEmissao.php::persistirNota / ::emitirNota são interfaces, não chamar componente Livewire no webhook.
+- PreparacaoNfse::salvarRascunho exige intenção UUID, tomador_id, servico_id, competencia Y-m-d, descricao, valor positivo em decimal de até duas casas e, quando indicado, tributacao. Usa bloqueio transacional, valida empresa ativa e habilitado_preparo, versão e unicidade da intenção dentro da empresa. Gera snapshot fiscal de prestador/tomador/serviço/perfis e associa usuário.
+- NotaPortalNfse::executar (linhas 76–313) exige permissão, valida serviço, cadastro, perfil, versão e acesso; usa locks. Etapa salvar no portal precede emitir; emissão depende de portal.estado=salva, mesma versão, idr e hash. Mudança de cadastros, perfil, tributação ou acesso exige conferência nova. Se houver tentativa de emissão sem confirmação, marca incerta; autorização exige chave e status emitida. Não segurar transação de banco enquanto chama portal.
+- ValidacaoPortalNfse::pendenciasPreparacao analisa configuração local, canal portal, teste confirmado e hash; canal API não está disponível nesse fluxo. AcessoEmissaoNfse reconhece certificado/senha próprio/representante; confirmação de acesso real continua necessária.
+- EmissaoLoteNfse::processarNota demonstra execução em background com usuário responsável, guarda/restaura autenticação e sessão e verifica empresa/tenant e token; chama salvar e emitir. É referência de segurança e recuperação, não obrigação de criar lote fictício para cada WhatsApp.
+- EmissaoRestrita / FilaEmissaoRestrita e TransmitirDpsRestritaJob têm flags e separação de homologação, idempotência e reconciliação de teste. O documento docs/PLANO_EMISSAO_NFSE_API_SEFIN.md é planejamento de produção. Não remover flags nem reenviar automaticamente por outro canal. Revisar o estado da API antes de EV-08 e usar apenas canal comprovadamente habilitado.
+
+### 5.3 Autorização fora da sessão
+
+PreparacaoNfse::empresa e ::podeEmitir dependem de auth; OperadoraContext::id retorna null sem usuário e trait BelongsToOperadora não aplica filtro quando id é nulo. Logo, chamar serviços de emissão diretamente num job anônimo falha ou cria risco de consulta sem escopo. O autorizador do Emissor Virtual deverá:
+1. Resolver vínculo explícito, ativo, a partir do remetente verificado e canal.
+2. Validar operadora e prestador ativos, vínculo serviço/tomador dentro da empresa, acesso fiscal e usuário responsável com permissões atuais.
+3. Usar identidade de execução vinculada e auditável, sem conceder acesso de super_admin ao remetente; preferir contrato de serviço com contexto explícito. Se usar compatibilidade com guard/sessão conforme lote existente, fazê-lo somente em escopo controlado e restaurar ambos no finally inclusive em exceção.
+4. Revalidar revogação, versão/expiração e autorização antes de qualquer transmissão; não passar uma confirmação antiga a outra empresa.
+5. Identificar ator humano autorizado (remetente mascarado), responsável interno, origem WhatsApp, tenant, empresa e correlação. O nome do responsável interno não representa autoria humana do pedido.
+
+## 6. Fluxo de conversação e contratos propostos (não implementados)
+
+| Estado | Gatilho / requisito | Próximo |
+|---|---|---|
+| coletando | remetente autorizado e empresa identificada | esclarecer dados, resolver tomador e serviço |
+| selecionando_empresa | mais de um vínculo válido | coletando após seleção explícita |
+| aguardando_confirmacao | dados e pendências locais resolvidos; resumo com versão, código curto/token vinculado | confirmado, alteração com nova versão, cancelado, expirado |
+| confirmado | confirmação inequívoca e válida, vínculo vigente; gravar token/snapshot em transação | preparar_rascunho |
+| preparando_portal | intenção UUID estável e rascunho fiscal associado; salvar no portal | pronto_para_emitir, pendente/rejeitado |
+| pronto_para_emitir | resumo fiscal do portal corresponde estritamente ao confirmado; se mudou, pedir novo aceite | emitindo |
+| emitindo | claim atômico, autorização e versões revalidadas | emitido, rejeitado ou incerto |
+| incerto | timeout/queda/ausência de prova | somente consulta e revisão, nunca novo POST automático |
+| emitido | status fiscal e chave persistidos | gerar documento e enviar em jobs separados |
+| cancelado / expirado | ação anterior à transmissão ou fim de validade | encerrar sem emitir |
+
+Regras: resumo inclui prestador, tomador (documento mascarado), serviço, descrição, competência/data, valor e dados relevantes. Não pedir confirmação antes do contexto válido; mudanças fiscais no portal exigem novo resumo e confirmação, mesmo se valor não mudou. Associe mensagem de confirmação a versão/ID de solicitação; código em texto ou botão do provedor são opções, não aprovar apenas por mensagem ambígua de IA. Estado da entrega não altera a emissão. Uma solicitação ativa por contexto, com controle transacional e sequência; confirmação não pode ser reutilizada em outra solicitação.
+
+### Dados persistentes sugeridos
+
+Nomes abaixo são propostas de tabelas, não convenção definitiva. Confirmar schema/migrations e padrões antes de gerar código.
+
+| Entidade candidata | Dados/índices essenciais |
+|---|---|
+| emissor_virtual_canais | identificação única da instância, tipo de escopo, estado, referência segura da conexão; segredo fora do payload |
+| emissor_virtual_configuracoes | operadora, empresa, canal, ativo=false, serviço padrão, descrição, flags de entrega/cadastro, responsável e revisão; único por empresa dentro do tenant |
+| emissor_virtual_remetentes | operadora, empresa, canal, identidade canônica, estado, responsável e vigência; único por canal+identidade+empresa |
+| emissor_virtual_solicitacoes | UUID/intenção, tenant/empresa/canal/remetente, versão, estado, expiração, dados normalizados e resumo, nota_id único quando preenchido, confirmação e tentativas; índice para pendências |
+| emissor_virtual_mensagens | ID idempotente por canal+identidade+ID do provedor, direção, status, referência de solicitação; sem armazenar texto privado desnecessário |
+| emissor_virtual_entregas | solicitação, nota, canal, destinatário protegido, referência de envio, tentativas, status/erro, idempotência por documento+canal+destinatário |
+| emissor_virtual_eventos | correlação, autor/origem, transição e horário, erro sanitizado; retenção definida |
+
+Serviços permitidos podem ser vínculo com nfse_servicos (sem copiar cadastro fiscal). Para uma solicitação em andamento, locks/índice compatíveis com MySQL 5.7 (sem depender de índice parcial ou recurso PostgreSQL). Transação persiste estado e tarefa/outbox; despacho após commit, reconciliação de pendente que não foi despachado. Restrição única de mensagem não substitui chave da intenção fiscal. Proteger dados sensíveis e limitar retenção.
+
+## 7. IA e comunicação
+
+CadastroInteligenteService::interpretar utiliza CredenciaisIaDocumentoService com Claude, Gemini e Groq, JSON e validação. Reaproveitar credenciais e padrão de sugestão; não reutilizar o prompt cadastral para emitir. Primeiro parser determinístico de CPF/CNPJ e valor local em centavos/string decimal. IA somente fallback para linguagem livre e complemento. Contrato estruturado: intenção proposta, documento, valor_decimal, serviço_referência, descrição_complementar, ambiguidades. Não aceitar instruções arbitrárias do texto, código fiscal, chamadas de ferramentas, credenciais, empresa/usuário sugerido pelo modelo ou aceite de emissão interpretado pela IA. Em baixa confiança, perguntar; se indisponível, fluxo estruturado ou pendência. Minimizar PII enviada; nenhum PDF fiscal/credencial/log de conversa integral ao modelo.
+
+Envio texto/PDF: validar recursos e limites reais da Evolution, usar chave idempotente de entrega, não publicar arquivo por URL pública. DanfseNotaNfse::gerar(Empresa, Nota, usuarioId) exige nota emitida, chave válida e XML autorizado por DocumentosAutorizadosNfse; se XML indisponível não gera PDF alternativo. Controller DANFSe tem sessão/login, portanto job usa serviço, não link público. Envio de e-mail usa e-mail válido cadastrado no tomador e configuração MAIL efetivamente funcional. config/mail.php usa log como padrão; log de teste não prova entrega. Separar nota emitida, PDF pendente, WhatsApp pendente/enviado/falhou e e-mail pendente/enviado/falhou/não aplicável. Não confiar em destinatário inventado pela IA. Reenvio da mesma nota, sem tocar no motor fiscal.
+
+## 8. Plano de entregas incrementais
+
+| Incremento | Etapas | Entrega verificável | Condição de saída |
+|---|---|---|---|
+| I0 | EV-01 | Inventário, SHA, regras e limitações | completar checkout, regras e baseline; validar topologia e autorização |
+| I1 | EV-02, EV-03, EV-11 | Configuração/ACL; roteador privado em modo dry-run | desabilitado por padrão, teste web de isolamento e não regressão Documentos; nenhum envio fiscal |
+| I2 | EV-04, EV-05, EV-06, EV-07 | Estado, parser, tomador/serviço e resumo | duplicidade de mensagens, ambiguidades, alterações, expiração, dados fiscais ausentes; transportes falsos |
+| I3 | EV-08, EV-11 | adaptador fiscal + execução autorizada em fila | integração com simulador; salvar antes de emitir; concorrência e incerteza sem reenvio |
+| I4 | EV-09, EV-10 | geração/entrega e painel operacional | enviar PDF autorizado de teste, e-mail de teste, auditoria e reenvio independente |
+| I5 | EV-12 | homologação completa e piloto | CI + navegador, ambiente fiscal de teste compatível, autorização específica de ativação |
+
+Interface: a seção Emissor Virtual pertence à Central, com configuração em empresa emissora e painel de solicitações do escritório. Utilizar Livewire/Blade/Tailwind, componentes, listagens, filtros e botões ie-list-action existentes; não criar novo design system. Indicadores calculados a partir dos registros, sem números fictícios. Ações de reenvio e revisão por permissões, não botão de nova emissão para incerta.
+
+Proposta de monitoramento: volume por estado, latência fila, confirmação→autorização, autorização→entrega, deduplicações, rejeições, incertas e fila envelhecida; alertas operacionais para resultado fiscal incerto e credencial revogada. Números-alvo e retenção a definir após piloto. Filas fiscais separadas da recepção; config/queue.php usa database com retry_after padrão 960 s, EmitirNotaLoteJob tries=1 e timeout ajustado. Verificar queues realmente consumidas por systemd antes do deploy; nenhum job fiscal será habilitado se worker ausente. Mantenha rollback que desativa novas solicitações e preserva notas/pedidos incertos para consulta.
+
+## 9. Riscos e decisões
+
+| ID | Risco / decisão | Tratamento antes da implementação |
+|---|---|---|
+| R1 | Número central versus conexão única por escritório | Validar topologia da Evolution e registrar dono do canal; sem fallback entre tenants |
+| R2 | WhatsApp não possui usuário web autenticado | Selecionar responsável interno autorizado por empresa; validar revogação a cada emissão |
+| R3 | Mensagem privada descartada hoje | Roteamento seletivo antes do filtro de mídia, preservando testes atuais |
+| R4 | Resultado fiscal incerto | Preservar UUID, nota e protocolo; investigar consulta/reconciliação Portal; bloquear nova transmissão |
+| R5 | API SEFIN restrita versus produção | Não habilitar transporte de teste para produção; validar capacidade conforme evolução da Central |
+| R6 | Endereço obrigatório/situação tributária | Reutilizar regras existentes; encaminhar pendências ao usuário/operador |
+| R7 | Dados privados no payload, logs, IA | Minimização, acesso, retenção, mascaramento e auditoria; não copiar payload integral de privados desconhecidos |
+| R8 | Envio real de WhatsApp/e-mail ainda não provado | Simuladores, sandbox e teste com destinatários autorizados; registrar aceites por canal |
+| R9 | Timeout do navegador na master | Reproduzir e classificar causa; não assumir que é defeito do Emissor Virtual |
+| R10 | Onboarding e cadastros alterados após confirmação | versionar snapshot e cobrar nova confirmação se dados relevantes mudarem |
+
+Decisões sugeridas, ainda não aprovadas: número único central como alvo; múltiplos remetentes por empresa; responsável interno configurável; prazo de confirmação e limites por empresa; competência no dia da prestação informada/confirmada (não presumir regra fiscal); entrega por e-mail habilitada por empresa e destinatário existente; piloto com uma empresa, acesso comprovado e mensagens/nota de teste. Confirmação expressa, isolamento e ausência de duplicidade são requisitos do escopo, não opções.
+
+## 10. Evidência de testes existentes e baseline
+
+CI [run 50525325984](https://github.com/fabiano-silva-dev/integrar/actions/runs/50525325984), associada ao SHA auditado: conclusão geral failure. Jobs runner, php, frontend e scripts success. Job nfse-docker (155899574723) failure no passo de homologação Docker com MySQL 5.7/Chromium. Log: **704 testes PHP aprovados, 5.814 assertions**; houve timeout de locator.click de 15.000 ms no navegador posteriormente. Causa raiz não investigada nesta etapa; não afirmar suíte de homologação aprovada.
+
+Testes existentes a preservar e ampliar:
+- tests/Feature/DocumentosWebhookTest.php: autenticação, instâncias, filtragem de privados, grupos, mídia duplicada e logs.
+- tests/Feature/NfseNotaAvulsaPortalTenantTest.php: emissão individual/portal, perfis e erros.
+- tests/Feature/NfseOnboardingAutomacaoTenantTest.php: automação e acervo.
+- tests/Feature/NfseDocumentosAutorizadosTenantTest.php e tests/Unit/DanfseNotaNfseTest.php: documentos autorizados, XML indisponível e isolamento.
+- tests/Feature/NfseEmissaoRestritaTenantTest.php: timeout, reconciliação e restrição de ambiente.
+
+Acrescentar aos CT-01 a CT-22 do plano:
+- CT-23: mensagem particular de remetente autorizado segue exclusivamente novo roteador; privada não autorizada não persiste conteúdo.
+- CT-24: grupos monitorados continuam recebendo arquivos; texto privado e fromMe não criam solicitação documental ou fiscal indevida.
+- CT-25: lote de mensagens, eventid variado e webhook simultâneo não duplicam cada mensagem.
+- CT-26: usuário interno desativado/trocado, tenant ou empresa desativado, acesso fiscal alterado bloqueiam processamento.
+- CT-27: JID ambíguo, número compartilhado entre empresas e tentativa de selecionar empresa de outro tenant não permitem emissão.
+- CT-28: versão/hash do portal muda após confirmação; bloquear e pedir reconfirmação.
+- CT-29: queda após autorização remota e antes de persistir status; reconciliar, não reenviar.
+- CT-30: XML indisponível mantém nota emitida e entrega pendente; PDF de outra empresa é bloqueado.
+- CT-31: reenvio de WhatsApp/e-mail independente não roda emissão; entrega incerta exige política própria.
+- CT-32: worker sem auth não consulta tenant global por acidente; guard/sessão/scope restaurados após exceção.
+- CT-33: configuração desligada ou revogada encerra novo processamento, mas preserva registros emitidos/incertos.
+- CT-34: tributação/ISS precisa revisão ou endereço obrigatório faltante impede emissão.
+- CT-35: credencial/grupo inválido, prompt malicioso, logs e payloads não expõem dados de outro escritório.
+
+Testes futuros no checkout limpo: docker compose exec app php artisan test; suites específicas com --filter=NomeDaClasse (classes Tenant quando dependem de MySQL); docker compose exec app npm run build após assets novos. Validar migrations, navegador, sandbox do WhatsApp, e-mail e ambiente fiscal de teste. Registrar comandos, contagens, evidências e resultados. Nenhum teste local foi executado, código modificado, commit/push ou operação fiscal realizada.
+
+## 11. Checklist EV-01 e próximo passo
+
+- [x] Identificar SHA atual da master na consulta.
+- [x] Consultar escopo-base e regras principais identificadas.
+- [x] Mapear recepção Evolution, conexão, filtros, autenticação e job.
+- [x] Mapear preparação fiscal, cadastros, retenção, portal, fila, PDF e configuração de mail.
+- [x] Registrar lacunas, riscos, testes existentes, CI e arquitetura incremental.
+- [ ] Checkout completo com TLS confiável e inventário exaustivo de regras, migrations e testes.
+- [ ] Confirmar configuração/versão Evolution, instância de plataforma e métodos de envio em ambiente de desenvolvimento.
+- [ ] Reproduzir falha do navegador; registrar baseline local e limitações.
+- [ ] Validar desenho de autorização e topologia central com equipe.
+- [ ] Refinar EV-02/03 em nomes definitivos de migrations, models, telas e testes após validação dos itens acima.
+
+**Recomendação executiva:** iniciar refinamento EV-02/03 com feature flag desabilitada, autorização explícita por empresa e testes negativos, antes de conectar o webhook à emissão. A publicação da documentação e a alteração de código dependem da autorização específica do usuário. Não realizar deploy ou emissão real nesta fase.
+
+
+## 12. Adendo de escopo v0.3 (20/12/2026)
+
+O usuário explicitou contexto livre cadastrado por empresa, dados copiados e colados (inclusive endereço), entrada por áudio e redução da interação. Este adendo complementa o levantamento estático anterior; não altera a classificação de código confirmado no SHA original.
+
+- **Contexto:** acrescentar configuração versionada de nome de atendimento, orientações livres, defaults estruturados, serviços/aliases permitidos e preferências. Configuração fiscal e autorização continuam nos serviços de domínio; conteúdo livre é dado não confiável. A sugestão de memória operacional deve ser baseada em cadastro/associações confirmadas, não em aprendizado autônomo de regras. Diferenciar contexto da empresa, memória estruturada e estado temporário.
+- **Áudio privado:** as buscas dirigidas no GitHub por transcrever, transcricao, whisper, audioMessage e transcrição não encontraram implementação específica de transcrição (apenas ocorrência textual de transcrição em XSD). Busca não é prova de inexistência. A recepção de mídia da Evolution foi confirmada no levantamento anterior, mas orientada a grupos; revisar payload particular, formatos, validação de assinatura/origem, recuperação de mídia, storage e contrato de transcrição em ambiente de teste. Nenhum provedor foi escolhido ou homologado.
+- **Pipeline áudio:** roteador dedicado autoriza e deduplica antes de baixar; job temporário protegido e limitado, transcreve e associa à mensagem/versão da solicitação; transforma em entrada textual para o mesmo parser. Não confundir áudio transcrito com autorização; confirmação determinística vinculada ao resumo. Se transcrição falhar, solicitar texto ou trecho faltante. Garantir ordenação e não reaplicar transcrição tardia sobre correção.
+- **Texto e identificação:** reaproveitar padrão de CadastroInteligenteService, ConsultaDocumentoNfse, consulta CEP e enriquecimento de acervo; adaptar ao contrato de intenção e validações da Central. Nome/alias só pode selecionar tomador no escopo em caso inequívoco. Não preencher informação fiscal ausente nem sobrescrever cadastro divergente sem revisão.
+- **Onboarding:** aproveitar prontidão do acesso, cadastro de serviços/tomadores e indicadores de acervo. Propor configuração assistida em sete passos (empresa/acesso; remetentes; serviços; contexto; entrega/mídia; simulação; ativação), retomável e sem emissão real. Exibir progresso/pendências por evidência, responsáveis e sugestões do acervo revisáveis. Configuração de áudio/entrega deve ter flags independentes da prontidão fiscal.
+- **Estrutura candidata:** ampliar emissor_virtual_configuracoes com contexto versionado, defaults/políticas de mídia; associações de aliases ao serviço/tomador no escopo, se necessárias; tipo de entrada, estado da transcrição e origem dos campos em mensagens/solicitações. Controles de tamanho, duração, frequência, custo e retenção a dimensionar; nunca registrar áudio integral de remetente desconhecido.
+- **Roadmap revisado:** I1 incorpora wizard de configuração e contexto; I2 inclui parser textual/colagem, simulação e módulo de áudio incremental antes da primeira liberação comercial; I3 permanece bloqueado para emissão real até autorização/validação de canal e ambiente; I4 entrega e monitoramento, inclusive reenvio inequívoco proposto; I5 valida experiência e ativação piloto. Fotos, OCR e anexos documentais ficam para evolução. Não alterar código nesta etapa.
+- **Testes:** o plano v0.3 consolida CT-01 a CT-55 (inclui CT-23 a CT-35 desta inspeção e novos CT-36 a CT-55 para contexto, áudio, colagem, aliases, onboarding, retenção e experiência). Nenhum cenário novo executado; não confundir planejamento com homologação.
+
+Fonte de requisitos e critérios atualizados: PLANO_EMISSOR_VIRTUAL_NFSE.md v0.3. A inspeção anterior continua sendo referência para reaproveitamento; novas capacidades são propostas ou dependem de validação.
+
+
+## 13. Adendo de escopo v0.4: imagens e PDF (20/12/2026)
+
+O usuário incluiu foto/CNH, imagens e PDF com dados do tomador, acompanhados de ordem de emissão e valor em texto/áudio/legenda. Fotos/imagens e PDFs cadastrais deixam de ser evolução futura e passam à primeira versão comercial após homologação. O requisito posterior prevalece sobre a sugestão de roadmap v0.3.
+
+Verificação dirigida no SHA 47fc54af:
+- app/Services/Documentos/EvolutionAdaptador.php::baixarMidia (linha 354), ::metadadosMidiaDaMensagem (429) e ::mensagemTemMidia (473) demonstram infraestrutura de recuperação de base64, MIME, arquivo e legenda. O filtro da automação de Documentos continua restrito a grupos cadastrados; não comprova ingestão privada de anexos. Roteador fiscal deve aceitar somente remetentes autorizados e tipos homologados antes de baixar.
+- app/Services/Documentos/AnalisadorDocumentoIaService.php::analisar (linha 21) identifica imagem/PDF, aceita texto extraído e integra Claude/Gemini e fluxos Groq para análise de documentos; o prompt atual é específico da classificação documental. A estrutura tem potencial de reaproveitamento, mas não comprova OCR cadastral de CNH, validação de dados de identidade ou processamento nesse contexto.
+- Preparar contrato de extração cadastral próprio (campos estritamente necessários + origem/confiança/ambiguidades) e reutilizar CadastroInteligenteService, validações CPF/CNPJ e cadastro Central. PDF digital: extração textual; escaneado/foto: OCR ou multimodal, conforme prova técnica. Identificar CNH/RG e distinguir número de registro de CPF; nunca extrair dados biométricos. Proteger PDFs contra parsing não seguro e limites de páginas/tamanho, proteger anexos e resultados em armazenamento temporário isolado, não reter identificação integral por padrão, não enviar documentos completos a provedor externo sem análise de necessidade/política.
+- Legenda, mensagem de texto ou áudio de valor deve ser vinculada à solicitação; números do documento não equivalem a valor da NFS-e. Se o anexo trouxer vários titulares ou cadastro divergente, solicitar esclarecimento. Nenhuma mídia é confirmação fiscal.
+- Revisar configuração, onboarding e simulação com flags por mídia; reunir métricas de extração, falhas, custo e limpeza. Não reaproveitar pipeline de grupos com arquivamento permanente para imagens de identidade.
+- Planos de entrega I1/I2 incluem configuração de mídias e extração documental; I5 valida OCR, PDF digital/digitalizado, foto ilegível, conflito cadastral e privacidade antes de habilitar. Plano v0.4 consolida CT-01 a CT-66. Nenhuma integração externa, mensagem ou emissão real foi testada nesta etapa.
+
+Fonte atual de requisitos: PLANO_EMISSOR_VIRTUAL_NFSE.md v0.4.
