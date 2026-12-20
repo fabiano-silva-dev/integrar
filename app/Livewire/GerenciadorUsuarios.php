@@ -3,6 +3,9 @@
 namespace App\Livewire;
 
 use App\Models\User;
+use App\Models\Empresa;
+use App\Services\AcessoEmpresas;
+use Livewire\Attributes\Locked;
 use App\Services\OperadoraContext;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -19,6 +22,13 @@ class GerenciadorUsuarios extends Component
     public $role = 'operador';
     public $ativo = true;
     public $modoEdicao = false;
+
+    #[Locked]
+    public ?int $usuarioAcessoId = null;
+    public string $modoAcesso = 'todas';
+    public array $empresasAcessoIds = [];
+    public bool $delegarAcesso = false;
+    public string $buscaEmpresaAcesso = '';
 
     protected function rules()
     {
@@ -46,15 +56,21 @@ class GerenciadorUsuarios extends Component
     {
         $user = Auth::user();
 
-        if (!$user || (!$user->isSuperAdmin() && !in_array($user->role, ['admin', 'gerente']))) {
+        if (! $user?->podeAdministrarUsuarios()) {
             abort(403, 'Acesso não autorizado.');
         }
 
         $this->carregarUsuarios();
     }
 
+    public function hydrate(): void
+    {
+        abort_unless(Auth::user()?->podeAdministrarUsuarios(), 403);
+    }
+
     public function carregarUsuarios()
     {
+        abort_unless(Auth::user()?->podeAdministrarUsuarios(), 403);
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             $this->usuarios = collect();
 
@@ -182,6 +198,7 @@ class GerenciadorUsuarios extends Component
 
     public function salvarUsuario()
     {
+        abort_unless(Auth::user()?->podeAdministrarUsuarios(), 403);
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar usuários.');
             return;
@@ -214,6 +231,9 @@ class GerenciadorUsuarios extends Component
                         return;
                     }
                     $usuario->role = $this->role;
+                    if ($usuario->role !== 'admin') {
+                        $usuario->gerencia_acesso_empresas = false;
+                    }
                 }
                 if ($this->password) {
                     $usuario->password = Hash::make($this->password);
@@ -313,8 +333,83 @@ class GerenciadorUsuarios extends Component
         }
     }
 
+    public function abrirAcessosEmpresas(int $id): void
+    {
+        $alvo = User::doEscritorio()->findOrFail($id);
+        $servico = app(AcessoEmpresas::class);
+        abort_unless($servico->podeEditar($alvo), 403);
+        $this->usuarioAcessoId = $alvo->id;
+        $this->modoAcesso = $alvo->modoAcessoEmpresas();
+        $this->empresasAcessoIds = array_map('strval', $servico->idsConfigurados($alvo));
+        $this->delegarAcesso = (bool) $alvo->gerencia_acesso_empresas;
+        $this->buscaEmpresaAcesso = '';
+        $this->resetValidation();
+    }
+
+    public function fecharAcessosEmpresas(): void
+    {
+        $this->usuarioAcessoId = null;
+        $this->empresasAcessoIds = [];
+        $this->buscaEmpresaAcesso = '';
+        $this->resetValidation();
+    }
+
+    public function updatedModoAcesso(): void
+    {
+        $this->empresasAcessoIds = [];
+        if ($this->modoAcesso !== 'todas') {
+            $this->delegarAcesso = false;
+        }
+    }
+
+    private function usuarioAcesso(): User
+    {
+        $usuario = User::doEscritorio()->findOrFail($this->usuarioAcessoId);
+        abort_unless(app(AcessoEmpresas::class)->podeEditar($usuario), 403);
+
+        return $usuario;
+    }
+
+    private function consultaEmpresasAcesso()
+    {
+        $this->usuarioAcesso();
+
+        return Empresa::query()->where('empresa_operadora_id', OperadoraContext::requireId())
+            ->when(trim($this->buscaEmpresaAcesso) !== '', function ($query) {
+                $termo = '%'.mb_substr(trim($this->buscaEmpresaAcesso), 0, 100).'%';
+                $query->where(fn ($q) => $q->where('nome', 'like', $termo)
+                    ->orWhere('razao_social', 'like', $termo)->orWhere('cnpj', 'like', $termo));
+            })->orderBy('nome');
+    }
+
+    public function selecionarEmpresasAcesso(bool $selecionar): void
+    {
+        $ids = $this->consultaEmpresasAcesso()->pluck('id')->map(fn ($id) => (string) $id)->all();
+        $this->empresasAcessoIds = array_values($selecionar
+            ? array_unique(array_merge($this->empresasAcessoIds, $ids))
+            : array_diff($this->empresasAcessoIds, $ids));
+    }
+
+    public function salvarAcessosEmpresas(): void
+    {
+        $alvo = $this->usuarioAcesso();
+        $this->validate([
+            'modoAcesso' => ['required', Rule::in(AcessoEmpresas::MODOS)],
+            'empresasAcessoIds' => 'array',
+            'empresasAcessoIds.*' => 'integer|min:1|distinct',
+            'delegarAcesso' => 'boolean',
+        ]);
+
+        app(AcessoEmpresas::class)->salvar($alvo->id, $this->modoAcesso, $this->empresasAcessoIds, $this->delegarAcesso);
+        $this->fecharAcessosEmpresas();
+        $this->carregarUsuarios();
+        session()->flash('message', 'Acessos às empresas atualizados.');
+    }
+
     public function render()
     {
+        abort_unless(Auth::user()?->podeAdministrarUsuarios(), 403);
+
         $ator = Auth::user();
         $alvo = $this->usuario_id ? User::doEscritorio()->find($this->usuario_id) : null;
         $niveisAtribuiveis = $ator ? $ator->niveisQuePodeAtribuir() : [];
@@ -327,6 +422,8 @@ class GerenciadorUsuarios extends Component
             'niveisAtribuiveis' => $niveisAtribuiveis,
             'podeAlterarNivel' => $podeAlterarNivel,
             'podeAlterarStatus' => $podeAlterarStatus,
+            'usuarioAcesso' => $this->usuarioAcessoId ? $this->usuarioAcesso() : null,
+            'empresasAcesso' => $this->usuarioAcessoId ? $this->consultaEmpresasAcesso()->get(['id','nome','razao_social','cnpj','ativo']) : collect(),
         ]);
     }
 }

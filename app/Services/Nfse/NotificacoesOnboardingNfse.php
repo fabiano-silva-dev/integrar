@@ -20,7 +20,7 @@ class NotificacoesOnboardingNfse
             ->selectRaw('empresa_id, MIN(periodo_inicio) as inicio, MAX(periodo_fim) as fim, MAX(finalizada_em) as concluida_em')
             ->havingRaw("COUNT(*) = SUM(CASE WHEN status = 'sucesso' AND finalizada_em IS NOT NULL THEN 1 ELSE 0 END)");
 
-        return DB::query()->fromSub($cargas, 'carga')
+        $query = DB::query()->fromSub($cargas, 'carga')
             ->join('empresas as empresa', 'empresa.id', '=', 'carga.empresa_id')
             ->join('nfse_acessos_emissao as acesso', 'acesso.empresa_id', '=', 'carga.empresa_id')
             ->where('empresa.empresa_operadora_id', $op)->where('empresa.ativo', true)
@@ -48,6 +48,9 @@ class NotificacoesOnboardingNfse
                     });
             })
             ->select('carga.*', 'empresa.nome', 'empresa.razao_social', 'leitura.lida_em');
+        \App\Services\AcessoEmpresas::filtrar($query, 'empresa.id');
+
+        return $query;
     }
 
     public function naoLidas(): int

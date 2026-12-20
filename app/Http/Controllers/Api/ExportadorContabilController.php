@@ -137,6 +137,7 @@ class ExportadorContabilController extends Controller
             $nomeArquivo = $this->gerarNomeArquivo($request);
             
             OperadoraStorage::put('exports', $nomeArquivo, $conteudo);
+            \App\Services\AcessoEmpresas::registrarArquivoExportado($nomeArquivo, $lancamentos->pluck('empresa_id')->all());
             
             Log::info('Exportação concluída com sucesso', [
                 'arquivo' => $nomeArquivo,

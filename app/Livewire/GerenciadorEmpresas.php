@@ -6,6 +6,8 @@ use App\Models\AgendaAutomacao;
 use App\Models\AutomacaoExecucao;
 use App\Models\CertificadoDigital;
 use App\Models\Empresa;
+use App\Models\User;
+use App\Services\AcessoEmpresas;
 use App\Models\EmpresaIntegracao;
 use App\Models\PortalIntegracao;
 use App\Rules\CnpjValido;
@@ -73,6 +75,7 @@ class GerenciadorEmpresas extends Component
     public $confirmando_exclusao = false;
     public $empresa_para_excluir = null;
     public string $aba = 'cadastro';
+    public string $buscaUsuarioAcesso = '';
 
     public bool $nfseHabilitado = false;
 
@@ -104,7 +107,7 @@ class GerenciadorEmpresas extends Component
                 'max:18',
                 new CnpjValido(),
                 function ($atributo, $valor, $falhar) use ($operadoraId) {
-                    $duplicada = Empresa::query()->where('empresa_operadora_id', $operadoraId)
+                    $duplicada = Empresa::withoutGlobalScope('acesso_empresa')->where('empresa_operadora_id', $operadoraId)
                         ->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', ''), ' ', '') = ?", [CnpjValido::digits($valor)])
                         ->when($this->empresa_id, fn ($q) => $q->where('id', '!=', $this->empresa_id))->exists();
                     if ($duplicada) $falhar('Este CNPJ já está cadastrado neste escritório. Selecione a empresa existente.');
@@ -155,6 +158,13 @@ class GerenciadorEmpresas extends Component
         }
     }
 
+    public function hydrate(): void
+    {
+        if ($this->empresa_id) {
+            AcessoEmpresas::autorizarEmpresa((int) $this->empresa_id);
+        }
+    }
+
     public function updatedBusca()
     {
         $this->resetPage();
@@ -190,6 +200,11 @@ class GerenciadorEmpresas extends Component
 
     public function setAba(string $aba): void
     {
+        if ($aba === 'usuarios') {
+            abort_unless(Auth::user()?->podeGerenciarAcessosEmpresas() && $this->empresa_id, 403);
+            AcessoEmpresas::autorizarEmpresa((int) $this->empresa_id);
+            $this->buscaUsuarioAcesso = '';
+        }
         if (!$this->modo_edicao && $aba !== 'cadastro') {
             return;
         }
@@ -203,6 +218,7 @@ class GerenciadorEmpresas extends Component
 
     public function abrirModalCadastro(string $aba = 'certificado'): void
     {
+        AcessoEmpresas::autorizarIntegral();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar empresas.');
 
@@ -261,6 +277,7 @@ class GerenciadorEmpresas extends Component
 
     public function cadastrarPorCertificado(CadastroEmpresaPorCertificadoService $service)
     {
+        AcessoEmpresas::autorizarIntegral();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             $this->addError('certificadoArquivo', 'Selecione um escritório no menu superior.');
 
@@ -450,6 +467,9 @@ class GerenciadorEmpresas extends Component
 
     public function salvar()
     {
+        if (! $this->modo_edicao) {
+            AcessoEmpresas::autorizarIntegral();
+        }
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar empresas.');
@@ -844,8 +864,28 @@ class GerenciadorEmpresas extends Component
         $this->resetValidation();
     }
 
+    public function atualizarAcessoUsuario(int $usuarioId, bool $permitir): void
+    {
+        abort_unless($this->modo_edicao && $this->empresa_id && Auth::user()?->podeGerenciarAcessosEmpresas(), 403);
+        app(AcessoEmpresas::class)->definirAcesso($usuarioId, (int) $this->empresa_id, $permitir);
+        session()->flash('message', 'Acesso do usuário atualizado.');
+    }
+
     public function render()
     {
+        $usuariosAcesso = collect();
+        if ($this->aba === 'usuarios') {
+            abort_unless(Auth::user()?->podeGerenciarAcessosEmpresas() && $this->empresa_id, 403);
+            AcessoEmpresas::autorizarEmpresa((int) $this->empresa_id);
+            $usuariosAcesso = User::doEscritorio()->where('role', '!=', 'super_admin')
+                ->when(trim($this->buscaUsuarioAcesso) !== '', function ($query) {
+                    $termo = '%'.mb_substr(trim($this->buscaUsuarioAcesso), 0, 100).'%';
+                    $query->where(fn ($q) => $q->where('name', 'like', $termo)->orWhere('email', 'like', $termo));
+                })
+                ->withCount(['empresasAcesso as vinculo_empresa_count' => fn ($q) => $q->where('empresas.id', $this->empresa_id)])
+                ->orderBy('name')->get();
+        }
+
         $ordenacao = in_array($this->ordenar, ['nome', 'cnpj', 'uf', 'codigo_sistema', 'ativo'], true)
             ? $this->ordenar
             : 'nome';
@@ -916,6 +956,7 @@ class GerenciadorEmpresas extends Component
 
         return view('livewire.gerenciador-empresas', [
             'empresas' => $empresas,
+            'usuariosAcesso' => $usuariosAcesso,
             'portais' => $portais,
             'agendas' => $agendas,
             'certificados' => $certificados,

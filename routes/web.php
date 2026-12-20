@@ -39,7 +39,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/fila-processamento', App\Livewire\Nfse\FilaProcessamento::class)->name('nfse.fila-processamento');
     Route::get('/nfse/gerenciamento-perfis', App\Livewire\Nfse\GestaoPerfis::class)->name('nfse.gestao-perfis');
     Route::get('/nfse/perfis-tributarios', App\Livewire\Nfse\PerfisTributarios::class)->name('nfse.perfis-tributarios');
-    Route::get('/configuracoes/nfse', App\Livewire\Nfse\OpcoesHomologacao::class)->name('configuracoes.nfse');
+    Route::get('/configuracoes/nfse', App\Livewire\Nfse\OpcoesHomologacao::class)->middleware(\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class)->name('configuracoes.nfse');
     Route::get('/nfse/homologacao/{empresa}/dps/{dps}', [App\Http\Controllers\Nfse\ArtefatoHomologacaoController::class, 'dps'])
         ->whereNumber(['empresa', 'dps'])->name('nfse.homologacao.dps');
     Route::get('/nfse/homologacao/{empresa}/retorno/{transmissao}/{formato}', [App\Http\Controllers\Nfse\ArtefatoHomologacaoController::class, 'nfse'])
@@ -56,9 +56,9 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/tabela', App\Livewire\TabelaLancamentos::class)->name('tabela');
     Route::get('/lancamentos/ajustes-massa', App\Livewire\AjustesLancamentosMassa::class)->name('lancamentos.ajustes-massa');
     Route::get('/empresas', App\Livewire\GerenciadorEmpresas::class)->name('empresas');
-    Route::get('/empresas/importar', App\Livewire\AutomacaoFiscal\ImportadorEmpresas::class)->name('empresas.importar');
+    Route::get('/empresas/importar', App\Livewire\AutomacaoFiscal\ImportadorEmpresas::class)->middleware(\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class)->name('empresas.importar');
     Route::get('/configuracoes/automacao-fiscal/{aba?}', App\Livewire\AutomacaoFiscal\ConfiguracoesAutomacaoFiscal::class)
-        ->name('configuracoes.automacao-fiscal');
+        ->middleware(\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class)->name('configuracoes.automacao-fiscal');
     Route::get('/automacao-fiscal', App\Livewire\AutomacaoFiscal\PainelAutomacaoFiscal::class)
         ->name('automacao-fiscal.painel');
     Route::get('/automacao-fiscal/executar', App\Livewire\AutomacaoFiscal\ExecutarConsultaFiscal::class)
@@ -140,7 +140,7 @@ Route::middleware(['auth'])->group(function () {
         ->name('empresas-operadoras');
 
     // Históricos padrão por layout (apenas admin)
-    Route::get('/historicos-padrao-layout', App\Livewire\GerenciadorHistoricosPadraoLayout::class)->name('historicos-padrao-layout');
+    Route::get('/historicos-padrao-layout', App\Livewire\GerenciadorHistoricosPadraoLayout::class)->middleware(\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class)->name('historicos-padrao-layout');
 
     Route::get('/documentos', App\Livewire\Documentos\ExploradorDocumentos::class)->name('documentos');
     Route::get('/documentos/{documento}/download', [App\Http\Controllers\Documentos\DocumentoDriveArquivoController::class, 'download'])
@@ -150,7 +150,7 @@ Route::middleware(['auth'])->group(function () {
         ->whereNumber('documento')
         ->name('documentos.visualizar');
 
-    Route::middleware('role:admin,gerente')->group(function () {
+    Route::middleware(['role:admin,gerente', \App\Http\Middleware\ExigirAcessoIntegralEmpresas::class])->group(function () {
         Route::redirect('/documentos/whatsapp', '/configuracoes/documentos/whatsapp');
         Route::redirect('/documentos/grupos', '/configuracoes/documentos/grupos');
         Route::redirect('/documentos/drive', '/configuracoes/documentos/drive');
@@ -198,6 +198,7 @@ Route::middleware(['auth'])->group(function () {
 Route::middleware(['auth'])->group(function () {
     Route::get('/download/{arquivo}', function ($arquivo) {
         $arquivo = basename($arquivo);
+        \App\Services\AcessoEmpresas::autorizarArquivoExportado($arquivo);
         $path = \App\Services\OperadoraStorage::resolveAbsolutePath('exports', $arquivo);
 
         if (!$path) {
@@ -209,6 +210,7 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/download-arquivo/{arquivo}', function ($arquivo) {
         $arquivo = basename($arquivo);
+        \App\Services\AcessoEmpresas::autorizarArquivoExportado($arquivo);
         $path = \App\Services\OperadoraStorage::resolveAbsolutePath('exports', $arquivo);
 
         if (!$path) {

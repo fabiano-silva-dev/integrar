@@ -43,7 +43,40 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'ativo' => 'boolean',
+            'gerencia_acesso_empresas' => 'boolean',
+            'versao_acesso_empresas' => 'integer',
         ];
+    }
+
+    public function modoAcessoEmpresas(): string
+    {
+        if ($this->isSuperAdmin()) {
+            return 'todas';
+        }
+
+        return $this->modo_acesso_empresas ?? 'todas';
+    }
+
+    public function temAcessoIntegralEmpresas(): bool
+    {
+        return $this->modoAcessoEmpresas() === 'todas';
+    }
+
+    public function podeGerenciarAcessosEmpresas(): bool
+    {
+        return $this->isSuperAdmin() || ($this->isEscritorioAdmin()
+            && $this->temAcessoIntegralEmpresas() && (bool) $this->gerencia_acesso_empresas);
+    }
+
+    public function podeAdministrarUsuarios(): bool
+    {
+        return $this->isSuperAdmin() || ($this->temAcessoIntegralEmpresas()
+            && ($this->isEscritorioAdmin() || $this->isGerente()));
+    }
+
+    public function empresasAcesso(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(Empresa::class, 'usuario_empresa_acessos', 'user_id', 'empresa_id');
     }
 
     public function isSuperAdmin(): bool
@@ -73,7 +106,7 @@ class User extends Authenticatable
 
     public function podeAbrirGoogleDriveExterno(): bool
     {
-        return $this->isSuperAdmin() || $this->isEscritorioAdmin();
+        return $this->temAcessoIntegralEmpresas() && ($this->isSuperAdmin() || $this->isEscritorioAdmin());
     }
 
     /**
@@ -81,6 +114,10 @@ class User extends Authenticatable
      */
     public function niveisQuePodeAtribuir(): array
     {
+        if (! $this->podeAdministrarUsuarios()) {
+            return [];
+        }
+
         if ($this->isSuperAdmin() || $this->isEscritorioAdmin()) {
             return ['operador', 'gerente', 'admin'];
         }
@@ -99,7 +136,12 @@ class User extends Authenticatable
 
     public function podeEditarUsuario(self $alvo): bool
     {
-        if ($alvo->isSuperAdmin()) {
+        if ($alvo->isSuperAdmin() || ! $this->podeAdministrarUsuarios()) {
+            return false;
+        }
+
+        if (! $this->isSuperAdmin() && ((int) $alvo->empresa_operadora_id !== (int) $this->empresa_operadora_id
+            || ($alvo->gerencia_acesso_empresas && (int) $alvo->id !== (int) $this->id))) {
             return false;
         }
 
@@ -159,7 +201,7 @@ class User extends Authenticatable
 
     public function podeExcluirUsuario(self $alvo): bool
     {
-        if ((int) $alvo->id === (int) $this->id || $alvo->isSuperAdmin()) {
+        if ((int) $alvo->id === (int) $this->id || ! $this->podeEditarUsuario($alvo)) {
             return false;
         }
 
@@ -176,7 +218,7 @@ class User extends Authenticatable
 
     public function podeAlterarNivelDe(self $alvo): bool
     {
-        if ($alvo->isSuperAdmin()) {
+        if (! $this->podeEditarUsuario($alvo) || ((int) $alvo->id === (int) $this->id && $alvo->gerencia_acesso_empresas)) {
             return false;
         }
 

@@ -232,11 +232,16 @@ class ExtratorBancario extends Component
 
     public function exportarCsv()
     {
+        if (\App\Services\AcessoEmpresas::restrito()) {
+            // Recalcula com dados autorizados, sem confiar no extrato hidratado pelo navegador.
+            $this->gerarExtrato();
+        }
         if (empty($this->extrato)) {
             return;
         }
 
-        $filename = 'extrato_bancario_' . $this->contaBanco . '_' . date('Y-m-d_H-i-s') . '.csv';
+        $conta = preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) $this->contaBanco);
+        $filename = 'extrato_bancario_' . $conta . '_' . date('Y-m-d_H-i-s') . '_' . \Illuminate\Support\Str::random(12) . '.csv';
         $filepath = OperadoraStorage::exportsDirectory() . '/' . $filename;
 
         if (!file_exists(dirname($filepath))) {
@@ -287,11 +292,14 @@ class ExtratorBancario extends Component
 
         fclose($handle);
 
+        \App\Services\AcessoEmpresas::registrarArquivoExportado($filename, [(int) $this->empresaId]);
+
         return redirect()->route('download.arquivo', $filename);
     }
 
     public function render()
     {
+        $this->empresas = Empresa::orderBy('nome')->get();
         return view('livewire.extrator-bancario');
     }
 } 

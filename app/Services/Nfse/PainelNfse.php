@@ -88,6 +88,8 @@ class PainelNfse
             ->selectRaw("COALESCE(NULLIF(e.razao_social, ''), e.nome) AS empresa")
             ->selectRaw('COALESCE(cfg.habilitado_preparo, 0) AS habilitada');
 
+        \App\Services\AcessoEmpresas::filtrar($empresas, 'e.id');
+
         foreach ([
             'n.rascunhos', 'n.em_lote', 'n.descartadas', 'n.valor_preparado',
             'l.lotes', 'i.importacoes', 'i.linhas_pendentes',

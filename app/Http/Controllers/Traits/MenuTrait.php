@@ -8,6 +8,9 @@ trait MenuTrait
 {
     private function podeAcessarItemMenu(array $item, string $role): bool
     {
+        if (\App\Services\AcessoEmpresas::restrito() && ($item['acesso_integral'] ?? false)) {
+            return false;
+        }
         if (!isset($item['roles']) || !is_array($item['roles']) || empty($item['roles'])) {
             return true;
         }
@@ -40,6 +43,7 @@ trait MenuTrait
                         'name' => 'Usuários',
                         'icon' => 'users',
                         'url' => route('usuarios'),
+                        'acesso_integral' => true,
                         'active' => request()->routeIs('usuarios*'),
                         'roles' => ['admin', 'gerente'],
                     ],
@@ -232,12 +236,14 @@ trait MenuTrait
                         'name' => 'Históricos padrão por layout',
                         'icon' => 'document',
                         'url' => route('historicos-padrao-layout'),
+                        'acesso_integral' => true,
                         'active' => request()->routeIs('historicos-padrao-layout*'),
                         'roles' => ['admin'],
                     ],
                     [
                         'name' => 'Configurações',
                         'url' => route('configuracoes.automacao-fiscal'),
+                        'acesso_integral' => true,
                         'icon' => 'cog',
                         'active' => request()->routeIs('configuracoes.automacao-fiscal*'),
                         'roles' => ['admin', 'gerente'],
@@ -245,6 +251,7 @@ trait MenuTrait
                     [
                         'name' => 'Homologação de NFS-e',
                         'url' => route('configuracoes.nfse'),
+                        'acesso_integral' => true,
                         'icon' => 'document',
                         'active' => request()->routeIs('configuracoes.nfse')
                             || request()->routeIs('nfse.acessos')
@@ -257,6 +264,7 @@ trait MenuTrait
                     [
                         'name' => 'WhatsApp e Drive',
                         'url' => route('documentos.whatsapp'),
+                        'acesso_integral' => true,
                         'icon' => 'folder',
                         'active' => request()->routeIs('documentos.whatsapp')
                             || request()->routeIs('documentos.grupos')

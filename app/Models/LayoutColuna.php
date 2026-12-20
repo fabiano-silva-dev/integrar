@@ -3,12 +3,13 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use App\Models\Concerns\RestringeAcessoEmpresa;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class LayoutColuna extends Model
 {
-    use HasFactory;
+    use HasFactory, RestringeAcessoEmpresa;
 
     protected $table = 'layouts_colunas';
 

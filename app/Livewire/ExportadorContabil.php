@@ -23,6 +23,7 @@ class ExportadorContabil extends Component
     public $sistema = '1'; // 1 - Contabilidade (padrão)
     public $processando = false;
     public $mensagem = '';
+    #[\Livewire\Attributes\Locked]
     public $arquivoGerado = '';
     public $quantidadeRegistros = 0;
     public $importacaoId = null;
@@ -380,6 +381,7 @@ class ExportadorContabil extends Component
             
             Log::info('Salvando arquivo no storage');
             OperadoraStorage::put('exports', $nomeArquivo, $conteudo);
+            \App\Services\AcessoEmpresas::registrarArquivoExportado($nomeArquivo, $lancamentos->pluck('empresa_id')->all());
             
             $this->arquivoGerado = $nomeArquivo;
             $this->quantidadeRegistros = $lancamentos->count();
@@ -647,6 +649,7 @@ class ExportadorContabil extends Component
         ]);
         
         if (!empty($this->arquivoGerado)) {
+            \App\Services\AcessoEmpresas::autorizarArquivoExportado($this->arquivoGerado);
             if (OperadoraStorage::exists('exports', $this->arquivoGerado)) {
                 Log::info('Arquivo encontrado, iniciando download');
                 return OperadoraStorage::download('exports', $this->arquivoGerado);

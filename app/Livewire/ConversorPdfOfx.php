@@ -380,6 +380,10 @@ class ConversorPdfOfx extends Component
             return null;
         }
 
+        if (\App\Services\AcessoEmpresas::restrito()) {
+            $conversao = \App\Models\ConversaoExtrato::query()->where('status', 'concluida')->findOrFail($this->conversao_id);
+            abort_unless($conversao->nome_arquivo_ofx === $this->arquivo_gerado, 403);
+        }
         $caminho = OperadoraStorage::resolveAbsolutePath('exports', $this->arquivo_gerado);
 
         if (!$caminho || !file_exists($caminho)) {

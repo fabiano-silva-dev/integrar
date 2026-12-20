@@ -58,6 +58,13 @@ class NfeXmlDownloadProgresso
     {
         $data = Cache::get(self::chave($token));
 
+        if (is_array($data) && \App\Services\AcessoEmpresas::restrito()) {
+            $documentoId = (int) ($data['documento_id'] ?? 0);
+            if (! $documentoId || ! \App\Models\DocumentoFiscal::query()->whereKey($documentoId)->exists()) {
+                return null;
+            }
+        }
+
         return is_array($data) ? $data : null;
     }
 

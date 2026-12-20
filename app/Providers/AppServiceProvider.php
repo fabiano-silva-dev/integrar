@@ -19,6 +19,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \Livewire\Livewire::addPersistentMiddleware([\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class]);
+
         if ($this->app->runningInConsole()) {
             \Illuminate\Support\Facades\Queue::looping(fn ($e) => \App\Services\MonitorFila::sinalizar($e->connectionName, (string) $e->queue));
             \Illuminate\Support\Facades\Queue::before(fn ($e) => \App\Services\MonitorFila::sinalizar($e->connectionName, $e->job->getQueue(), true, (int) ($e->job->timeout() ?? 900)));

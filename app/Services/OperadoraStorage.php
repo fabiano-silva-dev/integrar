@@ -129,6 +129,10 @@ class OperadoraStorage
             }
         }
 
+        if (AcessoEmpresas::restrito()) {
+            return null;
+        }
+
         $legacyPath = "{$subdir}/{$filename}";
 
         if (! config('operadora.allow_legacy_global_storage', true)) {

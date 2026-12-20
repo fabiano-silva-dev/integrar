@@ -2,11 +2,14 @@
 
 namespace App\Models\Documentos;
 
+use App\Models\Concerns\RestringeAcessoEmpresa;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class EventoWebhookWhatsapp extends Model
 {
+    use RestringeAcessoEmpresa;
+
 
     protected $table = 'eventos_webhook_whatsapp';
 

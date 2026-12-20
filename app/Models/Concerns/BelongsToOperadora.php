@@ -12,6 +12,8 @@ use RuntimeException;
 
 trait BelongsToOperadora
 {
+    use RestringeAcessoEmpresa;
+
     public static function bootBelongsToOperadora(): void
     {
         static::addGlobalScope('operadora', function (Builder $builder) {
@@ -59,7 +61,9 @@ trait BelongsToOperadora
         $enriched = [];
 
         foreach ($rows as $row) {
-            $enriched[] = static::ensureOperadoraIdOnRow($row);
+            $enrichedRow = static::ensureOperadoraIdOnRow($row);
+            static::validarVinculoEmpresa(new static, $enrichedRow);
+            $enriched[] = $enrichedRow;
         }
 
         return static::insert($enriched);

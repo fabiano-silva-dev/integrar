@@ -52,6 +52,20 @@ class SetOperadoraContext
             }
         }
 
+        // Invalidar páginas e ações Livewire abertas sob uma política anterior.
+        $chave = 'acesso_empresa_versao_'.$user->id;
+        $versao = (int) $user->versao_acesso_empresas;
+        if ($request->session()->has($chave) && (int) $request->session()->get($chave) !== $versao) {
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            if ($request->expectsJson()) {
+                abort(403, 'Seus acessos foram alterados. Entre novamente.');
+            }
+            return redirect()->route('login')->withErrors(['email' => 'Seus acessos foram alterados. Entre novamente.']);
+        }
+        $request->session()->put($chave, $versao);
+
         $this->validarEmpresaNaSessao($user);
 
         return $next($request);

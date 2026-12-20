@@ -2,11 +2,14 @@
 
 namespace App\Models\Documentos;
 
+use App\Models\Concerns\RestringeAcessoEmpresa;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class DocumentoProcessoLog extends Model
 {
+    use RestringeAcessoEmpresa;
+
     protected $table = 'documentos_processo_logs';
 
     protected $fillable = [

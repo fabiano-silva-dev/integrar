@@ -209,6 +209,7 @@
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">E-mail</th>
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nível</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Empresas</th>
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
                                 <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                             </tr>
@@ -243,6 +244,12 @@
                                             </span>
                                         @endif
                                     </td>
+                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                                        {{ match($usuario->modoAcessoEmpresas()) {'todas' => 'Todas', 'exceto' => 'Com exceções', default => 'Selecionadas'} }}
+                                        @if ($usuario->podeGerenciarAcessosEmpresas())
+                                            <p class="text-xs text-gray-500">Gerencia acessos</p>
+                                        @endif
+                                    </td>
                                     <td class="px-6 py-4 whitespace-nowrap">
                                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium {{ $usuario->ativo ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800' }}">
                                             {{ $usuario->ativo ? 'Ativo' : 'Inativo' }}
@@ -250,6 +257,9 @@
                                     </td>
                                     <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                         <div class="flex space-x-2">
+                                            @if (app(\App\Services\AcessoEmpresas::class)->podeEditar($usuario))
+                                                <button type="button" wire:click="abrirAcessosEmpresas({{ $usuario->id }})" class="ie-list-action">Empresas</button>
+                                            @endif
                                             @if (auth()->user()?->podeEditarUsuario($usuario))
                                                 <button class="text-indigo-600 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 px-3 py-1 rounded-md transition duration-200"
                                                         wire:click="editarUsuario({{ $usuario->id }})">
@@ -288,4 +298,60 @@
             </div>
         </div>
     </div>
+    @if ($usuarioAcesso)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4" wire:click.self="fecharAcessosEmpresas" role="presentation">
+            <div class="bg-white rounded-lg shadow-xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6" role="dialog" aria-modal="true" aria-labelledby="titulo-acessos-empresas">
+                <div class="flex justify-between items-center mb-4">
+                    <div>
+                        <h3 id="titulo-acessos-empresas" class="text-lg font-semibold text-gray-900">Acesso às empresas</h3>
+                        <p class="text-sm text-gray-500">{{ $usuarioAcesso->name }}</p>
+                    </div>
+                    <button type="button" class="text-gray-500 hover:text-gray-700" wire:click="fecharAcessosEmpresas" aria-label="Fechar">✕</button>
+                </div>
+                <form wire:submit.prevent="salvarAcessosEmpresas" class="space-y-4">
+                    <div>
+                        <label for="modo-acesso-empresas" class="block text-sm font-medium text-gray-700 mb-1">Modalidade de acesso</label>
+                        <select id="modo-acesso-empresas" wire:model.live="modoAcesso" class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm">
+                            <option value="todas">Todas as empresas</option>
+                            <option value="exceto">Todas, exceto as selecionadas</option>
+                            <option value="somente">Somente as empresas selecionadas</option>
+                        </select>
+                        @error('modoAcesso') <p class="text-sm text-red-600">{{ $message }}</p> @enderror
+                    </div>
+                    @if ($modoAcesso !== 'todas')
+                        <div class="space-y-2">
+                            <label for="busca-empresas-acesso" class="block text-sm font-medium text-gray-700">{{ $modoAcesso === 'exceto' ? 'Empresas bloqueadas' : 'Empresas autorizadas' }} ({{ count($empresasAcessoIds) }})</label>
+                            <input id="busca-empresas-acesso" type="search" wire:model.live.debounce.300ms="buscaEmpresaAcesso" placeholder="Pesquisar nome ou CNPJ" class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm">
+                            <div class="flex flex-wrap gap-2">
+                                <button type="button" class="ie-list-action" wire:click="selecionarEmpresasAcesso(true)">Marcar resultados</button>
+                                <button type="button" class="ie-list-action" wire:click="selecionarEmpresasAcesso(false)">Desmarcar resultados</button>
+                            </div>
+                            <div class="border border-gray-200 rounded-lg max-h-64 overflow-y-auto divide-y divide-gray-200">
+                                @forelse ($empresasAcesso as $empresa)
+                                    <label class="flex items-center gap-3 px-3 py-2 text-sm" wire:key="acesso-empresa-{{ $empresa->id }}">
+                                        <input type="checkbox" wire:model="empresasAcessoIds" value="{{ $empresa->id }}" class="rounded border-gray-300 text-indigo-600">
+                                        <span>{{ $empresa->nome }}<span class="block text-xs text-gray-500">{{ $empresa->cnpj }}{{ $empresa->ativo ? '' : ' · Inativa' }}</span></span>
+                                    </label>
+                                @empty
+                                    <p class="px-3 py-2 text-sm text-gray-500">Nenhuma empresa encontrada.</p>
+                                @endforelse
+                            </div>
+                            @error('empresasAcessoIds') <p class="text-sm text-red-600">{{ $message }}</p> @enderror
+                            @error('empresasAcessoIds.*') <p class="text-sm text-red-600">{{ $message }}</p> @enderror
+                        </div>
+                    @endif
+                    @if (auth()->user()?->isSuperAdmin() && $usuarioAcesso->isEscritorioAdmin() && $modoAcesso === 'todas')
+                        <label class="flex items-center gap-2 text-sm text-gray-700">
+                            <input type="checkbox" wire:model="delegarAcesso" class="rounded border-gray-300 text-indigo-600">
+                            Permitir gerenciar os acessos de outros usuários
+                        </label>
+                    @endif
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="ie-list-action" wire:click="fecharAcessosEmpresas">Cancelar</button>
+                        <button type="submit" class="ie-list-action ie-list-action-primary" wire:loading.attr="disabled" wire:target="salvarAcessosEmpresas">Salvar acessos</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
 </div>

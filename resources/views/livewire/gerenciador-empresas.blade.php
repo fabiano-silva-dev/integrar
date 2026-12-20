@@ -7,6 +7,7 @@
                     Clique em uma empresa para abrir a ficha. Cadastre manualmente, por certificado ou por planilha.
                 </p>
             </div>
+            @if (auth()->user()?->temAcessoIntegralEmpresas())
             <div class="flex flex-wrap items-center gap-2">
                 <button type="button"
                         wire:click="abrirModalCadastro('certificado')"
@@ -28,6 +29,7 @@
                     {{ $contextoNfse ? 'Cadastrar empresa emissora' : 'Nova empresa' }}
                 </button>
             </div>
+            @endif
         </div>
 
         @if (session()->has('message'))
@@ -74,6 +76,7 @@
                             'agendamentos' => 'Agendamentos',
                             'historico' => 'Histórico de execuções',
                             'documentos' => 'Documentos',
+                            'usuarios' => auth()->user()?->podeGerenciarAcessosEmpresas() ? 'Usuários autorizados' : null,
                         ]) as $key => $label)
                             <button type="button" wire:click="setAba('{{ $key }}')"
                                     class="px-3 py-2 text-sm rounded-lg {{ $aba === $key ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200' }}">
@@ -419,6 +422,55 @@
                                         @endforelse
                                     </tbody>
                                 </table>
+                            </div>
+                        @elseif ($aba === 'usuarios')
+                            <div class="space-y-4">
+                                <input type="search" wire:model.live.debounce.300ms="buscaUsuarioAcesso" placeholder="Pesquisar usuário" aria-label="Pesquisar usuário" class="w-full border border-gray-300 rounded-md px-3 py-2 text-sm">
+                                <div class="overflow-x-auto">
+                                    <table class="min-w-full text-sm border border-gray-200 rounded-lg">
+                                        <thead class="bg-gray-50 text-gray-700">
+                                            <tr>
+                                                <th class="px-4 py-3 text-left">Usuário</th>
+                                                <th class="px-4 py-3 text-left">Modalidade</th>
+                                                <th class="px-4 py-3 text-left">Acesso</th>
+                                                <th class="px-4 py-3 text-left">Ações</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-gray-200">
+                                            @forelse ($usuariosAcesso as $usuario)
+                                                @php
+                                                    $permitido = match ($usuario->modoAcessoEmpresas()) {
+                                                        'todas' => true,
+                                                        'exceto' => ! $usuario->vinculo_empresa_count,
+                                                        'somente' => (bool) $usuario->vinculo_empresa_count,
+                                                        default => false,
+                                                    };
+                                                @endphp
+                                                <tr wire:key="usuario-acesso-{{ $usuario->id }}">
+                                                    <td class="px-4 py-3">
+                                                        <span class="font-medium">{{ $usuario->name }}</span>
+                                                        <span class="block text-xs text-gray-500">{{ $usuario->email }}{{ $usuario->ativo ? '' : ' · Inativo' }}</span>
+                                                    </td>
+                                                    <td class="px-4 py-3">{{ match($usuario->modoAcessoEmpresas()) {'todas' => 'Todas', 'exceto' => 'Com exceções', default => 'Selecionadas'} }}</td>
+                                                    <td class="px-4 py-3">
+                                                        <span class="font-medium {{ $permitido ? 'text-green-700' : 'text-red-700' }}">{{ $permitido ? 'Autorizado' : 'Bloqueado' }}</span>
+                                                    </td>
+                                                    <td class="px-4 py-3">
+                                                        @if (app(\App\Services\AcessoEmpresas::class)->podeEditar($usuario))
+                                                            <button type="button" wire:click="atualizarAcessoUsuario({{ $usuario->id }}, {{ $permitido ? 'false' : 'true' }})" wire:loading.attr="disabled" wire:target="atualizarAcessoUsuario" class="ie-list-action {{ $permitido ? 'ie-list-action-danger' : 'ie-list-action-primary' }}">
+                                                                {{ $permitido ? 'Revogar' : 'Autorizar' }}
+                                                            </button>
+                                                        @else
+                                                            <span class="text-xs text-gray-500">Protegido</span>
+                                                        @endif
+                                                    </td>
+                                                </tr>
+                                            @empty
+                                                <tr><td colspan="4" class="px-4 py-3 text-gray-500">Nenhum usuário encontrado.</td></tr>
+                                            @endforelse
+                                        </tbody>
+                                    </table>
+                                </div>
                             </div>
                         @elseif ($aba === 'documentos')
                             <p class="text-sm text-gray-600 mb-4">

@@ -829,7 +829,7 @@ class ExploradorDocumentos extends Component
     {
         $user = auth()->user();
 
-        return $user !== null && ($user->isSuperAdmin() || in_array($user->role, ['admin', 'gerente'], true));
+        return $user !== null && $user->temAcessoIntegralEmpresas() && ($user->isSuperAdmin() || in_array($user->role, ['admin', 'gerente'], true));
     }
 
     private function podeAbrirNoDrive(): bool
