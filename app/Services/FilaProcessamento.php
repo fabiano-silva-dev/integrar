@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 class FilaProcessamento
 {
     private const TIPOS = [
+        \App\Jobs\AutomacaoFiscal\EnriquecerAcervoNfseJob::class => ['acervo', 'Recuperar XML do acervo NFS-e'],
+        \App\Jobs\AutomacaoFiscal\ExecutarAutomacaoPortalJob::class => ['portal', 'Automação do portal'],
         'App\\Jobs\\Nfse\\CompletarEnderecoTomadorJob' => ['enderecos', 'Completar endereços via NFS-e'],
         'App\\Jobs\\Nfse\\EmitirNotaLoteJob' => ['emissao', 'Emissão de notas em lote'],
         'App\\Jobs\\AutomacaoFiscal\\BaixarNfseXmlJob' => ['xml', 'Baixar XML de NFS-e'],
@@ -37,7 +39,7 @@ class FilaProcessamento
         $this->autorizar();
         return Empresa::withoutGlobalScope('operadora')
             ->when(OperadoraContext::id() !== null, fn ($q) => $q->where('empresa_operadora_id', OperadoraContext::id()))
-            ->get(['id','empresa_operadora_id','razao_social','nome'])->keyBy('id');
+            ->get(['id','empresa_operadora_id','razao_social','nome','ativo'])->keyBy('id');
     }
 
     private function fila()
@@ -64,6 +66,18 @@ class FilaProcessamento
         if ($tipo === 'xml') {
             $empresaId = (int) DocumentoFiscal::withoutGlobalScope('operadora')
                 ->whereKey((int) ($atributos['documentoId'] ?? 0))->value('empresa_id');
+        }
+        if (in_array($tipo, ['acervo', 'portal'], true)) {
+            $registro = $tipo === 'acervo'
+                ? DocumentoFiscal::withoutGlobalScope('operadora')->where('empresa_operadora_id', (int) ($atributos['operadoraId'] ?? 0))
+                    ->find((int) ($atributos['documentoId'] ?? 0), ['empresa_id','empresa_operadora_id'])
+                : \App\Models\AutomacaoExecucao::withoutGlobalScope('operadora')
+                    ->find((int) ($atributos['execucaoId'] ?? 0), ['empresa_id','empresa_operadora_id','gatilho']);
+            if (!$registro || (int) $empresas->get($registro->empresa_id)?->empresa_operadora_id !== (int) $registro->empresa_operadora_id) return null;
+            $empresaId = (int) $registro->empresa_id;
+            if ($tipo === 'portal' && $registro->gatilho === \App\Services\Nfse\CargaInicialNfse::GATILHO) {
+                $titulo = 'Consulta histórica de NFS-e';
+            }
         }
         $empresa = $empresas->get($empresaId);
         if (! $empresa && ! (auth()->user()->isSuperAdmin() && OperadoraContext::id() === null && $tipo === 'outro')) return null;
@@ -126,7 +140,7 @@ class FilaProcessamento
             $totais[$ocupado ? 'processando' : 'aguardando']++;
             if (! $ocupado) $posicoes[$job->queue] = ($posicoes[$job->queue] ?? 0) + 1;
             if (! isset($grupos[$chave])) {
-                $grupos[$chave] = ['titulo'=>$d['titulo'], 'empresa'=>$d['empresa'], 'empresa_id'=>$d['empresa_id'],
+                $grupos[$chave] = ['tipo'=>$d['tipo'], 'titulo'=>$d['titulo'], 'empresa'=>$d['empresa'], 'empresa_id'=>$d['empresa_id'],
                     'fila'=>$job->queue, 'aguardando'=>0, 'processando'=>0, 'criada'=>(int) $job->created_at,
                     'posicao'=>$ocupado ? null : $posicoes[$job->queue], 'etapa'=>'', 'cancelado'=>$cancelado,
                     'acao'=>$acao, 'alvo'=>$alvo, 'cancelavel'=>$cancelavel, 'total'=>$total, 'concluidas'=>$concluidas];

@@ -45,6 +45,53 @@
                 <label class="text-sm text-gray-600">Fila<select wire:model.live="filaFiltro" class="mt-1 block w-full rounded-lg border-gray-300 text-sm"><option value="">Todas as filas</option><option value="automacoes">Automações</option><option value="default">Notas e tarefas gerais</option><option value="documentos">Documentos</option></select></label>
             </div>
         </div>
+        @if($monitor)
+            <section wire:key="acervo-{{ (int) $empresaFiltro }}" class="space-y-3 border-b border-gray-200 p-4 text-sm text-gray-800">
+                <h2 class="font-semibold text-gray-900">Histórico e XMLs de NFS-e da empresa</h2>
+                <p>{{ $monitor['motivo'] }}</p>
+                <div class="grid gap-3 sm:grid-cols-3">
+                    <span>Aguardando despacho <strong>{{ $monitor['pendentes'] }}</strong></span>
+                    <span>Na fila <strong>{{ $monitor['fila'] }}</strong></span>
+                    <span>Em execução <strong>{{ $monitor['execucao'] }}</strong></span>
+                    <span>XMLs conferidos <strong>{{ $monitor['totais']->get('xml_confirmado', 0) }}</strong></span>
+                    <span>Detalhes parciais <strong>{{ $monitor['totais']->get('detalhes_portal', 0) }}</strong></span>
+                    <span>Falhas ou acesso pendente <strong>{{ $monitor['falhas'] }}</strong></span>
+                </div>
+                <p>Último despacho de XML {{ $monitor['despacho'] ? date('d/m/Y H:i:s', $monitor['despacho']) : 'sem registro' }} · Próxima verificação prevista às {{ $monitor['proxima']->format('H:i') }}</p>
+                <p>Processador de automações {{ str_replace('_', ' ', $monitor['sinais']['worker']) }} · Agendador {{ str_replace('_', ' ', $monitor['sinais']['agendador']) }}</p>
+                @if($monitor['ultima'])
+                    <p>Última consulta de documento #{{ $monitor['ultima']->id }} em {{ $monitor['ultima']->nfse_enriquecimento_em->format('d/m/Y H:i:s') }}</p>
+                @endif
+                @if($monitor['minutos'] !== null)
+                    <p class="font-medium">{{ $monitor['minutos'] }} min desde o último resultado ou referência inicial.
+                        @if($monitor['alerta']) Possível parada. Verifique a fila e os sinais dos processadores. @endif
+                    </p>
+                @endif
+                <details>
+                    <summary class="cursor-pointer font-medium">Períodos e tentativas recentes</summary>
+                    @foreach($monitor['historico'] as $janela)
+                        <p>{{ $janela->periodo_inicio?->format('d/m/Y') }} · {{ $janela->status }} · tentativa {{ $janela->tentativa }} · {{ $janela->updated_at?->format('d/m H:i') }}</p>
+                    @endforeach
+                    @forelse($monitor['eventos'] as $evento)
+                        <p>{{ date('d/m H:i:s', $evento['em']) }} · #{{ $evento['id'] }} · {{ str_replace('_', ' ', $evento['evento']) }} {{ $evento['motivo'] }}</p>
+                    @empty
+                        <p>Sem eventos recentes de XML em cache.</p>
+                    @endforelse
+                </details>
+                @if($monitor['pendentes'] || $monitor['falhas'])
+                    @if((int) session('empresa_selecionada_id') === (int) $empresaFiltro && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir())
+                        <button type="button" wire:click="retomarXml({{ (int) $empresaFiltro }})" wire:loading.attr="disabled"
+                            wire:confirm="Tentar novamente as falhas e pendências de acesso desta empresa? Os XMLs conferidos serão preservados."
+                            class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50">Retomar XMLs pendentes</button>
+                        <span wire:loading wire:target="retomarXml">Verificando despacho...</span>
+                    @else
+                        <p>Para retomar, selecione a empresa na Central com permissão de emissão.</p>
+                    @endif
+                @endif
+            </section>
+        @else
+            <p class="p-4 text-sm text-gray-600">Filtre por empresa para acompanhar o histórico e o despacho dos XMLs de NFS-e.</p>
+        @endif
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
                 <thead class="border-b border-gray-200 bg-gray-50 text-xs uppercase text-gray-600"><tr><th class="px-5 py-3">Tarefa e empresa</th><th class="px-5 py-3">Situação</th><th class="px-5 py-3">Ordem de espera</th><th class="px-5 py-3">Criada</th><th class="px-5 py-3 text-right">Ação</th></tr></thead>

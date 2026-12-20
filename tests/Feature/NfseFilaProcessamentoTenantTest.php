@@ -51,6 +51,27 @@ class NfseFilaProcessamentoTenantTest extends TestCase
             'reserved_at'=>$reservado ? time() : null,'available_at'=>time(),'created_at'=>time()-60]);
     }
 
+    public function test_acervo_distingue_pendente_de_job_real_e_impede_retomada_externa(): void
+    {
+        $nota = \App\Models\DocumentoFiscal::create([
+            'empresa_operadora_id'=>$this->empresa->empresa_operadora_id, 'empresa_id'=>$this->empresa->id,
+            'tipo_documento'=>'nfse', 'entrada_saida'=>'S', 'situacao'=>'P100_GERADA',
+            'numero'=>'123', 'data_emissao'=>'2026-10-10', 'valor_total'=>150, 'nfse_enriquecimento_status'=>'pendente',
+        ]);
+        $tela = Livewire::test(TelaFila::class)->set('empresaFiltro', (string) $this->empresa->id);
+        $tela->assertViewHas('monitor', fn ($m) => (int) $m['pendentes'] === 1 && $m['fila'] === 0);
+        $nota->update(['nfse_enriquecimento_status'=>'na_fila']);
+        foreach ([$this->empresa, $this->externa] as $empresa) {
+            $job = new \App\Jobs\AutomacaoFiscal\EnriquecerAcervoNfseJob($nota->id, $empresa->empresa_operadora_id);
+            DB::table('jobs')->insert(['queue'=>'automacoes','payload'=>$this->payload($job),
+                'attempts'=>0,'available_at'=>time(),'created_at'=>time()]);
+        }
+        $tela->call('$refresh')->assertSee('Recuperar XML do acervo')
+            ->assertViewHas('monitor', fn ($m) => !$m['pendentes'] && $m['fila'] === 1);
+        $tela->set('empresaFiltro', (string) $this->externa->id)->assertViewHas('monitor', fn ($m) => $m === null)
+            ->call('retomarXml', $this->externa->id)->assertForbidden();
+    }
+
     private function batch(): string
     {
         $id = (string) Str::uuid();

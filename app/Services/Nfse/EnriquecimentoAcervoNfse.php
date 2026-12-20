@@ -63,7 +63,17 @@ class EnriquecimentoAcervoNfse
         return $ids->sum(fn ($id) => (int) $this->tentarDespachar((int) $id));
     }
 
-    public function despachar(int $operadoraId): bool
+    public function ocupado(int $operadoraId): bool
+    {
+        return $this->notas($operadoraId)->whereIn('nfse_enriquecimento_status', ['na_fila', 'executando'])->exists();
+    }
+
+    public function habilitada(Empresa $empresa): bool
+    {
+        return $empresa->ativo && $this->elegiveis($empresa->empresa_operadora_id)->where('empresa_id', $empresa->id)->exists();
+    }
+
+    public function despachar(int $operadoraId, ?int $empresaId = null): bool
     {
         if (config('automacao_fiscal.fake_mode', true)) {
             return false;
@@ -71,14 +81,16 @@ class EnriquecimentoAcervoNfse
         if ((config('queue.connections.database.connection') ?: DB::getDefaultConnection()) !== DB::getDefaultConnection()) {
             throw new RuntimeException('A fila database deve usar a mesma conexão do acervo NFS-e.');
         }
-        return DB::transaction(function () use ($operadoraId) {
+        return DB::transaction(function () use ($operadoraId, $empresaId) {
             if (! EmpresasOperadora::query()->where('ativo', true)->lockForUpdate()->find($operadoraId)
-                || $this->notas($operadoraId)->whereIn('nfse_enriquecimento_status', ['na_fila', 'executando'])->exists()
+                || $this->ocupado($operadoraId)
                 || AutomacaoExecucao::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)
                     ->whereIn('status', ['na_fila', 'executando'])->exists()) {
                 return false;
             }
-            $nota = $this->elegiveis($operadoraId)->where('nfse_enriquecimento_status', 'pendente')
+            $nota = $this->elegiveis($operadoraId)
+                ->when($empresaId !== null, fn ($q) => $q->where('empresa_id', $empresaId))
+                ->where('nfse_enriquecimento_status', 'pendente')
                 ->whereHas('empresa', fn ($q) => $q->withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('ativo', true))
                 ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('documentos_fiscais as bloqueadas')
                     ->whereColumn('bloqueadas.empresa_operadora_id', 'documentos_fiscais.empresa_operadora_id')
@@ -91,6 +103,7 @@ class EnriquecimentoAcervoNfse
             $nota->update(['nfse_enriquecimento_status' => 'na_fila', 'nfse_enriquecimento_erro' => null]);
             $job = (new EnriquecerAcervoNfseJob((int) $nota->id, $operadoraId))->onConnection('database')->onQueue('automacoes')->beforeCommit();
             Queue::connection('database')->push($job, '', 'automacoes');
+            DB::afterCommit(fn () => MonitorAcervo::registrar($nota, 'XML enfileirado'));
 
             return true;
         }, 3);
@@ -119,6 +132,7 @@ class EnriquecimentoAcervoNfse
             return;
         }
         $nota->update(['nfse_enriquecimento_status' => 'executando']);
+        MonitorAcervo::registrar($nota, 'Consulta iniciada');
         try {
             $chave = AnaliseFiscalService::normalizarChaveNfse($nota->chave_acesso);
             if (! $chave) {
@@ -219,13 +233,17 @@ class EnriquecimentoAcervoNfse
 
     public function falhar(int $operadoraId, int $id): void
     {
-        $this->notas($operadoraId)->whereKey($id)->whereIn('nfse_enriquecimento_status', ['na_fila', 'executando'])
+        $alteradas = $this->notas($operadoraId)->whereKey($id)->whereIn('nfse_enriquecimento_status', ['na_fila', 'executando'])
             ->update(['nfse_enriquecimento_status' => 'falha', 'nfse_enriquecimento_erro' => 'FILA_INTERROMPIDA', 'nfse_enriquecimento_em' => now()]);
+        if ($alteradas && ($nota = $this->notas($operadoraId)->find($id))) {
+            MonitorAcervo::registrar($nota, 'Falha', 'FILA_INTERROMPIDA');
+        }
     }
 
     private function concluir(DocumentoFiscal $nota, string $estado, ?string $erro = null): void
     {
         $nota->update(['nfse_enriquecimento_status' => $estado, 'nfse_enriquecimento_erro' => $erro, 'nfse_enriquecimento_em' => now()]);
+        MonitorAcervo::registrar($nota, $estado, $erro);
     }
 
     private function elegiveis(int $operadoraId): Builder
