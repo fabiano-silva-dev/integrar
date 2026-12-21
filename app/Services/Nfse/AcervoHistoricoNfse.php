@@ -32,6 +32,11 @@ class AcervoHistoricoNfse
             'total' => (int) $contagens->sum(),
             'xml' => (int) (clone $q)->where('nfse_xml_validacao', XmlAcervoNfse::CONFIRMADO)->whereNotNull('xml_storage_path')->count(),
             'detalhes' => (int) $contagens->get('detalhes_portal', 0),
+            'novas_tentativas' => (clone $q)->where('nfse_enriquecimento_status', 'detalhes_portal')
+                ->where(fn ($q) => $q->where('nfse_enriquecimento_tentativas', 0)->orWhereNotNull('nfse_enriquecimento_repetir_em'))->count(),
+            'proxima_tentativa' => (clone $q)->where('nfse_enriquecimento_status', 'detalhes_portal')->whereNotNull('nfse_enriquecimento_repetir_em')->min('nfse_enriquecimento_repetir_em'),
+            'bloqueio_acesso' => (clone $q)->where('nfse_enriquecimento_status', 'acesso_pendente')
+                ->where('nfse_enriquecimento_erro', 'CONFIGURACAO_INVALIDA')->count(),
             'aguardando' => (int) $contagens->only(['', 'pendente'])->sum(),
             'na_fila' => (int) $contagens->get('na_fila', 0),
             'executando' => (int) $contagens->get('executando', 0),

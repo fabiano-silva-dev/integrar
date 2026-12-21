@@ -98,8 +98,28 @@ class NfseSefinNacionalClient
         }
     }
 
-    private function buscarNoAdn(string $chave, string $cnpj, CertificadoDigital $certificado, int $limite, NfseAdnAcervo $acervo): string
+    /** Pré-carrega lotes disponíveis, sem presumir cobertura de um período de emissão. */
+    public function sincronizarAdn(string $cnpj, CertificadoDigital $certificado): void
     {
+        $acervo = new NfseAdnAcervo($certificado, $cnpj);
+        // As várias janelas do onboarding não devem repetir a mesma varredura.
+        if (! Cache::add($acervo->chaveLock().':preparo', true, now()->addMinutes(30))) {
+            return;
+        }
+        Cache::lock($acervo->chaveLock(), 120)->block(45, function () use ($cnpj, $certificado, $acervo): void {
+            $this->buscarNoAdn(null, $cnpj, $certificado, hrtime(true) + self::LIMITE_CONSULTA_SEGUNDOS * 1_000_000_000, $acervo);
+        });
+    }
+
+    private function buscarNoAdn(?string $chave, string $cnpj, CertificadoDigital $certificado, int $limite, NfseAdnAcervo $acervo): string
+    {
+        $espera = $acervo->chaveLock().':espera';
+        if ($codigo = Cache::get($espera)) {
+            if ($chave === null) {
+                return '';
+            }
+            throw new NfseConsultaXmlException($codigo, 'Distribuição ADN aguardando nova janela de consulta.');
+        }
         $nsu = $acervo->nsu();
         // O cursor só avança depois de armazenar TODOS os XMLs do lote.
         for ($pagina = 0; $pagina < 20; $pagina++) {
@@ -108,9 +128,11 @@ class NfseSefinNacionalClient
             $json = $this->decodificarJson($raw['body']);
             $this->verificarHttpTransitorio($raw['http']);
             if ($raw['http'] === 429) {
+                Cache::put($espera, 'ADN_LIMITE_CONSUMO', now()->addHour());
                 throw new NfseConsultaXmlException('ADN_LIMITE_CONSUMO', 'O ADN atingiu o limite de consultas. O último NSU foi preservado; aguarde antes de tentar novamente.', http: 429);
             }
             if ($raw['http'] === 404 && ($json['StatusProcessamento'] ?? '') === 'NENHUM_DOCUMENTO_LOCALIZADO') {
+                Cache::put($espera, 'XML_AINDA_NAO_DISTRIBUIDO', now()->addMinutes(30));
                 break;
             }
             if ($raw['http'] !== 200 || ($json['StatusProcessamento'] ?? '') !== 'DOCUMENTOS_LOCALIZADOS'
@@ -138,14 +160,17 @@ class NfseSefinNacionalClient
             }
             $acervo->avancar($proximo);
             $nsu = $proximo;
-            if (($xml = $acervo->xml($chave)) !== null) {
+            if ($chave !== null && ($xml = $acervo->xml($chave)) !== null) {
                 return $xml;
             }
+        }
+        if ($chave === null) {
+            return '';
         }
         if ($pagina === 20) {
             throw new NfseConsultaXmlException('ADN_LIMITE_PAGINACAO', 'O XML ainda não foi localizado nos lotes do ADN. O progresso foi salvo; tente novamente para continuar a partir do último NSU.');
         }
-        throw new NfseConsultaXmlException('XML_AINDA_NAO_DISTRIBUIDO', 'A nota está emitida, mas o XML não foi localizado na distribuição do ADN. A disponibilização pode estar pendente; tente novamente mais tarde.', true, 404);
+        throw new NfseConsultaXmlException('XML_AINDA_NAO_DISTRIBUIDO', 'A nota está emitida, mas o XML não foi localizado na distribuição do ADN. A disponibilização pode estar pendente; tente novamente mais tarde.', false, 404);
     }
 
     public function normalizarChave(string $chaveAcesso): string

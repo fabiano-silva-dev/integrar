@@ -57,6 +57,8 @@ class DocumentoFiscal extends Model
         'nfse_enriquecimento_status',
         'nfse_enriquecimento_em',
         'nfse_enriquecimento_erro',
+        'nfse_enriquecimento_tentativas',
+        'nfse_enriquecimento_repetir_em',
         'nfse_xml_validacao',
         'nfse_detalhes_portal',
     ];
@@ -68,6 +70,8 @@ class DocumentoFiscal extends Model
         'cancelado_em' => 'datetime',
         'xml_baixado_em' => 'datetime',
         'nfse_enriquecimento_em' => 'datetime',
+        'nfse_enriquecimento_tentativas' => 'integer',
+        'nfse_enriquecimento_repetir_em' => 'datetime',
         'nfse_detalhes_portal' => 'array',
         'valor_total' => 'decimal:2',
         'valor_bc_icms' => 'decimal:2',

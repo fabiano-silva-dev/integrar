@@ -33,6 +33,7 @@ class AcompanhamentoOnboardingNfse
         $concluida = $total > 0 && $prontas === $total;
         $documentos = $concluida ? app(AcervoHistoricoNfse::class)->resumo($empresa) : null;
         $preparando = $concluida && $documentos['pendentes'] > 0;
+        $incompleto = $concluida && $documentos['xml'] < $documentos['total'];
         $simulacao = (bool) config('automacao_fiscal.fake_mode', true);
         $certificado = $acesso?->certificado_digital_id
             ? CertificadoDigital::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
@@ -45,11 +46,12 @@ class AcompanhamentoOnboardingNfse
 
         $estado = match (true) {
             ! $acesso => 'sem_acesso',
-            $preparando && $simulacao => 'simulacao',
-            $preparando && $procuracaoExpirada => 'procuracao_expirada',
-            $preparando && $certificadoInvalido => 'certificado_indisponivel',
-            $preparando && $automacao !== 'configurada' => $automacao,
+            ($preparando || $incompleto) && $simulacao => 'simulacao',
+            ($preparando || $incompleto) && $procuracaoExpirada => 'procuracao_expirada',
+            ($preparando || $incompleto) && $certificadoInvalido => 'certificado_indisponivel',
+            ($preparando || $incompleto) && $automacao !== 'configurada' => $automacao,
             $preparando => 'preparando_documentos',
+            $incompleto => 'documentos_incompletos',
             $concluida => 'consulta_concluida',
             $simulacao => 'simulacao',
             $procuracaoExpirada => 'procuracao_expirada',
@@ -65,6 +67,7 @@ class AcompanhamentoOnboardingNfse
         $titulo = match ($estado) {
             'sem_acesso' => 'Acesso ainda não configurado',
             'preparando_documentos' => $documentos['executando'] ? 'Consultando XMLs das notas' : ($documentos['na_fila'] ? 'XMLs encaminhados para processamento' : 'XMLs aguardando processamento'),
+            'documentos_incompletos' => 'Histórico consultado, XMLs ainda pendentes',
             'consulta_concluida' => 'Consulta histórica concluída',
             'simulacao' => 'Modo de simulação ativo',
             'procuracao_expirada' => 'Procuração expirada',
@@ -83,7 +86,8 @@ class AcompanhamentoOnboardingNfse
         $mensagem = match ($estado) {
             'sem_acesso' => 'Configure o acesso para preparar a empresa.',
             'preparando_documentos' => 'Histórico concluído. A recuperação dos XMLs deve continuar automaticamente em segundo plano.',
-            'consulta_concluida' => 'Todos os períodos foram consultados. Confira a recuperação dos documentos e as pendências cadastrais no acervo.',
+            'documentos_incompletos' => 'Todos os períodos foram consultados, mas nem todos os XMLs foram recuperados. Confira as notas pendentes e as novas tentativas abaixo.',
+            'consulta_concluida' => 'Todos os períodos foram consultados e os XMLs conferidos. Confira as sugestões de cadastro.',
             'simulacao' => 'Novas consultas históricas reais não são despachadas enquanto a simulação estiver ativa.',
             'procuracao_expirada', 'certificado_indisponivel' => 'Revise a configuração do acesso antes de retomar as consultas.',
             'executando' => 'Recuperando o histórico de NFS-e. Você pode continuar utilizando o sistema normalmente.',
@@ -98,7 +102,8 @@ class AcompanhamentoOnboardingNfse
         if ($simulacao && $estado !== 'simulacao') {
             $avisos[] = 'Modo de simulação ativo: novas consultas históricas reais não são despachadas.';
         }
-        if ($operacao && in_array($estado, ['registrada', 'na_fila', 'executando', 'preparando_documentos'], true)) {
+        if ($operacao && (in_array($estado, ['registrada', 'na_fila', 'executando', 'preparando_documentos'], true)
+            || ($estado === 'documentos_incompletos' && $documentos['novas_tentativas'] > 0))) {
             if (! in_array($operacao['worker'], ['disponivel', 'ocupado'], true)) {
                 $avisos[] = 'Não conseguimos confirmar que o processador automático está disponível. Se não houver progresso, solicite a verificação pelo suporte.';
             }
@@ -128,7 +133,7 @@ class AcompanhamentoOnboardingNfse
                 $simulacao => 'Modo de simulação ativo.',
                 $procuracaoExpirada || $certificadoInvalido => 'Corrija o acesso fiscal antes de continuar.',
                 $automacao !== 'configurada' => 'Ative a integração e a agenda da empresa.',
-                $documentos['acesso'] > 0 => 'Há uma pendência de acesso ao Portal Nacional. Revise o acesso e tente novamente.',
+                $documentos['bloqueio_acesso'] > 0 => 'Há uma pendência de acesso ao Portal Nacional. Revise o acesso e tente novamente.',
                 $enriquecimento->consultaAtiva($op) || $enriquecimento->ocupado($op) => 'Há uma consulta do escritório marcada como ativa. Use Continuar processamento para verificar bloqueios antigos. Consulte o diagnóstico para identificar a consulta.',
                 default => 'As notas estão registradas, mas ainda aguardam envio à fila. Use Continuar processamento se a recuperação não iniciar.',
             };
@@ -145,7 +150,8 @@ class AcompanhamentoOnboardingNfse
             'atualizada_em' => $atualizacao?->format('d/m/Y H:i'),
             'consulta_concluida_em' => $concluida ? $janelas->max('finalizada_em')?->format('d/m/Y H:i') : null,
             'acompanhar' => $acesso !== null || $total > 0,
-            'em_curso' => in_array($estado, ['registrada', 'na_fila', 'executando', 'preparando_documentos'], true),
+            'em_curso' => in_array($estado, ['registrada', 'na_fila', 'executando', 'preparando_documentos'], true)
+                || ($estado === 'documentos_incompletos' && $documentos['novas_tentativas'] > 0 && ! $simulacao && $automacao === 'configurada'),
         ];
     }
 }

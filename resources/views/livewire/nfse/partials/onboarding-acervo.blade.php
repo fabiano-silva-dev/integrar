@@ -16,7 +16,7 @@
         @if($andamento['motivo_documentos'])
             <p class="mt-1 text-gray-600">{{ $andamento['motivo_documentos'] }}</p>
         @endif
-        @if($andamento['estado'] === 'preparando_documentos' && $resumo['aguardando'] && !$resumo['na_fila'] && !$resumo['executando'] && !$resumo['acesso'])
+        @if($andamento['estado'] === 'preparando_documentos' && $resumo['aguardando'] && !$resumo['na_fila'] && !$resumo['executando'] && !$resumo['bloqueio_acesso'])
             <button type="button" wire:click="continuarProcessamento" wire:loading.attr="disabled" wire:target="continuarProcessamento"
                 class="mt-2 rounded-lg bg-blue-700 text-white px-4 py-2 disabled:opacity-50">Continuar processamento</button>
             <p wire:loading wire:target="continuarProcessamento" class="text-gray-600">Verificando e encaminhando XMLs...</p>
@@ -89,7 +89,13 @@
                 <p class="text-gray-600">{{ $resumo['detalhes'] }} com detalhes parciais · {{ $resumo['falhas'] + $resumo['acesso'] }} com pendência ou falha</p>
             @endif
             @if($resumo['detalhes'])
-                <p class="text-gray-600">Os documentos com detalhes parciais precisam de XML conferido para cadastro automático.</p>
+                <p class="text-gray-600">Apenas os XMLs conferidos alimentam os cadastros automaticamente.</p>
+                @if($resumo['novas_tentativas'] && $situacaoAutomacao === 'configurada' && !config('automacao_fiscal.fake_mode', true))
+                    <p>{{ $resumo['novas_tentativas'] }} nota(s) com nova tentativa automática prevista.
+                        @if($resumo['proxima_tentativa']) Próxima: {{ \Carbon\Carbon::parse($resumo['proxima_tentativa'])->format('d/m/Y H:i') }}.@else Aguardando a próxima verificação da fila.@endif
+                    </p>
+                @endif
+                <button type="button" class="ie-list-action" wire:click="$set('filtro','detalhes_portal')">Ver notas sem XML</button>
             @endif
         </div>
         <div>
@@ -106,11 +112,11 @@
             @endif
         </div>
     </div>
-    @if ($erros || $resumo['falhas'] || $resumo['acesso'])
+    @if ($erros || $resumo['falhas'] || $resumo['acesso'] || $resumo['detalhes'])
         <div class="bg-amber-50 text-amber-900 rounded-lg p-3 text-sm">
-            {{ $erros }} período(s) incompleto(s) e {{ $resumo['falhas'] + $resumo['acesso'] }} documento(s) com falha ou acesso pendente.
+            {{ $erros }} período(s) incompleto(s) e {{ $resumo['falhas'] + $resumo['acesso'] + $resumo['detalhes'] }} documento(s) com recuperação incompleta.
             @if ($situacaoAutomacao === 'configurada')
-                <button type="button" wire:click="retomar" wire:loading.attr="disabled" class="font-semibold underline">Tentar novamente após corrigir o acesso</button>
+                <button type="button" wire:click="retomar" wire:loading.attr="disabled" class="ie-list-action">Tentar recuperar XMLs pendentes</button>
             @endif
         </div>
     @endif

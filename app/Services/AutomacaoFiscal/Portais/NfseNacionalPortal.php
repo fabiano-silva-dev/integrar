@@ -70,6 +70,16 @@ class NfseNacionalPortal implements PortalAutomacao
             $representante = str_ends_with($access['mode'], '_representante');
             $this->logs->registrar($execucao, 'info', 'Autenticando com o acesso configurado para emissão de NFS-e.', 'AUTHENTICATION_STARTED');
             $params = $this->montarParams($execucao, $operation, $recurso);
+            if ($onboarding && $recurso === 'nfse_emitidas') {
+                try {
+                    if (app(\App\Services\AutomacaoFiscal\NfseXmlDownloadService::class)->prepararDistribuicao($empresa, $execucao->solicitado_por_user_id)) {
+                        $this->logs->registrar($execucao, 'info', 'Preparação em lotes pelo ADN solicitada antes da conferência pelo Emissor Web.', 'ADN_PREPARADO');
+                    }
+                } catch (\Throwable) {
+                    $this->logs->registrar($execucao, 'warn', 'Distribuição ADN indisponível neste momento; conferindo o período pelo Emissor Web.', 'ADN_INDISPONIVEL');
+                }
+            }
+            // O cursor NSU não comprova por si só a cobertura do intervalo nem os eventos de cancelamento.
             $runner = app(\App\Services\Nfse\PortalWebNfseRunner::class);
             $result = $operation === 'validate-access'
                 ? $runner->testar($access)

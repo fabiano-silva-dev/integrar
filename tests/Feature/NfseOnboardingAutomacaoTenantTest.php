@@ -469,9 +469,9 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             'queue'=>'automacoes', 'payload'=>json_encode(['displayName'=>$job::class, 'data'=>['command'=>serialize($job)]], JSON_THROW_ON_ERROR),
             'attempts'=>1, 'reserved_at'=>time(), 'available_at'=>time(), 'created_at'=>time()-3600,
         ]);
-        $recuperacao = app(AppServicesAutomacaoFiscalRecuperacaoFilaAutomacoes::class);
-        $middleware = (new IlluminateQueueMiddlewareWithoutOverlapping('automacao-portal-'.$op))->shared();
-        $lock = IlluminateSupportFacadesCache::lock($middleware->getLockKey($job), 60);
+        $recuperacao = app(\App\Services\AutomacaoFiscal\RecuperacaoFilaAutomacoes::class);
+        $middleware = (new \Illuminate\Queue\Middleware\WithoutOverlapping('automacao-portal-'.$op))->shared();
+        $lock = \Illuminate\Support\Facades\Cache::lock($middleware->getLockKey($job), 60);
         $this->assertTrue($lock->get());
         try {
             $this->assertSame(0, $recuperacao->recuperar($op));
@@ -491,7 +491,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->salvarSenha();
         $consulta = $this->janelas()->where('status', 'na_fila')->firstOrFail();
         $consulta->update(['gatilho'=>'agendado', 'status'=>'executando']);
-        (new ExecutarAutomacaoPortalJob($consulta->id))->failed(new RuntimeException('Interrupção simulada'));
+        (new ExecutarAutomacaoPortalJob($consulta->id))->failed(new \RuntimeException('Interrupção simulada'));
         $this->assertSame('falha', $consulta->refresh()->status);
         $this->assertNotNull($consulta->finalizada_em);
     }
@@ -509,6 +509,70 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame('na_fila', $nota->refresh()->nfse_enriquecimento_status);
         $tela->call('continuarProcessamento');
         Queue::assertPushed(\App\Jobs\AutomacaoFiscal\EnriquecerAcervoNfseJob::class, 1);
+    }
+
+    public function test_documentos_parciais_aparecem_incompletos_e_voltam_automaticamente_a_fila(): void
+    {
+        $this->salvarSenha();
+        $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $nota = $this->notaPendente();
+        $nota->update(['nfse_enriquecimento_status' => 'detalhes_portal']);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('Histórico consultado, XMLs ainda pendentes')
+            ->assertSee('Tentar recuperar XMLs pendentes');
+        $servico = app(\App\Services\Nfse\EnriquecimentoAcervoNfse::class);
+        $op = (int) $this->empresa->empresa_operadora_id;
+        $this->assertTrue($servico->despachar($op));
+        $this->assertSame('na_fila', $nota->refresh()->nfse_enriquecimento_status);
+        $nota->update(['nfse_enriquecimento_status' => 'detalhes_portal',
+            'nfse_enriquecimento_tentativas' => 1, 'nfse_enriquecimento_repetir_em' => now()->addHour()]);
+        $this->assertFalse($servico->despachar($op));
+        $this->travel(61)->minutes();
+        $this->assertTrue($servico->despachar($op));
+        $this->travelBack();
+        $nota->update(['nfse_enriquecimento_status' => 'detalhes_portal',
+            'nfse_enriquecimento_tentativas' => 3, 'nfse_enriquecimento_repetir_em' => null]);
+        $this->assertFalse($servico->despachar($op));
+    }
+
+    public function test_pendencia_individual_nao_bloqueia_outros_xmls(): void
+    {
+        $this->salvarSenha();
+        $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $bloqueada = $this->notaPendente();
+        $bloqueada->update(['nfse_enriquecimento_status' => 'acesso_pendente',
+            'nfse_enriquecimento_erro' => 'VISUALIZACAO_NAO_CONFIRMADA']);
+        $nota = $this->notaPendente();
+        $servico = app(\App\Services\Nfse\EnriquecimentoAcervoNfse::class);
+        $op = (int) $this->empresa->empresa_operadora_id;
+        $this->assertTrue($servico->despachar($op));
+        $this->assertSame('na_fila', $nota->refresh()->nfse_enriquecimento_status);
+        $nota->update(['nfse_enriquecimento_status' => 'pendente']);
+        $bloqueada->update(['nfse_enriquecimento_erro' => 'CONFIGURACAO_INVALIDA']);
+        $this->assertFalse($servico->despachar($op));
+    }
+
+    public function test_repeticao_de_detalhes_parciais_preserva_detalhes_e_agenda_nova_tentativa(): void
+    {
+        $this->salvarSenha();
+        $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $nota = $this->notaPendente();
+        $chave = str_repeat('1', 50);
+        $detalhes = ['fonte' => 'visualizacao_portal', 'chave' => $chave, 'secoes' => []];
+        $nota->update(['chave_acesso' => $chave, 'nfse_enriquecimento_status' => 'na_fila', 'nfse_detalhes_portal' => $detalhes]);
+        $this->mock(\App\Services\AutomacaoFiscal\NfseXmlDownloadService::class, function ($mock) {
+            $mock->shouldReceive('documentoElegivel')->once()->andReturn(true);
+            $mock->shouldReceive('baixar')->once()->andThrow(new \App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException('XML_AINDA_NAO_DISTRIBUIDO', 'Simulado'));
+        });
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('lerVisualizacao');
+        app(\App\Services\Nfse\EnriquecimentoAcervoNfse::class)->processar((int) $this->empresa->empresa_operadora_id, $nota->id);
+        $nota->refresh();
+        $this->assertSame('detalhes_portal', $nota->nfse_enriquecimento_status);
+        $this->assertSame('XML_AINDA_NAO_DISTRIBUIDO', $nota->nfse_enriquecimento_erro);
+        $this->assertSame(1, $nota->nfse_enriquecimento_tentativas);
+        $this->assertNotNull($nota->nfse_enriquecimento_repetir_em);
+        $this->assertEquals($detalhes, $nota->nfse_detalhes_portal);
     }
 
     public function test_fila_database_persiste_job_e_execucao_juntos(): void

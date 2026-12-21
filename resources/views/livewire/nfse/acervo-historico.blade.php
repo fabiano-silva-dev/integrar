@@ -40,6 +40,17 @@
                         </td>
                         <td class="px-3 py-2">
                             {{ ['xml_confirmado'=>'XML conferido', 'detalhes_portal'=>'Detalhes do portal (parciais)', 'pendente'=>'Aguardando fila', 'na_fila'=>'Na fila', 'executando'=>'Consultando', 'acesso_pendente'=>'Acesso ou detalhes não confirmados', 'falha'=>'Falha de consulta'][$nota->nfse_enriquecimento_status] ?? 'Não preparado' }}
+                            @if ($nota->nfse_enriquecimento_status === 'detalhes_portal')
+                                <p class="text-gray-600">{{ match($nota->nfse_enriquecimento_erro) {
+                                    'SEM_CERTIFICADO_API' => 'Configure um certificado A1 autorizado para recuperar o XML.',
+                                    'XML_AINDA_NAO_DISTRIBUIDO', 'XML_NAO_LOCALIZADO' => 'XML ainda não localizado nas APIs.',
+                                    'ADN_LIMITE_CONSUMO' => 'Limite de consultas do ADN atingido.',
+                                    'ADN_CONSULTA_RECUSADA', 'ACESSO_NEGADO', 'CERTIFICADO_RECUSADO' => 'A API não autorizou a recuperação. Confira certificado e procuração.',
+                                    'XML_NAO_CONFERIDO' => 'O XML retornado não passou na conferência.',
+                                    default => 'XML não recuperado. Consulte o diagnóstico para mais informações.'
+                                } }}</p>
+                                @if($nota->nfse_enriquecimento_repetir_em)<p>Nova tentativa: {{ $nota->nfse_enriquecimento_repetir_em->format('d/m/Y H:i') }}</p>@endif
+                            @endif
                             @if ($nota->nfse_xml_validacao === 'confirmado' && !$nota->temXmlPersistido())<br><span class="text-amber-800">Arquivo indisponível</span>
                             @elseif (in_array($nota->nfse_xml_validacao, ['inconclusivo', 'divergente'], true))<br><span class="text-amber-800">XML requer conferência</span>
                             @elseif ($nota->xml_storage_path && !$nota->nfse_xml_validacao)<br><span class="text-gray-500">XML salvo, não conferido</span>@endif

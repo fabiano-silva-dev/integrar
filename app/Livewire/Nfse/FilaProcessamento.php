@@ -54,8 +54,9 @@ class FilaProcessamento extends Component
             $enviado = DB::transaction(function () use ($empresa, $acervo, $servico) {
                 $op = (int) $empresa->empresa_operadora_id;
                 \App\Models\EmpresasOperadora::where('ativo', true)->lockForUpdate()->findOrFail($op);
-                $acervo->notas($empresa)->whereIn('nfse_enriquecimento_status', ['falha','acesso_pendente'])
-                    ->update(['nfse_enriquecimento_status'=>'pendente','nfse_enriquecimento_erro'=>null]);
+                $acervo->notas($empresa)->whereIn('nfse_enriquecimento_status', ['falha','acesso_pendente','detalhes_portal'])
+                    ->update(['nfse_enriquecimento_status'=>'pendente','nfse_enriquecimento_erro'=>null,
+                        'nfse_enriquecimento_tentativas' => 0, 'nfse_enriquecimento_repetir_em' => null]);
                 return $servico->despachar($op, (int) $empresa->id);
             }, 3);
         } catch (\Throwable $erro) {

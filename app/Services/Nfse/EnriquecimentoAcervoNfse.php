@@ -10,6 +10,7 @@ use App\Models\EmpresasOperadora;
 use App\Models\Nfse\AcessoEmissao;
 use App\Services\AutomacaoFiscal\AnaliseFiscalService;
 use App\Services\AutomacaoFiscal\NfseXmlDownloadService;
+use App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
@@ -38,8 +39,9 @@ class EnriquecimentoAcervoNfse
     public function retomarAcesso(Empresa $empresa): void
     {
         $this->notas((int) $empresa->empresa_operadora_id)->where('empresa_id', $empresa->id)
-            ->where('nfse_enriquecimento_status', 'acesso_pendente')
-            ->update(['nfse_enriquecimento_status' => 'pendente', 'nfse_enriquecimento_erro' => null]);
+            ->whereIn('nfse_enriquecimento_status', ['acesso_pendente', 'detalhes_portal'])
+            ->update(['nfse_enriquecimento_status' => 'pendente', 'nfse_enriquecimento_erro' => null,
+                'nfse_enriquecimento_tentativas' => 0, 'nfse_enriquecimento_repetir_em' => null]);
         DB::afterCommit(fn () => $this->tentarDespachar((int) $empresa->empresa_operadora_id));
     }
 
@@ -56,8 +58,8 @@ class EnriquecimentoAcervoNfse
 
     public function reconciliar(): int
     {
-        $ids = DocumentoFiscal::withoutGlobalScope('operadora')->where('tipo_documento', 'nfse')
-            ->where('entrada_saida', 'S')->where('nfse_enriquecimento_status', 'pendente')
+        $ids = $this->aguardandoDespacho(DocumentoFiscal::withoutGlobalScopes(['operadora', 'acesso_empresa'])
+            ->where('tipo_documento', 'nfse')->where('entrada_saida', 'S'))
             ->distinct()->pluck('empresa_operadora_id');
 
         return $ids->sum(fn ($id) => (int) $this->tentarDespachar((int) $id));
@@ -94,19 +96,20 @@ class EnriquecimentoAcervoNfse
                 || $this->consultaAtiva($operadoraId)) {
                 return false;
             }
-            $nota = $this->elegiveis($operadoraId)
-                ->when($empresaId !== null, fn ($q) => $q->where('empresa_id', $empresaId))
-                ->where('nfse_enriquecimento_status', 'pendente')
+            $nota = $this->aguardandoDespacho($this->elegiveis($operadoraId)
+                ->when($empresaId !== null, fn ($q) => $q->where('empresa_id', $empresaId)))
                 ->whereHas('empresa', fn ($q) => $q->withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('ativo', true))
                 ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('documentos_fiscais as bloqueadas')
                     ->whereColumn('bloqueadas.empresa_operadora_id', 'documentos_fiscais.empresa_operadora_id')
                     ->whereColumn('bloqueadas.empresa_id', 'documentos_fiscais.empresa_id')
-                    ->where('bloqueadas.nfse_enriquecimento_status', 'acesso_pendente'))
+                    ->where('bloqueadas.nfse_enriquecimento_status', 'acesso_pendente')
+                    ->where('bloqueadas.nfse_enriquecimento_erro', 'CONFIGURACAO_INVALIDA'))
+                ->orderByRaw("CASE WHEN nfse_enriquecimento_status = 'pendente' THEN 0 ELSE 1 END")
                 ->orderByDesc('data_emissao')->orderByDesc('id')->lockForUpdate()->first();
             if (! $nota) {
                 return false;
             }
-            $nota->update(['nfse_enriquecimento_status' => 'na_fila', 'nfse_enriquecimento_erro' => null]);
+            $nota->update(['nfse_enriquecimento_status' => 'na_fila', 'nfse_enriquecimento_repetir_em' => null]);
             $job = (new EnriquecerAcervoNfseJob((int) $nota->id, $operadoraId))->onConnection('database')->onQueue('automacoes')->beforeCommit();
             Queue::connection('database')->push($job, '', 'automacoes');
             DB::afterCommit(fn () => MonitorAcervo::registrar($nota, 'XML enfileirado'));
@@ -137,7 +140,8 @@ class EnriquecimentoAcervoNfse
 
             return;
         }
-        $nota->update(['nfse_enriquecimento_status' => 'executando']);
+        $nota->update(['nfse_enriquecimento_status' => 'executando',
+            'nfse_enriquecimento_tentativas' => (int) $nota->nfse_enriquecimento_tentativas + 1]);
         MonitorAcervo::registrar($nota, 'Consulta iniciada');
         try {
             $chave = AnaliseFiscalService::normalizarChaveNfse($nota->chave_acesso);
@@ -158,21 +162,35 @@ class EnriquecimentoAcervoNfse
             // Credenciais e representação são revalidadas no worker, nunca recebidas do navegador.
             $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta($operadoraId, (int) $empresa->id, null, true);
             $xmls = app(NfseXmlDownloadService::class);
-            if ($xml === null && $xmls->documentoElegivel($nota)) {
-                try {
-                    $xmls->baixar($nota);
+            $motivoXml = 'SEM_CERTIFICADO_API';
+            try {
+                if ($xmls->documentoElegivel($nota)) {
+                    $xmls->baixar($nota, priorizarAdn: true);
                     $nota->refresh();
                     $baixado = $verificador->ler($empresa, $nota);
-                } catch (\Throwable) {
-                    // A visualização autenticada pode fornecer detalhes sem fornecer o XML.
-                    $baixado = null;
+                    $motivoXml = 'XML_NAO_CONFERIDO';
+                    if ($baixado !== null && $this->verificar($empresa, $nota, $baixado)) {
+                        $motivoXml = null;
+                    }
                 }
-                if ($baixado !== null && $this->verificar($empresa, $nota, $baixado)) {
-                    $this->concluir($nota, 'xml_confirmado');
-                    app(CadastrosAcervoNfse::class)->processar($empresa, $nota->id);
+            } catch (NfseConsultaXmlException $e) {
+                $motivoXml = $e->codigoTecnico;
+            } catch (\Throwable) {
+                $motivoXml = 'XML_API_INDISPONIVEL';
+            }
+            if ($motivoXml === null) {
+                $this->concluir($nota, 'xml_confirmado');
+                app(CadastrosAcervoNfse::class)->processar($empresa, $nota->id);
 
-                    return;
-                }
+                return;
+            }
+            MonitorAcervo::registrar($nota, 'XML não recuperado pela API', $motivoXml);
+
+            // Detalhes previamente confirmados permanecem úteis; não repetir o navegador a cada tentativa.
+            if ($nota->nfse_detalhes_portal) {
+                $this->concluir($nota, 'detalhes_portal', $motivoXml);
+
+                return;
             }
             $representante = str_ends_with($entrada['mode'], '_representante');
             $ret = app(PortalWebNfseRunner::class)->lerVisualizacao(['access' => $entrada, 'chave' => $chave, 'danfse' => true]);
@@ -180,19 +198,21 @@ class EnriquecimentoAcervoNfse
             if (($ret['code'] ?? '') !== 'ACCESS_CONFIRMED' || ($ret['identityConfirmed'] ?? false) !== true
                 || ($ret['representationConfirmed'] ?? null) !== $representante || ($ret['chave'] ?? null) !== $chave
                 || ($ret['emitenteDocumento'] ?? null) !== preg_replace('/\D/', '', (string) $empresa->cnpj)) {
-                $this->concluir($nota, 'acesso_pendente', 'VISUALIZACAO_NAO_CONFIRMADA');
+                $codigo = $ret['code'] ?? '';
+                $this->concluir($nota, in_array($codigo, ['LOGIN_REJECTED', 'REPRESENTATION_NOT_CONFIRMED', 'MANUAL_REQUIRED'], true) ? 'acesso_pendente' : 'falha',
+                    'VISUALIZACAO_NAO_CONFIRMADA');
 
                 return;
             }
             $secoes = $this->secoes($ret['secoes'] ?? null);
             if ($secoes === []) {
-                $this->concluir($nota, 'acesso_pendente', 'DETALHES_INDISPONIVEIS');
+                $this->concluir($nota, 'falha', 'DETALHES_INDISPONIVEIS');
 
                 return;
             }
             $nota->update(['nfse_detalhes_portal' => ['fonte' => 'visualizacao_portal', 'chave' => $chave,
                 'consultado_em' => now()->toIso8601String(), 'secoes' => $secoes]]);
-            $this->concluir($nota, 'detalhes_portal');
+            $this->concluir($nota, 'detalhes_portal', $motivoXml);
         } catch (ValidationException) {
             $this->concluir($nota, 'acesso_pendente', 'CONFIGURACAO_INVALIDA');
         } catch (\Throwable $e) {
@@ -248,8 +268,19 @@ class EnriquecimentoAcervoNfse
 
     private function concluir(DocumentoFiscal $nota, string $estado, ?string $erro = null): void
     {
-        $nota->update(['nfse_enriquecimento_status' => $estado, 'nfse_enriquecimento_erro' => $erro, 'nfse_enriquecimento_em' => now()]);
+        $intervalo = [1 => 60, 2 => 360][(int) $nota->nfse_enriquecimento_tentativas] ?? null;
+        $repetir = $estado === 'detalhes_portal' && ! in_array($erro, ['SEM_CERTIFICADO_API', 'XML_NAO_CONFERIDO'], true) && $intervalo !== null;
+        $nota->update(['nfse_enriquecimento_status' => $estado, 'nfse_enriquecimento_erro' => $erro,
+            'nfse_enriquecimento_em' => now(), 'nfse_enriquecimento_repetir_em' => $repetir ? now()->addMinutes($intervalo) : null]);
         MonitorAcervo::registrar($nota, $estado, $erro);
+    }
+
+    private function aguardandoDespacho(Builder $query): Builder
+    {
+        return $query->where(fn ($q) => $q->where('nfse_enriquecimento_status', 'pendente')
+            ->orWhere(fn ($q) => $q->where('nfse_enriquecimento_status', 'detalhes_portal')
+                ->where(fn ($q) => $q->where('nfse_enriquecimento_tentativas', 0)
+                    ->orWhere('nfse_enriquecimento_repetir_em', '<=', now()))));
     }
 
     private function elegiveis(int $operadoraId): Builder

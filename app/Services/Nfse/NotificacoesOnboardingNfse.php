@@ -42,6 +42,8 @@ class NotificacoesOnboardingNfse
                     ->where(function ($q) {
                         $q->whereNull('documento.nfse_enriquecimento_status')
                             ->orWhereIn('documento.nfse_enriquecimento_status', ['pendente', 'na_fila', 'executando'])
+                            ->orWhere(fn ($q) => $q->where('documento.nfse_enriquecimento_status', 'detalhes_portal')
+                                ->where(fn ($q) => $q->where('documento.nfse_enriquecimento_tentativas', 0)->orWhereNotNull('documento.nfse_enriquecimento_repetir_em')))
                             ->orWhere(fn ($q) => $q->where('documento.nfse_enriquecimento_status', 'xml_confirmado')
                                 ->where('documento.nfse_xml_validacao', 'confirmado')->where('documento.situacao', 'P100_GERADA')
                                 ->whereNull('documento.cancelado_em')->whereNull('documento.nfse_cadastro'));

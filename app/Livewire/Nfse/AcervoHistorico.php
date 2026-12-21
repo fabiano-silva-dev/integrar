@@ -186,15 +186,16 @@ class AcervoHistorico extends Component
         $acervo = app(AcervoHistoricoNfse::class);
         $empresa = $acervo->empresaSelecionada($this->empresaId);
         abort_unless(app(OnboardingAutomacaoNfse::class)->situacao($empresa) === 'configurada', 422);
-        $falhas = $acervo->notas($empresa)->whereIn('nfse_enriquecimento_status', ['acesso_pendente', 'falha'])
-            ->update(['nfse_enriquecimento_status' => 'pendente', 'nfse_enriquecimento_erro' => null]);
+        $falhas = $acervo->notas($empresa)->whereIn('nfse_enriquecimento_status', ['acesso_pendente', 'falha', 'detalhes_portal'])
+            ->update(['nfse_enriquecimento_status' => 'pendente', 'nfse_enriquecimento_erro' => null,
+                'nfse_enriquecimento_tentativas' => 0, 'nfse_enriquecimento_repetir_em' => null]);
         $periodos = $this->periodos($empresa)->whereIn('status', ['falha', 'sucesso_parcial'])->update([
             'status' => 'pendente', 'etapa_atual' => 'aguardando_fila', 'tentativa' => DB::raw('tentativa + 1'),
             'iniciada_em' => null, 'finalizada_em' => null, 'mensagem_usuario' => 'Aguardando nova consulta.',
         ]);
         app(CargaInicialNfse::class)->despachar($empresa->empresa_operadora_id);
         app(EnriquecimentoAcervoNfse::class)->tentarDespachar($empresa->empresa_operadora_id, $empresa->id);
-        $this->mensagem = "$periodos período(s) e $falhas documento(s) devolvidos à fila.";
+        $this->mensagem = "$periodos período(s) e $falhas documento(s) registrados para nova tentativa. Os XMLs conferidos foram preservados.";
     }
 
     private function periodos(Empresa $empresa)

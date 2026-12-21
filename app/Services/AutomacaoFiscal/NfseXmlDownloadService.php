@@ -108,6 +108,7 @@ class NfseXmlDownloadService
         ?callable $onEvent = null,
         bool $forcar = false,
         ?int $usuarioId = null,
+        bool $priorizarAdn = false,
     ): array {
         if ((string) $documento->tipo_documento !== 'nfse') {
             throw new RuntimeException('Download de XML disponível apenas para NFS-e.');
@@ -152,27 +153,7 @@ class NfseXmlDownloadService
                 ->where('empresa_operadora_id', $documento->empresa_operadora_id)
                 ->where('ativo', true)->findOrFail($documento->empresa_id);
             $cnpj = preg_replace('/\D/', '', (string) $empresa->cnpj);
-            $acesso = $this->acessoEmissao($documento);
-
-            if ($acesso && str_starts_with($acesso->modo, 'certificado_')) {
-                // Revalida usuário, vigência, titular, escopo e fingerprint sem abrir o navegador.
-                $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta(
-                    (int) $documento->empresa_operadora_id, (int) $documento->empresa_id,
-                    $usuarioId ?? auth()->id(), true
-                );
-                $representante = str_ends_with($entrada['mode'], '_representante');
-                unset($entrada);
-                $query = CertificadoDigital::withoutGlobalScope('operadora')
-                    ->where('empresa_operadora_id', $documento->empresa_operadora_id)
-                    ->where('ativo', true)->where('tipo', 'A1')
-                    ->where('valido_de', '<=', now())->where('valido_ate', '>', now());
-                $representante ? $query->whereNull('empresa_id') : $query->where('empresa_id', $documento->empresa_id);
-                $certificado = $query->find($acesso->certificado_digital_id);
-            } else {
-                // Senha do portal não autentica nas APIs; aproveita um A1 já vinculado à integração.
-                $certificado = $this->resolverCertificadoEmpresa($documento);
-                $representante = $certificado && $certificado->empresa_id === null;
-            }
+            [$certificado, $representante] = $this->credencialApi($documento, $usuarioId);
 
             if (! $certificado) {
                 throw new RuntimeException('Download pelo navegador desativado devido ao CAPTCHA. Configure um certificado A1 próprio ou do escritório com procuração para distribuição de NFS-e.');
@@ -186,6 +167,18 @@ class NfseXmlDownloadService
                 $this->emitirEvento($onEvent, 'info', 'RUN_FINISHED', 'XML recuperado do lote de distribuição já armazenado pelo ADN.', ['fonte' => self::FONTE_ADN]);
             } elseif ($representante) {
                 $resultado = $this->baixarPeloAdn($chave, $cnpj, $certificado, $onEvent);
+            } elseif ($priorizarAdn) {
+                try {
+                    $resultado = $this->baixarPeloAdn($chave, $cnpj, $certificado, $onEvent);
+                } catch (NfseConsultaXmlException $e) {
+                    $this->emitirEvento($onEvent, 'warn', 'NAVIGATION_STARTED', 'XML indisponível no ADN; consultando Sefin por chave.', ['codigo' => $e->codigoTecnico]);
+                    // Se a Sefin não suporta a chave, preserve o motivo original do ADN.
+                    try {
+                        $resultado = $this->baixarPorChave($chave, $certificado, $onEvent);
+                    } catch (NfseChaveNaoSuportadaException) {
+                        throw $e;
+                    }
+                }
             } else {
                 try {
                     $resultado = $this->baixarPorChave($chave, $certificado, $onEvent);
@@ -242,6 +235,49 @@ class NfseXmlDownloadService
             'certificado_id' => (int) $certificado->id,
             'fonte' => NfseSefinNacionalClient::FONTE,
         ];
+    }
+
+    public function prepararDistribuicao(Empresa $empresa, ?int $usuarioId = null): bool
+    {
+        if (config('automacao_fiscal.fake_mode', true)) {
+            return false;
+        }
+        $documento = new DocumentoFiscal(['empresa_operadora_id' => $empresa->empresa_operadora_id,
+            'empresa_id' => $empresa->id, 'tipo_documento' => 'nfse']);
+        [$certificado] = $this->credencialApi($documento, $usuarioId);
+        if (! $certificado) {
+            return false;
+        }
+        $this->sefin->sincronizarAdn(preg_replace('/\D/', '', (string) $empresa->cnpj), $certificado);
+
+        return true;
+    }
+
+    private function credencialApi(DocumentoFiscal $documento, ?int $usuarioId): array
+    {
+        $acesso = $this->acessoEmissao($documento);
+
+        if ($acesso && str_starts_with($acesso->modo, 'certificado_')) {
+            // Revalida usuário, vigência, titular, escopo e fingerprint sem abrir o navegador.
+            $entrada = app(ValidacaoPortalNfse::class)->entradaParaConsulta(
+                (int) $documento->empresa_operadora_id, (int) $documento->empresa_id,
+                $usuarioId ?? auth()->id(), true
+            );
+            $representante = str_ends_with($entrada['mode'], '_representante');
+            unset($entrada);
+            $query = CertificadoDigital::withoutGlobalScope('operadora')
+                ->where('empresa_operadora_id', $documento->empresa_operadora_id)
+                ->where('ativo', true)->where('tipo', 'A1')
+                ->where('valido_de', '<=', now())->where('valido_ate', '>', now());
+            $representante ? $query->whereNull('empresa_id') : $query->where('empresa_id', $documento->empresa_id);
+            $certificado = $query->find($acesso->certificado_digital_id);
+        } else {
+            // Senha do portal não autentica nas APIs; aproveita um A1 já vinculado à integração.
+            $certificado = $this->resolverCertificadoEmpresa($documento);
+            $representante = $certificado && $certificado->empresa_id === null;
+        }
+
+        return [$certificado, $representante];
     }
 
     private function acessoEmissao(DocumentoFiscal $documento): ?AcessoEmissao

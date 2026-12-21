@@ -135,8 +135,8 @@ class NfseSefinNacionalClientTest extends TestCase
     public function test_distribuicao_adn_nao_localizada_nao_e_tratada_como_nota_nao_emitida(): void
     {
         $client = $this->clienteComTentativas();
-        $client->expects($this->exactly(3))->method('getJson')->willReturn(['http' => 404, 'body' => json_encode(['StatusProcessamento' => 'NENHUM_DOCUMENTO_LOCALIZADO'])]);
-        $client->expects($this->exactly(2))->method('aguardarNovaTentativa');
+        $client->expects($this->once())->method('getJson')->willReturn(['http' => 404, 'body' => json_encode(['StatusProcessamento' => 'NENHUM_DOCUMENTO_LOCALIZADO'])]);
+        $client->expects($this->never())->method('aguardarNovaTentativa');
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage('A nota está emitida');
         $client->baixarXmlNoAdn(str_repeat('1', 45).'D0KS3', '11222333000181', $this->certificadoAdn());
@@ -224,9 +224,35 @@ class NfseSefinNacionalClientTest extends TestCase
                 ['NSU' => 1, 'ChaveAcesso' => $key, 'TipoDocumento' => 'NFSE', 'ArquivoXml' => base64_encode(gzencode($xml))],
             ]])]
         );
-        $client->expects($this->once())->method('aguardarNovaTentativa')->with(2);
+        $client->expects($this->never())->method('aguardarNovaTentativa');
+        try {
+            $client->baixarXmlNoAdn($key, '11222333000181', $this->certificadoAdn());
+            $this->fail('O XML ainda não estava distribuído.');
+        } catch (NfseConsultaXmlException $e) {
+            $this->assertSame('XML_AINDA_NAO_DISTRIBUIDO', $e->codigoTecnico);
+        }
+        $this->travel(31)->minutes();
         $this->assertSame($xml, $client->baixarXmlNoAdn($key, '11222333000181', $this->certificadoAdn()));
+        $this->travelBack();
     }
+
+    public function test_preparacao_adn_carrega_lote_e_evitaria_novas_consultas_por_chave(): void
+    {
+        $a = str_repeat('1', 50);
+        $b = str_repeat('2', 50);
+        $cert = $this->certificadoAdn();
+        $cliente = $this->clienteComTentativas();
+        $cliente->expects($this->exactly(2))->method('getJson')->willReturnOnConsecutiveCalls(
+            $this->loteAdn([$this->documentoAdn(10, $a), $this->documentoAdn(11, $b)]),
+            ['http' => 404, 'body' => '{"StatusProcessamento":"NENHUM_DOCUMENTO_LOCALIZADO"}']
+        );
+        $cliente->sincronizarAdn('11222333000181', $cert);
+        $cliente->sincronizarAdn('11222333000181', $cert);
+        $this->assertSame($this->xmlAdn($a), $cliente->baixarXmlNoAdn($a, '11222333000181', $cert));
+        $this->assertSame($this->xmlAdn($b), $cliente->baixarXmlNoAdn($b, '11222333000181', $cert));
+        $this->assertSame(11, (new NfseAdnAcervo($cert, '11222333000181'))->nsu());
+    }
+
     public function test_adn_preserva_lote_completo_e_reutiliza_cursor_em_nova_consulta(): void
     {
         $a = str_repeat('1', 50);

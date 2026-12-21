@@ -257,6 +257,22 @@ class TenantAutomacaoFiscalNfseXmlTest extends TestCase
         $this->assertSame($xml, Storage::get($doc->fresh()->xml_storage_path));
     }
 
+    public function test_acervo_prioriza_distribuicao_adn_antes_da_sefin(): void
+    {
+        config(['automacao_fiscal.fake_mode' => false]);
+        $doc = $this->documentoComAcessoPortal();
+        $certificado = $this->criarIntegracaoComCertificado();
+        $xml = '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS'.$doc->chave_acesso.'"/></NFSe>';
+        $this->mock(\App\Services\AutomacaoFiscal\Sefaz\NfseSefinNacionalClient::class, function ($mock) use ($doc, $certificado, $xml) {
+            $mock->shouldReceive('baixarXmlNoAdn')->once()->withArgs(fn ($key, $cnpj, $cert) =>
+                $key === $doc->chave_acesso && $cnpj === '16679526000180' && $cert->id === $certificado->id
+            )->andReturn($xml);
+            $mock->shouldNotReceive('baixarXmlPorChave');
+        });
+        $resultado = app(NfseXmlDownloadService::class)->baixar($doc, priorizarAdn: true);
+        $this->assertSame(NfseXmlDownloadService::FONTE_ADN, $resultado['fonte']);
+    }
+
     public function test_download_api_rejeita_xml_de_outra_chave(): void
     {
         config(['automacao_fiscal.fake_mode' => false]);
