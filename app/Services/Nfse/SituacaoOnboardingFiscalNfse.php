@@ -47,11 +47,6 @@ class SituacaoOnboardingFiscalNfse
                 return false;
             }
         }
-        foreach (['pTotTribFed','pTotTribEst','pTotTribMun'] as $campo) {
-            if (! isset($dados['percentuais_tributos'][$campo]) || ! is_numeric($dados['percentuais_tributos'][$campo])) {
-                return false;
-            }
-        }
         if ($dados['ibscbs'] === 'exigido') {
             $mes = now()->format('Y-m');
             $catalogo = app(CatalogoTributarioNfse::class);

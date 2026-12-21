@@ -395,18 +395,26 @@ class NfseCentralTenantTest extends TestCase
         $componente->set('form.municipio_prestacao','4316907')->set('form.iss','tributado')
             ->set('form.iss_retido','nao')->set('form.deducoes_beneficios','nao')
             ->set('form.retencoes',array_fill_keys(PerfisTributariosNfse::RETENCOES,'nao'))
-            ->set('form.ibscbs','dispensado')->set('form.percentuais_tributos',['pTotTribFed'=>'1,25','pTotTribEst'=>'0','pTotTribMun'=>'2,00'])
+            ->set('form.ibscbs','dispensado')
             ->call('salvar')->assertHasNoErrors()->assertSee('Tributação salva com sucesso');
         $p = PerfilTributario::daEmpresa($this->empresa)->where('servico_id',$servico->id)->sole();
         $this->assertSame('113019000',$servico->fresh()->nbs);
-        $this->assertSame('0.00',$p->dados['percentuais_tributos']['pTotTribEst']);
+        // Percentuais aproximados não são gravados no perfil: vêm do IBPT na geração de cada nota.
+        $this->assertArrayNotHasKey('percentuais_tributos', $p->dados);
         Livewire::test(PerfisTributarios::class,$params)->assertSet('perfilEditandoId',$p->id)
             ->assertSet('form.iss','tributado')->assertSet('form.ibscbs','dispensado')
-            ->assertSet('form.percentuais_tributos.pTotTribFed','1.25')
-            ->set('form.percentuais_tributos.pTotTribFed','1,50')->call('salvar')->assertHasNoErrors();
+            ->assertDontSee('Calcular pela tabela IBPT')
+            ->call('salvar')->assertHasNoErrors();
         $this->assertSame(1, PerfilTributario::daEmpresa($this->empresa)->where('servico_id',$servico->id)->count());
-        $this->assertSame('1.50', $p->fresh()->dados['percentuais_tributos']['pTotTribFed']);
-        $this->assertSame('1.50',app(PerfisTributariosNfse::class)->dadosParaNota($this->empresa,$servico->id,'2026-11-30')['percentual_federal']);
+        $this->assertArrayNotHasKey('percentual_federal', app(PerfisTributariosNfse::class)->dadosParaNota($this->empresa,$servico->id,'2026-11-30'), 'Sem IBPT disponível não presume percentuais.');
+        $this->empresa->update(['uf' => null, 'codigo_municipio_ibge' => '4316907']); // UF derivada do município
+        config(['services.ibpt' => ['url' => 'https://ibpt.teste', 'token' => 'tk', 'cnpj' => '14557191000100']]);
+        \Illuminate\Support\Facades\Cache::flush();
+        \Illuminate\Support\Facades\Http::fake(['ibpt.teste/*' => \Illuminate\Support\Facades\Http::response(['Nacional' => 13.45, 'Estadual' => 0, 'Municipal' => 4.61,
+            'VigenciaInicio' => now()->startOfMonth()->format('d/m/Y'), 'VigenciaFim' => now()->endOfMonth()->format('d/m/Y'), 'Versao' => '26.2.D'])]);
+        $nota = app(PerfisTributariosNfse::class)->dadosParaNota($this->empresa,$servico->id,'2026-11-30');
+        $this->assertSame(['13.45', '0.00', '4.61'], [$nota['percentual_federal'], $nota['percentual_estadual'], $nota['percentual_municipal']]);
+        \Illuminate\Support\Facades\Http::assertSent(fn ($r) => $r['codigo'] === '113019000' && $r['uf'] === 'RS');
     }
 }
 

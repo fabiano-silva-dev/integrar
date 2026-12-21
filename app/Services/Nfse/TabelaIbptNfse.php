@@ -113,6 +113,17 @@ class TabelaIbptNfse
         return null;
     }
 
+    /**
+     * Percentuais para uma nota do serviço, na data de hoje (vigência da tabela na emissão, não a competência).
+     * UF da empresa, ou derivada do município IBGE em cadastros antigos.
+     */
+    public function paraServico(\App\Models\Empresa $empresa, ?string $nbs, ?string $codigoTribNacional): ?array
+    {
+        $uf = filled($empresa->uf) ? $empresa->uf : self::ufPorIbge($empresa->codigo_municipio_ibge);
+
+        return $this->calcular($nbs, $codigoTribNacional, $uf, now()->toDateString());
+    }
+
     /** Tabela importada primeiro; sem ela, API De Olho no Imposto (token/CNPJ do .env). */
     public function calcular(?string $nbs, ?string $codigoTribNacional, ?string $uf, string $competencia): ?array
     {
@@ -139,9 +150,12 @@ class TabelaIbptNfse
             if (strlen($codigo) !== $tam) {
                 continue;
             }
+            if (Cache::has('ibpt:api:falha:'.$uf.':'.$codigo)) {
+                continue; // API indisponível há instantes: não travar cada tela/nota com novo timeout
+            }
             $r = Cache::remember('ibpt:api:'.$uf.':'.$codigo, now()->addHours(12), function () use ($cfg, $uf, $codigo) {
                 try {
-                    $resp = Http::acceptJson()->timeout(15)->get(rtrim($cfg['url'], '/').'/api/v1/servicos', [
+                    $resp = Http::acceptJson()->timeout(8)->get(rtrim($cfg['url'], '/').'/api/v1/servicos', [
                         'token' => $cfg['token'], 'cnpj' => $cfg['cnpj'], 'codigo' => $codigo, 'uf' => $uf,
                         'descricao' => 'Servico', 'unidadeMedida' => 'UN', 'valor' => 100,
                     ]);
@@ -153,7 +167,8 @@ class TabelaIbptNfse
                 return $resp->successful() && is_array($j) && isset($j['Nacional'], $j['Estadual'], $j['Municipal']) ? $j : false;
             });
             if (! $r) {
-                Cache::forget('ibpt:api:'.$uf.':'.$codigo); // não guardar falhas
+                Cache::forget('ibpt:api:'.$uf.':'.$codigo);
+                Cache::put('ibpt:api:falha:'.$uf.':'.$codigo, 1, now()->addMinutes(5));
 
                 continue;
             }

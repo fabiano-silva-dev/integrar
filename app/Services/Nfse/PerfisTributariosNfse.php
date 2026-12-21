@@ -72,10 +72,11 @@ class PerfisTributariosNfse
             'cst' => 'nullable|string|digits:3|required_if:ibscbs,exigido',
             'cclass_trib' => 'nullable|string|digits:6|required_if:ibscbs,exigido',
             'ind_op' => 'nullable|string|digits:6',
-            'percentuais_tributos' => 'required|array:pTotTribFed,pTotTribEst,pTotTribMun',
-            'percentuais_tributos.pTotTribFed' => $this->percentual(true),
-            'percentuais_tributos.pTotTribEst' => $this->percentual(true),
-            'percentuais_tributos.pTotTribMun' => $this->percentual(true),
+            // Legado: os percentuais aproximados agora vêm do IBPT na geração de cada nota.
+            'percentuais_tributos' => 'nullable|array:pTotTribFed,pTotTribEst,pTotTribMun',
+            'percentuais_tributos.pTotTribFed' => $this->percentual(false),
+            'percentuais_tributos.pTotTribEst' => $this->percentual(false),
+            'percentuais_tributos.pTotTribMun' => $this->percentual(false),
             'fundamento' => ($separarEscopos ? 'nullable' : 'required').'|string|max:2000',
         ];
         if ($somenteEmpresa) {
@@ -297,7 +298,10 @@ class PerfisTributariosNfse
         $regime = match ($prestador['regime_especial'] ?? null) {
             'nao' => '0', 'sim' => $prestador['regime_especial_codigo'] ?? null, default => null,
         };
-        $percentuais = $servico['percentuais_tributos'] ?? [];
+        // IBPT vigente na emissão; se indisponível, mantém o valor legado do perfil (se houver).
+        $servicoModelo = Servico::daEmpresa($empresa)->find($servicoId, ['nbs', 'codigo_tributacao_nacional']);
+        $ibpt = app(TabelaIbptNfse::class)->paraServico($empresa, $servicoModelo?->nbs, $servicoModelo?->codigo_tributacao_nacional);
+        $percentuais = $ibpt ?? $servico['percentuais_tributos'] ?? [];
         return array_filter([
             'municipio_prestacao' => $municipio,
             'regApTribSN' => ($prestador['regime'] ?? null) === 'simples_nacional' ? ($prestador['regApTribSN'] ?? null) : null,
@@ -449,10 +453,19 @@ class PerfisTributariosNfse
     {
         $d = $perfil->dados;
 
+        $percentuais = (array) ($d['percentuais_tributos'] ?? []);
+        $completo = count(array_filter($percentuais, fn ($v) => $v !== '' && $v !== null)) === 3;
+        if (! $completo) {
+            $empresa = Empresa::query()->find($perfil->empresa_id);
+            $servico = $perfil->servico_id ? Servico::query()->find($perfil->servico_id, ['nbs', 'codigo_tributacao_nacional']) : null;
+            $ibpt = $empresa && $servico ? app(TabelaIbptNfse::class)->paraServico($empresa, $servico->nbs, $servico->codigo_tributacao_nacional) : null;
+            $percentuais = $ibpt ? array_intersect_key($ibpt, array_flip(['pTotTribFed', 'pTotTribEst', 'pTotTribMun'])) : ['pTotTribFed' => '', 'pTotTribEst' => '', 'pTotTribMun' => ''];
+        }
+
         return [
             'municipio_prestacao' => (string) ($d['municipio_prestacao'] ?? ''),
             'regApTribSN' => isset($d['regApTribSN']) ? (string) $d['regApTribSN'] : null,
-            'percentuais_tributos' => $d['percentuais_tributos'] ?? ['pTotTribFed' => '', 'pTotTribEst' => '', 'pTotTribMun' => ''],
+            'percentuais_tributos' => $percentuais,
             'escopo_confirmado' => false, 'ibscbs_nao_exigido' => false,
         ];
     }

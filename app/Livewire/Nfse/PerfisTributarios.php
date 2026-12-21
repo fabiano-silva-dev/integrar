@@ -89,7 +89,6 @@ class PerfisTributarios extends Component
         'pis_cofins_situacao' => null, 'aliquota_pis' => null, 'aliquota_cofins' => null,
         'retencoes' => ['irrf' => '', 'pis' => '', 'cofins' => '', 'csll' => '', 'inss' => ''],
         'ibscbs' => '', 'cst' => null, 'cclass_trib' => null, 'ind_op' => null,
-        'percentuais_tributos' => ['pTotTribFed' => '', 'pTotTribEst' => '', 'pTotTribMun' => ''],
         'fundamento' => '',
     ];
 
@@ -209,7 +208,7 @@ class PerfisTributarios extends Component
     public function voltarListagem(): void
     {
         $this->formularioAberto = false;
-        $this->reset('perfilEditandoId', 'revisaoOriginal', 'form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs', 'versaoRevisada', 'versaoIndopRevisada', 'origemIbpt');
+        $this->reset('perfilEditandoId', 'revisaoOriginal', 'form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs', 'versaoRevisada', 'versaoIndopRevisada');
         if ($this->servicoFixoId !== null) {
             $this->servicoId = (string) $this->servicoFixoId;
         }
@@ -315,29 +314,15 @@ class PerfisTributarios extends Component
         $this->confirmado = false;
     }
 
-    public ?string $origemIbpt = null;
-
-    /** Preenche os percentuais aproximados pela tabela IBPT vigente (NBS do serviço, ou item da LC 116). */
-    public function calcularIbpt(): void
+    /** Informativo (não gravado): IBPT vigente hoje para o serviço selecionado; null se indisponível. */
+    private function ibptInformativo(?Servico $servico): ?array
     {
-        $servico = $this->servicoParaNbs();
-        $mes = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->vigencia) ? $this->vigencia : now()->format('Y-m');
+        if (! $servico || ! $this->empresaId) {
+            return null;
+        }
         $nbs = filled($this->nbsPendente) ? $this->nbsPendente : $servico->nbs;
-        $empresa = $this->empresa();
-        // Cadastros antigos podem não ter UF: deriva do município IBGE da empresa.
-        $uf = filled($empresa->uf) ? $empresa->uf : TabelaIbptNfse::ufPorIbge($empresa->codigo_municipio_ibge);
-        $r = app(TabelaIbptNfse::class)->calcular($nbs, $servico->codigo_tributacao_nacional, $uf, $mes);
-        $this->resetValidation('percentuais_tributos');
-        if (! $r) {
-            $this->origemIbpt = null;
-            $this->addError('percentuais_tributos.pTotTribFed', 'O IBPT não retornou percentuais vigentes em '.$mes.' para este serviço'.($uf ? '' : ' (a empresa não tem UF nem município cadastrados)').'. Informe manualmente.');
-            return;
-        }
-        foreach (['pTotTribFed', 'pTotTribEst', 'pTotTribMun'] as $campo) {
-            $this->form['percentuais_tributos'][$campo] = $r[$campo];
-        }
-        $this->origemIbpt = $r['origem'];
-        $this->confirmado = false;
+
+        return app(TabelaIbptNfse::class)->paraServico($this->empresa(), $nbs, $servico->codigo_tributacao_nacional);
     }
 
     private function servicoParaNbs(): Servico
@@ -513,9 +498,7 @@ class PerfisTributarios extends Component
         foreach (['aliquota_iss', 'aliquota_pis', 'aliquota_cofins'] as $campo) {
             $dados[$campo] = $this->percentualDigitado($dados[$campo] ?? null);
         }
-        foreach (['pTotTribFed', 'pTotTribEst', 'pTotTribMun'] as $campo) {
-            $dados['percentuais_tributos'][$campo] = $this->percentualDigitado($dados['percentuais_tributos'][$campo] ?? null);
-        }
+        unset($dados['percentuais_tributos']); // calculados pelo IBPT na geração de cada nota
         $editando = $this->perfilEditandoId !== null;
         $servicoId = $this->servicoId === '' ? null : (int) $this->servicoId;
         try {
@@ -670,7 +653,12 @@ class PerfisTributarios extends Component
                 ->get(['c.id', 'c.descricao', 'v.versao', 'v.fonte', 'v.publicada_em'])->keyBy('id');
         }
 
+        $servicoIbpt = $this->servicoId !== '' && $empresa ? $servicos->firstWhere('id', (int) $this->servicoId) : null;
+        $ibpt = $servicoIbpt ? $this->ibptInformativo(Servico::query()->find($servicoIbpt->id)) : null;
+        $ibptConsultado = $servicoIbpt !== null;
+
         return view('livewire.nfse.perfis-tributarios', compact(
+            'ibpt', 'ibptConsultado',
             'empresa', 'servicos', 'servicoFixo', 'perfis', 'cfg', 'tipos', 'opcoesClasse',
             'classificacaoEscolhida', 'indicadores', 'indicadorEscolhido',
             'referencias', 'referenciasIndop', 'servicoNbs', 'opcoesNbs', 'descricaoNbs', 'descricaoNbsPendente', 'erroCatalogoNbs', 'perfilGeral', 'perfilServicoVigente'

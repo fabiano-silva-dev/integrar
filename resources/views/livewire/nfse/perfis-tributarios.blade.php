@@ -195,20 +195,21 @@
                     @endif
                 </div>
                 @if($indicadorEscolhido)<p class="text-sm text-gray-600">{{ $indicadorEscolhido->fundamento }}</p>@endif
-                <h2 class="font-bold border-t pt-4">Percentuais aproximados de tributos (não são alíquotas de retenção)</h2>
-                @if($servicoId !== '')
-                    <div class="flex flex-wrap items-center gap-3">
-                        <button type="button" wire:click="calcularIbpt" wire:loading.attr="disabled" wire:target="calcularIbpt" class="border border-blue-600 text-blue-700 px-3 py-1.5 rounded-md text-sm">
-                            <span wire:loading.remove wire:target="calcularIbpt">Calcular pela tabela IBPT</span><span wire:loading wire:target="calcularIbpt">Calculando…</span>
-                        </button>
-                        @if($origemIbpt)<span class="text-sm text-green-800">Preenchido por {{ $origemIbpt }}. Confira antes de salvar.</span>@endif
+                @if($ibptConsultado)
+                    <div class="border-t pt-4 space-y-2" wire:key="ibpt-info">
+                        <h2 class="font-bold">Tributos aproximados (IBPT)</h2>
+                        @if($ibpt)
+                            <dl class="grid grid-cols-3 gap-3 max-w-md text-sm">
+                                @foreach(['pTotTribFed'=>'Federal','pTotTribEst'=>'Estadual','pTotTribMun'=>'Municipal'] as $campo=>$label)
+                                    <div class="rounded-md bg-gray-50 border border-gray-200 px-3 py-2"><dt class="text-gray-600">{{ $label }}</dt><dd class="text-lg font-semibold">{{ number_format((float) $ibpt[$campo], 2, ',', '.') }}%</dd></div>
+                                @endforeach
+                            </dl>
+                            <p class="text-sm text-gray-600">Informativo: calculado automaticamente a cada nota, pela tabela vigente no dia da emissão ({{ $ibpt['origem'] }}). Não é gravado no perfil nem é alíquota de retenção.</p>
+                        @else
+                            <p class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3">Não foi possível obter o IBPT agora para este serviço (verifique NBS, UF da empresa e a conexão com o IBPT). Cada nota tentará novamente na geração.</p>
+                        @endif
                     </div>
                 @endif
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    @foreach(['pTotTribFed'=>'Federal','pTotTribEst'=>'Estadual','pTotTribMun'=>'Municipal'] as $campo=>$label)
-                        <label class="text-sm">{{ $label }} (%)<input type="text" inputmode="decimal" wire:model="form.percentuais_tributos.{{ $campo }}" placeholder="Informe o percentual" class="block w-full rounded-md border-gray-300" />@error('percentuais_tributos.'.$campo)<span class="text-red-700">{{ $message }}</span>@enderror</label>
-                    @endforeach
-                </div>
                 @endif
                 <label class="block text-sm">Orientações do responsável fiscal (opcional)<textarea wire:model="form.fundamento" rows="3" maxlength="2000" class="block w-full rounded-md border-gray-300" placeholder="Regra, referência normativa, aplicabilidade e ressalvas."></textarea></label>
                 @if($errors->any())
