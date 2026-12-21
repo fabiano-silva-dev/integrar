@@ -623,7 +623,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame('indisponivel', app(OnboardingAutomacaoNfse::class)->situacao($this->empresa));
         $this->assertFalse(EmpresaIntegracao::query()->where('empresa_id', $this->empresa->id)->exists());
     }
-    private function analisarXml(string $nome = 'Cliente teste', string $email = '', string $situacao = 'P100_GERADA', string $retencao = '2'): DocumentoFiscal
+    private function analisarXml(string $nome = 'Cliente teste', string $email = '', string $situacao = 'P100_GERADA', string $retencao = '2', bool $comTotais = false): DocumentoFiscal
     {
         $nota = DocumentoFiscal::create([
             'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
@@ -631,12 +631,15 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             'situacao' => $situacao, 'nfse_xml_validacao' => 'confirmado', 'nfse_enriquecimento_status' => 'xml_confirmado',
             'numero' => '123', 'data_emissao' => '2026-10-10', 'valor_total' => 150,
         ]);
+        $valoresNfse = $comTotais ? '<valores><vTotalRet>0.00</vTotalRet><vLiq>150.00</vLiq></valores>' : '';
+        $valorServico = $comTotais ? '<vServPrest><vServ>150.00</vServ></vServPrest>' : '';
+        $federais = $comTotais ? '<tribFed><piscofins><tpRetPisCofins>0</tpRetPisCofins></piscofins></tribFed>' : '';
         $xml = <<<XML
-        <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe><DPS><infDPS>
+        <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe>{$valoresNfse}<DPS><infDPS>
             <prest><CNPJ>11222333000181</CNPJ></prest>
             <toma><CPF>52998224725</CPF><xNome>{$nome}</xNome><email>{$email}</email></toma>
             <serv><locPrest><cLocPrestacao>4316907</cLocPrestacao></locPrest><cServ><cTribNac>170101</cTribNac><xDescServ>Consultoria</xDescServ></cServ></serv>
-            <valores><trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>{$retencao}</tpRetISSQN></tribMun></trib></valores>
+            <valores>{$valorServico}<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>{$retencao}</tpRetISSQN></tribMun>{$federais}</trib></valores>
         </infDPS></DPS></infNFSe></NFSe>
         XML;
         $mock = $this->mock(XmlAcervoNfse::class);
@@ -720,6 +723,39 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
                 && ! str_contains($corpo, '11222333000181') && ! str_contains($corpo, 'Cliente teste')
                 && ! str_contains($corpo, 'Consultoria');
         });
+    }
+
+    public function test_sugestao_reanalisa_evidencia_antiga_e_preenche_retencoes_e_deducoes_comprovadas(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
+        $this->salvarSenha();
+        $nota = $this->analisarXml(retencao: '1', comTotais: true);
+        $servico = app(CadastrosAcervoNfse::class)->confirmar($this->empresa, $nota->id, []);
+        $dados = $nota->refresh()->nfse_evidencia;
+        // Evidência indexada pela versão anterior não contém deduções e ignora
+        // retenções omitidas, embora os totais da nota estejam disponíveis.
+        $dados['perfil_fiscal']['versao'] = 1;
+        unset($dados['perfil_fiscal']['servico']['deducoes_beneficios']);
+        foreach (['irrf', 'csll', 'inss'] as $campo) {
+            $dados['perfil_fiscal']['servico']['retencoes.'.$campo] = null;
+        }
+        $nota->update(['nfse_evidencia' => $dados]);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
+            ->shouldReceive('credenciais')->andReturn(['gemini' => 'teste']);
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        \Illuminate\Support\Facades\Http::fake([
+            'https://generativelanguage.googleapis.com/*' => \Illuminate\Support\Facades\Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => '{"campos":{"iss":"tributado"}}']]]]],
+            ]),
+        ]);
+        $resultado = app(\App\Services\Nfse\SugestaoFiscalOnboardingNfse::class)->perfil($this->empresa, $servico->id);
+        $this->assertSame('ia', $resultado['origem']);
+        $this->assertSame(1, $resultado['amostra']);
+        foreach (['deducoes_beneficios', 'retencoes.irrf', 'retencoes.csll', 'retencoes.inss'] as $campo) {
+            $this->assertSame('nao', $resultado['candidatos'][$campo]);
+            $this->assertSame('nao', $resultado['campos'][$campo]);
+        }
     }
 
     public function test_sugestao_fiscal_consolida_seis_meses_e_reutiliza_analise_ia(): void

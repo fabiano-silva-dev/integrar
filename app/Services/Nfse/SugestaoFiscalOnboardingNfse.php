@@ -59,7 +59,7 @@ class SugestaoFiscalOnboardingNfse
         $evidencias['base_parcial'] = ! $periodo['consulta_concluida'] || $total > $evidencias['amostra'];
         $evidencias['notas_conferidas_nao_utilizadas'] = max(0, $conferidas - $evidencias['amostra']);
         $candidatos = $evidencias['candidatos'];
-        $resposta = $candidatos === [] ? null : $this->consultar($empresa, 'perfil-v2', $evidencias,
+        $resposta = $candidatos === [] ? null : $this->consultar($empresa, 'perfil-v3', $evidencias,
             'Analise o resumo de todo o período, incluindo famílias de serviço, tipos de tomador, padrões e frequências. '
             .'Grupos e valores omitidos do resumo por tamanho já foram considerados na seleção de candidatos. '
             .'Não confunda frequência com regra legal nem ignore divergências, meses ou dados ausentes. '
@@ -67,6 +67,11 @@ class SugestaoFiscalOnboardingNfse
             .'Retorne JSON {"campos":{"campo":"valor"}}; inclua somente os campos sugeridos.');
         $campos = $resposta && is_array($resposta['dados']['campos'] ?? null)
             ? $this->validarProposta($candidatos, $resposta['dados']['campos']) : $candidatos;
+        // As situações comprovadas em toda a amostra não dependem de a IA repetir
+        // o candidato. Divergências e ausências continuam fora da sugestão.
+        $campos += array_intersect_key($candidatos, array_flip([
+            'deducoes_beneficios', 'retencoes.irrf', 'retencoes.csll', 'retencoes.inss',
+        ]));
 
         return [
             'campos' => $campos, 'candidatos' => $candidatos, 'amostra' => $evidencias['amostra'],
@@ -97,7 +102,7 @@ class SugestaoFiscalOnboardingNfse
     private function dadosNota(Empresa $empresa, DocumentoFiscal $nota): ?array
     {
         $dados = $nota->nfse_evidencia ?? [];
-        if (($dados['perfil_fiscal']['versao'] ?? null) === 1
+        if (($dados['perfil_fiscal']['versao'] ?? null) === EvidenciaNfse::VERSAO_PERFIL_FISCAL
             && ($dados['perfil_fiscal']['versao_xml'] ?? null) === EvidenciaNfse::versaoXml($nota)) {
             return $this->linhaAnalise($dados);
         }
@@ -108,7 +113,7 @@ class SugestaoFiscalOnboardingNfse
             $nota->xml_storage_path, $nota->xml_baixado_em?->format('c'), $nota->updated_at?->format('c'),
             hash('sha256', (string) $nota->getRawOriginal('nfse_evidencia')),
         ]));
-        $chave = 'nfse-onboarding-evidencia-v1:'.$empresa->empresa_operadora_id.':'.$empresa->id.':'.$nota->id.':'.$versao;
+        $chave = 'nfse-onboarding-evidencia-v'.EvidenciaNfse::VERSAO_PERFIL_FISCAL.':'.$empresa->empresa_operadora_id.':'.$empresa->id.':'.$nota->id.':'.$versao;
 
         return Cache::remember($chave, now()->addDay(), function () use ($empresa, $nota) {
             $xmls = app(XmlAcervoNfse::class);
@@ -169,12 +174,7 @@ class SugestaoFiscalOnboardingNfse
         }
         $xp = new DOMXPath($doc);
         $xp->registerNamespace('n', 'http://www.sped.fazenda.gov.br/nfse');
-        $ler = function (string $path) use ($xp): ?string {
-            $nodes = $xp->query('/n:NFSe/n:infNFSe/n:DPS/n:infDPS/n:'.str_replace('/', '/n:', $path));
-            return $nodes->length === 1 && ! $nodes->item(0)->childElementCount
-                ? trim($nodes->item(0)->textContent) : null;
-        };
-        return EvidenciaNfse::camposPerfil($ler, $empresa);
+        return EvidenciaNfse::camposPerfilXml($xp, $empresa);
     }
 
     public function consolidar(array $amostra): array

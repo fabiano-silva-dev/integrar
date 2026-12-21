@@ -9,6 +9,8 @@ use InvalidArgumentException;
 
 class EvidenciaNfse
 {
+    public const VERSAO_PERFIL_FISCAL = 2;
+
     /** Recebe somente XML já conferido pelo XmlAcervoNfse. */
     public function extrair(string $xml): array
     {
@@ -59,22 +61,44 @@ class EvidenciaNfse
         }
 
         // Indexa os campos fiscais uma única vez, junto ao XML conferido pelo worker.
-        $lerFiscal = function (string $path) use ($xp, $base): ?string {
-            $nodes = $xp->query($base.'n:'.str_replace('/', '/n:', $path));
-            return $nodes->length === 1 && ! $nodes->item(0)->childElementCount
-                ? trim($nodes->item(0)->textContent) : null;
-        };
         $perfil_fiscal = [
-            'versao' => 1,
-            'empresa' => self::camposPerfil($lerFiscal, true),
-            'servico' => self::camposPerfil($lerFiscal, false),
+            'versao' => self::VERSAO_PERFIL_FISCAL,
+            'empresa' => self::camposPerfilXml($xp, true),
+            'servico' => self::camposPerfilXml($xp, false),
         ];
 
         return compact('tomador', 'servico', 'iss', 'perfil_fiscal');
     }
 
+    /** Omissão (null) não se confunde com elemento vazio, repetido ou de estrutura inválida. */
+    public static function camposPerfilXml(DOMXPath $xp, bool $empresa): array
+    {
+        $raiz = $xp->query('/n:NFSe/n:infNFSe');
+        if ($raiz->length !== 1) {
+            return [];
+        }
+        $lerNfse = function (string $path) use ($xp, $raiz): ?string {
+            $no = $raiz->item(0);
+            foreach (explode('/', $path) as $parte) {
+                $nos = $xp->query('n:'.$parte, $no);
+                if ($nos->length === 0) {
+                    return null;
+                }
+                if ($nos->length !== 1) {
+                    return '';
+                }
+                $no = $nos->item(0);
+            }
+
+            return $no->childElementCount ? '' : trim($no->textContent);
+        };
+        $lerDps = fn (string $path): ?string => $lerNfse('DPS/infDPS/'.$path);
+
+        return self::camposPerfil($lerDps, $empresa, $lerNfse);
+    }
+
     /** Extrai somente campos fiscais permitidos, sem dados de identificação ou texto livre. */
-    public static function camposPerfil(callable $ler, bool $empresa): array
+    public static function camposPerfil(callable $ler, bool $empresa, ?callable $lerNfse = null): array
     {
         $op = $ler('prest/regTrib/opSimpNac');
         $especial = $ler('prest/regTrib/regEspTrib');
@@ -92,9 +116,23 @@ class EvidenciaNfse
         $pis = $fed.'piscofins/';
         $percentual = fn ($v) => $v !== null && preg_match('/^\d{1,3}(?:\.\d{1,2})?$/D', $v) && (float) $v <= 100
             ? number_format((float) $v, 2, '.', '') : null;
-        $retido = fn ($v) => $v !== null && preg_match('/^\d{1,15}(?:\.\d{1,2})?$/D', $v) ? ((float) $v > 0 ? 'sim' : 'nao') : null;
         $digitos = fn ($v, $n) => $v !== null && preg_match('/^\d{'.$n.'}$/D', $v) ? $v : null;
+        $lerNfse ??= static fn (string $path): ?string => null;
         $tipoRet = $ler($pis.'tpRetPisCofins');
+        $valores = self::valoresNota($ler, $lerNfse);
+        $irrf = $ler($fed.'vRetIRRF');
+        $inss = $ler($fed.'vRetCP');
+        $csll = $ler($fed.'vRetCSLL');
+        $totalRetido = $lerNfse('valores/vTotalRet');
+        $liquidoSemRetencao = $valores !== null
+            && $valores['liquido'] === $valores['bruto'] - $valores['incondicionado'] - $valores['condicionado'];
+        $totalZerado = self::centavos($totalRetido) === 0 || ($totalRetido === null && $liquidoSemRetencao);
+        // A omissão só passa a indicar ausência de retenção quando o valor líquido
+        // confirma o bruto menos descontos, sem indícios de retenções contraditórias.
+        $semRetencao = $liquidoSemRetencao && $totalZerado
+            && $ler($mun.'tpRetISSQN') === '1'
+            && in_array($tipoRet, [null, '0', '2'], true)
+            && array_reduce([$irrf, $inss, $csll], fn ($ok, $v) => $ok && ($v === null || self::centavos($v) === 0), true);
         $retPis = ['0'=>'nao','1'=>'sim','2'=>'nao','3'=>'sim','4'=>'sim','5'=>'sim','6'=>'nao','7'=>'nao','8'=>'nao','9'=>'sim'];
         $retCofins = ['0'=>'nao','1'=>'sim','2'=>'nao','3'=>'sim','4'=>'sim','5'=>'nao','6'=>'sim','7'=>'sim','8'=>'nao','9'=>'nao'];
         $cstPis = $ler($pis.'CST');
@@ -109,9 +147,10 @@ class EvidenciaNfse
             'pis_cofins_situacao' => in_array($cstPis, ['01','02','04','05','06','07','08','09','49'], true) ? $cstPis : null,
             'aliquota_pis' => $percentual($ler($pis.'pAliqPis')),
             'aliquota_cofins' => $percentual($ler($pis.'pAliqCofins')),
-            'retencoes.irrf' => $retido($ler($fed.'vRetIRRF')),
-            'retencoes.inss' => $retido($ler($fed.'vRetCP')),
-            'retencoes.csll' => $retido($ler($fed.'vRetCSLL')),
+            'deducoes_beneficios' => self::deducoesBeneficios($ler, $lerNfse, $valores),
+            'retencoes.irrf' => self::retencaoIndividual($irrf, $semRetencao, $totalZerado),
+            'retencoes.inss' => self::retencaoIndividual($inss, $semRetencao, $totalZerado),
+            'retencoes.csll' => self::csllRetida($tipoRet, $csll, $semRetencao, $totalZerado),
             'retencoes.pis' => $retPis[$tipoRet] ?? null,
             'retencoes.cofins' => $retCofins[$tipoRet] ?? null,
             'ibscbs' => $ibscbs ? 'exigido' : null,
@@ -123,6 +162,124 @@ class EvidenciaNfse
             $dados['percentuais_tributos.'.$campo] = $percentual($ler('valores/trib/totTrib/pTotTrib/'.$campo));
         }
         return $dados;
+    }
+
+    /** Calcula em centavos para não inferir ausência de retenção por arredondamento. */
+    private static function centavos(?string $valor): ?int
+    {
+        if ($valor === null || ! preg_match('/^\d{1,15}(?:\.\d{1,2})?$/D', $valor)) {
+            return null;
+        }
+        [$inteiro, $fracao] = array_pad(explode('.', $valor, 2), 2, '');
+
+        return (int) $inteiro * 100 + (int) str_pad($fracao, 2, '0');
+    }
+
+    private static function valoresNota(callable $ler, callable $lerNfse): ?array
+    {
+        $bruto = self::centavos($ler('valores/vServPrest/vServ'));
+        $liquido = self::centavos($lerNfse('valores/vLiq'));
+        $descIncond = $ler('valores/vDescCondIncond/vDescIncond');
+        $descCond = $ler('valores/vDescCondIncond/vDescCond');
+        $incondicionado = self::centavos($descIncond ?? '0');
+        $condicionado = self::centavos($descCond ?? '0');
+        if ($bruto === null || $bruto === 0 || $liquido === null || $incondicionado === null || $condicionado === null
+            || $incondicionado + $condicionado > $bruto || $liquido > $bruto - $incondicionado - $condicionado
+            || ($descIncond === null && $descCond === null && $ler('valores/vDescCondIncond') !== null)) {
+            return null;
+        }
+
+        return compact('bruto', 'liquido', 'incondicionado', 'condicionado');
+    }
+
+    private static function retencaoIndividual(?string $valor, bool $semRetencao, bool $totalZerado): ?string
+    {
+        if ($valor === null) {
+            return $semRetencao ? 'nao' : null;
+        }
+        $centavos = self::centavos($valor);
+        if ($centavos === null || ($totalZerado && $centavos > 0)) {
+            return null;
+        }
+
+        return $centavos > 0 ? 'sim' : 'nao';
+    }
+
+    /**
+     * Nos códigos novos, vRetCSLL pode reunir as três contribuições sociais.
+     * Os códigos 1 e 2 legados e seus valores seguem o tratamento do DANFSe.
+     */
+    private static function csllRetida(?string $tipo, ?string $valor, bool $semRetencao, bool $totalZerado): ?string
+    {
+        $centavos = self::centavos($valor);
+        if (($valor !== null && $centavos === null)
+            || ($totalZerado && ($centavos > 0 || in_array($tipo, ['1','3','4','5','6','7','8','9'], true)))) {
+            return null;
+        }
+
+        return match ($tipo) {
+            '0' => $centavos > 0 ? null : 'nao',
+            '4', '5', '6' => 'nao',
+            '3', '7', '8', '9' => $centavos === 0 ? null : 'sim',
+            '1', '2' => $centavos === null ? ($semRetencao ? 'nao' : null) : ($centavos > 0 ? 'sim' : 'nao'),
+            null => $centavos === 0 || $semRetencao ? 'nao' : null,
+            default => null,
+        };
+    }
+
+    /** Considera os leiautes com vDedRed e com vAjusteBC, além do benefício municipal. */
+    private static function deducoesBeneficios(callable $ler, callable $lerNfse, ?array $valores): ?string
+    {
+        $bm = $ler('valores/trib/tribMun/BM/nBM');
+        $tipoBm = $lerNfse('valores/tpBM');
+        if (($bm !== null && ! preg_match('/^\d{14}$/D', $bm))
+            || ($tipoBm !== null && ! in_array($tipoBm, ['1','2','3','4'], true))) {
+            return null;
+        }
+        $temAjuste = $bm !== null || $tipoBm !== null;
+        $campos = [
+            [$ler, 'valores/vDedRed/vDR', false],
+            [$ler, 'valores/vDedRed/pDR', true],
+            [$ler, 'valores/vAjusteBC/vAjusteBCISSQN', false],
+            [$ler, 'valores/vAjusteBC/pAjusteBCISSQN', true],
+            [$ler, 'valores/trib/tribMun/BM/vRedBCBM', false],
+            [$ler, 'valores/trib/tribMun/BM/pRedBCBM', true],
+            [$lerNfse, 'valores/vCalcDR', false],
+            [$lerNfse, 'valores/vCalcAjusteBCISSQN', false],
+            [$lerNfse, 'valores/vCalcBM', false],
+        ];
+        foreach ($campos as [$leitura, $path, $percentual]) {
+            $valor = $leitura($path);
+            if ($valor === null) {
+                continue;
+            }
+            $centavos = self::centavos($valor);
+            if ($centavos === null || ($percentual && $centavos > 10000)) {
+                return null;
+            }
+            $temAjuste = $temAjuste || $centavos > 0;
+        }
+        if ($temAjuste) {
+            return 'sim';
+        }
+
+        // Sem os valores básicos da nota, uma tributação municipal definida e
+        // sem uma base de cálculo coerente (quando informada), não concluir "não".
+        if ($valores === null || $ler('valores/trib/tribMun/tribISSQN') !== '1'
+            || ! in_array($ler('valores/trib/tribMun/tpRetISSQN'), ['1','2','3'], true)) {
+            return null;
+        }
+        foreach (['valores/vDedRed', 'valores/vAjusteBC', 'valores/trib/tribMun/BM'] as $grupo) {
+            if ($ler($grupo) !== null) {
+                return null;
+            }
+        }
+        $base = $lerNfse('valores/vBC');
+        if ($base !== null && self::centavos($base) !== $valores['bruto'] - $valores['incondicionado']) {
+            return null;
+        }
+
+        return 'nao';
     }
 
     public static function versaoXml(DocumentoFiscal $nota): string

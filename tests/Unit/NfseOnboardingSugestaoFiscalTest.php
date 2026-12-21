@@ -36,10 +36,144 @@ class NfseOnboardingSugestaoFiscalTest extends TestCase
         $this->assertSame('sim', $servico['retencoes.pis']);
         $this->assertSame('nao', $servico['retencoes.cofins']);
         $this->assertNull($servico['retencoes.inss']);
+        $this->assertSame('nao', $servico['retencoes.csll']);
+        $this->assertNull($servico['deducoes_beneficios']);
         $this->assertNull($servico['ibscbs']);
         $json = json_encode([$empresa, $servico]);
         foreach (['11222333000181', '52998224725', 'Nome privado', 'privada'] as $privado) {
             $this->assertStringNotContainsString($privado, $json);
+        }
+    }
+
+    private function xmlFiscal(
+        string $federais = '',
+        string $valoresNfse = '<vTotalRet>0.00</vTotalRet><vLiq>150.00</vLiq>',
+        string $ajustes = '',
+        string $municipais = '',
+        string $descontos = '',
+        string $retencaoIss = '1',
+    ): string {
+        return <<<XML
+        <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe><valores>{$valoresNfse}</valores><DPS><infDPS>
+            <prest><regTrib><opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN><regEspTrib>0</regEspTrib></regTrib></prest>
+            <valores><vServPrest><vServ>150.00</vServ></vServPrest>{$descontos}{$ajustes}
+                <trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>{$retencaoIss}</tpRetISSQN>{$municipais}</tribMun>
+                <tribFed>{$federais}</tribFed></trib>
+            </valores>
+        </infDPS></DPS></infNFSe></NFSe>
+        XML;
+    }
+
+    private function camposServico(string $xml): array
+    {
+        $indexado = (new EvidenciaNfse)->extrair($xml)['perfil_fiscal'];
+        $this->assertSame(EvidenciaNfse::VERSAO_PERFIL_FISCAL, $indexado['versao']);
+        $analisador = new SugestaoFiscalOnboardingNfse($this->createMock(CredenciaisIaDocumentoService::class));
+        $this->assertSame($indexado['servico'], $analisador->extrair($xml, false));
+
+        return $indexado['servico'];
+    }
+
+    public function test_preenche_campos_comprovados_pelo_total_e_pelo_liquido_mesmo_sem_tags_de_retencao(): void
+    {
+        $xmls = [
+            $this->xmlFiscal(federais: '<piscofins><tpRetPisCofins>0</tpRetPisCofins></piscofins>'),
+            $this->xmlFiscal(valoresNfse: '<vLiq>145.00</vLiq><vBC>147.00</vBC>',
+                descontos: '<vDescCondIncond><vDescIncond>3.00</vDescIncond><vDescCond>2.00</vDescCond></vDescCondIncond>'),
+            $this->xmlFiscal(federais: '<vRetIRRF>0.00</vRetIRRF><vRetCP>0.00</vRetCP><vRetCSLL>0.00</vRetCSLL>'),
+        ];
+        $amostra = [];
+        $esperados = ['deducoes_beneficios', 'retencoes.irrf', 'retencoes.inss', 'retencoes.csll'];
+        foreach ($xmls as $xml) {
+            $campos = $this->camposServico($xml);
+            foreach ($esperados as $campo) {
+                $this->assertSame('nao', $campos[$campo], $campo);
+            }
+            $amostra[] = $campos;
+        }
+        $candidatos = (new ConsolidacaoFiscalOnboardingNfse)->consolidar(array_map(fn ($campos) => ['campos' => $campos], $amostra))['candidatos'];
+        foreach ($esperados as $campo) {
+            $this->assertSame('nao', $candidatos[$campo], $campo);
+        }
+    }
+
+    public function test_nao_inventa_retencoes_ausentes_quando_os_totais_nao_comprovam_a_ausencia(): void
+    {
+        foreach ([
+            $this->xmlFiscal(valoresNfse: '<vLiq>149.99</vLiq>'),
+            $this->xmlFiscal(valoresNfse: '<vTotalRet>0.00</vTotalRet><vLiq>149.99</vLiq>'),
+            $this->xmlFiscal(valoresNfse: '<vTotalRet>1.00</vTotalRet><vLiq>150.00</vLiq>'),
+            $this->xmlFiscal(valoresNfse: '<vTotalRet/><vLiq>150.00</vLiq>'),
+            $this->xmlFiscal(valoresNfse: '<vLiq>150.00</vLiq>', descontos: '<vDescCondIncond><vDescCond>abc</vDescCond></vDescCondIncond>'),
+            $this->xmlFiscal(federais: '<vRetIRRF>0.00</vRetIRRF><vRetIRRF>0.00</vRetIRRF>'),
+            $this->xmlFiscal(federais: '<vRetIRRF>10.00</vRetIRRF>'),
+            $this->xmlFiscal(federais: '<piscofins><tpRetPisCofins>3</tpRetPisCofins></piscofins>'),
+            $this->xmlFiscal(retencaoIss: '2'),
+        ] as $xml) {
+            $campos = $this->camposServico($xml);
+            $this->assertNull($campos['retencoes.irrf']);
+            $this->assertNull($campos['retencoes.inss']);
+            $this->assertNull($campos['retencoes.csll']);
+        }
+
+        $retidos = $this->camposServico($this->xmlFiscal(
+            federais: '<vRetIRRF>7.00</vRetIRRF><vRetCP>3.00</vRetCP>',
+            valoresNfse: '<vTotalRet>10.00</vTotalRet><vLiq>140.00</vLiq>',
+        ));
+        $this->assertSame('sim', $retidos['retencoes.irrf']);
+        $this->assertSame('sim', $retidos['retencoes.inss']);
+        $this->assertNull($retidos['retencoes.csll']);
+        $naoRetidos = $this->camposServico($this->xmlFiscal());
+        $resumo = (new ConsolidacaoFiscalOnboardingNfse)->consolidar([['campos' => $retidos], ['campos' => $naoRetidos]]);
+        foreach (['retencoes.irrf','retencoes.inss','retencoes.csll'] as $campo) {
+            $this->assertArrayNotHasKey($campo, $resumo['candidatos']);
+        }
+    }
+
+    public function test_csll_usa_indicador_das_contribuicoes_sociais_sem_confundir_o_valor_agregado(): void
+    {
+        foreach (['1'=>'sim', '2'=>'sim', '3'=>'sim', '4'=>'nao', '5'=>'nao', '6'=>'nao', '7'=>'sim', '8'=>'sim', '9'=>'sim', '0'=>null] as $tipo => $esperado) {
+            $campos = $this->camposServico($this->xmlFiscal(
+                federais: "<piscofins><tpRetPisCofins>{$tipo}</tpRetPisCofins></piscofins><vRetCSLL>5.00</vRetCSLL>",
+                valoresNfse: '<vTotalRet>5.00</vTotalRet><vLiq>145.00</vLiq>',
+            ));
+            $this->assertSame($esperado, $campos['retencoes.csll'], (string) $tipo);
+        }
+
+        $semIndicador = $this->camposServico($this->xmlFiscal(
+            federais: '<vRetCSLL>5.00</vRetCSLL>',
+            valoresNfse: '<vTotalRet>5.00</vTotalRet><vLiq>145.00</vLiq>',
+        ));
+        $this->assertNull($semIndicador['retencoes.csll']);
+
+        $semValor = $this->camposServico($this->xmlFiscal(
+            federais: '<piscofins><tpRetPisCofins>8</tpRetPisCofins></piscofins>',
+            valoresNfse: '<vLiq>145.00</vLiq>',
+        ));
+        $this->assertSame('sim', $semValor['retencoes.csll']);
+    }
+
+    public function test_deducoes_e_beneficios_utilizam_os_leiautes_do_iss_sem_confundir_descontos(): void
+    {
+        foreach ([
+            $this->xmlFiscal(ajustes: '<vDedRed><vDR>10.00</vDR></vDedRed>'),
+            $this->xmlFiscal(ajustes: '<vAjusteBC><pAjusteBCISSQN>10.00</pAjusteBCISSQN></vAjusteBC>'),
+            $this->xmlFiscal(municipais: '<BM><nBM>43080030400001</nBM></BM>'),
+            $this->xmlFiscal(valoresNfse: '<tpBM>4</tpBM><vLiq>150.00</vLiq>'),
+            $this->xmlFiscal(valoresNfse: '<vCalcDR>15.00</vCalcDR><vLiq>150.00</vLiq>'),
+            $this->xmlFiscal(valoresNfse: '<vCalcAjusteBCISSQN>15.00</vCalcAjusteBCISSQN><vLiq>150.00</vLiq>'),
+        ] as $xml) {
+            $this->assertSame('sim', $this->camposServico($xml)['deducoes_beneficios']);
+        }
+
+        foreach ([
+            $this->xmlFiscal(ajustes: '<vAjusteBC/>'),
+            $this->xmlFiscal(ajustes: '<vDedRed><pDR>101.00</pDR></vDedRed>'),
+            $this->xmlFiscal(valoresNfse: '<vBC>140.00</vBC><vLiq>150.00</vLiq>'),
+            $this->xmlFiscal(municipais: '<BM><nBM>inválido</nBM></BM>'),
+            $this->xmlFiscal(valoresNfse: '<vTotalRet>0.00</vTotalRet>'),
+        ] as $xml) {
+            $this->assertNull($this->camposServico($xml)['deducoes_beneficios']);
         }
     }
 
