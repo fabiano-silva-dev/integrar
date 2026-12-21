@@ -7,9 +7,6 @@
                 <p class="mt-1 text-sm text-gray-600">{{ $aba === 'acervo' ? 'Consulte as notas emitidas recuperadas do histórico fiscal.' : ($aba === 'notas' && !$formularioAberto ? 'Consulte e acompanhe suas notas fiscais de serviço.' : ($aba === 'notas' && $resumoNota ? 'Consulte os dados e documentos da nota.' : 'Prepare a nota, confira os dados e emita.')) }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-3">
-                @if($empresa)
-                    <livewire:nfse.acompanhamento-onboarding :empresa-id="$empresa->id" :key="'nfse-central-onboarding-'.$empresa->id" />
-                @endif
                 <a href="{{ route('nfse.painel') }}" class="text-sm font-medium text-blue-700 hover:underline">Visão geral do escritório</a>
                 @if($empresa && $aba === 'notas' && !$formularioAberto)
                     <button type="button" wire:click="novaNota" @disabled(!$configuracao?->habilitado_preparo) class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">+ Nova nota</button>

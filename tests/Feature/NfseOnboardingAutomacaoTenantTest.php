@@ -252,6 +252,23 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertNotNull($andamento['consulta_concluida_em']);
     }
 
+    public function test_lista_de_notas_nao_exibe_onboarding_e_acervo_preserva_andamento(): void
+    {
+        $this->salvarSenha();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $andamento = app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($this->empresa);
+        $this->assertTrue($andamento['acompanhar']);
+
+        Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->assertSee('Notas de serviço')
+            ->assertDontSee('Ver andamento')
+            ->assertDontSee($andamento['titulo']);
+
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('Preparação da empresa')
+            ->assertSee($andamento['titulo']);
+    }
+
     public function test_notificacao_onboarding_so_apos_cobertura_e_leitura_idempotente(): void
     {
         $notificacoes = app(\App\Services\Nfse\NotificacoesOnboardingNfse::class);
