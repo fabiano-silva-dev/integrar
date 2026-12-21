@@ -165,6 +165,90 @@ class SugestaoFiscalOnboardingNfse
             && ! preg_match('/[\x00-\x1f<>]/', $nome) ? trim($nome) : null;
     }
 
+    /**
+     * Resume as descrições livres de cada código de serviço em poucos itens legíveis.
+     * Sem $consultarIa, devolve apenas o que já está em cache, para não atrasar a tela.
+     */
+    public function resumosServicos(Empresa $empresa, iterable $familias, bool $consultarIa): array
+    {
+        $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($empresa->id);
+        $resumos = $pendentes = [];
+        foreach ($familias as $familia) {
+            $descricoes = array_map(fn ($d) => ['texto' => $this->mascarar($d['texto']), 'notas' => $d['quantidade']],
+                array_slice($familia['descricoes'], 0, 40));
+            $chave = 'nfse-onboarding-servicos-ia:v1:'.$empresa->empresa_operadora_id.':'.$empresa->id.':'
+                .hash('sha256', json_encode([$familia['codigo'], $descricoes]));
+            if (is_array($salvo = Cache::get($chave))) {
+                $resumos[$familia['codigo']] = $salvo;
+            } else {
+                $pendentes[$familia['codigo']] = ['chave' => $chave, 'descricoes' => $descricoes];
+            }
+        }
+        if (! $consultarIa || $pendentes === []) {
+            return $resumos;
+        }
+        $catalogo = app(CatalogoServicosNfse::class);
+        $dados = [];
+        foreach ($pendentes as $codigo => $pendente) {
+            $dados[$codigo] = ['descricao_oficial' => $catalogo->descricao('nacional', (string) $codigo),
+                'descricoes' => array_map(fn ($d, $i) => ['i' => $i] + $d, $pendente['descricoes'], array_keys($pendente['descricoes']))];
+        }
+        $resposta = $this->solicitarIa($empresa,
+            'Para cada código de serviço, organize as descrições usadas nas notas em até 6 itens curtos e claros, em português, '
+            .'para quem está cadastrando o serviço entender o que foi prestado. Junte descrições equivalentes, corrija grafia e '
+            .'remova detalhes de local, parcela ou cliente. Não invente serviços. Sugira também um nome curto e genérico para o '
+            .'cadastro (até 60 caracteres). Cada descrição pertence a no máximo um item, informado pelo índice i. '
+            .'Retorne JSON {"servicos":{"codigo":{"nome":"...","itens":[{"texto":"...","indices":[0,1]}]}}}.',
+            ['servicos' => $dados], 30);
+        foreach ($pendentes as $codigo => $pendente) {
+            $resumo = $this->validarResumo($resposta['dados']['servicos'][$codigo] ?? null, $pendente['descricoes']);
+            if ($resumo) {
+                Cache::put($pendente['chave'], $resumo, now()->addDays(30));
+                $resumos[$codigo] = $resumo;
+            }
+        }
+
+        return $resumos;
+    }
+
+    private function validarResumo(mixed $resumo, array $descricoes): ?array
+    {
+        $texto = fn ($v, int $max) => is_string($v) && trim($v) !== '' && mb_strlen(trim($v)) <= $max
+            && ! preg_match('/[\x00-\x1f<>]/', $v) ? trim($v) : null;
+        if (! is_array($resumo) || ! is_array($resumo['itens'] ?? null)) {
+            return null;
+        }
+        $itens = $usados = [];
+        foreach (array_slice($resumo['itens'], 0, 8) as $item) {
+            $rotulo = is_array($item) ? $texto($item['texto'] ?? null, 140) : null;
+            $indices = is_array($item['indices'] ?? null) ? array_unique($item['indices'], SORT_REGULAR) : [];
+            $notas = 0;
+            foreach ($indices as $i) {
+                if (! is_int($i) || ! isset($descricoes[$i]) || isset($usados[$i])) {
+                    continue 2;
+                }
+                $notas += $descricoes[$i]['notas'];
+            }
+            if ($rotulo === null || $notas === 0) {
+                continue;
+            }
+            $usados += array_fill_keys($indices, true);
+            $itens[] = ['texto' => $rotulo, 'notas' => $notas];
+        }
+
+        return $itens === [] ? null : ['nome' => $texto($resumo['nome'] ?? null, 100), 'itens' => $itens];
+    }
+
+    /** Descrições livres podem citar contatos ou documentos do tomador: mascarados antes de seguir para a IA. */
+    private function mascarar(string $texto): string
+    {
+        $texto = preg_replace('/[^\s@]+@[^\s@]+\.[^\s@]+/u', '[e-mail]', $texto);
+        $texto = preg_replace_callback('/\d[\d.\/\s-]*\d/u',
+            fn ($m) => preg_match_all('/\d/', $m[0]) >= 9 ? '[número]' : $m[0], $texto);
+
+        return mb_substr(trim(preg_replace('/\s+/u', ' ', $texto)), 0, 200);
+    }
+
     /** Somente campos fiscais conhecidos e validados por formato. Nenhuma identificação ou texto livre. */
     public function extrair(string $xml, bool $empresa): array
     {
@@ -202,7 +286,7 @@ class SugestaoFiscalOnboardingNfse
         }
     }
 
-    private function solicitarIa(Empresa $empresa, string $instrucao, array $dados): ?array
+    private function solicitarIa(Empresa $empresa, string $instrucao, array $dados, int $timeout = 8): ?array
     {
         try {
             $chaves = $this->credenciais->credenciais($empresa->empresa_operadora_id);
@@ -217,10 +301,10 @@ class SugestaoFiscalOnboardingNfse
                 continue;
             }
             try {
-                $http = Http::acceptJson()->connectTimeout(2)->timeout(8);
+                $http = Http::acceptJson()->connectTimeout(2)->timeout($timeout);
                 if ($provedor === 'claude') {
                     $claude = app(ClaudeDocumentoService::class);
-                    $r = $claude->enviar($chave, $modelo, $prompt, [], 8);
+                    $r = $claude->enviar($chave, $modelo, $prompt, [], $timeout);
                     $texto = $claude->texto($r);
                 } elseif ($provedor === 'gemini') {
                     $r = $http->withHeaders(['x-goog-api-key' => $chave])->post('https://generativelanguage.googleapis.com/v1beta/models/'.$modelo.':generateContent', [

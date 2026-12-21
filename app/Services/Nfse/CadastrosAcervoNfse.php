@@ -7,6 +7,7 @@ use App\Models\Empresa;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -157,6 +158,46 @@ class CadastrosAcervoNfse
             ->groupBy('nfse_grupo')->orderByDesc('quantidade')->orderBy('nfse_grupo');
     }
 
+    /**
+     * Agrupa as sugestões pendentes pelo código de tributação nacional, reunindo
+     * as diferentes descrições livres usadas nas notas para o mesmo serviço.
+     */
+    public function familias(Empresa $empresa): Collection
+    {
+        $grupos = $this->grupos($empresa)->get();
+        $notas = $this->emitidas($empresa)->whereIn('id', $grupos->pluck('origem'))->get()->keyBy('id');
+        $normalizar = function (string $texto): string {
+            $texto = class_exists(\Normalizer::class) ? (\Normalizer::normalize($texto) ?: $texto) : $texto;
+
+            return mb_strtolower(trim(preg_replace('/\s+/u', ' ', $texto), " .;,:-"));
+        };
+        $familias = [];
+        foreach ($grupos as $grupo) {
+            $servico = $notas->get($grupo->origem)?->nfse_evidencia['servico'] ?? null;
+            $codigo = $servico['codigo_tributacao_nacional'] ?? null;
+            if (! is_string($codigo) || ! preg_match('/^[0-9]{6}$/D', $codigo)) {
+                continue;
+            }
+            // Os grupos chegam ordenados por quantidade: a origem da família é a descrição mais usada.
+            $familia = $familias[$codigo] ?? ['codigo' => $codigo, 'origem' => (int) $grupo->origem,
+                'quantidade' => 0, 'grupos' => [], 'descricoes' => [], 'variacoes' => []];
+            $familia['quantidade'] += (int) $grupo->quantidade;
+            $familia['grupos'][] = $grupo->nfse_grupo;
+            $familia['variacoes'][json_encode([$servico['codigo_tributacao_municipal'] ?? null, $servico['nbs'] ?? null])] = true;
+            $texto = trim(preg_replace('/\s+/u', ' ', (string) $servico['descricao']));
+            $chave = $normalizar($texto);
+            $familia['descricoes'][$chave] ??= ['texto' => $texto, 'quantidade' => 0];
+            $familia['descricoes'][$chave]['quantidade'] += (int) $grupo->quantidade;
+            $familias[$codigo] = $familia;
+        }
+
+        return collect($familias)->map(function (array $familia) {
+            $descricoes = collect($familia['descricoes'])->sortByDesc('quantidade')->values()->all();
+
+            return ['descricoes' => $descricoes, 'variacoes' => count($familia['variacoes'])] + $familia;
+        })->sortBy([['quantidade', 'desc'], ['codigo', 'asc']])->values();
+    }
+
     public function sugestao(DocumentoFiscal $nota): array
     {
         $s = $nota->nfse_evidencia['servico'];
@@ -164,9 +205,10 @@ class CadastrosAcervoNfse
         return $s + ['nome' => mb_substr($s['descricao'], 0, 100), 'codigo' => 'HIST-'.$nota->id];
     }
 
-    public function confirmar(Empresa $empresa, int $id, array $edicao): Servico
+    /** Com $familia, vincula também as notas de outras descrições com o mesmo código nacional. */
+    public function confirmar(Empresa $empresa, int $id, array $edicao, bool $familia = false): Servico
     {
-        return DB::transaction(function () use ($empresa, $id, $edicao) {
+        return DB::transaction(function () use ($empresa, $id, $edicao, $familia) {
             $this->bloquear($empresa);
             $nota = $this->emitidas($empresa)->whereNull('nfse_servico_id')->whereNotNull('nfse_grupo')
                 ->lockForUpdate()->find($id);
@@ -186,10 +228,14 @@ class CadastrosAcervoNfse
                 throw ValidationException::withMessages(['servico' => 'Serviço inativo. Revise o cadastro antes de vincular.']);
             }
             $servico ??= $this->preparo->salvarServico($empresa->id, null, $dados + ['ativo' => true]);
-            $this->emitidas($empresa)->where('nfse_grupo', $nota->nfse_grupo)
+            $grupos = [$nota->nfse_grupo];
+            if ($familia) {
+                $grupos = $this->familias($empresa)->firstWhere('codigo', $chaves['codigo_tributacao_nacional'])['grupos'] ?? $grupos;
+            }
+            $this->emitidas($empresa)->whereIn('nfse_grupo', $grupos)
                 ->whereNull('nfse_servico_id')->update(['nfse_servico_id' => $servico->id]);
             app(HistoricoNfse::class)->registrar($empresa, 'vincular_servico', 'nfse_servicos', $servico->id,
-                ['documento_fiscal_id' => $id, 'grupo' => $nota->nfse_grupo]);
+                ['documento_fiscal_id' => $id, 'grupo' => $nota->nfse_grupo] + ($familia ? ['grupos' => count($grupos)] : []));
 
             return $servico;
         });

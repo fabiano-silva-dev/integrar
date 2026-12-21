@@ -624,7 +624,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame('indisponivel', app(OnboardingAutomacaoNfse::class)->situacao($this->empresa));
         $this->assertFalse(EmpresaIntegracao::query()->where('empresa_id', $this->empresa->id)->exists());
     }
-    private function analisarXml(string $nome = 'Cliente teste', string $email = '', string $situacao = 'P100_GERADA', string $retencao = '2', bool $comTotais = false): DocumentoFiscal
+    private function analisarXml(string $nome = 'Cliente teste', string $email = '', string $situacao = 'P100_GERADA', string $retencao = '2', bool $comTotais = false, string $descricao = 'Consultoria', string $nbs = ''): DocumentoFiscal
     {
         $nota = DocumentoFiscal::create([
             'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
@@ -639,7 +639,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe>{$valoresNfse}<DPS><infDPS>
             <prest><CNPJ>11222333000181</CNPJ></prest>
             <toma><CPF>52998224725</CPF><xNome>{$nome}</xNome><email>{$email}</email></toma>
-            <serv><locPrest><cLocPrestacao>4316907</cLocPrestacao></locPrest><cServ><cTribNac>170101</cTribNac><xDescServ>Consultoria</xDescServ></cServ></serv>
+            <serv><locPrest><cLocPrestacao>4316907</cLocPrestacao></locPrest><cServ><cTribNac>170101</cTribNac><xDescServ>{$descricao}</xDescServ>{$nbs}</cServ></serv>
             <valores>{$valorServico}<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>{$retencao}</tpRetISSQN></tribMun>{$federais}</trib></valores>
         </infDPS></DPS></infNFSe></NFSe>
         XML;
@@ -834,7 +834,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)
             ->assertSee('Perfil tributário da empresa')
             ->assertDontSee('Serviços encontrados nas notas')
-            ->call('abrirServico', $nota->id)->assertStatus(422);
+            ->call('abrirServico', '170101')->assertStatus(422);
         Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
             ->set('form.regime', 'normal')
             ->set('form.regime_especial', 'nao')
@@ -843,10 +843,57 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertTrue(app(\App\Services\Nfse\SituacaoOnboardingFiscalNfse::class)->perfilPronto($this->empresa));
         Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)
             ->assertSee('Serviços encontrados nas notas')
-            ->call('abrirServico', $nota->id)
+            ->call('abrirServico', '170101')
             ->call('confirmarServico')->assertHasNoErrors();
         $this->assertNotNull($nota->refresh()->nfse_servico_id);
         $this->assertCount(1, app(\App\Services\Nfse\SituacaoOnboardingFiscalNfse::class)->servicosPendentes($this->empresa));
+    }
+
+    public function test_preparacao_agrupa_descricoes_do_mesmo_codigo_e_resume_com_ia(): void
+    {
+        $this->salvarSenha();
+        $consultoria = $this->analisarXml();
+        $this->analisarXml();
+        $outra = $this->analisarXml(descricao: 'consultoria  ', nbs: '<cNBS>113011100</cNBS>');
+        $planejamento = $this->analisarXml(descricao: 'Planejamento tributário contrato 12.345.678/0001-90 contato@cliente.com.br');
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
+            ->set('form.regime', 'normal')->set('form.regime_especial', 'nao')->call('salvar')->assertHasNoErrors();
+
+        $familias = app(CadastrosAcervoNfse::class)->familias($this->empresa);
+        $this->assertCount(1, $familias);
+        $this->assertSame(4, $familias[0]['quantidade']);
+        $this->assertSame(2, $familias[0]['variacoes']);
+        $this->assertSame([3, 1], array_column($familias[0]['descricoes'], 'quantidade'));
+
+        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
+            ->shouldReceive('credenciais')->andReturn(['gemini' => 'teste']);
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        \Illuminate\Support\Facades\Http::fake([
+            'https://generativelanguage.googleapis.com/*' => \Illuminate\Support\Facades\Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode(['servicos' => ['170101' => [
+                    'nome' => 'Consultoria empresarial',
+                    'itens' => [['texto' => 'Consultoria', 'indices' => [0]], ['texto' => 'Planejamento tributário', 'indices' => [1]], ['texto' => 'Inválido', 'indices' => [9]]],
+                ]]])]]]]],
+            ]),
+        ]);
+        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)
+            ->assertSee('1 código de serviço com 2 descrições')
+            ->call('organizarDescricoes')
+            ->assertSee('Consultoria empresarial')->assertSee('Planejamento tributário')->assertDontSee('Inválido')
+            ->call('abrirServico', '170101')
+            ->assertSet('servicoForm.nome', 'Consultoria empresarial')
+            ->assertSee('vinculado a 4 notas')
+            ->call('confirmarServico')->assertHasNoErrors()
+            ->assertDontSee('Serviços encontrados nas notas');
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+        \Illuminate\Support\Facades\Http::assertSent(fn ($r) => ! str_contains($r->data()['contents'][0]['parts'][0]['text'], 'contato@cliente')
+            && ! str_contains($r->data()['contents'][0]['parts'][0]['text'], '12.345.678')
+            && ! str_contains($r->data()['contents'][0]['parts'][0]['text'], 'Cliente teste'));
+        $servico = $consultoria->refresh()->nfse_servico_id;
+        $this->assertNotNull($servico);
+        $this->assertSame([$servico], array_values(array_unique([$outra->refresh()->nfse_servico_id, $planejamento->refresh()->nfse_servico_id, $servico])));
+        $this->assertSame(1, Servico::daEmpresa($this->empresa)->count());
     }
 
     public function test_retencao_exige_confirmacao_respeita_vigencia_e_heranca(): void

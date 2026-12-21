@@ -48,20 +48,65 @@
                         </div>
                     @endforeach
                 @endif
-                @if($grupos->isNotEmpty())
-                    <h2 class="font-semibold">Serviços encontrados nas notas</h2>
-                    @foreach($grupos as $grupo)
-                        @if($nota = $origens->get($grupo->origem))
-                            <div wire:key="grupo-{{ $grupo->origem }}" class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 p-3">
-                                <div class="max-w-2xl"><strong>{{ data_get($nota->nfse_evidencia, 'servico.codigo_tributacao_nacional') }}</strong><p class="text-sm text-gray-700 break-words">{{ \Illuminate\Support\Str::limit(data_get($nota->nfse_evidencia, 'servico.descricao', ''), 180) }}</p></div>
-                                <button type="button" wire:click="abrirServico({{ $grupo->origem }})" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Revisar sugestão</button>
+                @if($familias->isNotEmpty())
+                    <div>
+                        <h2 class="font-semibold">Serviços encontrados nas notas</h2>
+                        <p class="text-sm text-gray-600">{{ $familias->total() }} {{ $familias->total() === 1 ? 'código de serviço' : 'códigos de serviço' }} com {{ $totalDescricoes }} {{ $totalDescricoes === 1 ? 'descrição' : 'descrições' }} nas notas. Cada código vira um serviço cadastrado.</p>
+                    </div>
+                    @if($organizandoDescricoes)
+                        <p wire:init="organizarDescricoes" role="status" class="text-sm text-gray-600">
+                            <span wire:loading wire:target="organizarDescricoes">Organizando as descrições com IA…</span>
+                        </p>
+                    @endif
+                    @foreach($familias as $familia)
+                        @php($resumo = $resumos[$familia['codigo']] ?? null)
+                        @php($oficial = $oficiais[$familia['codigo']] ?? null)
+                        <div wire:key="familia-{{ $familia['codigo'] }}" class="rounded-md border border-gray-200 p-4 space-y-3">
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div class="min-w-0 max-w-3xl">
+                                    <p class="font-semibold text-gray-900">
+                                        <span class="font-mono">{{ $familia['codigo'] }}</span>
+                                        @if($resumo['nome'] ?? null) · {{ $resumo['nome'] }} @endif
+                                    </p>
+                                    @if($oficial)
+                                        <p class="text-xs text-gray-500 break-words">{{ \Illuminate\Support\Str::limit($oficial, 160) }}</p>
+                                    @endif
+                                </div>
+                                <div class="flex items-center gap-3">
+                                    <span class="text-sm text-gray-600 whitespace-nowrap">{{ $familia['quantidade'] }} {{ $familia['quantidade'] === 1 ? 'nota' : 'notas' }}</span>
+                                    <button type="button" wire:click="abrirServico('{{ $familia['codigo'] }}')" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Revisar sugestão</button>
+                                </div>
                             </div>
-                        @endif
+                            @if($resumo)
+                                <div>
+                                    <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Serviços prestados <span class="normal-case font-normal">(resumo da IA)</span></p>
+                                    <ul class="mt-1 max-w-3xl space-y-1 text-sm text-gray-800">
+                                        @foreach($resumo['itens'] as $item)
+                                            <li class="flex justify-between gap-3"><span class="break-words">• {{ $item['texto'] }}</span><span class="text-gray-500 whitespace-nowrap">{{ $item['notas'] }} {{ $item['notas'] === 1 ? 'nota' : 'notas' }}</span></li>
+                                        @endforeach
+                                    </ul>
+                                </div>
+                            @endif
+                            @php($descricoes = $familia['descricoes'])
+                            @if(!$resumo && count($descricoes) === 1)
+                                <p class="max-w-3xl text-sm text-gray-800 break-words">{{ \Illuminate\Support\Str::limit($descricoes[0]['texto'], 160) }}</p>
+                            @endif
+                            @if($resumo || count($descricoes) > 1)
+                                <details class="text-sm">
+                                    <summary class="cursor-pointer text-blue-700">Ver descrições originais ({{ count($descricoes) }})</summary>
+                                    <ul class="mt-2 max-w-3xl space-y-1 text-gray-700">
+                                        @foreach($descricoes as $descricao)
+                                            <li class="flex justify-between gap-3"><span class="break-words">{{ $descricao['texto'] }}</span><span class="text-gray-500 whitespace-nowrap">{{ $descricao['quantidade'] }} {{ $descricao['quantidade'] === 1 ? 'nota' : 'notas' }}</span></li>
+                                        @endforeach
+                                    </ul>
+                                </details>
+                            @endif
+                        </div>
                     @endforeach
-                    {{ $grupos->links() }}
+                    {{ $familias->links() }}
                     <p wire:loading wire:target="abrirServico" class="text-sm text-gray-600">Preparando sugestão de serviço…</p>
                 @endif
-                @if($pendentes->isEmpty() && $grupos->isEmpty())
+                @if($pendentes->isEmpty() && $familias->isEmpty())
                     <div role="status" class="rounded-md {{ $temServico ? 'bg-green-50 text-green-800' : 'bg-blue-50 text-blue-800' }} p-4">
                         <p class="font-semibold">{{ $temServico ? 'Configuração fiscal atual concluída' : 'Nenhum serviço sugerido ainda' }}</p>
                         <p class="text-sm">{{ $temServico ? 'Os serviços disponíveis estão configurados. Volte se surgirem novas sugestões no acervo.' : 'As notas continuam sendo recuperadas conforme o acesso disponível. Você também pode cadastrar um serviço manualmente.' }}</p>
@@ -77,7 +122,10 @@
     @if($perfilPronto && $origemServico)
         <x-nfse.modal-edicao titulo="Confirmar serviço" identificador="nfse-onboarding-servico" fechar="fecharServico" largura="max-w-3xl" :confirmar="true">
             <form wire:submit="confirmarServico" class="space-y-3">
-                <p class="text-sm text-gray-600">{{ $nomeSugeridoIa ? 'Nome sugerido pela IA a partir do código oficial.' : 'Dados encontrados nas notas.' }} Confira antes de cadastrar.</p>
+                <p class="text-sm text-gray-600">Este serviço será vinculado a {{ $notasServico }} {{ $notasServico === 1 ? 'nota' : 'notas' }} do código {{ $servicoForm['codigo_tributacao_nacional'] ?? '' }}. {{ $nomeSugeridoIa ? 'Nome sugerido pela IA.' : '' }} Confira antes de cadastrar.</p>
+                @if($variacoesServico > 1)
+                    <p class="text-sm text-amber-800 bg-amber-50 rounded-md p-2">As notas usam {{ $variacoesServico }} combinações diferentes de código municipal e NBS. Os campos abaixo trazem a mais frequente.</p>
+                @endif
                 @if($errors->any())<div role="alert" class="text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
                 @foreach(['nome'=>'Nome do serviço', 'codigo'=>'Código interno','codigo_tributacao_nacional'=>'Código nacional','codigo_tributacao_municipal'=>'Código municipal','nbs'=>'NBS'] as $campo=>$rotulo)
                     <label class="block text-sm">{{ $rotulo }}<input type="text" wire:model="servicoForm.{{ $campo }}" class="block w-full rounded-md border-gray-300"></label>
