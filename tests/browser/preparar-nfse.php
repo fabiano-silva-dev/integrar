@@ -14,8 +14,10 @@ $user = App\Models\User::factory()->create(['name' => 'Contador de homologação
 auth()->login($user);
 $emp = App\Models\Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'nome' => 'Prestador fictício A', 'razao_social' => 'Prestador fictício A', 'cnpj' => '11.222.333/0001-81', 'codigo_municipio_ibge' => '4316907', 'municipio' => 'Santa Maria', 'uf' => 'RS', 'ativo' => true]);
 $emp2 = App\Models\Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'nome' => 'Prestador fictício B', 'razao_social' => 'Prestador fictício B', 'cnpj' => '00.000.000/0001-91', 'ativo' => true]);
+$semEmissao = App\Models\Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'nome' => 'Cadastro bancário fictício', 'razao_social' => 'Cadastro bancário fictício', 'cnpj' => '529.982.247-25', 'ativo' => true]);
 $prep = app(App\Services\Nfse\PreparacaoNfse::class);
 $prep->salvarConfiguracao($emp->id, ['habilitado_preparo' => true, 'regime_tributario' => 'normal', 'serie_dps' => '1']);
+$prep->salvarConfiguracao($emp2->id, ['habilitado_preparo' => true]);
 $t = $prep->salvarTomador($emp->id, null, ['documento' => '52998224725', 'nome' => 'Tomador fictício A', 'ativo' => true]);
 $s = $prep->salvarServico($emp->id, null, ['codigo' => '1', 'nome' => 'Consultoria fictícia', 'descricao' => 'Consultoria de homologação', 'codigo_tributacao_nacional' => '170101', 'valor_padrao' => '350.00', 'ativo' => true]);
 $perfis = app(App\Services\Nfse\PerfisTributariosNfse::class);
@@ -34,5 +36,5 @@ $book = new PhpOffice\PhpSpreadsheet\Spreadsheet;
 $book->getActiveSheet()->fromArray([['CPF', 'Valor', 'Servico', 'Descricao'], ['52998224725', 610.25, '1', 'Importação fictícia A'], ['', 25, '1', 'Linha incompleta']]);
 (new PhpOffice\PhpSpreadsheet\Writer\Xlsx($book))->save($destino.'/planilha.xlsx');
 $book->disconnectWorksheets();
-file_put_contents($destino.'/fixtures.json', json_encode(['email' => $user->email, 'empresa' => $emp->id, 'outra_empresa' => $emp2->id, 'servico' => $s->id, 'tomador' => $t->id, 'operadora' => $op->id, 'operador_email' => $usuarios['operador']->email, 'gerente_email' => $usuarios['gerente']->email, 'super_admin_email' => $usuarios['super_admin']->email, 'perfil' => App\Models\Nfse\PerfilTributario::daEmpresa($emp)->where('escopo', 'empresa')->value('id')], JSON_THROW_ON_ERROR));
+file_put_contents($destino.'/fixtures.json', json_encode(['email' => $user->email, 'empresa' => $emp->id, 'outra_empresa' => $emp2->id, 'empresa_sem_emissao' => $semEmissao->id, 'servico' => $s->id, 'tomador' => $t->id, 'operadora' => $op->id, 'operador_email' => $usuarios['operador']->email, 'gerente_email' => $usuarios['gerente']->email, 'super_admin_email' => $usuarios['super_admin']->email, 'perfil' => App\Models\Nfse\PerfilTributario::daEmpresa($emp)->where('escopo', 'empresa')->value('id')], JSON_THROW_ON_ERROR));
 echo "Dados fictícios preparados para o navegador.\n";

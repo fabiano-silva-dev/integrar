@@ -40,7 +40,11 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/simulacoes', App\Livewire\Nfse\Simulacoes::class)->name('nfse.simulacoes');
     Route::get('/nfse/homologacao', App\Livewire\Nfse\Homologacao::class)->name('nfse.homologacao');
     Route::get('/nfse/fila-homologacao', App\Livewire\Nfse\FilaHomologacao::class)->name('nfse.fila-homologacao');
-    Route::get('/nfse/usuarios', fn () => redirect()->route('usuarios'))->name('nfse.usuarios');
+    Route::get('/nfse/usuarios', function () {
+        abort_unless(auth()->user()?->podeAdministrarUsuarios(), 403);
+
+        return redirect()->route('usuarios');
+    })->name('nfse.usuarios');
     Route::get('/nfse/historico', App\Livewire\Nfse\Historico::class)->name('nfse.historico');
     Route::get('/nfse/fila-processamento', App\Livewire\Nfse\FilaProcessamento::class)->name('nfse.fila-processamento');
     Route::get('/nfse/gerenciamento-perfis', App\Livewire\Nfse\GestaoPerfis::class)->name('nfse.gestao-perfis');

@@ -36,7 +36,7 @@ const login = async (email, p = page) => {
     await p.locator('button[type="submit"]').click();
     await p.waitForURL(u => !u.pathname.includes('/login'));
 };
-const select = async (id, p = page) => { await p.goto(`${base}/trocar-empresa/${id}?redirect=/nfse/inicio`); await p.getByRole('heading', { name: 'Central de Emissão de NFS-e', exact: true }).waitFor(); };
+const select = async (id, p = page) => { await p.goto(`${base}/nfse/selecionar-empresa/${id}`); await p.getByRole('heading', { name: 'Central de Emissão de NFS-e', exact: true }).waitFor(); };
 try {
     await login(f.email);
     await shot('central-home-integraexpert');
@@ -47,6 +47,7 @@ try {
     page = await popup;
     await page.waitForLoadState('domcontentloaded');
     await page.getByRole('heading', { name: 'Selecione a empresa emissora', exact: true }).waitFor();
+    assert.equal(await page.getByText('Cadastro bancário fictício', { exact: true }).count(), 0);
     await shot('central-selecao-empresa');
     await page.getByLabel('Pesquisar empresa', { exact: true }).fill('Prestador fictício A');
     assert(await page.locator('main').getByRole('link', { name: /Prestador fictício A/ }).isVisible());
@@ -117,15 +118,27 @@ try {
     await field('uf').fill('RS');
     await field('codigo_municipio_ibge').fill('4316907');
     await page.getByRole('button', { name: 'Salvar', exact: true }).last().click();
-    await page.waitForURL(u => u.pathname === '/nfse/empresas' && u.searchParams.get('aba') === 'nfse');
+    await page.waitForURL(u => u.pathname === '/empresas' && u.searchParams.get('aba') === 'nfse');
     const criada = new URL(page.url()).searchParams.get('empresa');
     assert(criada && Number(criada) !== f.empresa);
-    assert.equal(await page.locator('#nfse-empresa-emissora').inputValue(), criada);
+    assert.equal(await field('nfseHabilitado').isChecked(), false);
     await field('nfseHabilitado').check();
     await field('nfseRegime').selectOption('normal');
     await page.getByRole('button', { name: 'Salvar', exact: true }).click();
     await page.waitForURL(u => u.pathname === '/nfse/inicio');
+    assert.equal(await page.locator('#nfse-empresa-emissora').inputValue(), criada);
     await shot('central-empresa-criada-selecionada');
+    await page.locator('aside').getByRole('link', { name: '+ Cadastrar empresa emissora', exact: true }).click();
+    await field('cnpj').fill('52998224725');
+    await field('cnpj').blur();
+    await page.waitForURL(u => u.pathname === '/empresas' && u.searchParams.get('aba') === 'nfse' && u.searchParams.get('empresa') === String(f.empresa_sem_emissao));
+    assert.equal(await field('nfseHabilitado').isChecked(), false);
+    await field('nfseHabilitado').check();
+    await field('nfseRegime').selectOption('normal');
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+    await page.waitForURL(u => u.pathname === '/nfse/inicio');
+    assert.equal(await page.locator('#nfse-empresa-emissora').inputValue(), String(f.empresa_sem_emissao));
+    await shot('central-cadastro-existente-habilitado');
     await select(f.empresa);
     await page.setViewportSize({ width: 390, height: 844 });
     await shot('central-mobile-inicio');
