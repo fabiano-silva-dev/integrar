@@ -18,6 +18,7 @@ class NotificacoesExportacao extends Component
     {
         $op = OperadoraContext::id();
         return Exportacao::query()->where('empresa_operadora_id', $op)->where('usuario_id', auth()->id())
+            ->whereIn('empresa_id', \App\Models\Empresa::query()->emissorasNfse()->select('empresas.id'))
             ->where('expira_em', '>', now());
     }
 

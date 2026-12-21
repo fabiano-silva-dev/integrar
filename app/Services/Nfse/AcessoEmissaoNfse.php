@@ -18,18 +18,18 @@ class AcessoEmissaoNfse
 
     public function __construct(private PreparacaoNfse $preparo) {}
 
-    public function empresa(int $id): Empresa
+    public function empresa(int $id, bool $somenteEmissora = false): Empresa
     {
         abort_unless($this->preparo->podeConfigurar(), 403);
-        $empresa = $this->preparo->empresa($id);
+        $empresa = $somenteEmissora ? $this->preparo->empresaEmissora($id) : $this->preparo->empresa($id);
         abort_unless(EmpresasOperadora::query()->whereKey($empresa->empresa_operadora_id)->where('ativo', true)->exists(), 403);
         return $empresa;
     }
 
-    public function empresaIndividual(int $id): Empresa
+    public function empresaIndividual(int $id, bool $somenteEmissora = false): Empresa
     {
         abort_unless($this->preparo->podeConfigurarEmpresa(), 403);
-        $empresa = $this->preparo->empresa($id);
+        $empresa = $somenteEmissora ? $this->preparo->empresaEmissora($id) : $this->preparo->empresa($id);
         abort_unless(EmpresasOperadora::query()->whereKey($empresa->empresa_operadora_id)->where('ativo', true)->exists(), 403);
 
         return $empresa;

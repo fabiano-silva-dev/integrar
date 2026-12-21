@@ -245,11 +245,18 @@ class CentralEmissao extends Component
     #[Locked]
     public string $cadastroNota = '';
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            app(\App\Services\Nfse\PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        }
+    }
+
     public function mount(): void
     {
         $id = OperadoraContext::id();
         if ($id !== null) {
-            $empresa = Empresa::query()->where('empresa_operadora_id', $id)->where('ativo', true)
+            $empresa = Empresa::query()->where('empresa_operadora_id', $id)->emissorasNfse()
                 ->find(session('empresa_selecionada_id'));
             $this->empresaId = $empresa?->id;
         }
@@ -284,7 +291,7 @@ class CentralEmissao extends Component
         abort_unless($this->empresaId, 422, 'Selecione uma empresa no cabeçalho.');
         abort_unless((int) session('empresa_selecionada_id') === $this->empresaId, 403, 'A empresa selecionada mudou. Reabra a tela antes de continuar.');
 
-        return app(PreparacaoNfse::class)->empresa($this->empresaId);
+        return app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
     }
 
     public function mudarAba(string $aba): void

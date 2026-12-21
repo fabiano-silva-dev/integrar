@@ -50,9 +50,16 @@ class Conferencia extends Component
     public string $buscaServicoEdicao = '';
     public string $buscaServicoMassa = '';
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            app(\App\Services\Nfse\PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        }
+    }
+
     public function mount(int $empresaId, ?string $mesInicial = null, string $situacaoInicial = 'rascunho'): void
     {
-        $this->empresaId = app(PreparacaoNfse::class)->empresa($empresaId)->id;
+        $this->empresaId = app(PreparacaoNfse::class)->empresaEmissora($empresaId)->id;
         $this->mes = $mesInicial && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mesInicial) ? $mesInicial : now()->format('Y-m');
         $this->status = $situacaoInicial === 'em_lote' ? 'em_lote' : 'rascunho';
         if ($this->status === 'em_lote') {
@@ -188,7 +195,7 @@ class Conferencia extends Component
     public function escolherTomadorEdicao(string $id): void
     {
         abort_unless($this->versaoEdicao !== [], 422);
-        $tomador = Tomador::daEmpresa(app(PreparacaoNfse::class)->empresa($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
+        $tomador = Tomador::daEmpresa(app(PreparacaoNfse::class)->empresaEmissora($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
         $this->edicao['tomador_id'] = $tomador->id;
         $this->buscaTomadorEdicao = '';
     }
@@ -203,7 +210,7 @@ class Conferencia extends Component
     public function escolherServicoEdicao(string $id): void
     {
         abort_unless($this->versaoEdicao !== [], 422);
-        $servico = Servico::daEmpresa(app(PreparacaoNfse::class)->empresa($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
+        $servico = Servico::daEmpresa(app(PreparacaoNfse::class)->empresaEmissora($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
         $this->edicao['servico_id'] = $servico->id;
         $this->buscaServicoEdicao = '';
     }
@@ -217,7 +224,7 @@ class Conferencia extends Component
 
     public function escolherServicoMassa(string $id): void
     {
-        $servico = Servico::daEmpresa(app(PreparacaoNfse::class)->empresa($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
+        $servico = Servico::daEmpresa(app(PreparacaoNfse::class)->empresaEmissora($this->empresaId))->where('ativo', true)->findOrFail((int) $id);
         $this->massa['servico_id'] = $servico->id;
         $this->buscaServicoMassa = '';
     }
@@ -245,7 +252,7 @@ class Conferencia extends Component
 
     public function acompanharLote(int $id): void
     {
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $this->loteAndamentoId = Lote::daEmpresa($empresa)->findOrFail($id)->id;
     }
 
@@ -264,7 +271,7 @@ class Conferencia extends Component
 
     public function visualizarLote(int $id): void
     {
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $this->loteDetalhesId = Lote::daEmpresa($empresa)->findOrFail($id)->id;
         $this->fecharNota();
     }
@@ -277,7 +284,7 @@ class Conferencia extends Component
 
     public function visualizarNota(int $id, ?int $loteId = null): void
     {
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         if ($loteId !== null) {
             $lote = Lote::daEmpresa($empresa)->findOrFail($loteId);
             abort_unless(collect($lote->snapshot)->contains(fn ($item) => (int) $item['id'] === $id), 404);
@@ -319,7 +326,7 @@ class Conferencia extends Component
 
     public function render()
     {
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $service = app(ConferenciaNfse::class);
         $notas = $this->consulta()->latest('id')->paginate(20, ['*'], 'paginaConferencia');
         $detalhes = [];

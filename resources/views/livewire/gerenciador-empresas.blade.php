@@ -4,7 +4,7 @@
             <div>
                 <h1 class="text-2xl font-semibold tracking-tight text-gray-900">{{ $contextoNfse ? 'Empresas emissoras' : 'Empresas' }}</h1>
                 <p class="text-sm text-gray-500 mt-0.5">
-                    Clique em uma empresa para abrir a ficha. Cadastre manualmente, por certificado ou por planilha.
+                    {{ $contextoNfse ? 'Somente empresas habilitadas para emissão de NFS-e. Para incluir uma empresa, informe seu CNPJ/CPF ou cadastre por certificado.' : 'Clique em uma empresa para abrir a ficha. Cadastre manualmente, por certificado ou por planilha.' }}
                 </p>
             </div>
             @if (auth()->user()?->temAcessoIntegralEmpresas())
@@ -207,6 +207,7 @@
                                     </div>
                                     <button type="submit" class="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
                                 </div>
+                                @if(\App\Models\Empresa::query()->emissorasNfse()->whereKey($empresa_id)->exists())
                                 <div class="border-t border-gray-200 pt-4 space-y-2">
                                     <h3 class="font-semibold text-gray-900">Acesso ao portal e tributação</h3>
                                     <p class="text-sm text-gray-500">Configure certificado próprio, certificado do escritório por procuração ou usuário e senha nas rotinas de emissão.</p>
@@ -216,6 +217,7 @@
                                         <button type="button" wire:click="abrirConfiguracaoNfse('nfse.perfis-tributarios')" class="px-4 py-2 rounded-lg border border-indigo-200 text-indigo-700 text-sm font-semibold">Perfis tributários</button>
                                     </div>
                                 </div>
+                                @endif
                             </form>
                         @elseif ($aba === 'integracoes')
                             <form wire:submit.prevent="salvarIntegracoes" class="space-y-6">
@@ -672,7 +674,7 @@
 
                 <div class="flex flex-wrap gap-2 mb-6 border-b border-gray-200 pb-3">
                     @foreach ([
-                        'dados' => 'Pelo CNPJ',
+                        'dados' => $contextoNfse ? 'Pelo CNPJ/CPF' : 'Pelo CNPJ',
                         'certificado' => 'Por certificado',
                         'excel' => 'Por Excel',
                     ] as $key => $label)

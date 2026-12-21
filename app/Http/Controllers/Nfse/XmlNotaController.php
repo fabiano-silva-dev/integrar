@@ -14,7 +14,7 @@ class XmlNotaController
     public function __invoke(int $empresa, int $nota, PreparacaoNfse $preparo, DocumentosAutorizadosNfse $documentos): Response
     {
         abort_unless($preparo->podeEmitir() && (int) session('empresa_selecionada_id') === $empresa, 403);
-        $prestador = $preparo->empresa($empresa);
+        $prestador = $preparo->empresaEmissora($empresa);
         $registro = Nota::daEmpresa($prestador)->where('status', 'emitida')->findOrFail($nota);
         try {
             $xml = $documentos->xml($prestador, $registro, auth()->id());

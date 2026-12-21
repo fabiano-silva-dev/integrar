@@ -44,6 +44,9 @@ class NfseCentralTenantTest extends TestCase
         $this->admin = User::factory()->admin()->create(['empresa_operadora_id' => $op->id]);
         $this->operador = User::factory()->create(['empresa_operadora_id' => $op->id, 'role' => 'operador']);
         $this->actingAs($this->admin)->withSession(['empresa_selecionada_id' => $this->empresa->id]);
+        foreach ([$this->empresa, $this->destino] as $empresa) {
+            \App\Models\Nfse\Configuracao::forceCreate(['empresa_id' => $empresa->id, 'empresa_operadora_id' => $empresa->empresa_operadora_id, 'habilitado_preparo' => true, 'serie_dps' => '1']);
+        }
     }
 
     private function perfil(Empresa $empresa, string $vigencia = '2026-11', string $fundamento = 'Origem sintética'): PerfilTributario
@@ -238,14 +241,65 @@ class NfseCentralTenantTest extends TestCase
         app(InicioNfse::class)->dados($this->externa->id, '2026-11');
     }
 
-    public function test_operador_cadastra_sem_selecao_e_seleciona_automaticamente(): void
+    public function test_operador_cadastra_sem_selecao_e_encaminha_para_habilitacao(): void
     {
         $this->actingAs($this->operador);
         session()->forget('empresa_selecionada_id');
         Livewire::test(CadastroEmissoraParaTeste::class)->set('razao_social', 'Prestador sintético novo')->set('cnpj', '00.000.000/0001-91')->call('salvar')->assertHasNoErrors();
         $empresa = Empresa::query()->where('cnpj', '00.000.000/0001-91')->firstOrFail();
-        $this->assertSame($empresa->id, session('empresa_selecionada_id'));
+        $this->assertNull(session('empresa_selecionada_id'));
+        $this->assertFalse(Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists());
         $this->assertSame($this->empresa->empresa_operadora_id, $empresa->empresa_operadora_id);
+    }
+
+    public function test_central_lista_apenas_empresas_ativas_e_habilitadas(): void
+    {
+        $semConfiguracao = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'nome' => 'Somente bancária', 'razao_social' => 'Somente bancária', 'ativo' => true]);
+        $desabilitada = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'nome' => 'Emissão desabilitada', 'razao_social' => 'Emissão desabilitada', 'ativo' => true]);
+        app(PreparacaoNfse::class)->salvarConfiguracao($desabilitada->id, ['habilitado_preparo' => false]);
+        $this->destino->update(['ativo' => false, 'nome' => 'Emissora inativa', 'razao_social' => 'Emissora inativa']);
+        $this->empresa->update(['nome' => 'Emissora habilitada', 'razao_social' => 'Emissora habilitada']);
+        session(['empresa_selecionada_id' => $semConfiguracao->id]);
+
+        foreach (['nfse.inicio', 'nfse.empresas', 'nfse.painel', 'nfse.gestao-perfis', 'nfse.fila-processamento'] as $rota) {
+            $this->get(route($rota))->assertOk()->assertSee('Emissora habilitada')
+                ->assertDontSee('Somente bancária')->assertDontSee('Emissão desabilitada')->assertDontSee('Emissora inativa');
+        }
+        $this->get(route('nfse.central'))->assertRedirect(route('nfse.inicio'));
+        $this->get(route('nfse.selecionar-empresa', ['empresa' => $desabilitada->id]))->assertNotFound();
+        $this->get(route('nfse.empresas', ['empresa' => $desabilitada->id]))->assertNotFound();
+        $this->get(route('empresas'))->assertOk()->assertSee('Somente bancária')->assertSee('Emissão desabilitada');
+        $this->get(route('nfse.selecionar-empresa', ['empresa' => $this->empresa->id]))->assertRedirect(route('nfse.inicio'));
+        $this->assertEquals($this->empresa->id, session('empresa_selecionada_id'));
+    }
+
+    public function test_cadastro_emissora_reaproveita_documento_e_abre_ativacao(): void
+    {
+        foreach (['11222333000262' => '11.222.333/0002-62', '52998224725' => '529.982.247-25'] as $documento => $digitado) {
+            $empresa = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'cnpj' => (string) $documento, 'ativo' => true]);
+            session()->forget('empresa_selecionada_id');
+            Livewire::test(CadastroEmissoraParaTeste::class)->set('cnpj', $digitado)
+                ->assertRedirect(route('empresas', ['empresa' => $empresa->id, 'aba' => 'nfse', 'ativar_nfse' => 1]));
+            $this->assertNull(session('empresa_selecionada_id'));
+            $this->assertSame(1, Empresa::query()->where('cnpj', (string) $documento)->count());
+
+            Livewire::withQueryParams(['empresa' => $empresa->id, 'aba' => 'nfse', 'ativar_nfse' => 1])
+                ->test(GerenciadorEmpresas::class)->assertSet('aba', 'nfse')->assertSet('nfseHabilitado', false)
+                ->set('nfseHabilitado', true)->set('nfseRegime', 'simples_nacional')->call('salvarNfse')
+                ->assertRedirect(route('nfse.inicio'));
+            $this->assertTrue(Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists());
+            $this->assertEquals($empresa->id, session('empresa_selecionada_id'));
+        }
+    }
+
+    public function test_desabilitacao_bloqueia_abas_antigas_e_preserva_cadastro(): void
+    {
+        $tela = Livewire::test(Acessos::class);
+        app(PreparacaoNfse::class)->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => false]);
+        $tela->call('salvar')->assertNotFound();
+        $this->get(route('nfse.central'))->assertRedirect(route('nfse.inicio'));
+        $this->assertDatabaseHas('empresas', ['id' => $this->empresa->id]);
+        $this->assertDatabaseHas('nfse_configuracoes', ['empresa_id' => $this->empresa->id, 'habilitado_preparo' => false]);
     }
 
     private function pfx(string $documento): \Illuminate\Http\UploadedFile

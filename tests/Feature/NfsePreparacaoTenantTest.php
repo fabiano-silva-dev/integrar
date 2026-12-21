@@ -132,6 +132,7 @@ class NfsePreparacaoTenantTest extends TestCase
     {
         $this->tomador($this->empresa->id);
         $this->service->salvarTomador($this->outraEmpresa->id, null, ['documento' => '52998224725', 'nome' => 'Tomador oculto', 'ativo' => true]);
+        $this->habilitar();
         session(['empresa_selecionada_id' => $this->empresa->id]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'tomadores')
             ->assertSee('Tomador fictício')->assertDontSee('Tomador oculto');
@@ -139,6 +140,7 @@ class NfsePreparacaoTenantTest extends TestCase
 
     public function test_novo_servico_sugere_o_proximo_codigo_da_empresa(): void
     {
+        $this->habilitar();
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $this->service->salvarServico($this->outraEmpresa->id, null, ['codigo' => '9', 'nome' => 'Outro prestador', 'descricao' => 'Outro prestador', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
         $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')->call('novoCadastro')->assertSet('form.codigo', '1');
@@ -151,6 +153,7 @@ class NfsePreparacaoTenantTest extends TestCase
 
     public function test_cadastro_servico_pesquisa_e_seleciona_codigos_do_anexo_b(): void
     {
+        $this->habilitar();
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $this->empresa->update(['municipio' => 'FAXINAL DO SOTURNO', 'uf' => 'RS', 'codigo_municipio_ibge' => null]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')
@@ -177,6 +180,7 @@ class NfsePreparacaoTenantTest extends TestCase
 
     public function test_correlacao_orientativa_nao_proibe_nbs_valida_e_recusa_codigo_inexistente(): void
     {
+        $this->habilitar();
         session(['empresa_selecionada_id' => $this->empresa->id]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'servicos')->call('novoCadastro')
             ->call('escolherCodigoNacional', '171401')->set('buscaNbs', '101011100')
@@ -237,6 +241,7 @@ class NfsePreparacaoTenantTest extends TestCase
     public function test_cadastros_iniciam_na_listagem_e_voltam_apos_salvar_ou_cancelar(): void
     {
         $tomador = $this->tomador($this->empresa->id);
+        $this->habilitar();
         session(['empresa_selecionada_id' => $this->empresa->id]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'tomadores')
             ->assertSet('formularioAberto', false)->assertSee('Tomadores cadastrados')
@@ -268,6 +273,7 @@ class NfsePreparacaoTenantTest extends TestCase
                 'ibge' => '4316907',
             ]),
         ]);
+        $this->habilitar();
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'tomadores')->call('novoCadastro')
             ->assertSeeHtmlInOrder(['CPF/CNPJ', 'Telefone', 'Consultando CEP', 'Município', 'Retenção de ISSQN', 'Código externo'])
@@ -321,6 +327,7 @@ class NfsePreparacaoTenantTest extends TestCase
                 'codigo_municipio_ibge' => '4316907',
             ]),
         ]);
+        $this->habilitar();
         session(['empresa_selecionada_id' => $this->empresa->id]);
         Livewire::test(CentralEmissao::class)->call('mudarAba', 'tomadores')->call('novoCadastro')
             ->assertSee('Buscar dados do CPF ou CNPJ')

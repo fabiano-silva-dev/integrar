@@ -36,6 +36,7 @@ class NfseFilaProcessamentoTenantTest extends TestCase
         $this->externa = Empresa::factory()->create(['empresa_operadora_id'=>EmpresasOperadora::factory()->create(['ativo'=>true])->id,'nome'=>'Empresa externa secreta']);
         $this->admin = User::factory()->admin()->create(['empresa_operadora_id'=>$op->id,'ativo'=>true]);
         $this->actingAs($this->admin)->withSession(['empresa_selecionada_id'=>$this->empresa->id]);
+        \App\Models\Nfse\Configuracao::forceCreate(['empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'habilitado_preparo' => true, 'serie_dps' => '1']);
     }
 
     private function payload(object $job): string

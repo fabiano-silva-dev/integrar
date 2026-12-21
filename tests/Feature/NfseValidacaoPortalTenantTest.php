@@ -35,6 +35,7 @@ class NfseValidacaoPortalTenantTest extends TestCase
         $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $o->id, 'cnpj' => '11222333000181', 'ativo' => true]);
         $this->admin = User::factory()->admin()->create(['empresa_operadora_id' => $o->id, 'ativo' => true]);
         $this->actingAs($this->admin);
+        \App\Models\Nfse\Configuracao::forceCreate(['empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'habilitado_preparo' => true, 'serie_dps' => '1']);
         Bus::fake([ValidarAcessoPortalNfseJob::class]);
         $this->acessos = app(AcessoEmissaoNfse::class);
         $this->runner = Mockery::mock(PortalWebNfseRunner::class);

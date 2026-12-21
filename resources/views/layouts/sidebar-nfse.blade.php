@@ -1,6 +1,6 @@
 @php
     $contextoNfse = \App\Services\OperadoraContext::id();
-    $empresasNfse = $contextoNfse ? $empresas->filter(fn ($e) => (int) $e->empresa_operadora_id === (int) $contextoNfse && $e->ativo) : collect();
+    $empresasNfse = $contextoNfse ? \App\Models\Empresa::query()->where('empresa_operadora_id', $contextoNfse)->emissorasNfse()->orderBy('nome')->get() : collect();
     $empresaNfse = $empresasNfse->firstWhere('id', session('empresa_selecionada_id'));
     $podeConfigurarNfse = app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa();
     $adminNfse = auth()->user()?->isEscritorioAdmin() || auth()->user()?->isGerente() || auth()->user()?->isSuperAdmin();
@@ -55,7 +55,7 @@
             <label class="block text-xs text-gray-300">Escritório<select aria-label="Escritório da NFS-e" class="block w-full rounded-md border-gray-600 bg-gray-800 text-white text-sm mb-2" onchange="window.location.href='{{ route('trocar-operadora', ['id' => '__ID__']) }}'.replace('__ID__', this.value || '0')+'?redirect='+encodeURIComponent('{{ route('nfse.inicio') }}')"><option value="">Selecione o escritório</option>@foreach($operadoras as $op)<option value="{{ $op->id }}" @selected((int)$contextoNfse === (int)$op->id)>{{ $op->nome_fantasia ?: $op->razao_social }}</option>@endforeach</select></label>
         @endif
         <label class="sr-only" for="nfse-empresa-emissora">Empresa emissora</label>
-        <select id="nfse-empresa-emissora" class="block w-full min-w-0 rounded-md border-gray-600 bg-gray-800 text-white text-sm" onchange="if(this.value) window.location.href='{{ route('trocar-empresa', ['id' => '__ID__']) }}'.replace('__ID__', this.value)+'?redirect='+encodeURIComponent('{{ route('nfse.inicio') }}')">
+        <select id="nfse-empresa-emissora" class="block w-full min-w-0 rounded-md border-gray-600 bg-gray-800 text-white text-sm" onchange="if(this.value) window.location.href='{{ route('nfse.selecionar-empresa', ['empresa' => '__ID__']) }}'.replace('__ID__', this.value)">
             <option value="">Selecione a empresa</option>
             @foreach($empresasNfse as $e)<option value="{{ $e->id }}" @selected((int)session('empresa_selecionada_id') === (int)$e->id)>{{ $e->razao_social ?: $e->nome }} · {{ $e->cnpj }}</option>@endforeach
         </select>

@@ -41,7 +41,7 @@ class GestaoPerfis extends Component
     public function mount(): void
     {
         $this->autorizar();
-        $this->empresaId = session('empresa_selecionada_id') ? (int) session('empresa_selecionada_id') : null;
+        $this->empresaId = Empresa::query()->where('empresa_operadora_id', OperadoraContext::requireId())->emissorasNfse()->whereKey(session('empresa_selecionada_id'))->value('id');
         $this->origemEmpresa = $this->destinoEmpresa = (string) ($this->empresaId ?? '');
         $this->vigencia = now()->addMonthNoOverflow()->format('Y-m');
     }
@@ -95,9 +95,14 @@ class GestaoPerfis extends Component
     public function render()
     {
         $this->autorizar();
-        $empresas = Empresa::query()->where('empresa_operadora_id', OperadoraContext::requireId())->where('ativo', true)->orderBy('nome')->get();
+        $empresas = Empresa::query()->where('empresa_operadora_id', OperadoraContext::requireId())->emissorasNfse()->orderBy('nome')->get();
         $origem = $empresas->firstWhere('id', (int) $this->origemEmpresa);
         $destino = $empresas->firstWhere('id', (int) $this->destinoEmpresa);
+        if ((! $origem && $this->origemEmpresa !== '') || (! $destino && $this->destinoEmpresa !== '')) {
+            $this->previa = [];
+            $this->hash = '';
+            $this->confirmado = false;
+        }
         $perfis = $origem ? PerfilTributario::daEmpresa($origem)->latest('vigencia')->get() : collect();
         $bases = $destino ? PerfilTributario::daEmpresa($destino)->latest('vigencia')->get() : collect();
         $servicos = $destino ? Servico::daEmpresa($destino)->where('ativo', true)->get() : collect();

@@ -13,7 +13,7 @@ class DanfseVisualizacaoController
     public function __invoke(int $empresa, int $nota, PreparacaoNfse $preparo, DanfseNotaNfse $gerador): Response
     {
         abort_unless($preparo->podeEmitir() && (int) session('empresa_selecionada_id') === $empresa, 403);
-        $prestador = $preparo->empresa($empresa);
+        $prestador = $preparo->empresaEmissora($empresa);
         $registro = Nota::daEmpresa($prestador)->where('status', 'emitida')->findOrFail($nota);
         try {
             $pdf = $gerador->gerar($prestador, $registro, auth()->id());
