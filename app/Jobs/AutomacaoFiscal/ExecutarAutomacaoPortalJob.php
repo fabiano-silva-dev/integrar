@@ -10,6 +10,7 @@ use App\Services\OperadoraContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
+use Illuminate\Support\Facades\Cache;
 
 class ExecutarAutomacaoPortalJob implements ShouldQueue
 {
@@ -85,10 +86,17 @@ class ExecutarAutomacaoPortalJob implements ShouldQueue
 
     public function failed(?\Throwable $exception): void
     {
-        AutomacaoExecucao::withoutGlobalScope('operadora')->whereKey($this->execucaoId)
-            ->where('gatilho', CargaInicialNfse::GATILHO)->whereIn('status', ['na_fila', 'executando'])
-            ->update(['status' => 'falha', 'etapa_atual' => 'erro', 'quantidade_erros' => 1,
-                'mensagem_usuario' => 'O processamento em fila foi interrompido. Revise o acesso e tente novamente.',
-                'finalizada_em' => now()]);
+        // Uma tentativa esgotada não pode encerrar outra execução ainda protegida.
+        $lock = Cache::lock('automacao-execucao:'.$this->execucaoId, 30);
+        if (!$lock->get()) return;
+        try {
+            AutomacaoExecucao::withoutGlobalScope('operadora')->whereKey($this->execucaoId)
+                ->whereIn('status', ['na_fila', 'executando'])
+                ->update(['status' => 'falha', 'etapa_atual' => 'erro', 'quantidade_erros' => 1,
+                    'mensagem_usuario' => 'O processamento em fila foi interrompido. Revise o acesso e tente novamente.',
+                    'finalizada_em' => now()]);
+        } finally {
+            $lock->release();
+        }
     }
 }

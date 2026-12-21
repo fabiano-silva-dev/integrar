@@ -5,6 +5,7 @@ namespace App\Livewire\Nfse;
 use App\Models\AutomacaoExecucao;
 use App\Models\Empresa;
 use App\Models\Nfse\Nota;
+use App\Services\AutomacaoFiscal\RecuperacaoFilaAutomacoes;
 use App\Services\Nfse\AcervoHistoricoNfse;
 use App\Services\Nfse\CadastrosAcervoNfse;
 use App\Services\Nfse\CargaInicialNfse;
@@ -157,6 +158,11 @@ class AcervoHistorico extends Component
 
         $servico = app(EnriquecimentoAcervoNfse::class);
         try {
+            $recuperadas = 0;
+            $usuario = auth()->user();
+            if ($usuario->isSuperAdmin() || $usuario->isEscritorioAdmin() || $usuario->isGerente()) {
+                $recuperadas = app(RecuperacaoFilaAutomacoes::class)->recuperar((int) $empresa->empresa_operadora_id);
+            }
             $enviado = DB::transaction(function () use ($acervo, $empresa, $servico) {
                 \App\Models\EmpresasOperadora::where('ativo', true)->lockForUpdate()->findOrFail($empresa->empresa_operadora_id);
                 // Inclui documentos do histórico anterior que ainda não receberam um estado.
@@ -170,9 +176,9 @@ class AcervoHistorico extends Component
             return;
         }
 
-        $this->mensagem = $enviado
-            ? 'Primeiro XML encaminhado à fila. Os próximos serão processados automaticamente.'
-            : 'Nenhum novo XML foi encaminhado agora. Confira a situação e o motivo da espera acima.';
+        $this->mensagem = ($recuperadas ? "$recuperadas bloqueio(s) antigo(s) recuperado(s). " : '')
+            .($enviado ? 'Primeiro XML encaminhado à fila. Os próximos serão processados automaticamente.'
+                : 'Nenhum novo XML foi encaminhado agora. Confira as consultas bloqueadoras no diagnóstico.');
     }
 
     public function retomar(): void

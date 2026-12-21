@@ -450,6 +450,52 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         Queue::assertPushed(\App\Jobs\AutomacaoFiscal\EnriquecerAcervoNfseJob::class, 1);
     }
 
+    public function test_recuperacao_preserva_jobs_reais_e_libera_registros_antigos_sem_job(): void
+    {
+        $this->salvarSenha();
+        config(['queue.default' => 'database', 'cache.default' => 'database']);
+        $op = (int) $this->empresa->empresa_operadora_id;
+        $janelas = $this->janelas()->orderBy('id')->get();
+        $orfao = $janelas[0];
+        $comJob = $janelas[1];
+        $recente = $janelas[2];
+        $historico = $janelas[3];
+        $orfao->forceFill(['gatilho'=>'manual', 'status'=>'executando', 'updated_at'=>now()->subHour()])->save();
+        $comJob->forceFill(['status'=>'na_fila', 'updated_at'=>now()->subHour()])->save();
+        $recente->forceFill(['status'=>'na_fila', 'updated_at'=>now()])->save();
+        $historico->forceFill(['status'=>'na_fila', 'updated_at'=>now()->subHour()])->save();
+        $job = new ExecutarAutomacaoPortalJob($comJob->id);
+        DB::table('jobs')->insert([
+            'queue'=>'automacoes', 'payload'=>json_encode(['displayName'=>$job::class, 'data'=>['command'=>serialize($job)]], JSON_THROW_ON_ERROR),
+            'attempts'=>1, 'reserved_at'=>time(), 'available_at'=>time(), 'created_at'=>time()-3600,
+        ]);
+        $recuperacao = app(AppServicesAutomacaoFiscalRecuperacaoFilaAutomacoes::class);
+        $middleware = (new IlluminateQueueMiddlewareWithoutOverlapping('automacao-portal-'.$op))->shared();
+        $lock = IlluminateSupportFacadesCache::lock($middleware->getLockKey($job), 60);
+        $this->assertTrue($lock->get());
+        try {
+            $this->assertSame(0, $recuperacao->recuperar($op));
+        } finally {
+            $lock->release();
+        }
+
+        $this->assertSame(2, $recuperacao->recuperar($op));
+        $this->assertSame('falha', $orfao->refresh()->status);
+        $this->assertSame('pendente', $historico->refresh()->status);
+        $this->assertSame('na_fila', $comJob->refresh()->status);
+        $this->assertSame('na_fila', $recente->refresh()->status);
+    }
+
+    public function test_falha_definitiva_de_consulta_comum_libera_status_ativo(): void
+    {
+        $this->salvarSenha();
+        $consulta = $this->janelas()->where('status', 'na_fila')->firstOrFail();
+        $consulta->update(['gatilho'=>'agendado', 'status'=>'executando']);
+        (new ExecutarAutomacaoPortalJob($consulta->id))->failed(new RuntimeException('Interrupção simulada'));
+        $this->assertSame('falha', $consulta->refresh()->status);
+        $this->assertNotNull($consulta->finalizada_em);
+    }
+
     public function test_continuar_processamento_no_acervo_despacha_apenas_uma_vez(): void
     {
         $this->salvarSenha();

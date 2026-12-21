@@ -34,6 +34,19 @@
             <p class="mt-2">Processador de automações: {{ match($andamento['operacao']['worker']) {'disponivel'=>'Disponível recentemente','ocupado'=>'Em execução recentemente','indisponivel'=>'Monitoramento indisponível',default=>'Sem confirmação recente'} }}</p>
             <p>Verificação automática a cada cinco minutos: {{ match($andamento['operacao']['agendador']) {'recente'=>'Confirmada recentemente','atrasado'=>'Atrasada','indisponivel'=>'Monitoramento indisponível',default=>'Sem confirmação recente'} }}</p>
             <p class="text-gray-600">A ausência de confirmação pode ser causada pelo serviço do agendador ou pelo cache do monitoramento.</p>
+            @if($andamento['bloqueios'])
+                <p class="mt-2 font-medium">Consultas marcadas como ativas (até 10 por tipo)</p>
+                @foreach($andamento['bloqueios']['consultas'] as $consulta)
+                    <p>Consulta #{{ $consulta->id }} · {{ $consulta->empresa?->razao_social ?: $consulta->empresa?->nome }} · {{ str_replace('_', ' ', $consulta->status) }} · atualizada {{ $consulta->updated_at?->format('d/m/Y H:i') }}</p>
+                @endforeach
+                @foreach($andamento['bloqueios']['xmls'] as $xml)
+                    <p>XML #{{ $xml->id }} · {{ $xml->empresa?->razao_social ?: $xml->empresa?->nome }} · {{ str_replace('_', ' ', $xml->nfse_enriquecimento_status) }} · atualizado {{ $xml->updated_at?->format('d/m/Y H:i') }}</p>
+                @endforeach
+                @if($andamento['bloqueios']['consultas']->isEmpty() && $andamento['bloqueios']['xmls']->isEmpty())
+                    <p>O bloqueio pertence a uma empresa fora dos seus acessos. Consulte o administrador.</p>
+                @endif
+                <p class="text-gray-600">A recuperação libera apenas registros antigos sem job correspondente e sem execução protegida na fila database.</p>
+            @endif
             @if(auth()->user()?->isSuperAdmin() || auth()->user()?->isEscritorioAdmin() || auth()->user()?->isGerente())
                 <a href="{{ route('nfse.fila-processamento') }}" class="text-blue-700 underline">Ver fila de processamento</a>
             @endif

@@ -6,6 +6,7 @@ use App\Jobs\AutomacaoFiscal\ExecutarAutomacaoPortalJob;
 use App\Models\AutomacaoExecucao;
 use App\Models\EmpresaIntegracaoRecurso;
 use App\Services\AutomacaoFiscal\AgendaAutomacaoProximaExecucaoService;
+use App\Services\AutomacaoFiscal\RecuperacaoFilaAutomacoes;
 use App\Services\OperadoraContext;
 use App\Services\Nfse\CargaInicialNfse;
 use App\Services\Nfse\EnriquecimentoAcervoNfse;
@@ -22,6 +23,7 @@ class AutomacoesDespacharCommand extends Command
         OperadoraContext::disableScope();
 
         try {
+            $recuperadas = app(RecuperacaoFilaAutomacoes::class)->reconciliar();
             $agora = now();
             $vinculos = EmpresaIntegracaoRecurso::withoutGlobalScope('operadora')
                 ->with(['empresaIntegracao', 'agenda'])
@@ -116,7 +118,7 @@ class AutomacoesDespacharCommand extends Command
 
             $despachadas += app(EnriquecimentoAcervoNfse::class)->reconciliar();
 
-            $this->info("Despachadas {$despachadas} execução(ões).");
+            $this->info("Despachadas {$despachadas} execução(ões). Recuperados {$recuperadas} bloqueio(s) antigos.");
 
             return self::SUCCESS;
         } finally {

@@ -7,6 +7,7 @@ use App\Models\CertificadoDigital;
 use App\Models\Empresa;
 use App\Models\Nfse\AcessoEmissao;
 use App\Services\AutomacaoFiscal\MonitorOperacionalAutomacoes;
+use App\Services\AutomacaoFiscal\RecuperacaoFilaAutomacoes;
 use App\Services\OperadoraContext;
 
 class AcompanhamentoOnboardingNfse
@@ -116,21 +117,25 @@ class AcompanhamentoOnboardingNfse
         }
 
         $motivoDocumentos = null;
+        $bloqueios = null;
         if ($preparando && $documentos['aguardando'] && !$documentos['na_fila'] && !$documentos['executando']) {
             $enriquecimento = app(EnriquecimentoAcervoNfse::class);
             $op = (int) $empresa->empresa_operadora_id;
+            if ($enriquecimento->consultaAtiva($op) || $enriquecimento->ocupado($op)) {
+                $bloqueios = app(RecuperacaoFilaAutomacoes::class)->bloqueios($op);
+            }
             $motivoDocumentos = match (true) {
                 $simulacao => 'Modo de simulação ativo.',
                 $procuracaoExpirada || $certificadoInvalido => 'Corrija o acesso fiscal antes de continuar.',
                 $automacao !== 'configurada' => 'Ative a integração e a agenda da empresa.',
                 $documentos['acesso'] > 0 => 'Há uma pendência de acesso ao Portal Nacional. Revise o acesso e tente novamente.',
-                $enriquecimento->consultaAtiva($op) || $enriquecimento->ocupado($op) => 'Outra consulta do escritório está na fila ou em execução. O processamento deve continuar ao liberar a vez.',
+                $enriquecimento->consultaAtiva($op) || $enriquecimento->ocupado($op) => 'Há uma consulta do escritório marcada como ativa. Use Continuar processamento para verificar bloqueios antigos. Consulte o diagnóstico para identificar a consulta.',
                 default => 'As notas estão registradas, mas ainda aguardam envio à fila. Use Continuar processamento se a recuperação não iniciar.',
             };
         }
 
         return [
-            'motivo_documentos' => $motivoDocumentos,
+            'motivo_documentos' => $motivoDocumentos, 'bloqueios' => $bloqueios,
             'estado' => $estado, 'titulo' => $titulo, 'mensagem' => $mensagem,
             'operacao' => $operacao, 'avisos' => $avisos, 'acesso_configurado' => $acesso !== null, 'automacao' => $automacao,
             'total' => $total, 'prontas' => $prontas, 'erros' => $erros,
