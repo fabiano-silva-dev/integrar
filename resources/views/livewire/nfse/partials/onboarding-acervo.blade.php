@@ -13,35 +13,36 @@
         <p class="font-semibold">{{ $andamento['titulo'] }}</p>
         <p>{{ $andamento['mensagem'] }}</p>
         @if($andamento['inicio'])<p class="mt-1">Período: {{ $andamento['inicio'] }} a {{ $andamento['fim'] }}</p>@endif
+        @if($andamento['motivo_documentos'])
+            <p class="mt-1 text-gray-600">{{ $andamento['motivo_documentos'] }}</p>
+        @endif
+        @if($andamento['estado'] === 'preparando_documentos' && $resumo['aguardando'] && !$resumo['na_fila'] && !$resumo['executando'] && !$resumo['acesso'])
+            <button type="button" wire:click="continuarProcessamento" wire:loading.attr="disabled" wire:target="continuarProcessamento"
+                class="mt-2 rounded-lg bg-blue-700 text-white px-4 py-2 disabled:opacity-50">Continuar processamento</button>
+            <p wire:loading wire:target="continuarProcessamento" class="text-gray-600">Verificando e encaminhando XMLs...</p>
+        @endif
     </div>
+    @if ($mensagem)<p role="status" class="text-sm text-blue-800">{{ $mensagem }}</p>@endif
     @if($andamento['avisos'])
         <div class="bg-amber-50 text-amber-900 rounded-lg p-3 text-sm">
             @foreach($andamento['avisos'] as $aviso)<p>{{ $aviso }}</p>@endforeach
         </div>
     @endif
     @if($andamento['operacao'])
-        <div class="grid gap-3 md:grid-cols-2 text-sm">
-            <div class="rounded-lg border border-gray-200 p-3">
-                <p class="font-medium">Worker de automações</p>
-                <p>{{ match($andamento['operacao']['worker']) {'disponivel'=>'Sinal recente de worker disponível','ocupado'=>'Worker sinalizou execução em andamento','indisponivel'=>'Monitoramento indisponível',default=>'Sem sinal recente'} }}</p>
-            </div>
-            <div class="rounded-lg border border-gray-200 p-3">
-                <p class="font-medium">Agendador</p>
-                <p>{{ match($andamento['operacao']['agendador']) {'recente'=>'Despacho agendado confirmado recentemente','atrasado'=>'Último despacho agendado atrasado','indisponivel'=>'Monitoramento indisponível',default=>'Sem confirmação de despacho'} }}</p>
-            </div>
-        </div>
-        <p class="text-sm text-gray-600">A ausência de sinal exige conferência do serviço e do cache compartilhado; não comprova que o processo está parado.</p>
+        <details class="rounded-lg border border-gray-200 p-3 text-sm">
+            <summary class="cursor-pointer font-medium">Diagnóstico das automações</summary>
+            <p class="mt-2">Processador de automações: {{ match($andamento['operacao']['worker']) {'disponivel'=>'Disponível recentemente','ocupado'=>'Em execução recentemente','indisponivel'=>'Monitoramento indisponível',default=>'Sem confirmação recente'} }}</p>
+            <p>Verificação automática a cada cinco minutos: {{ match($andamento['operacao']['agendador']) {'recente'=>'Confirmada recentemente','atrasado'=>'Atrasada','indisponivel'=>'Monitoramento indisponível',default=>'Sem confirmação recente'} }}</p>
+            <p class="text-gray-600">A ausência de confirmação pode ser causada pelo serviço do agendador ou pelo cache do monitoramento.</p>
+            @if(auth()->user()?->isSuperAdmin() || auth()->user()?->isEscritorioAdmin() || auth()->user()?->isGerente())
+                <a href="{{ route('nfse.fila-processamento') }}" class="text-blue-700 underline">Ver fila de processamento</a>
+            @endif
+        </details>
     @endif
     <div class="grid gap-3 md:grid-cols-3 text-sm">
         @foreach([
             'Acesso' => $andamento['acesso_configurado'] ? 'Configurado' : 'Não configurado',
             'Integração e agenda' => ucfirst($situacaoAutomacao),
-            'Histórico' => $prontas.' de '.$total.' períodos completos',
-            'Documentos' => $resumo['xml'].' XMLs conferidos · '.$resumo['pendentes'].' a preparar',
-            'Tomadores' => $vinculos.' vinculados · '.$revisar.' notas para revisão',
-            'Serviços' => $grupos->total().' sugestões aguardando confirmação',
-            'Análise tributária' => 'Revisar evidências de retenção nos detalhes das notas elegíveis',
-            'Preparação' => $andamento['prontas'] !== $andamento['total'] || !$andamento['total'] ? 'Histórico ainda não concluído' : ($resumo['pendentes'] ? 'Documentos aguardando processamento' : 'Revisar cadastros e configurações fiscais'),
         ] as $etapa => $descricao)
             <div class="rounded-lg border border-gray-200 p-3">
                 <p class="font-medium">{{ $etapa }}</p>
@@ -70,7 +71,13 @@
             @if ($resumo['total'])
                 <progress class="w-full accent-blue-700" value="{{ $resumo['xml'] }}" max="{{ $resumo['total'] }}"></progress>
             @endif
-            <p class="text-gray-600">Detalhes parciais ficam fora do cadastro automático.</p>
+            <p class="mt-1">{{ $resumo['aguardando'] }} aguardando envio · {{ $resumo['na_fila'] }} na fila · {{ $resumo['executando'] }} consultando</p>
+            @if($resumo['detalhes'] || $resumo['falhas'] || $resumo['acesso'])
+                <p class="text-gray-600">{{ $resumo['detalhes'] }} com detalhes parciais · {{ $resumo['falhas'] + $resumo['acesso'] }} com pendência ou falha</p>
+            @endif
+            @if($resumo['detalhes'])
+                <p class="text-gray-600">Os documentos com detalhes parciais precisam de XML conferido para cadastro automático.</p>
+            @endif
         </div>
         <div>
             <h3 class="font-medium">3. Cadastros</h3>
@@ -132,7 +139,6 @@
         @if($andamento['atualizada_em'])<p>Última atualização dos períodos: {{ $andamento['atualizada_em'] }}</p>@endif
         @if($andamento['consulta_concluida_em'])<p>Consulta histórica concluída em: {{ $andamento['consulta_concluida_em'] }}</p>@endif
     </div>
-    @if ($mensagem)<p role="status" class="text-sm text-blue-800">{{ $mensagem }}</p>@endif
 </section>
 @if ($grupos->total())
 <section class="rounded-xl border border-gray-200 bg-white p-5 space-y-3 text-sm">

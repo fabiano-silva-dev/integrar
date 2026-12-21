@@ -413,6 +413,56 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         (new ExecutarAutomacaoPortalJob($execucao->id))->handle(app(AutomacaoExecucaoService::class));
         $this->assertSame('sucesso', $execucao->refresh()->status);
         $this->assertSame(0, $execucao->quantidade_encontrada);
+        $this->assertSame(1, $this->janelas()->where('status', 'na_fila')->count());
+        Queue::assertPushed(ExecutarAutomacaoPortalJob::class, 2);
+    }
+
+    private function notaPendente(): DocumentoFiscal
+    {
+        return DocumentoFiscal::create([
+            'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
+            'empresa_id' => $this->empresa->id, 'tipo_documento' => 'nfse', 'entrada_saida' => 'S',
+            'situacao' => 'P100_GERADA', 'numero' => '456', 'data_emissao' => '2026-10-10',
+            'valor_total' => 150, 'nfse_enriquecimento_status' => 'pendente',
+        ]);
+    }
+
+    public function test_ultima_consulta_despacha_xml_sem_depender_do_agendador(): void
+    {
+        Storage::fake(config('filesystems.default'));
+        $this->salvarSenha();
+        $execucao = $this->janelas()->where('status', 'na_fila')->firstOrFail();
+        $this->janelas()->whereKeyNot($execucao->id)->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $nota = $this->notaPendente();
+        $this->assertFalse(app(\App\Services\Nfse\EnriquecimentoAcervoNfse::class)->despachar((int) $this->empresa->empresa_operadora_id));
+        $runner = \Mockery::mock(PortalWebNfseRunner::class);
+        $runner->shouldReceive('consultar')->once()->andReturn([
+            'code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true,
+            'representationConfirmed' => false, 'quantidade' => 0, 'coberturaConfirmada' => true,
+            'extrato' => implode(';', ExtratoNfseParser::COLUNAS)."\n",
+        ]);
+        $this->app->instance(PortalWebNfseRunner::class, $runner);
+        auth()->logout();
+        (new ExecutarAutomacaoPortalJob($execucao->id))->handle(app(AutomacaoExecucaoService::class));
+
+        $this->assertSame('sucesso', $execucao->refresh()->status);
+        $this->assertSame('na_fila', $nota->refresh()->nfse_enriquecimento_status);
+        Queue::assertPushed(\App\Jobs\AutomacaoFiscal\EnriquecerAcervoNfseJob::class, 1);
+    }
+
+    public function test_continuar_processamento_no_acervo_despacha_apenas_uma_vez(): void
+    {
+        $this->salvarSenha();
+        $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $nota = $this->notaPendente();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('Continuar processamento')->assertSee('1 aguardando envio')
+            ->call('continuarProcessamento')->assertHasNoErrors()->assertSee('Primeiro XML encaminhado')
+            ->assertSee('1 na fila');
+        $this->assertSame('na_fila', $nota->refresh()->nfse_enriquecimento_status);
+        $tela->call('continuarProcessamento');
+        Queue::assertPushed(\App\Jobs\AutomacaoFiscal\EnriquecerAcervoNfseJob::class, 1);
     }
 
     public function test_fila_database_persiste_job_e_execucao_juntos(): void

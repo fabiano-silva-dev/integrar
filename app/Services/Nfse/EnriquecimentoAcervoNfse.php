@@ -43,10 +43,10 @@ class EnriquecimentoAcervoNfse
         DB::afterCommit(fn () => $this->tentarDespachar((int) $empresa->empresa_operadora_id));
     }
 
-    public function tentarDespachar(int $operadoraId): bool
+    public function tentarDespachar(int $operadoraId, ?int $empresaId = null): bool
     {
         try {
-            return $this->despachar($operadoraId);
+            return $this->despachar($operadoraId, $empresaId);
         } catch (\Throwable $e) {
             report($e);
 
@@ -65,7 +65,14 @@ class EnriquecimentoAcervoNfse
 
     public function ocupado(int $operadoraId): bool
     {
-        return $this->notas($operadoraId)->whereIn('nfse_enriquecimento_status', ['na_fila', 'executando'])->exists();
+        return $this->notas($operadoraId)->withoutGlobalScope('acesso_empresa')
+            ->whereIn('nfse_enriquecimento_status', ['na_fila', 'executando'])->exists();
+    }
+
+    public function consultaAtiva(int $operadoraId): bool
+    {
+        return AutomacaoExecucao::withoutGlobalScopes(['operadora', 'acesso_empresa'])
+            ->where('empresa_operadora_id', $operadoraId)->whereIn('status', ['na_fila', 'executando'])->exists();
     }
 
     public function habilitada(Empresa $empresa): bool
@@ -84,8 +91,7 @@ class EnriquecimentoAcervoNfse
         return DB::transaction(function () use ($operadoraId, $empresaId) {
             if (! EmpresasOperadora::query()->where('ativo', true)->lockForUpdate()->find($operadoraId)
                 || $this->ocupado($operadoraId)
-                || AutomacaoExecucao::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)
-                    ->whereIn('status', ['na_fila', 'executando'])->exists()) {
+                || $this->consultaAtiva($operadoraId)) {
                 return false;
             }
             $nota = $this->elegiveis($operadoraId)

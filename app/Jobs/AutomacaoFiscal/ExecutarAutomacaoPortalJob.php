@@ -5,6 +5,7 @@ namespace App\Jobs\AutomacaoFiscal;
 use App\Models\AutomacaoExecucao;
 use App\Services\AutomacaoFiscal\AutomacaoExecucaoService;
 use App\Services\Nfse\CargaInicialNfse;
+use App\Services\Nfse\EnriquecimentoAcervoNfse;
 use App\Services\OperadoraContext;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -62,7 +63,21 @@ class ExecutarAutomacaoPortalJob implements ShouldQueue
                 }
             }
 
-            $service->executar($execucao);
+            $resultado = $service->executar($execucao);
+
+            // A importação registra os XMLs enquanto a consulta ainda está
+            // executando. O despacho só é elegível após persistir o resultado.
+            if (in_array($resultado->status, ['sucesso', 'sucesso_parcial', 'falha'], true)) {
+                $operadoraId = (int) $resultado->empresa_operadora_id;
+                if ($resultado->gatilho === CargaInicialNfse::GATILHO) {
+                    try {
+                        app(CargaInicialNfse::class)->despachar($operadoraId);
+                    } catch (\Throwable $e) {
+                        report($e); // O agendador pode recuperar o despacho pendente.
+                    }
+                }
+                app(EnriquecimentoAcervoNfse::class)->tentarDespachar($operadoraId);
+            }
         } finally {
             OperadoraContext::enableScope();
         }

@@ -145,6 +145,36 @@ class AcervoHistorico extends Component
         $this->mensagem = "$quantidade XML(s) aguardando reanálise na fila.";
     }
 
+    public function continuarProcessamento(): void
+    {
+        $acervo = app(AcervoHistoricoNfse::class);
+        $empresa = $acervo->empresaSelecionada($this->empresaId);
+        $andamento = app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa);
+        if ($andamento['estado'] !== 'preparando_documentos' || $andamento['prontas'] !== $andamento['total']) {
+            $this->mensagem = 'O processamento ainda não pode ser retomado. Confira a preparação da empresa.';
+            return;
+        }
+
+        $servico = app(EnriquecimentoAcervoNfse::class);
+        try {
+            $enviado = DB::transaction(function () use ($acervo, $empresa, $servico) {
+                \App\Models\EmpresasOperadora::where('ativo', true)->lockForUpdate()->findOrFail($empresa->empresa_operadora_id);
+                // Inclui documentos do histórico anterior que ainda não receberam um estado.
+                $acervo->notas($empresa)->whereNull('nfse_enriquecimento_status')
+                    ->update(['nfse_enriquecimento_status' => 'pendente']);
+                return $servico->despachar((int) $empresa->empresa_operadora_id, (int) $empresa->id);
+            }, 3);
+        } catch (\Throwable $e) {
+            report($e);
+            $this->mensagem = 'Não foi possível enviar os XMLs à fila. Solicite apoio ao suporte.';
+            return;
+        }
+
+        $this->mensagem = $enviado
+            ? 'Primeiro XML encaminhado à fila. Os próximos serão processados automaticamente.'
+            : 'Nenhum novo XML foi encaminhado agora. Confira a situação e o motivo da espera acima.';
+    }
+
     public function retomar(): void
     {
         $acervo = app(AcervoHistoricoNfse::class);
@@ -157,7 +187,7 @@ class AcervoHistorico extends Component
             'iniciada_em' => null, 'finalizada_em' => null, 'mensagem_usuario' => 'Aguardando nova consulta.',
         ]);
         app(CargaInicialNfse::class)->despachar($empresa->empresa_operadora_id);
-        app(EnriquecimentoAcervoNfse::class)->tentarDespachar($empresa->empresa_operadora_id);
+        app(EnriquecimentoAcervoNfse::class)->tentarDespachar($empresa->empresa_operadora_id, $empresa->id);
         $this->mensagem = "$periodos período(s) e $falhas documento(s) devolvidos à fila.";
     }
 
