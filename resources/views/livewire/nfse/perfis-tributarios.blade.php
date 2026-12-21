@@ -26,11 +26,15 @@
             </div>
             @if($modoOnboarding)
                 <div class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm space-y-2">
-                    <p wire:loading wire:target="sugerirHistorico">Analisando as notas disponíveis…</p>
+                    <p wire:loading wire:target="sugerirHistorico">Consolidando as notas dos seis meses…</p>
                     @if($sugestaoConsultada)
                         @if(($sugestaoHistorico['amostra'] ?? 0) > 0)
-                            <p><strong>{{ ($sugestaoHistorico['origem'] ?? '') === 'ia' ? 'Sugestão assistida por IA' : 'Sugestão pelo histórico (sem retorno da IA)' }}</strong> · {{ $sugestaoHistorico['amostra'] }} notas conferidas analisadas.</p>
-                            <p>Confira a sugestão. Informações ausentes ou divergentes precisam ser definidas pelo responsável fiscal.</p>
+                            <p><strong>{{ ($sugestaoHistorico['origem'] ?? '') === 'ia' ? 'Sugestão assistida por IA' : 'Análise pelo histórico' }}</strong> · {{ $sugestaoHistorico['amostra'] }} de {{ $sugestaoHistorico['notas_acervo'] }} notas encontradas no período analisadas.</p>
+                            @if(auth()->user()?->isSuperAdmin())
+                                <p>Período: {{ \Illuminate\Support\Carbon::parse($sugestaoHistorico['periodo']['inicio'])->format('d/m/Y') }} a {{ \Illuminate\Support\Carbon::parse($sugestaoHistorico['periodo']['fim'])->format('d/m/Y') }}.</p>
+                                <p>{{ $sugestaoHistorico['tomadores_distintos'] }} tomadores identificados · {{ $sugestaoHistorico['grupos_servicos'] }} grupos de serviços · {{ $sugestaoHistorico['padroes_fiscais'] }} padrões fiscais.</p>
+                            @endif
+                            <p>Confira a sugestão. Novas notas podem enriquecer a análise; informações ausentes ou divergentes precisam ser definidas pelo responsável fiscal.</p>
                             @if($sugestaoHistorico['campos'] ?? [])
                                 @php
                                     $rotulosSugestao = ['regime'=>'Regime tributário','regApTribSN'=>'Apuração do Simples','regime_especial'=>'Regime especial','regime_especial_codigo'=>'Código do regime especial','municipio_prestacao'=>'Município IBGE','iss'=>'Tributação ISS','iss_retido'=>'Retenção ISS','aliquota_iss'=>'Alíquota ISS','pis_cofins_situacao'=>'CST PIS/COFINS','aliquota_pis'=>'Alíquota PIS','aliquota_cofins'=>'Alíquota COFINS','ibscbs'=>'IBS/CBS','cst'=>'CST IBS/CBS','cclass_trib'=>'Classificação tributária','ind_op'=>'Indicador da operação','percentuais_tributos.pTotTribFed'=>'Percentual federal','percentuais_tributos.pTotTribEst'=>'Percentual estadual','percentuais_tributos.pTotTribMun'=>'Percentual municipal'];

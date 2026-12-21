@@ -51,6 +51,7 @@ class CadastrosAcervoNfse
         $nota->nfse_tomador_id = $nota->nfse_servico_id = $nota->nfse_grupo = $nota->nfse_evidencia = null;
         try {
             $dados = $this->extrator->extrair($xml);
+            $dados['perfil_fiscal']['versao_xml'] = EvidenciaNfse::versaoXml($nota);
             $grupo = $this->extrator->grupo($dados['servico']);
             if ($grupo) {
                 $nota->nfse_grupo = $grupo;

@@ -691,9 +691,14 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
 
     public function test_sugestao_fiscal_ia_usa_somente_evidencias_do_servico_confirmado(): void
     {
+        $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
         $this->salvarSenha();
         $nota = $this->analisarXml();
         $servico = app(CadastrosAcervoNfse::class)->confirmar($this->empresa, $nota->id, []);
+        // Simula um XML conferido antes da indexação dos campos fiscais.
+        $dados = $nota->refresh()->nfse_evidencia;
+        unset($dados['perfil_fiscal']);
+        $nota->update(['nfse_evidencia' => $dados]);
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
             ->shouldReceive('credenciais')->with((int) $this->empresa->empresa_operadora_id)->andReturn(['gemini' => 'teste']);
@@ -714,6 +719,71 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             return str_contains($corpo, 'tributado') && ! str_contains($corpo, '52998224725')
                 && ! str_contains($corpo, '11222333000181') && ! str_contains($corpo, 'Cliente teste')
                 && ! str_contains($corpo, 'Consultoria');
+        });
+    }
+
+    public function test_sugestao_fiscal_consolida_seis_meses_e_reutiliza_analise_ia(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
+        $this->salvarSenha();
+        $nota = $this->analisarXml();
+        $servico = app(CadastrosAcervoNfse::class)->confirmar($this->empresa, $nota->id, []);
+        $nota->refresh();
+        $copiar = function (string $dia, string $retencao, ?int $servicoId, bool $cancelada = false) use ($nota) {
+            $copia = $nota->replicate();
+            $copia->data_emissao = $dia;
+            $copia->nfse_servico_id = $servicoId;
+            $dados = $copia->nfse_evidencia;
+            $dados['perfil_fiscal']['servico']['iss_retido'] = $retencao;
+            $copia->nfse_evidencia = $dados;
+            if ($cancelada) {
+                $copia->cancelado_em = now();
+            }
+            $copia->save();
+        };
+        for ($i = 0; $i < 40; $i++) {
+            $copiar('2026-12-10', 'tomador', $servico->id);
+        }
+        $copiar('2026-07-01', 'nao', $servico->id);
+        $copiar('2026-05-01', 'nao', $servico->id);
+        $copiar('2026-07-01', 'nao', $servico->id, true);
+        $copiar('2026-07-01', 'nao', null);
+        $outraEmpresa = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'ativo' => true]);
+        $externa = $nota->replicate();
+        $externa->empresa_id = $outraEmpresa->id;
+        $externa->data_emissao = '2026-07-01';
+        $externa->save();
+
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
+            ->shouldReceive('credenciais')->once()->andReturn(['gemini' => 'teste']);
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        \Illuminate\Support\Facades\Http::fake([
+            'https://generativelanguage.googleapis.com/*' => \Illuminate\Support\Facades\Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => '{"campos":{"iss":"tributado","iss_retido":"tomador"}}']]]]],
+            ]),
+        ]);
+        $ia = app(\App\Services\Nfse\SugestaoFiscalOnboardingNfse::class);
+        $resultado = $ia->perfil($this->empresa, $servico->id);
+        $this->assertSame(42, $resultado['amostra']);
+        $this->assertSame(42, $resultado['notas_acervo']);
+        $this->assertSame(1, $resultado['tomadores_distintos']);
+        $this->assertSame(1, $resultado['grupos_servicos']);
+        $this->assertSame(2, $resultado['padroes_fiscais']);
+        $this->assertSame('2026-06-21', $resultado['periodo']['inicio']);
+        $this->assertSame(['iss' => 'tributado'], $resultado['campos']);
+        $this->assertSame($resultado, $ia->perfil($this->empresa, $servico->id));
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+        \Illuminate\Support\Facades\Http::assertSent(function ($r) {
+            $prompt = $r->data()['contents'][0]['parts'][0]['text'];
+            $dados = json_decode(explode(' Dados: ', $prompt, 2)[1], true);
+            return $dados['amostra'] === 42
+                && $dados['frequencias']['iss_retido']['nao'] === 1
+                && $dados['frequencias']['iss_retido']['tomador'] === 41
+                && $dados['meses']['2026-07'] === 1
+                && ! str_contains($prompt, '52998224725')
+                && ! str_contains($prompt, 'Cliente teste')
+                && ! str_contains($prompt, 'Consultoria');
         });
     }
 
