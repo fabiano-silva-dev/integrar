@@ -17,7 +17,7 @@ Route::middleware(['auth'])->group(function () {
         $emissora = app(\App\Services\Nfse\PreparacaoNfse::class)->empresaEmissora($empresa);
         session(['empresa_selecionada_id' => $emissora->id]);
 
-        return redirect()->route('nfse.inicio');
+        return new \Illuminate\Http\RedirectResponse(route('nfse.inicio'));
     })->whereNumber('empresa')->name('nfse.selecionar-empresa');
     Route::get('/nfse/empresas', App\Livewire\GerenciadorEmpresas::class)->name('nfse.empresas');
     Route::get('/nfse', App\Livewire\Nfse\CentralEmissao::class)->name('nfse.central');
@@ -43,7 +43,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/usuarios', function () {
         abort_unless(auth()->user()?->podeAdministrarUsuarios(), 403);
 
-        return redirect()->route('usuarios');
+        return new \Illuminate\Http\RedirectResponse(route('usuarios'));
     })->name('nfse.usuarios');
     Route::get('/nfse/historico', App\Livewire\Nfse\Historico::class)->name('nfse.historico');
     Route::get('/nfse/fila-processamento', App\Livewire\Nfse\FilaProcessamento::class)->name('nfse.fila-processamento');
