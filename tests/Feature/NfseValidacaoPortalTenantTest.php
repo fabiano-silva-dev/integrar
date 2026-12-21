@@ -285,6 +285,7 @@ class NfseValidacaoPortalTenantTest extends TestCase
         $this->salvar();
         $r = $this->service->solicitar($this->empresa->id);
         $outra = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'ativo' => true]);
+        app(\App\Services\Nfse\PreparacaoNfse::class)->salvarConfiguracao($outra->id, ['habilitado_preparo' => true]);
         session(['empresa_selecionada_id' => $outra->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)
             ->call('baixarLog', 'portal', $r->id)->assertNotFound();
