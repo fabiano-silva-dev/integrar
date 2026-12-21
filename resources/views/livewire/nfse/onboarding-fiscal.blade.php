@@ -82,7 +82,10 @@
                 @foreach(['nome'=>'Nome do serviço', 'codigo'=>'Código interno','codigo_tributacao_nacional'=>'Código nacional','codigo_tributacao_municipal'=>'Código municipal','nbs'=>'NBS'] as $campo=>$rotulo)
                     <label class="block text-sm">{{ $rotulo }}<input type="text" wire:model="servicoForm.{{ $campo }}" class="block w-full rounded-md border-gray-300"></label>
                 @endforeach
-                <label class="block text-sm">Descrição<textarea wire:model="servicoForm.descricao" rows="3" class="block w-full rounded-md border-gray-300"></textarea></label>
+                <div>
+                    <label class="block text-sm">Descrição padrão<textarea wire:model="servicoForm.descricao" rows="3" class="block w-full rounded-md border-gray-300"></textarea></label>
+                    @include('livewire.nfse.partials.referencia-descricao-servico')
+                </div>
                 <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-4 py-2">Confirmar e configurar tributação</button>
             </form>
         </x-nfse.modal-edicao>

@@ -159,7 +159,7 @@ class RecorrenciasNfse
             $existente = ($lock ? $nota->lockForUpdate() : $nota)->first();
             $outraOrigem = ($lock ? $externa->lockForUpdate() : $externa)->first(['id']);
             $data = $inicio->day(min($r->dia, $inicio->daysInMonth))->toDateString();
-            $descricao = strtr($preco?->descricao ?? '', ['{mes}' => $inicio->format('m'), '{ano}' => $inicio->format('Y')]);
+            $descricao = DescricaoNfse::renderizar($preco?->descricao ?? '', $data);
             $status = match (true) {
                 $existente !== null => 'gerada',
                 $pausada === true => 'pausada',

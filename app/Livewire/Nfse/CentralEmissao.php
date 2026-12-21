@@ -13,6 +13,7 @@ use App\Services\Nfse\CatalogoServicosNfse;
 use App\Services\Nfse\ComboboxNfse;
 use App\Services\Nfse\ConsultaCepNfse;
 use App\Services\Nfse\ConsultaDocumentoNfse;
+use App\Services\Nfse\DescricaoNfse;
 use App\Services\Nfse\MunicipiosIbge;
 use App\Services\Nfse\NotaPortalNfse;
 use App\Services\Nfse\AndamentoNfse;
@@ -217,6 +218,12 @@ class CentralEmissao extends Component
     public $xmlAutorizado = null;
 
     public array $nota = [];
+
+    #[Locked]
+    public ?string $modeloDescricaoNota = null;
+
+    #[Locked]
+    public ?string $descricaoAutomaticaNota = null;
 
     public string $competencia = '';
 
@@ -548,6 +555,7 @@ class CentralEmissao extends Component
         $this->cadastroNota = '';
         $this->editandoId = null;
         $this->form = $this->nota = [];
+        $this->modeloDescricaoNota = $this->descricaoAutomaticaNota = null;
         $this->retemIssqn = false;
         $this->intencao = '';
         $this->buscaNacional = $this->buscaNbs = $this->buscaMunicipal = $this->buscaTomador = $this->buscaServico = '';
@@ -831,6 +839,7 @@ class CentralEmissao extends Component
         $this->retencaoSugerida = null;
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         $this->nota['servico_id'] = '';
+        $this->modeloDescricaoNota = $this->descricaoAutomaticaNota = null;
         $this->nota['tributacao'] = $this->tributacaoVazia();
         $this->buscaServico = '';
     }
@@ -841,11 +850,18 @@ class CentralEmissao extends Component
         abort_unless($this->formularioAberto && ($this->aba === 'servicos' || $this->cadastroNota === 'servicos'), 404);
     }
 
+    public function inserirReferenciaDescricaoServico(): void
+    {
+        $this->exigirServico();
+        $this->form['descricao'] = DescricaoNfse::incluirReferencia((string) ($this->form['descricao'] ?? ''));
+    }
+
     private function preencherServicoNota(int $id): void
     {
         $servico = Servico::daEmpresa($this->empresa())->where('ativo', true)->findOrFail($id);
         $this->nota['servico_id'] = $servico->id;
-        $this->nota['descricao'] = $servico->descricao;
+        $this->modeloDescricaoNota = $servico->descricao;
+        $this->nota['descricao'] = $this->descricaoAutomaticaNota = DescricaoNfse::renderizar($servico->descricao, $this->nota['competencia'] ?? null);
         $this->nota['valor'] = $servico->valor_padrao ?? '';
         $this->aplicarPerfilNota();
     }
@@ -930,6 +946,8 @@ class CentralEmissao extends Component
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         if (! $id) {
+            $this->modeloDescricaoNota = $this->descricaoAutomaticaNota = null;
+
             return;
         }
         $this->preencherServicoNota((int) $id);
@@ -993,10 +1011,18 @@ class CentralEmissao extends Component
         $this->resetValidation();
     }
 
+    private function atualizarDescricaoAutomaticaNota(): void
+    {
+        if ($this->modeloDescricaoNota !== null && ($this->nota['descricao'] ?? null) === $this->descricaoAutomaticaNota) {
+            $this->nota['descricao'] = $this->descricaoAutomaticaNota = DescricaoNfse::renderizar($this->modeloDescricaoNota, $this->nota['competencia'] ?? null);
+        }
+    }
+
     public function updatedNotaCompetencia(): void
     {
         // A vigência muda os parâmetros. Não reaproveitar a tributação de outro período.
         if ($this->formularioAberto && ! $this->resumoNota && filled($this->nota['servico_id'] ?? null)) {
+            $this->atualizarDescricaoAutomaticaNota();
             $this->aplicarPerfilNota();
         }
     }
@@ -1048,6 +1074,7 @@ class CentralEmissao extends Component
         $this->resetValidation();
         session()->forget('nfse_mensagem');
         try {
+            $this->atualizarDescricaoAutomaticaNota();
             if (filled($this->nota['servico_id'] ?? null) && filled($this->nota['competencia'] ?? null)) {
                 $this->nota['tributacao'] = app(PerfisTributariosNfse::class)->completarMunicipioNota(
                     $empresa, (int) $this->nota['servico_id'], (string) $this->nota['competencia'], $this->nota['tributacao'] ?? []
@@ -1129,6 +1156,14 @@ class CentralEmissao extends Component
         $this->intencao = $registro->intencao;
         $this->nota = $registro->only(['tomador_id', 'servico_id', 'descricao', 'valor']);
         $this->nota['competencia'] = $registro->competencia->toDateString();
+        $this->modeloDescricaoNota = $this->descricaoAutomaticaNota = null;
+        if ($registro->status === 'rascunho') {
+            $modelo = Servico::daEmpresa($this->empresa())->whereKey($registro->servico_id)->value('descricao');
+            if ($modelo !== null && DescricaoNfse::renderizar($modelo, $this->nota['competencia']) === $registro->descricao) {
+                $this->modeloDescricaoNota = $modelo;
+                $this->descricaoAutomaticaNota = $registro->descricao;
+            }
+        }
         $tributacao = $registro->snapshot['tributacao'] ?? [];
         if ($registro->status === 'rascunho' && blank($tributacao['municipio_prestacao'] ?? null)) {
             $tributacao = app(PerfisTributariosNfse::class)->completarMunicipioNota($this->empresa(), $registro->servico_id, $registro->competencia->toDateString(), $tributacao);

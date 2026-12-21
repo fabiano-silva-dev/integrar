@@ -6,6 +6,7 @@ use App\Models\Empresa;
 use App\Models\Nfse\Servico;
 use App\Services\Nfse\AcervoHistoricoNfse;
 use App\Services\Nfse\CadastrosAcervoNfse;
+use App\Services\Nfse\DescricaoNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\SituacaoOnboardingFiscalNfse;
 use App\Services\Nfse\SugestaoFiscalOnboardingNfse;
@@ -70,6 +71,14 @@ class OnboardingFiscal extends Component
             $this->servicoForm['nome'] = $nome;
             $this->nomeSugeridoIa = true;
         }
+    }
+
+    public function inserirReferenciaDescricaoServico(): void
+    {
+        $empresa = $this->empresa();
+        abort_unless($this->origemServico, 422);
+        $this->exigirPerfil($empresa);
+        $this->servicoForm['descricao'] = DescricaoNfse::incluirReferencia((string) ($this->servicoForm['descricao'] ?? ''));
     }
 
     public function confirmarServico(): void

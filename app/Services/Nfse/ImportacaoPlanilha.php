@@ -253,7 +253,7 @@ class ImportacaoPlanilha
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->where('codigo', $codigoServico)->first();
             $valor = $this->normalizarValor($linha['valor'], isset($planilha['numericas'][$numero][$config['coluna_valor']]) ? 'decimal' : $config['formato_valor']);
             $descricao = isset($config['coluna_descricao']) ? $celulas[$config['coluna_descricao']] : '';
-            $descricao = $descricao === '' ? ($servico?->descricao ?? '') : $descricao;
+            $descricao = $descricao === '' ? DescricaoNfse::renderizar($servico?->descricao ?? '', $competencia) : $descricao;
             $linha['tomador'] = $tomador ? $tomador->nome.' · '.$tomador->documento : (($linha['cadastro']['nome'] ?? '') !== '' ? $linha['cadastro']['nome'].' · '.$linha['tomador'] : $linha['tomador']);
             $linha['servico'] = $servico?->nome ?? $codigoServico;
             $linha['descricao'] = $descricao;

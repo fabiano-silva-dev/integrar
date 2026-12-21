@@ -76,6 +76,18 @@ class NfseImportacaoTenantTest extends TestCase
         });
     }
 
+    public function test_descricao_padrao_renderiza_referencia_e_preserva_descricao_da_planilha(): void
+    {
+        \App\Models\Nfse\Servico::daEmpresa($this->empresa)->where('codigo', 'S1')->update(['descricao' => 'Mensalidade {mes}/{ano}']);
+        $arquivo = $this->arquivo("CPF;Valor;Serviço;Descrição\n52998224725;10,00;S1;\n52998224725;20,00;S1;Descrição informada\n");
+        $config = array_replace($this->config, ['coluna_descricao' => 3]);
+        $previa = $this->service->previa($this->empresa->id, $arquivo, '2026-11-01', null, $config);
+        $this->assertSame(2, $previa['aptas']);
+        $this->assertSame(['Mensalidade 11/2026', 'Descrição informada'], array_column($previa['linhas'], 'descricao'));
+        $registro = $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $config, 'Cliente', $previa['conferencia']);
+        $this->assertSame(['Mensalidade 11/2026', 'Descrição informada'], Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->orderBy('linha_importacao')->pluck('descricao')->all());
+    }
+
     public function test_notas_semelhantes_na_competencia_nao_glosam_linhas_da_planilha(): void
     {
         $this->importarPrimeiro();

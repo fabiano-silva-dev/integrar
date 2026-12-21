@@ -4,9 +4,12 @@
 <label class="block text-sm md:col-span-2">Nome do serviço
     <input type="text" wire:model="form.nome" required class="w-full rounded-md border-gray-300">
 </label>
-<label class="block text-sm md:col-span-3">Descrição padrão
-    <textarea wire:model="form.descricao" rows="3" required class="w-full rounded-md border-gray-300"></textarea>
-</label>
+<div class="md:col-span-3">
+    <label class="block text-sm">Descrição padrão
+        <textarea wire:model="form.descricao" rows="3" required class="w-full rounded-md border-gray-300"></textarea>
+    </label>
+    @include('livewire.nfse.partials.referencia-descricao-servico')
+</div>
 <label class="block text-sm">Valor padrão (R$)
     <x-nfse.input-moeda wire:model="form.valor_padrao" class="w-full rounded-md border-gray-300" />
 </label>

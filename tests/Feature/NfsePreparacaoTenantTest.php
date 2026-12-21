@@ -372,6 +372,40 @@ class NfsePreparacaoTenantTest extends TestCase
         $this->assertSame(1, Nota::where('empresa_id', $this->empresa->id)->count());
         $tela->call('voltarListagem')->call('abrirNota', $id)->assertSet('nota.valor', '150.00')->assertSet('resumoNota', true);
     }
+    public function test_descricao_padrao_com_referencia_usa_competencia_e_preserva_edicoes_manuais(): void
+    {
+        $this->habilitar();
+        $dados = $this->dadosNota();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = Livewire::test(CentralEmissao::class)
+            ->call('mudarAba', 'servicos')->call('editar', $dados['servico_id'])
+            ->assertSee('Inserir referência mês/ano')
+            ->call('inserirReferenciaDescricaoServico')->assertSet('form.descricao', 'Serviço teste {mes}/{ano}')
+            ->call('inserirReferenciaDescricaoServico')->assertSet('form.descricao', 'Serviço teste {mes}/{ano}')
+            ->call('salvarCadastro')->assertHasNoErrors()
+            ->call('mudarAba', 'notas')->call('novaNota')
+            ->set('nota.competencia', '2026-12-01')
+            ->call('escolherServicoNota', (string) $dados['servico_id'])
+            ->assertSet('nota.descricao', 'Serviço teste 12/2026')
+            ->set('nota.competencia', '2027-01-01')->assertSet('nota.descricao', 'Serviço teste 01/2027')
+            ->set('nota.tomador_id', $dados['tomador_id'])->set('nota.valor', '123.45')
+            ->call('salvarRascunhoNota')->assertHasNoErrors();
+
+        $id = $tela->get('notaId');
+        $this->assertSame('Serviço teste 01/2027', Nota::daEmpresa($this->empresa)->findOrFail($id)->descricao);
+        $tela->call('voltarListagem')->call('abrirNota', $id)
+            ->call('editarSecaoNota', 'todas')
+            ->set('nota.competencia', '2027-02-01')->assertSet('nota.descricao', 'Serviço teste 02/2027')
+            ->set('nota.descricao', 'Descrição personalizada')
+            ->set('nota.competencia', '2027-03-01')->assertSet('nota.descricao', 'Descrição personalizada')
+            ->call('salvarRascunhoNota')->assertHasNoErrors();
+        $this->assertSame('Descrição personalizada', Nota::daEmpresa($this->empresa)->findOrFail($id)->descricao);
+        $this->assertSame('Serviço teste {mes}/{ano}', \App\Models\Nfse\Servico::daEmpresa($this->empresa)->findOrFail($dados['servico_id'])->descricao);
+        $tela->call('voltarListagem')->call('abrirNota', $id)
+            ->call('editarSecaoNota', 'todas')
+            ->set('nota.competencia', '2027-04-01')->assertSet('nota.descricao', 'Descrição personalizada');
+    }
+
     public function test_trocar_empresa_em_outra_aba_impede_gravar_no_contexto_anterior(): void
     {
         $this->habilitar();

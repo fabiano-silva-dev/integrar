@@ -10,6 +10,7 @@ use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Rules\CnpjOuCpfValido;
 use App\Services\Nfse\CompletarEnderecoTomadorNfse;
+use App\Services\Nfse\DescricaoNfse;
 use App\Services\Nfse\EnderecoImportacaoNfse;
 use App\Services\Nfse\AndamentoNfse;
 use App\Services\Nfse\ImportacaoPlanilha;
@@ -1111,11 +1112,12 @@ class ImportarPlanilha extends Component
             $colunaValor = $this->config['coluna_valor'] ?? null;
             $formato = isset($this->celulasNumericas[$numero][$colunaValor]) ? 'decimal' : ($this->config['formato_valor'] ?? 'br');
             $decimal = $importacao->normalizarValor($valorOriginal, $formato);
+            $descricao = $valor($linha, 'coluna_descricao');
             $grade[$numero] = $cadastro + [
                 'documento' => $tomador?->documento ?? $valor($linha, 'coluna_tomador'),
                 'existente' => $tomador !== null, 'ativo' => $tomador?->ativo, 'tomador_id' => $tomador?->id,
                 'servico' => $servico?->nome ?? $codigo,
-                'descricao' => $valor($linha, 'coluna_descricao') ?: ($servico?->descricao ?? ''),
+                'descricao' => $descricao === '' ? DescricaoNfse::renderizar($servico?->descricao ?? '', $this->competencia) : $descricao,
                 'valor' => $valorOriginal,
                 'valor_formatado' => $decimal === null ? null : ImportacaoPlanilha::formatarValorBr($decimal),
             ];
