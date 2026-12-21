@@ -15,6 +15,7 @@ use Illuminate\Validation\ValidationException;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Services\Nfse\PerfisTributariosNfse;
+use App\Services\Nfse\TabelaIbptNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\SituacaoOnboardingFiscalNfse;
 use App\Services\Nfse\SugestaoFiscalOnboardingNfse;
@@ -208,7 +209,7 @@ class PerfisTributarios extends Component
     public function voltarListagem(): void
     {
         $this->formularioAberto = false;
-        $this->reset('perfilEditandoId', 'revisaoOriginal', 'form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs', 'versaoRevisada', 'versaoIndopRevisada');
+        $this->reset('perfilEditandoId', 'revisaoOriginal', 'form', 'servicoId', 'confirmado', 'padraoServicos', 'buscaClassificacao', 'buscaIndicador', 'buscaNbs', 'nbsPendente', 'nbsAnterior', 'alterandoNbs', 'versaoRevisada', 'versaoIndopRevisada', 'origemIbpt');
         if ($this->servicoFixoId !== null) {
             $this->servicoId = (string) $this->servicoFixoId;
         }
@@ -311,6 +312,28 @@ class PerfisTributarios extends Component
         $this->form['ind_op'] = null;
         $this->buscaIndicador = '';
         $this->versaoIndopRevisada = null;
+        $this->confirmado = false;
+    }
+
+    public ?string $origemIbpt = null;
+
+    /** Preenche os percentuais aproximados pela tabela IBPT vigente (NBS do serviço, ou item da LC 116). */
+    public function calcularIbpt(): void
+    {
+        $servico = $this->servicoParaNbs();
+        $mes = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->vigencia) ? $this->vigencia : now()->format('Y-m');
+        $nbs = filled($this->nbsPendente) ? $this->nbsPendente : $servico->nbs;
+        $r = app(TabelaIbptNfse::class)->calcular($nbs, $servico->codigo_tributacao_nacional, $this->empresa()->uf, $mes);
+        $this->resetValidation('percentuais_tributos');
+        if (! $r) {
+            $this->origemIbpt = null;
+            $this->addError('percentuais_tributos.pTotTribFed', 'O IBPT não retornou percentuais vigentes em '.$mes.' para este serviço (ou a consulta falhou). Informe manualmente.');
+            return;
+        }
+        foreach (['pTotTribFed', 'pTotTribEst', 'pTotTribMun'] as $campo) {
+            $this->form['percentuais_tributos'][$campo] = $r[$campo];
+        }
+        $this->origemIbpt = $r['origem'];
         $this->confirmado = false;
     }
 

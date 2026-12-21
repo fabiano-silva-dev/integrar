@@ -39,4 +39,10 @@ return [
         ],
     ],
 
+    'ibpt' => [
+        'url' => env('IBPT_URL', 'https://apidoni.ibpt.org.br'),
+        'token' => env('IBPT_TOKEN'),
+        'cnpj' => env('IBPT_CNPJ'),
+    ],
+
 ];

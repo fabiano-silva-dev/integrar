@@ -196,6 +196,14 @@
                 </div>
                 @if($indicadorEscolhido)<p class="text-sm text-gray-600">{{ $indicadorEscolhido->fundamento }}</p>@endif
                 <h2 class="font-bold border-t pt-4">Percentuais aproximados de tributos (não são alíquotas de retenção)</h2>
+                @if($servicoId !== '')
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" wire:click="calcularIbpt" wire:loading.attr="disabled" wire:target="calcularIbpt" class="border border-blue-600 text-blue-700 px-3 py-1.5 rounded-md text-sm">
+                            <span wire:loading.remove wire:target="calcularIbpt">Calcular pela tabela IBPT</span><span wire:loading wire:target="calcularIbpt">Calculando…</span>
+                        </button>
+                        @if($origemIbpt)<span class="text-sm text-green-800">Preenchido por {{ $origemIbpt }}. Confira antes de salvar.</span>@endif
+                    </div>
+                @endif
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @foreach(['pTotTribFed'=>'Federal','pTotTribEst'=>'Estadual','pTotTribMun'=>'Municipal'] as $campo=>$label)
                         <label class="text-sm">{{ $label }} (%)<input type="text" inputmode="decimal" wire:model="form.percentuais_tributos.{{ $campo }}" placeholder="Informe o percentual" class="block w-full rounded-md border-gray-300" />@error('percentuais_tributos.'.$campo)<span class="text-red-700">{{ $message }}</span>@enderror</label>
