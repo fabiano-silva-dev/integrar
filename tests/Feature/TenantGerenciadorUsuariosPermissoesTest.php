@@ -41,11 +41,54 @@ class TenantGerenciadorUsuariosPermissoesTest extends TestCase
         ]);
     }
 
+    public function test_listagem_abre_formulario_em_modal_e_preserva_filtro_ao_fechar(): void
+    {
+        $this->actingAs($this->admin);
+
+        Livewire::test(GerenciadorUsuarios::class)
+            ->assertSet('formAberto', false)
+            ->assertDontSeeHtml('id="formulario-usuario-titulo"')
+            ->set('busca', $this->operador->email)
+            ->assertSee($this->operador->email)
+            ->assertDontSee($this->gerente->email)
+            ->call('editarUsuario', $this->operador->id)
+            ->assertSet('formAberto', true)
+            ->assertSet('abaUsuario', 'dados')
+            ->assertSeeHtml('id="formulario-usuario-titulo"')
+            ->call('setAbaUsuario', 'empresas')
+            ->assertSet('abaUsuario', 'empresas')
+            ->assertViewHas('podeEditarAcesso', false)
+            ->assertSee('Somente o superadministrador ou um administrador autorizado')
+            ->call('resetarCampos')
+            ->assertSet('formAberto', false)
+            ->assertSet('busca', $this->operador->email)
+            ->call('novoUsuario')
+            ->assertSet('formAberto', true)
+            ->assertSet('abaUsuario', 'dados')
+            ->assertSet('usuario_id', null)
+            ->assertSet('name', '');
+    }
+
+    public function test_admin_sem_delegacao_nao_altera_acesso_pelo_formulario(): void
+    {
+        $this->actingAs($this->admin);
+
+        Livewire::test(GerenciadorUsuarios::class)
+            ->call('editarUsuario', $this->operador->id)
+            ->call('setAbaUsuario', 'empresas')
+            ->set('modoAcesso', 'somente')
+            ->call('salvarUsuario')
+            ->assertForbidden();
+
+        $this->assertSame('todas', $this->operador->fresh()->modoAcessoEmpresas());
+    }
+
     public function test_gerente_nao_cadastra_gerente(): void
     {
         $this->actingAs($this->gerente);
 
         Livewire::test(GerenciadorUsuarios::class)
+            ->call('novoUsuario')
             ->set('name', 'Novo Gerente')
             ->set('email', 'novo.gerente@teste.com')
             ->set('password', 'secret12')
@@ -61,6 +104,7 @@ class TenantGerenciadorUsuariosPermissoesTest extends TestCase
         $this->actingAs($this->gerente);
 
         Livewire::test(GerenciadorUsuarios::class)
+            ->call('novoUsuario')
             ->set('name', 'Novo Admin')
             ->set('email', 'novo.admin@teste.com')
             ->set('password', 'secret12')
@@ -76,6 +120,7 @@ class TenantGerenciadorUsuariosPermissoesTest extends TestCase
         $this->actingAs($this->gerente);
 
         Livewire::test(GerenciadorUsuarios::class)
+            ->call('novoUsuario')
             ->set('name', 'Novo Operador')
             ->set('email', 'novo.operador@teste.com')
             ->set('password', 'secret12')
@@ -143,6 +188,7 @@ class TenantGerenciadorUsuariosPermissoesTest extends TestCase
         $this->actingAs($this->admin);
 
         Livewire::test(GerenciadorUsuarios::class)
+            ->call('novoUsuario')
             ->set('name', 'Gerente do Admin')
             ->set('email', 'gerente.admin@teste.com')
             ->set('password', 'secret12')

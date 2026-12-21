@@ -117,15 +117,82 @@ class TenantAcessoEmpresasTest extends TestCase
         app(AcessoEmpresas::class)->salvar($this->admin->id, 'somente', [$this->outra->id]);
     }
 
+    public function test_novo_administrador_pode_ser_criado_com_excecao_de_empresa_no_mesmo_formulario(): void
+    {
+        $this->actingAs($this->super);
+        OperadoraContext::set($this->a->empresa_operadora_id);
+
+        Livewire::test(GerenciadorUsuarios::class)
+            ->call('novoUsuario')
+            ->set('name', 'Administrador restrito')
+            ->set('email', 'admin.restrito@teste.com')
+            ->set('password', 'secret12')
+            ->call('selecionarNivel', 'admin')
+            ->call('setAbaUsuario', 'empresas')
+            ->set('modoAcesso', 'exceto')
+            ->set('empresasAcessoIds', [(string) $this->b->id])
+            ->call('salvarUsuario')
+            ->assertHasNoErrors()
+            ->assertSet('formAberto', false);
+
+        $usuario = User::doEscritorio()->where('email', 'admin.restrito@teste.com')->firstOrFail();
+        $this->assertSame('admin', $usuario->role);
+        $this->assertSame('exceto', $usuario->modoAcessoEmpresas());
+        $this->assertTrue(app(AcessoEmpresas::class)->acesso($usuario, $this->a->id));
+        $this->assertFalse(app(AcessoEmpresas::class)->acesso($usuario, $this->b->id));
+    }
+
+    public function test_edicao_de_dados_sem_alterar_acessos_preserva_versao_e_vinculos(): void
+    {
+        $this->actingAs($this->super);
+        OperadoraContext::set($this->a->empresa_operadora_id);
+        app(AcessoEmpresas::class)->salvar($this->admin->id, 'exceto', [$this->b->id]);
+        $versao = $this->admin->fresh()->versao_acesso_empresas;
+
+        Livewire::test(GerenciadorUsuarios::class)
+            ->call('editarUsuario', $this->admin->id)
+            ->set('name', 'Nome atualizado')
+            ->call('salvarUsuario')->assertHasNoErrors();
+
+        $usuario = $this->admin->fresh();
+        $this->assertSame('Nome atualizado', $usuario->name);
+        $this->assertSame($versao, $usuario->versao_acesso_empresas);
+        $this->assertFalse(app(AcessoEmpresas::class)->acesso($usuario, $this->b->id));
+    }
+
+    public function test_erro_de_acesso_de_outro_escritorio_reverte_criacao_do_usuario(): void
+    {
+        $this->actingAs($this->super);
+        OperadoraContext::set($this->a->empresa_operadora_id);
+
+        Livewire::test(GerenciadorUsuarios::class)
+            ->call('novoUsuario')
+            ->set('name', 'Usuário inválido')
+            ->set('email', 'usuario.invalido@teste.com')
+            ->set('password', 'secret12')
+            ->call('setAbaUsuario', 'empresas')
+            ->set('modoAcesso', 'somente')
+            ->set('empresasAcessoIds', [(string) $this->outra->id])
+            ->call('salvarUsuario')
+            ->assertHasErrors(['empresasAcessoIds'])
+            ->assertSet('formAberto', true)
+            ->assertSet('abaUsuario', 'empresas');
+
+        $this->assertDatabaseMissing('users', ['email' => 'usuario.invalido@teste.com']);
+    }
+
     public function test_os_dois_cadastros_alteram_a_mesma_politica(): void
     {
         $this->actingAs($this->super);
         OperadoraContext::set($this->a->empresa_operadora_id);
         Livewire::test(GerenciadorUsuarios::class)
-            ->call('abrirAcessosEmpresas', $this->admin->id)
+            ->call('editarUsuario', $this->admin->id)
+            ->call('setAbaUsuario', 'empresas')
+            ->assertViewHas('podeEditarAcesso', true)
             ->set('modoAcesso', 'somente')
             ->set('empresasAcessoIds', [(string) $this->a->id])
-            ->call('salvarAcessosEmpresas')->assertHasNoErrors();
+            ->call('salvarUsuario')->assertHasNoErrors()
+            ->assertSet('formAberto', false);
         $this->assertSame('somente', $this->admin->fresh()->modoAcessoEmpresas());
         $this->assertDatabaseHas('usuario_empresa_acessos', ['user_id' => $this->admin->id, 'empresa_id' => $this->a->id]);
 
