@@ -21,6 +21,9 @@ abstract class TestCase extends BaseTestCase
             $app['config']->set('database.connections.mysql.database', $this->resolveMysqlDatabaseName());
             $app['config']->set('database.connections.mysql.username', env('DB_USERNAME', 'root'));
             $app['config']->set('database.connections.mysql.password', env('DB_PASSWORD', ''));
+            $app['config']->set('queue.connections.database.connection', 'mysql');
+            $app['config']->set('queue.batching.database', 'mysql');
+            $app['config']->set('queue.failed.database', 'mysql');
         }
 
         return $app;
