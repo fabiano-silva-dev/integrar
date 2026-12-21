@@ -175,6 +175,16 @@ class TabelaIbptNfse
         return null;
     }
 
+    /** UF pelos 2 primeiros dígitos do código IBGE do município (cadastros sem UF). */
+    public static function ufPorIbge(?string $codigoMunicipio): ?string
+    {
+        $mapa = ['11' => 'RO', '12' => 'AC', '13' => 'AM', '14' => 'RR', '15' => 'PA', '16' => 'AP', '17' => 'TO', '21' => 'MA', '22' => 'PI',
+            '23' => 'CE', '24' => 'RN', '25' => 'PB', '26' => 'PE', '27' => 'AL', '28' => 'SE', '29' => 'BA', '31' => 'MG', '32' => 'ES',
+            '33' => 'RJ', '35' => 'SP', '41' => 'PR', '42' => 'SC', '43' => 'RS', '50' => 'MS', '51' => 'MT', '52' => 'GO', '53' => 'DF'];
+
+        return $mapa[substr(preg_replace('/\D/', '', (string) $codigoMunicipio), 0, 2)] ?? null;
+    }
+
     private function data(string $d): string
     {
         if (! preg_match('#^(\d{2})/(\d{2})/(\d{4})$#D', trim($d), $m) || ! checkdate((int) $m[2], (int) $m[1], (int) $m[3])) {

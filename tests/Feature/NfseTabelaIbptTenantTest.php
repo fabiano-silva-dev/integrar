@@ -80,4 +80,12 @@ class NfseTabelaIbptTenantTest extends TestCase
         $this->assertNull($svc->calcular('999999999', null, 'RS', '2026-12'), 'Erro HTTP não presume valor.');
         $this->assertNull($svc->calcular('101011000', null, null, '2026-12'), 'Sem UF não consulta.');
     }
+
+    public function test_uf_e_derivada_do_codigo_ibge_do_municipio(): void
+    {
+        $this->assertSame('RS', TabelaIbptNfse::ufPorIbge('4316907'));
+        $this->assertSame('SP', TabelaIbptNfse::ufPorIbge('3550308'));
+        $this->assertNull(TabelaIbptNfse::ufPorIbge(null));
+        $this->assertNull(TabelaIbptNfse::ufPorIbge('9999999'));
+    }
 }

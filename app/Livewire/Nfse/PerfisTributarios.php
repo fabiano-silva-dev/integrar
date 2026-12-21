@@ -323,11 +323,14 @@ class PerfisTributarios extends Component
         $servico = $this->servicoParaNbs();
         $mes = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $this->vigencia) ? $this->vigencia : now()->format('Y-m');
         $nbs = filled($this->nbsPendente) ? $this->nbsPendente : $servico->nbs;
-        $r = app(TabelaIbptNfse::class)->calcular($nbs, $servico->codigo_tributacao_nacional, $this->empresa()->uf, $mes);
+        $empresa = $this->empresa();
+        // Cadastros antigos podem não ter UF: deriva do município IBGE da empresa.
+        $uf = filled($empresa->uf) ? $empresa->uf : TabelaIbptNfse::ufPorIbge($empresa->codigo_municipio_ibge);
+        $r = app(TabelaIbptNfse::class)->calcular($nbs, $servico->codigo_tributacao_nacional, $uf, $mes);
         $this->resetValidation('percentuais_tributos');
         if (! $r) {
             $this->origemIbpt = null;
-            $this->addError('percentuais_tributos.pTotTribFed', 'O IBPT não retornou percentuais vigentes em '.$mes.' para este serviço (ou a consulta falhou). Informe manualmente.');
+            $this->addError('percentuais_tributos.pTotTribFed', 'O IBPT não retornou percentuais vigentes em '.$mes.' para este serviço'.($uf ? '' : ' (a empresa não tem UF nem município cadastrados)').'. Informe manualmente.');
             return;
         }
         foreach (['pTotTribFed', 'pTotTribEst', 'pTotTribMun'] as $campo) {
