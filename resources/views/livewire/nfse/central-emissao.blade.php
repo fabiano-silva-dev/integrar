@@ -37,8 +37,10 @@
                     @foreach ($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
                 </div>
             @endif
-            @if (in_array($aba, ['servicos','tomadores']) && !$formularioAberto)
-                <a href="{{ route('nfse.central', ['aba'=>'acervo']) }}" class="inline-block py-2 text-sm font-medium text-blue-700 underline">Ver sugestões e pendências do acervo de NFS-e</a>
+            @if ($aba === 'servicos' && !$formularioAberto)
+                <a href="{{ route('nfse.preparacao') }}" class="inline-block py-2 text-sm font-medium text-blue-700 underline">Revisar serviços sugeridos na preparação da empresa</a>
+            @elseif($aba === 'tomadores' && !$formularioAberto)
+                <a href="{{ route('nfse.central', ['aba'=>'acervo']) }}" class="inline-block py-2 text-sm font-medium text-blue-700 underline">Consultar tomadores do acervo de NFS-e</a>
             @endif
             @if ($aba === 'notas')
                 @include('livewire.nfse.partials.andamento-operacao', ['empresaProgresso'=>$empresa->id, 'alvos'=>'salvarNota,emitirNota', 'titulo'=>'Processando nota fiscal', 'inicial'=>'Conferindo as informações da nota', 'orientacao'=>'Aguarde a resposta do Portal Nacional. Não envie novamente enquanto a operação estiver em andamento.'])

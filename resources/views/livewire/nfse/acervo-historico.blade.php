@@ -1,4 +1,8 @@
 <div class="mt-5 space-y-4">
+    <div class="flex flex-wrap gap-3 items-center">
+        <a href="{{ route('nfse.preparacao') }}" class="rounded-md bg-blue-600 text-white px-4 py-2 text-sm font-semibold">Preparação da empresa</a>
+    </div>
+    @if(auth()->user()?->isSuperAdmin())
     @include('livewire.nfse.partials.onboarding-acervo')
     <div class="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
         @foreach (['total' => 'Notas únicas', 'xml' => 'XML conferidos', 'detalhes' => 'Detalhes parciais', 'pendentes' => 'A preparar', 'acesso' => 'Pendência de acesso', 'falhas' => 'Falhas'] as $campo => $titulo)
@@ -11,6 +15,7 @@
     <p class="text-sm text-gray-600">A conferência do XML verifica identidade e assinatura incorporada, não a cadeia de confiança nem a situação fiscal atual. O arquivo é reconferido no download.</p>
     @if ($situacaoAutomacao !== 'configurada')
         <p role="status" class="rounded-md bg-amber-50 p-3 text-sm text-amber-900">A automação de emitidas está {{ $situacaoAutomacao }}. O acervo permanece disponível; novas consultas automáticas aguardam a configuração ativa.</p>
+    @endif
     @endif
     <div class="flex flex-wrap gap-3 items-end">
         <label class="text-sm text-gray-700">Pesquisar<input type="search" wire:model.live.debounce.400ms="busca" maxlength="100" placeholder="Tomador, documento, número ou chave" class="block w-80 max-w-full rounded-lg border-gray-300 text-sm"></label>
@@ -40,7 +45,7 @@
                         </td>
                         <td class="px-3 py-2">
                             {{ ['xml_confirmado'=>'XML conferido', 'detalhes_portal'=>'Detalhes do portal (parciais)', 'pendente'=>'Aguardando fila', 'na_fila'=>'Na fila', 'executando'=>'Consultando', 'acesso_pendente'=>'Acesso ou detalhes não confirmados', 'falha'=>'Falha de consulta'][$nota->nfse_enriquecimento_status] ?? 'Não preparado' }}
-                            @if ($nota->nfse_enriquecimento_status === 'detalhes_portal')
+                            @if (auth()->user()?->isSuperAdmin() && $nota->nfse_enriquecimento_status === 'detalhes_portal')
                                 <p class="text-gray-600">{{ match($nota->nfse_enriquecimento_erro) {
                                     'SEM_CERTIFICADO_API' => 'Configure um certificado A1 autorizado para recuperar o XML.',
                                     'XML_AINDA_NAO_DISTRIBUIDO', 'XML_NAO_LOCALIZADO' => 'XML ainda não localizado nas APIs.',

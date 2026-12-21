@@ -163,9 +163,9 @@ class CadastrosAcervoNfse
         return $s + ['nome' => mb_substr($s['descricao'], 0, 100), 'codigo' => 'HIST-'.$nota->id];
     }
 
-    public function confirmar(Empresa $empresa, int $id, array $edicao): void
+    public function confirmar(Empresa $empresa, int $id, array $edicao): Servico
     {
-        DB::transaction(function () use ($empresa, $id, $edicao) {
+        return DB::transaction(function () use ($empresa, $id, $edicao) {
             $this->bloquear($empresa);
             $nota = $this->emitidas($empresa)->whereNull('nfse_servico_id')->whereNotNull('nfse_grupo')
                 ->lockForUpdate()->find($id);
@@ -189,6 +189,8 @@ class CadastrosAcervoNfse
                 ->whereNull('nfse_servico_id')->update(['nfse_servico_id' => $servico->id]);
             app(HistoricoNfse::class)->registrar($empresa, 'vincular_servico', 'nfse_servicos', $servico->id,
                 ['documento_fiscal_id' => $id, 'grupo' => $nota->nfse_grupo]);
+
+            return $servico;
         });
     }
 }

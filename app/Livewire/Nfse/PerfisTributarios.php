@@ -16,6 +16,8 @@ use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Services\Nfse\PerfisTributariosNfse;
 use App\Services\Nfse\PreparacaoNfse;
+use App\Services\Nfse\SituacaoOnboardingFiscalNfse;
+use App\Services\Nfse\SugestaoFiscalOnboardingNfse;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Locked;
@@ -42,6 +44,15 @@ class PerfisTributarios extends Component
 
     #[Locked]
     public ?string $revisaoOriginal = null;
+
+    #[Locked]
+    public bool $modoOnboarding = false;
+
+    #[Locked]
+    public bool $sugestaoConsultada = false;
+
+    #[Locked]
+    public array $sugestaoHistorico = [];
 
     public string $servicoId = '';
     public string $vigencia = '';
@@ -81,12 +92,19 @@ class PerfisTributarios extends Component
         'fundamento' => '',
     ];
 
-    public function mount(?int $servicoFixoId = null, ?int $empresaEsperadaId = null): void
+    public function mount(?int $servicoFixoId = null, ?int $empresaEsperadaId = null, bool $modoOnboarding = false): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
         $this->vigencia = now()->format('Y-m');
         if ($id = session('empresa_selecionada_id')) {
             $this->empresaId = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id)->id;
+        }
+        $this->modoOnboarding = $modoOnboarding;
+        if ($modoOnboarding) {
+            abort_unless($empresaEsperadaId && $this->empresaId === $empresaEsperadaId, 403);
+            if ($servicoFixoId !== null) {
+                abort_unless(app(SituacaoOnboardingFiscalNfse::class)->perfilPronto($this->empresa()), 422);
+            }
         }
         if ($servicoFixoId !== null) {
             abort_unless($empresaEsperadaId && $this->empresaId === $empresaEsperadaId, 403);
@@ -96,7 +114,44 @@ class PerfisTributarios extends Component
             if (Servico::daEmpresa($this->empresa())->whereKey($this->servicoFixoId)->where('ativo', true)->exists()) {
                 $this->abrirConfiguracaoAtual();
             }
+        } elseif ($modoOnboarding) {
+            $this->abrirConfiguracaoAtual();
         }
+    }
+
+    public function sugerirHistorico(): void
+    {
+        $empresa = $this->empresa();
+        abort_unless($this->modoOnboarding && $this->formularioAberto, 422);
+        $primeira = ! $this->sugestaoConsultada;
+        $this->sugestaoConsultada = true;
+        $resultado = app(SugestaoFiscalOnboardingNfse::class)->perfil($empresa, $this->servicoFixoId);
+        $this->sugestaoHistorico = $resultado;
+        // Preservar edição de perfil existente e campos já informados; valores sugeridos
+        // podem ser adotados explicitamente pelo responsável antes de gravar.
+        if ($primeira && $this->perfilEditandoId === null) {
+            $this->aplicarSugestao(false);
+        }
+    }
+
+    public function aplicarSugestao(bool $substituir = true): void
+    {
+        $this->empresa();
+        abort_unless($this->modoOnboarding && $this->formularioAberto, 422);
+        foreach ($this->sugestaoHistorico['campos'] ?? [] as $campo => $valor) {
+            if ($substituir || blank(data_get($this->form, $campo)) || data_get($this->form, $campo) === 'indefinido') {
+                data_set($this->form, $campo, $valor);
+            }
+        }
+        if ($this->servicoFixoId === null && $this->form['regime'] !== 'simples_nacional') {
+            $this->form['regApTribSN'] = null;
+        }
+        if ($this->servicoFixoId === null && $this->form['regime_especial'] !== 'sim') {
+            $this->form['regime_especial_codigo'] = null;
+        }
+        $this->versaoRevisada = $this->versaoCatalogo();
+        $this->versaoIndopRevisada = $this->versaoIndicador();
+        $this->confirmado = false;
     }
 
     public function abrirConfiguracaoAtual(): void
@@ -358,6 +413,7 @@ class PerfisTributarios extends Component
         $empresa = $this->empresa();
         $perfil = PerfilTributario::daEmpresa($empresa)
             ->when($this->servicoFixoId !== null, fn ($q) => $q->where('servico_id', $this->servicoFixoId))
+            ->when($this->modoOnboarding && $this->servicoFixoId === null, fn ($q) => $q->whereNull('servico_id')->where('escopo', 'empresa'))
             ->findOrFail($id);
         abort_unless($perfil->vigencia->format('Y-m') === now()->format('Y-m'), 422, 'Somente o perfil do mês atual pode ser editado.');
         if ($perfil->servico_id !== null) {
@@ -382,6 +438,7 @@ class PerfisTributarios extends Component
         $empresa = $this->empresa();
         $perfil = PerfilTributario::daEmpresa($empresa)
             ->when($this->servicoFixoId !== null, fn ($q) => $q->where('servico_id', $this->servicoFixoId))
+            ->when($this->modoOnboarding && $this->servicoFixoId === null, fn ($q) => $q->whereNull('servico_id')->where('escopo', 'empresa'))
             ->findOrFail($id);
         $this->iniciarNovoPerfil();
         $this->form = array_replace($this->form, array_intersect_key($perfil->dados, $this->form));
@@ -414,6 +471,13 @@ class PerfisTributarios extends Component
         abort_unless($this->formularioAberto, 422);
         abort_unless($this->servicoFixoId === null || $this->servicoId === (string) $this->servicoFixoId, 403);
         $this->resetValidation();
+        if ($this->modoOnboarding) {
+            abort_unless($this->vigencia === now()->format('Y-m') && $this->servicoId === ($this->servicoFixoId === null ? '' : (string) $this->servicoFixoId), 422);
+            if ($this->servicoFixoId === null && ! in_array($this->form['regime_especial'] ?? null, ['sim', 'nao'], true)) {
+                $this->addError('regime_especial', 'Confirme se a empresa possui regime especial.');
+                return;
+            }
+        }
         $this->validate(['servicoId' => 'nullable|integer|min:1']);
         if ($this->alterandoNbs && blank($this->nbsPendente)) {
             $this->addError('nbs', 'Selecione a NBS ou cancele sua alteração antes de salvar.');
@@ -436,9 +500,29 @@ class PerfisTributarios extends Component
                     || Nota::daEmpresa($empresa)->whereIn('portal->estado', ['salvando', 'emitindo'])->exists()) {
                     throw ValidationException::withMessages(['perfil_tributario' => 'Há notas em processamento. Aguarde a conclusão antes de alterar a tributação.']);
                 }
+                if ($this->modoOnboarding && $servicoId !== null) {
+                    abort_unless(app(SituacaoOnboardingFiscalNfse::class)->perfilPronto($empresa), 422, 'Confirme primeiro o perfil da empresa.');
+                }
+                // Não remover regras de serviço previamente declaradas ao confirmar o prestador.
+                if ($this->modoOnboarding && $servicoId === null) {
+                    $geral = app(SituacaoOnboardingFiscalNfse::class)->perfilEmpresa($empresa);
+                    if (isset($geral?->dados['iss']) && ! $this->padraoServicos) {
+                        throw ValidationException::withMessages(['perfil_tributario' => 'Preserve as regras padrão existentes da empresa.']);
+                    }
+                }
                 $perfil = app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $servicoId, $this->vigencia, $dados,
                     $this->versaoRevisada, $this->versaoIndopRevisada, true, $servicoId === null && ! $this->padraoServicos,
                     $this->perfilEditandoId, $this->revisaoOriginal);
+                if ($this->modoOnboarding && $servicoId === null) {
+                    $cfg = Configuracao::daEmpresa($empresa)->first();
+                    if ($cfg?->regime_tributario !== $perfil->dados['regime']) {
+                        app(PreparacaoNfse::class)->salvarConfiguracao($empresa->id, [
+                            'regime_tributario' => $perfil->dados['regime'],
+                            'habilitado_preparo' => (bool) $cfg?->habilitado_preparo,
+                            'serie_dps' => $cfg?->serie_dps,
+                        ]);
+                    }
+                }
                 if ($servicoId !== null && filled($this->nbsPendente)) {
                     app(PreparacaoNfse::class)->salvarNbsServico($empresa->id, $servicoId, $this->nbsPendente, $this->nbsAnterior);
                 }
@@ -451,14 +535,23 @@ class PerfisTributarios extends Component
         }
         $mesSalvo = $perfil->vigencia->format('m/Y');
         $idSalvo = $perfil->id;
-        if ($this->servicoFixoId !== null && $perfil->vigencia->format('Y-m') === now()->format('Y-m')) {
+        if (($this->servicoFixoId !== null || $this->modoOnboarding) && $perfil->vigencia->format('Y-m') === now()->format('Y-m')) {
             $this->editarPerfil($idSalvo);
         } else {
             $this->voltarListagem();
         }
+        if ($this->modoOnboarding && $this->servicoFixoId !== null
+            && ! app(SituacaoOnboardingFiscalNfse::class)->regrasDefinidas($perfil->dados)) {
+            session()->flash('nfse_perfil_mensagem', 'Tributação salva. Ainda existem regras a confirmar; revise as opções indefinidas e, quando exigidos, os códigos vigentes de IBS/CBS.');
+            $this->dispatch('nfse-perfil-onboarding-salvo');
+            return;
+        }
         $this->resetPage($this->servicoFixoId === null ? 'page' : 'perfisServicoPage');
         session()->flash('nfse_perfil_mensagem', ($editando ? 'Perfil do mês atualizado com sucesso' : 'Tributação salva com sucesso')
             .' — registro #'.$idSalvo.' · vigência '.$mesSalvo.'. Atualize os dados das notas pendentes antes da emissão.');
+        if ($this->modoOnboarding) {
+            $this->dispatch('nfse-perfil-onboarding-salvo');
+        }
     }
 
     public function confirmarRevisao(): void

@@ -13,12 +13,16 @@
                 <div class="max-h-96 divide-y divide-gray-100 overflow-y-auto">
                     @foreach($onboardings as $o)
                         <div wire:key="onboarding-{{ $o->empresa_id }}-{{ $o->fim }}" class="p-3 text-sm {{ !$o->lida_em ? 'bg-blue-50' : '' }}">
+                            @if(auth()->user()?->isSuperAdmin())
                             <p class="font-medium text-gray-900">Processamento histórico finalizado · {{ $o->razao_social ?: $o->nome }}</p>
                             <p class="text-xs text-gray-500">{{ \Illuminate\Support\Carbon::parse($o->inicio)->format('d/m/Y') }} a {{ \Illuminate\Support\Carbon::parse($o->fim)->format('d/m/Y') }}</p>
                             <p class="mt-2">{{ $o->notas }} notas · {{ $o->xmls }} XMLs conferidos · {{ $o->tomadores }} tomadores vinculados</p>
                             <p class="mt-1 text-amber-800">{{ $o->servicos }} sugestões de serviços e {{ $o->pendencias }} notas com pendências identificadas.</p>
-                            <p class="text-xs text-gray-500">Confira as sugestões tributárias e demais pendências antes da emissão.</p>
-                            <a class="mt-2 inline-block rounded-lg bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700" href="{{ route('trocar-empresa', ['id'=>$o->empresa_id, 'redirect'=>route('nfse.central',['aba'=>'acervo'])]) }}">Revisar acervo</a>
+                            @else
+                            <p class="font-medium text-gray-900">Revise a preparação fiscal · {{ $o->razao_social ?: $o->nome }}</p>
+                            @endif
+                            <p class="text-xs text-gray-500">Confira o perfil tributário e os serviços antes da emissão.</p>
+                            <a class="mt-2 inline-block rounded-lg bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700" href="{{ route('trocar-empresa', ['id'=>$o->empresa_id, 'redirect'=>route('nfse.preparacao')]) }}">Preparar empresa</a>
                         </div>
                     @endforeach
                     @forelse($exportacoes as $e)

@@ -1,5 +1,6 @@
-<div class="{{ $servicoFixoId !== null ? 'mt-4' : 'max-w-7xl mx-auto p-6' }}">
-    <div class="{{ $servicoFixoId !== null ? '' : 'bg-white rounded-lg shadow-md p-6' }}">
+<div @if($modoOnboarding && !$sugestaoConsultada) wire:init="sugerirHistorico" @endif class="{{ $modoOnboarding || $servicoFixoId !== null ? 'mt-4' : 'max-w-7xl mx-auto p-6' }}">
+    <div class="{{ $modoOnboarding || $servicoFixoId !== null ? '' : 'bg-white rounded-lg shadow-md p-6' }}">
+        @unless($modoOnboarding)
         <div class="flex flex-wrap justify-between gap-3">
             <h1 class="text-2xl font-bold">{{ $servicoFixoId !== null ? 'Tributação do serviço' : 'Perfis tributários de NFS-e' }}</h1>
             @if($servicoFixoId === null && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())<a href="{{ route('nfse.homologacao') }}" class="text-blue-600">Homologação</a>@endif
@@ -11,17 +12,47 @@
             <p class="mt-2 text-gray-600">Cadastre primeiro o perfil da empresa (regime e apuração). Depois, cadastre as regras por serviço. A emissão pelo portal combina os dados vigentes do prestador e do serviço; sem regra específica utiliza os padrões declarados no perfil geral.</p>
         @endif
         <p class="mt-3 bg-amber-50 border border-amber-300 rounded-md p-3 text-sm text-amber-900">Informe as regras fiscais aplicáveis. O sistema utiliza estas informações na preparação das notas; a autorização depende do Portal Nacional.</p>
+        @endunless
         @if(session('nfse_perfil_mensagem') && ! $errors->any())<p role="status" class="mt-3">{{ session('nfse_perfil_mensagem') }}</p>@endif
         @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
         @if(!$empresa)
             <p class="mt-4">Selecione o prestador no cabeçalho.</p>
         @else
-            <p class="mt-4"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}</p>
+            @unless($modoOnboarding)<p class="mt-4"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}</p>@endunless
             @if($formularioAberto)
             <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
-                <h2 class="font-bold text-xl">{{ $servicoFixoId !== null ? 'Configuração tributária do serviço' : ($perfilEditandoId ? 'Editar perfil do mês' : 'Nova versão tributária') }}</h2>
-                <button type="button" wire:click="voltarListagem" wire:confirm="Sair da configuração? Alterações não salvas serão perdidas." class="text-blue-700">{{ $servicoFixoId !== null ? 'Histórico de alterações e vigências' : 'Voltar à listagem' }}</button>
+                <h2 class="font-bold text-xl">{{ $modoOnboarding ? ($servicoFixoId === null ? 'Confirme o perfil tributário' : 'Confirme a tributação do serviço') : ($servicoFixoId !== null ? 'Configuração tributária do serviço' : ($perfilEditandoId ? 'Editar perfil do mês' : 'Nova versão tributária')) }}</h2>
+                @unless($modoOnboarding)<button type="button" wire:click="voltarListagem" wire:confirm="Sair da configuração? Alterações não salvas serão perdidas." class="text-blue-700">{{ $servicoFixoId !== null ? 'Histórico de alterações e vigências' : 'Voltar à listagem' }}</button>@endunless
             </div>
+            @if($modoOnboarding)
+                <div class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm space-y-2">
+                    <p wire:loading wire:target="sugerirHistorico">Analisando as notas disponíveis…</p>
+                    @if($sugestaoConsultada)
+                        @if(($sugestaoHistorico['amostra'] ?? 0) > 0)
+                            <p><strong>{{ ($sugestaoHistorico['origem'] ?? '') === 'ia' ? 'Sugestão assistida por IA' : 'Sugestão pelo histórico (sem retorno da IA)' }}</strong> · {{ $sugestaoHistorico['amostra'] }} notas conferidas analisadas.</p>
+                            <p>Confira a sugestão. Informações ausentes ou divergentes precisam ser definidas pelo responsável fiscal.</p>
+                            @if($sugestaoHistorico['campos'] ?? [])
+                                @php
+                                    $rotulosSugestao = ['regime'=>'Regime tributário','regApTribSN'=>'Apuração do Simples','regime_especial'=>'Regime especial','regime_especial_codigo'=>'Código do regime especial','municipio_prestacao'=>'Município IBGE','iss'=>'Tributação ISS','iss_retido'=>'Retenção ISS','aliquota_iss'=>'Alíquota ISS','pis_cofins_situacao'=>'CST PIS/COFINS','aliquota_pis'=>'Alíquota PIS','aliquota_cofins'=>'Alíquota COFINS','ibscbs'=>'IBS/CBS','cst'=>'CST IBS/CBS','cclass_trib'=>'Classificação tributária','ind_op'=>'Indicador da operação','percentuais_tributos.pTotTribFed'=>'Percentual federal','percentuais_tributos.pTotTribEst'=>'Percentual estadual','percentuais_tributos.pTotTribMun'=>'Percentual municipal'];
+                                    $valoresSugestao = ['normal'=>'Regime normal','mei'=>'MEI','simples_nacional'=>'Simples Nacional','nao'=>'Não','sim'=>'Sim','tributado'=>'Tributado','imune'=>'Imune','nao_incidente'=>'Não incidente','exportacao'=>'Exportação','tomador'=>'Tomador','intermediario'=>'Intermediário','exigido'=>'Exigido'];
+                                @endphp
+                                @foreach($sugestaoHistorico['campos'] as $campo=>$valor)
+                                    @if((string)data_get($form, $campo) !== $valor)
+                                        <p>{{ $rotulosSugestao[$campo] ?? ('Retenção '.strtoupper(str_replace('retencoes.', '', $campo))) }}: {{ $valoresSugestao[$valor] ?? $valor }}</p>
+                                    @endif
+                                @endforeach
+                                <button type="button" wire:click="aplicarSugestao" wire:confirm="Substituir os campos sugeridos pelos valores observados no histórico?" class="text-blue-700 underline">Aplicar valores sugeridos</button>
+                            @else
+                                <p>Não há dados consistentes suficientes para preencher automaticamente.</p>
+                            @endif
+                        @else
+                            <p>Nenhuma nota conferida disponível para esta sugestão. Você já pode configurar manualmente ou aguardar a recuperação do acervo.</p>
+                        @endif
+                    @endif
+                    <button type="button" wire:click="sugerirHistorico" wire:loading.attr="disabled" class="text-blue-700 underline">Atualizar sugestão</button>
+                </div>
+                @if($servicoFixoId === null)<p class="text-sm text-gray-600">Ao confirmar, o regime será atualizado também nas configurações fiscais da empresa, sem alterar a habilitação de emissão.</p>@endif
+            @endif
             @if($servicoId !== '')
                 <div class="border border-gray-200 rounded-md p-3 text-sm space-y-2">
                     @if($perfilServicoVigente)
@@ -44,12 +75,12 @@
             @endif
             <form wire:submit="salvar" novalidate class="mt-4 space-y-5">
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    @if($servicoFixoId === null)
+                    @if($servicoFixoId === null && !$modoOnboarding)
                         <label class="text-sm">Aplicação<select wire:model.live="servicoId" @disabled($perfilEditandoId !== null) class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>
-                    @else
+                    @elseif($servicoFixoId !== null)
                         <label class="text-sm">Serviço<input type="text" readonly value="{{ $servicoFixo?->nome }}" class="block w-full rounded-md border-gray-300 bg-gray-50"></label>
                     @endif
-                    <label class="text-sm">Vigência a partir de<input type="month" wire:model.live="vigencia" required @disabled($perfilEditandoId !== null) class="block w-full rounded-md border-gray-300"></label>
+                    <label class="text-sm">Vigência a partir de<input type="month" wire:model.live="vigencia" required @disabled($perfilEditandoId !== null || $modoOnboarding) class="block w-full rounded-md border-gray-300"></label>
                     @if($servicoId === '')
                     <label class="text-sm">Regime tributário<select wire:model.live="form.regime" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option><option value="mei">MEI</option><option value="simples_nacional">Simples Nacional</option><option value="normal">Regime normal</option></select>@error('regime')<span class="text-red-700">{{ $message }}</span>@enderror</label>
                     @if($form['regime']==='simples_nacional')<label class="text-sm md:col-span-3">Regime de apuração no Simples Nacional<select wire:model="form.regApTribSN" required class="block w-full rounded-md border-gray-300"><option value="">Selecione</option>@foreach(\App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $codigo }} — {{ $rotulo }}</option>@endforeach</select>@error('regApTribSN')<span class="text-red-700">{{ $message }}</span>@enderror</label>@endif
@@ -64,7 +95,7 @@
                         @endif
                     @endif
 
-                @if($servicoId === '')
+                @if($servicoId === '' && !$modoOnboarding)
                     <label class="block text-sm"><input type="checkbox" wire:model.live="padraoServicos"> Também cadastrar regras padrão para os serviços sem perfil específico</label>
                 @endif
                 @if($servicoId !== '' || $padraoServicos)
@@ -177,8 +208,8 @@
                 @endif
                 <p class="text-sm text-gray-600">Ao salvar, você confirma os dados e a vigência informada. As alterações são registradas no histórico e não modificam notas já emitidas.</p>
                 <div class="flex flex-wrap gap-2">
-                    <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">Salvar tributação</button>
-                    <button type="button" wire:click="{{ $servicoFixoId !== null ? 'abrirConfiguracaoAtual' : 'voltarListagem' }}" wire:confirm="Descartar alterações não salvas?" class="bg-gray-50 px-4 py-2 rounded-md">Cancelar</button>
+                    <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-md">{{ $modoOnboarding ? ($servicoFixoId === null ? 'Confirmar perfil e continuar' : 'Confirmar tributação') : 'Salvar tributação' }}</button>
+                    @unless($modoOnboarding)<button type="button" wire:click="{{ $servicoFixoId !== null ? 'abrirConfiguracaoAtual' : 'voltarListagem' }}" wire:confirm="Descartar alterações não salvas?" class="bg-gray-50 px-4 py-2 rounded-md">Cancelar</button>@endunless
                 </div>
             </form>
             @if(session('nfse_perfil_mensagem') && ! $errors->any())<p role="status" class="text-green-700 mt-3">{{ session('nfse_perfil_mensagem') }}</p>@endif

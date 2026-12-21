@@ -58,6 +58,12 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         Queue::fake();
     }
 
+    private function administradorPlataforma(): void
+    {
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'super_admin', 'ativo' => true]));
+        session(['operadora_context_id' => $this->empresa->empresa_operadora_id, 'empresa_selecionada_id' => $this->empresa->id]);
+    }
+
     private function salvarSenha(?Empresa $empresa = null): void
     {
         $empresa ??= $this->empresa;
@@ -266,6 +272,12 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
 
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
             ->assertSee('Preparação da empresa')
+            ->assertDontSee($andamento['titulo'])
+            ->assertDontSee('Diagnóstico das automações')
+            ->call('continuarProcessamento')->assertForbidden();
+        $this->administradorPlataforma();
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('Preparação da empresa')
             ->assertSee($andamento['titulo']);
     }
 
@@ -321,7 +333,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame(1, $resumo['contextos']);
         $this->assertSame(1, $resumo['conflitos']);
         $this->assertSame(0, $resumo['regras_registradas']);
-        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->administradorPlataforma();
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
             ->call('alternarResumoTributario')->assertSee('Contextos divergentes')->assertSee('Retido pelo intermediário');
     }
@@ -501,7 +513,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->salvarSenha();
         $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
         $nota = $this->notaPendente();
-        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->administradorPlataforma();
         $tela = Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
             ->assertSee('Continuar processamento')->assertSee('1 aguardando envio')
             ->call('continuarProcessamento')->assertHasNoErrors()->assertSee('Primeiro XML encaminhado')
@@ -517,7 +529,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->janelas()->update(['status' => 'sucesso', 'finalizada_em' => now()]);
         $nota = $this->notaPendente();
         $nota->update(['nfse_enriquecimento_status' => 'detalhes_portal']);
-        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->administradorPlataforma();
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
             ->assertSee('Histórico consultado, XMLs ainda pendentes')
             ->assertSee('Tentar recuperar XMLs pendentes');
@@ -665,7 +677,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->salvarSenha();
         $nota = $this->analisarXml();
         $outra = $this->analisarXml();
-        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->administradorPlataforma();
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
             ->assertSee('Preparação da empresa')->assertSee('Consultoria')
             ->call('abrirDetalhes', $nota->id)->assertSee('Retido pelo tomador')
@@ -675,6 +687,59 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame($nota->nfse_servico_id, $outra->refresh()->nfse_servico_id);
         $this->assertSame(1, Servico::daEmpresa($this->empresa)->count());
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id + 1])->assertForbidden();
+    }
+
+    public function test_sugestao_fiscal_ia_usa_somente_evidencias_do_servico_confirmado(): void
+    {
+        $this->salvarSenha();
+        $nota = $this->analisarXml();
+        $servico = app(CadastrosAcervoNfse::class)->confirmar($this->empresa, $nota->id, []);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
+            ->shouldReceive('credenciais')->with((int) $this->empresa->empresa_operadora_id)->andReturn(['gemini' => 'teste']);
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        \Illuminate\Support\Facades\Http::fake([
+            'https://generativelanguage.googleapis.com/*' => \Illuminate\Support\Facades\Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode([
+                    'campos' => ['iss' => 'tributado', 'iss_retido' => 'nao', 'retencoes.inss' => 'nao'],
+                ])]]]]],
+            ]),
+        ]);
+        $resultado = app(\App\Services\Nfse\SugestaoFiscalOnboardingNfse::class)->perfil($this->empresa, $servico->id);
+        $this->assertSame('ia', $resultado['origem']);
+        $this->assertSame(1, $resultado['amostra']);
+        $this->assertSame(['iss' => 'tributado'], $resultado['campos']);
+        \Illuminate\Support\Facades\Http::assertSent(function ($r) {
+            $corpo = $r->body();
+            return str_contains($corpo, 'tributado') && ! str_contains($corpo, '52998224725')
+                && ! str_contains($corpo, '11222333000181') && ! str_contains($corpo, 'Cliente teste')
+                && ! str_contains($corpo, 'Consultoria');
+        });
+    }
+
+    public function test_preparacao_fiscal_exige_perfil_antes_de_confirmar_servicos(): void
+    {
+        $this->salvarSenha();
+        $nota = $this->analisarXml();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
+            ->shouldReceive('credenciais')->andReturn([]);
+        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)
+            ->assertSee('Perfil tributário da empresa')
+            ->assertDontSee('Serviços encontrados nas notas')
+            ->call('abrirServico', $nota->id)->assertStatus(422);
+        Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
+            ->set('form.regime', 'normal')
+            ->set('form.regime_especial', 'nao')
+            ->call('salvar')->assertHasNoErrors()
+            ->assertDispatched('nfse-perfil-onboarding-salvo');
+        $this->assertTrue(app(\App\Services\Nfse\SituacaoOnboardingFiscalNfse::class)->perfilPronto($this->empresa));
+        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)
+            ->assertSee('Serviços encontrados nas notas')
+            ->call('abrirServico', $nota->id)
+            ->call('confirmarServico')->assertHasNoErrors();
+        $this->assertNotNull($nota->refresh()->nfse_servico_id);
+        $this->assertCount(1, app(\App\Services\Nfse\SituacaoOnboardingFiscalNfse::class)->servicosPendentes($this->empresa));
     }
 
     public function test_retencao_exige_confirmacao_respeita_vigencia_e_heranca(): void

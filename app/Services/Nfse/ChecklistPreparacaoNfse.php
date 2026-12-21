@@ -61,7 +61,7 @@ class ChecklistPreparacaoNfse
         return [$rotulo, $pendencias === [], $url, $pendencias];
     }
 
-    private function pendenciasPerfil(?PerfilTributario $perfil, ?Configuracao $cfg): array
+    public function pendenciasPerfil(?PerfilTributario $perfil, ?Configuracao $cfg): array
     {
         if (! $perfil) {
             return ['Cadastre o perfil tributário vigente na competência.'];

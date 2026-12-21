@@ -36,6 +36,7 @@ class AcervoHistorico extends Component
 
     public function alternarResumoTributario(): void
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
         app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
         $this->exibirResumoTributario = ! $this->exibirResumoTributario;
     }
@@ -108,6 +109,7 @@ class AcervoHistorico extends Component
 
     public function editarSugestao(int $id): void
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
         $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
         $cadastros = app(CadastrosAcervoNfse::class);
         $nota = $cadastros->emitidas($empresa)->whereNotNull('nfse_grupo')->whereNull('nfse_servico_id')->findOrFail($id);
@@ -116,6 +118,7 @@ class AcervoHistorico extends Component
 
     public function confirmarServicos(): void
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
         $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
         $ids = $this->validate(['selecionados' => 'required|array|min:1|max:10', 'selecionados.*' => 'integer|distinct',
             'ajustes.*' => 'array', 'ajustes.*.*' => 'nullable|string|max:2000'])['selecionados'];
@@ -138,6 +141,7 @@ class AcervoHistorico extends Component
 
     public function analisarAnteriores(): void
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
         $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($this->empresaId);
         abort_unless(app(OnboardingAutomacaoNfse::class)->situacao($empresa) === 'configurada', 422);
         $quantidade = app(CadastrosAcervoNfse::class)->emitidas($empresa)->whereNull('nfse_cadastro')
@@ -148,6 +152,7 @@ class AcervoHistorico extends Component
 
     public function continuarProcessamento(): void
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
         $acervo = app(AcervoHistoricoNfse::class);
         $empresa = $acervo->empresaSelecionada($this->empresaId);
         $andamento = app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa);
@@ -183,6 +188,7 @@ class AcervoHistorico extends Component
 
     public function retomar(): void
     {
+        abort_unless(auth()->user()?->isSuperAdmin(), 403);
         $acervo = app(AcervoHistoricoNfse::class);
         $empresa = $acervo->empresaSelecionada($this->empresaId);
         abort_unless(app(OnboardingAutomacaoNfse::class)->situacao($empresa) === 'configurada', 422);
@@ -228,9 +234,13 @@ class AcervoHistorico extends Component
             ->where('status', 'emitida')->get(['id', 'portal', 'competencia'])->keyBy(fn ($n) => data_get($n->portal, 'chave'));
 
         $cadastros = app(CadastrosAcervoNfse::class);
-        $janelas = $this->periodos($empresa)->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim']);
-        $grupos = $cadastros->grupos($empresa)->paginate(10, ['*'], 'grupos');
-        $origens = $cadastros->emitidas($empresa)->whereIn('id', $grupos->pluck('origem'))->get()->keyBy('id');
+        $tecnico = auth()->user()?->isSuperAdmin();
+        $janelas = $grupos = $origens = collect();
+        if ($tecnico) {
+            $janelas = $this->periodos($empresa)->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim']);
+            $grupos = $cadastros->grupos($empresa)->paginate(10, ['*'], 'grupos');
+            $origens = $cadastros->emitidas($empresa)->whereIn('id', $grupos->pluck('origem'))->get()->keyBy('id');
+        }
         $contagens = $cadastros->emitidas($empresa)->selectRaw('nfse_cadastro, count(*) as total')
             ->groupBy('nfse_cadastro')->pluck('total', 'nfse_cadastro');
         $revisar = $contagens->only(['revisar', 'divergente', 'incompleto', 'inativo', 'ambiguo'])->sum();
@@ -242,13 +252,13 @@ class AcervoHistorico extends Component
         return view('livewire.nfse.acervo-historico', compact('janelas', 'grupos', 'origens', 'revisar', 'vinculos', 'contagens') + [
             'notas' => $notas,
             'resumo' => $acervo->resumo($empresa),
-            'andamento' => app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa),
+            'andamento' => $tecnico ? app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa) : null,
             'situacaoAutomacao' => app(\App\Services\Nfse\OnboardingAutomacaoNfse::class)->situacao($empresa),
             'centrais' => $centrais,
             'detalhe' => $detalhe,
             'padroes' => $detalhe && $cadastros->emitidas($empresa)->whereKey($detalhe->id)->exists()
                 ? app(RetencaoAcervoNfse::class)->historico($empresa, $detalhe) : [],
-            'resumoTributario' => $this->exibirResumoTributario ? app(RetencaoAcervoNfse::class)->resumoHistorico($empresa) : null,
+            'resumoTributario' => $tecnico && $this->exibirResumoTributario ? app(RetencaoAcervoNfse::class)->resumoHistorico($empresa) : null,
             'podeDefinir' => app(PreparacaoNfse::class)->podeGerenciarPerfis(),
         ]);
     }

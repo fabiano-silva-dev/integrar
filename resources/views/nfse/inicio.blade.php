@@ -49,7 +49,10 @@
                 @endforeach
             </div>
             <section class="bg-white rounded-xl border p-5 mt-5">
-                <h2 class="font-bold text-lg">Preparação da empresa emissora</h2>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <h2 class="font-bold text-lg">Preparação da empresa emissora</h2>
+                    <a href="{{ route('nfse.preparacao') }}" class="bg-blue-600 rounded-md px-4 py-2 text-white text-sm font-semibold">Preparar perfil e serviços</a>
+                </div>
                 @php($totalConcluidas = collect($inicioNfse['etapas'])->filter(fn ($etapa) => $etapa[1])->count())
                 <p class="text-sm text-gray-600 mt-2">{{ $totalConcluidas }} de {{ count($inicioNfse['etapas']) }} etapas concluídas · competência {{ $mes }}</p>
                 <ol class="mt-3 space-y-2">

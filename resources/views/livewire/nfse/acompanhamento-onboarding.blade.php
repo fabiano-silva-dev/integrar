@@ -1,5 +1,7 @@
 <div @if($andamento['acompanhar']) wire:poll.visible.15s @endif>
-    @if($andamento['acompanhar'])
+    @if(!auth()->user()?->isSuperAdmin())
+        <a href="{{ route('nfse.preparacao') }}" class="inline-block mt-2 rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white hover:bg-blue-700 text-sm">Preparação da empresa</a>
+    @elseif($andamento['acompanhar'])
         @php($alerta = in_array($andamento['estado'], ['simulacao','pausada','indisponivel','falha','parcial','procuracao_expirada','certificado_indisponivel','sem_acesso','pendente'], true))
         <div role="status" class="rounded-lg border p-3 text-sm {{ $alerta ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-blue-200 bg-blue-50 text-blue-800' }}">
             <p class="font-semibold">{{ $andamento['titulo'] }}</p>

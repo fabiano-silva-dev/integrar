@@ -22,6 +22,7 @@
     ];
     if ($podeConfigurarNfse && $empresaNfse) {
         $itensNfse['Configurações'] = [
+            ['Preparação da empresa', route('nfse.preparacao'), request()->routeIs('nfse.preparacao')],
             ['Configurações fiscais', route('nfse.empresas', ['empresa' => $empresaNfse->id, 'aba' => 'nfse']), request()->routeIs('nfse.empresas') && $abaNfse === 'nfse'],
             ['Perfis tributários', route('nfse.perfis-tributarios'), request()->routeIs('nfse.perfis-tributarios')],
             ['Certificados e acessos', route('nfse.acessos'), request()->routeIs('nfse.acessos')],
