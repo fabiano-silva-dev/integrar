@@ -45,7 +45,7 @@ class Painel extends Component
         abort_unless(in_array($aba, ['notas', 'importar', 'conferencia', 'recorrencias'], true), 422);
         abort_unless(in_array($situacao, ['rascunho', 'em_lote'], true), 422);
         $preparo = app(PreparacaoNfse::class);
-        $empresa = $preparo->empresa($id);
+        $empresa = $preparo->empresaEmissora($id);
         abort_unless(EmpresasOperadora::query()->whereKey(OperadoraContext::requireId())->where('ativo', true)->exists(), 403);
         $this->validate(['mes' => ['required', 'date_format:Y-m', 'regex:/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D']]);
         session(['empresa_selecionada_id' => $empresa->id]);

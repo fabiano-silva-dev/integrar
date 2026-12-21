@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToOperadora;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -43,6 +44,15 @@ class Empresa extends Model
     protected $casts = [
         'ativo' => 'boolean',
     ];
+
+    public function scopeEmissorasNfse(Builder $query): Builder
+    {
+        return $query->where('empresas.ativo', true)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('nfse_configuracoes')
+                ->whereColumn('nfse_configuracoes.empresa_id', 'empresas.id')
+                ->whereColumn('nfse_configuracoes.empresa_operadora_id', 'empresas.empresa_operadora_id')
+                ->where('nfse_configuracoes.habilitado_preparo', true));
+    }
 
     public function importacoes(): HasMany
     {

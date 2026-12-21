@@ -13,7 +13,7 @@ class AcervoHistoricoNfse
         $preparo = app(PreparacaoNfse::class);
         abort_unless($preparo->podeEmitir() && (int) session('empresa_selecionada_id') === $id, 403);
 
-        return $preparo->empresa($id);
+        return $preparo->empresaEmissora($id);
     }
 
     public function notas(Empresa $empresa): Builder

@@ -13,8 +13,8 @@ class GestaoPerfisNfse
     {
         abort_unless(app(PreparacaoNfse::class)->podeGerenciarPerfis(), 403);
         $acessos = app(AcessoEmissaoNfse::class);
-        $origem = $acessos->empresaIndividual($origemEmpresa);
-        $destino = $acessos->empresaIndividual($destinoEmpresa);
+        $origem = $acessos->empresaIndividual($origemEmpresa, true);
+        $destino = $acessos->empresaIndividual($destinoEmpresa, true);
         abort_unless((int) $origem->empresa_operadora_id === (int) $destino->empresa_operadora_id, 403);
         Validator::make(compact('vigencia', 'acao'), ['vigencia' => 'required|date_format:Y-m', 'acao' => 'required|in:copiar,duplicar,mesclar'])->validate();
         $perfil = PerfilTributario::daEmpresa($origem)->findOrFail($origemId);
@@ -58,11 +58,11 @@ class GestaoPerfisNfse
             $ids = array_unique([$previa['origem_empresa'], $previa['destino_empresa']]);
             sort($ids);
             foreach ($ids as $id) {
-                app(AcessoEmissaoNfse::class)->empresaIndividual($id)->newQuery()->whereKey($id)->lockForUpdate()->firstOrFail();
+                app(AcessoEmissaoNfse::class)->empresaIndividual($id, true)->newQuery()->whereKey($id)->lockForUpdate()->firstOrFail();
             }
             $atual = $this->previa($previa['origem_empresa'], $previa['origem_id'], $previa['destino_empresa'], $previa['destino_servico'], $previa['vigencia'], $previa['acao'], $previa['base_id']);
             abort_unless(hash_equals($hash, $this->hash($atual)), 409, 'Os perfis mudaram. Confira a prévia novamente.');
-            $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($atual['destino_empresa']);
+            $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($atual['destino_empresa'], true);
             $perfil = app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $atual['destino_servico'], $atual['vigencia'], $atual['depois'], separarEscopos: true, somenteEmpresa: ! isset($atual['depois']['iss']));
             app(HistoricoNfse::class)->registrar($empresa, $atual['acao'].'_perfil', 'perfil_tributario', $perfil->id, $atual);
 

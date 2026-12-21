@@ -35,6 +35,7 @@ class NfseValidacaoPortalTenantTest extends TestCase
         $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $o->id, 'cnpj' => '11222333000181', 'ativo' => true]);
         $this->admin = User::factory()->admin()->create(['empresa_operadora_id' => $o->id, 'ativo' => true]);
         $this->actingAs($this->admin);
+        \App\Models\Nfse\Configuracao::forceCreate(['empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'habilitado_preparo' => true, 'serie_dps' => '1']);
         Bus::fake([ValidarAcessoPortalNfseJob::class]);
         $this->acessos = app(AcessoEmissaoNfse::class);
         $this->runner = Mockery::mock(PortalWebNfseRunner::class);
@@ -284,6 +285,7 @@ class NfseValidacaoPortalTenantTest extends TestCase
         $this->salvar();
         $r = $this->service->solicitar($this->empresa->id);
         $outra = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'ativo' => true]);
+        app(\App\Services\Nfse\PreparacaoNfse::class)->salvarConfiguracao($outra->id, ['habilitado_preparo' => true]);
         session(['empresa_selecionada_id' => $outra->id]);
         \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)
             ->call('baixarLog', 'portal', $r->id)->assertNotFound();

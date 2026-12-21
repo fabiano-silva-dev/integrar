@@ -24,11 +24,18 @@ class Simulacoes extends Component
     public string $mes = '';
     public string $cenario = 'misto';
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            app(AcessoEmissaoNfse::class)->empresa($this->empresaId, true);
+        }
+    }
+
     public function mount(): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         if ($id = session('empresa_selecionada_id')) {
-            $this->empresaId = app(AcessoEmissaoNfse::class)->empresa((int) $id)->id;
+            $this->empresaId = app(AcessoEmissaoNfse::class)->empresa((int) $id, true)->id;
         }
         $this->mes = now()->format('Y-m');
     }
@@ -56,7 +63,7 @@ class Simulacoes extends Component
     public function abrir(int $id): void
     {
         abort_unless($this->empresaId, 422);
-        $empresa = app(AcessoEmissaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(AcessoEmissaoNfse::class)->empresa($this->empresaId, true);
         $this->detalheId = Simulacao::daEmpresa($empresa)->findOrFail($id)->id;
     }
 
@@ -69,7 +76,7 @@ class Simulacoes extends Component
     public function render()
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
-        $empresa = $this->empresaId ? app(AcessoEmissaoNfse::class)->empresa($this->empresaId) : null;
+        $empresa = $this->empresaId ? app(AcessoEmissaoNfse::class)->empresa($this->empresaId, true) : null;
         $lotes = collect();
         $simulacoes = collect();
         $itens = collect();

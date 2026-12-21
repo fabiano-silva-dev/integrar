@@ -126,7 +126,7 @@ class DiagnosticoEmissaoNfse
         // A autorização continua vinculada ao escritório e à empresa indicados no recurso.
         $operadora = OperadoraContext::requireId();
         abort_unless(Empresa::query()->where('empresa_operadora_id', $operadora)->where('ativo', true)->whereKey($empresaId)->exists(), 403);
-        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId, true);
         Nota::daEmpresa($empresa)->findOrFail($notaId);
         $evento = Atividade::daEmpresa($empresa)->where('entidade','nota')->where('registro_id',$notaId)
             ->where('acao','processamento_nfse')->findOrFail($atividadeId);

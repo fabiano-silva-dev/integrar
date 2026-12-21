@@ -39,6 +39,9 @@ class GerenciadorEmpresas extends Component
     #[\Livewire\Attributes\Locked]
     public bool $contextoNfse = false;
 
+    #[\Livewire\Attributes\Locked]
+    public bool $ativacaoNfse = false;
+
     public $nome = '';
     public $razao_social = '';
     public $nome_fantasia = '';
@@ -144,13 +147,17 @@ class GerenciadorEmpresas extends Component
         $this->modalCadastroAberto = false;
         $this->limparCertificado();
         $this->contextoNfse = request()->routeIs('nfse.empresas');
+        $this->ativacaoNfse = ! $this->contextoNfse && request()->boolean('ativar_nfse');
         if ($this->contextoNfse && request()->boolean('novo')) {
             $this->novaEmpresa();
             return;
         }
         $empresaId = request()->integer('empresa');
         if ($empresaId > 0 && Empresa::query()->whereKey($empresaId)->exists()) {
-            if ($this->contextoNfse) session(['empresa_selecionada_id' => $empresaId]);
+            if ($this->contextoNfse) {
+                app(PreparacaoNfse::class)->empresaEmissora($empresaId);
+                session(['empresa_selecionada_id' => $empresaId]);
+            }
             $this->editar($empresaId);
             if (request()->query('aba') === 'nfse' && app(PreparacaoNfse::class)->podeConfigurarEmpresa()) {
                 $this->aba = 'nfse';
@@ -162,6 +169,9 @@ class GerenciadorEmpresas extends Component
     {
         if ($this->empresa_id) {
             AcessoEmpresas::autorizarEmpresa((int) $this->empresa_id);
+            if ($this->contextoNfse) {
+                app(PreparacaoNfse::class)->empresaEmissora((int) $this->empresa_id);
+            }
         }
     }
 
@@ -311,11 +321,11 @@ class GerenciadorEmpresas extends Component
                 $resultado['mensagem'] . ' CNPJ ' . $resultado['empresa']->cnpj . '.'
             );
             $this->fecharModalCadastro();
-            $this->editar($resultado['empresa']->id);
             if ($this->contextoNfse) {
-                session(['empresa_selecionada_id' => $resultado['empresa']->id]);
-                return $this->redirectRoute('nfse.empresas', ['empresa' => $resultado['empresa']->id, 'aba' => 'nfse']);
+                $this->abrirCadastroParaEmissao($resultado['empresa']);
+                return;
             }
+            $this->editar($resultado['empresa']->id);
             $fantasiaAnterior = $this->nome_fantasia;
             if ($resultado['criado']) {
                 $this->nome_fantasia = '';
@@ -340,6 +350,9 @@ class GerenciadorEmpresas extends Component
             && (($this->modo_edicao && $this->aba === 'cadastro')
                 || ($this->modalCadastroAberto && $this->modalAba === 'dados')), 403);
         $operadora = OperadoraContext::requireId();
+        if ($this->reaproveitarCadastroNfse()) {
+            return;
+        }
         if ($this->modo_edicao) {
             Empresa::query()->where('empresa_operadora_id', $operadora)->findOrFail($this->empresa_id);
         }
@@ -372,9 +385,46 @@ class GerenciadorEmpresas extends Component
         }
     }
 
+    private function abrirCadastroParaEmissao(Empresa $empresa): void
+    {
+        $parametros = ['empresa' => $empresa->id, 'aba' => 'nfse'];
+        if (Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists()) {
+            session(['empresa_selecionada_id' => $empresa->id]);
+            $this->redirectRoute('nfse.empresas', $parametros);
+        } else {
+            // Cadastro geral continua acessível para habilitar a emissão, sem selecionar uma não emissora.
+            $this->redirectRoute('empresas', $parametros + ['ativar_nfse' => 1]);
+        }
+    }
+
+    private function reaproveitarCadastroNfse(): bool
+    {
+        if (! $this->contextoNfse || $this->modo_edicao) {
+            return false;
+        }
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $documento = CnpjValido::digits($this->cnpj);
+        if (! in_array(strlen($documento), [11, 14], true)) {
+            return false;
+        }
+        $empresa = Empresa::query()->where('empresa_operadora_id', OperadoraContext::requireId())
+            ->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', ''), ' ', '') = ?", [$documento])
+            ->first();
+        if (! $empresa) {
+            return false;
+        }
+        session()->flash('message', 'Empresa já cadastrada. Confira os dados e habilite a emissão de NFS-e, se necessário.');
+        $this->abrirCadastroParaEmissao($empresa);
+
+        return true;
+    }
+
     public function updatedCnpj(): void
     {
         if (! $this->modo_edicao && $this->modalCadastroAberto) {
+            if ($this->reaproveitarCadastroNfse()) {
+                return;
+            }
             $this->limparDadosDeOutroCnpj();
             if (CnpjValido::isValid($this->cnpj)) {
                 $this->consultarCadastro();
@@ -459,7 +509,7 @@ class GerenciadorEmpresas extends Component
     public function abrirConfiguracaoNfse(string $destino)
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
-        $empresa = app(PreparacaoNfse::class)->empresa((int) $this->empresa_id);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora((int) $this->empresa_id);
         abort_unless(in_array($destino, ['nfse.acessos', 'nfse.perfis-tributarios', 'nfse.preparacao'], true), 422);
         session(['empresa_selecionada_id' => $empresa->id]);
         return $this->redirectRoute($destino);
@@ -474,6 +524,10 @@ class GerenciadorEmpresas extends Component
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar empresas.');
 
+            return;
+        }
+
+        if ($this->reaproveitarCadastroNfse()) {
             return;
         }
 
@@ -526,7 +580,9 @@ class GerenciadorEmpresas extends Component
         } else {
             $empresa = Empresa::create($payload);
             session()->flash('message', 'Empresa criada com sucesso!');
-            $this->editar($empresa->id);
+            if (! $this->contextoNfse) {
+                $this->editar($empresa->id);
+            }
         }
 
         if ($this->contextoNfse) {
@@ -536,8 +592,8 @@ class GerenciadorEmpresas extends Component
             $this->fecharModalCadastro();
         }
         if ($this->contextoNfse) {
-            session(['empresa_selecionada_id' => $empresa->id]);
-            return $this->redirectRoute('nfse.empresas', ['empresa' => $empresa->id, 'aba' => 'nfse']);
+            $this->abrirCadastroParaEmissao($empresa);
+            return;
         }
     }
 
@@ -616,7 +672,7 @@ class GerenciadorEmpresas extends Component
 
     public function editar($id)
     {
-        $empresa = Empresa::findOrFail($id);
+        $empresa = $this->contextoNfse ? app(PreparacaoNfse::class)->empresaEmissora((int) $id) : Empresa::findOrFail($id);
         if ($this->contextoNfse && (int) session('empresa_selecionada_id') !== (int) $empresa->id) {
             session(['empresa_selecionada_id' => $empresa->id]);
             return $this->redirectRoute('nfse.empresas', ['empresa' => $empresa->id]);
@@ -669,7 +725,14 @@ class GerenciadorEmpresas extends Component
         ]);
         $this->aba = 'nfse';
         session()->flash('message', 'Emissão de NFS-e atualizada.');
-        if ($this->contextoNfse) $this->redirectRoute('nfse.inicio');
+        if ($this->contextoNfse || ($this->ativacaoNfse && $this->nfseHabilitado)) {
+            if ($this->nfseHabilitado) {
+                session(['empresa_selecionada_id' => $empresa->id]);
+            } elseif ((int) session('empresa_selecionada_id') === (int) $empresa->id) {
+                session()->forget('empresa_selecionada_id');
+            }
+            $this->redirectRoute('nfse.inicio');
+        }
     }
 
     private function carregarNfse(Empresa $empresa): void
@@ -686,13 +749,16 @@ class GerenciadorEmpresas extends Component
 
     public function confirmarExclusao($id)
     {
+        if ($this->contextoNfse) {
+            app(PreparacaoNfse::class)->empresaEmissora((int) $id);
+        }
         $this->empresa_para_excluir = $id;
         $this->confirmando_exclusao = true;
     }
 
     public function excluir()
     {
-        $empresa = Empresa::findOrFail($this->empresa_para_excluir);
+        $empresa = $this->contextoNfse ? app(PreparacaoNfse::class)->empresaEmissora((int) $this->empresa_para_excluir) : Empresa::findOrFail($this->empresa_para_excluir);
 
         if ($empresa->importacoes()->count() > 0 || $empresa->lancamentos()->count() > 0) {
             session()->flash('error', 'Não é possível excluir uma empresa que possui importações ou lançamentos associados.');
@@ -892,6 +958,7 @@ class GerenciadorEmpresas extends Component
         $direcao = $this->direcao === 'desc' ? 'desc' : 'asc';
 
         $empresas = Empresa::query()
+            ->when($this->contextoNfse, fn ($q) => $q->where('empresas.empresa_operadora_id', OperadoraContext::id())->emissorasNfse())
             ->when(trim($this->busca) !== '', function ($query) {
                 $termo = '%' . trim($this->busca) . '%';
                 $query->where(function ($q) use ($termo) {
@@ -916,6 +983,7 @@ class GerenciadorEmpresas extends Component
 
         $agendas = AgendaAutomacao::query()->where('ativo', true)->orderBy('nome')->get();
         $certificados = CertificadoDigital::query()
+            ->when($this->contextoNfse, fn ($q) => $q->where(fn ($q) => $q->whereNull('empresa_id')->orWhereIn('empresa_id', Empresa::query()->emissorasNfse()->select('empresas.id'))))
             ->with('empresa')
             ->where('ativo', true)
             ->where('tipo', 'A1')

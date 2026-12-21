@@ -13,6 +13,7 @@ class DownloadExportacaoController
     {
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
         $e = Exportacao::query()->where('empresa_operadora_id', OperadoraContext::requireId())
+            ->whereIn('empresa_id', \App\Models\Empresa::query()->emissorasNfse()->select('empresas.id'))
             ->where('usuario_id', auth()->id())->where('expira_em', '>', now())
             ->whereIn('status', ['concluido', 'parcial'])->findOrFail($exportacao);
         $service->empresaAutorizada($e);

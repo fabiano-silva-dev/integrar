@@ -2,7 +2,7 @@
     @php
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
         $contexto = \App\Services\OperadoraContext::id();
-        $empresasEmissoras = $contexto ? \App\Models\Empresa::query()->where('empresa_operadora_id', $contexto)->where('ativo', true)->orderBy('nome')->get() : collect();
+        $empresasEmissoras = $contexto ? \App\Models\Empresa::query()->where('empresa_operadora_id', $contexto)->emissorasNfse()->orderBy('nome')->get() : collect();
         $empresa = $empresasEmissoras->firstWhere('id', session('empresa_selecionada_id'));
         $atalhos = ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'];
     @endphp
@@ -18,7 +18,7 @@
                         <input id="busca-empresa-emissora" type="search" x-model="busca" placeholder="Razão social ou CNPJ" class="mt-2 w-full rounded-md border-gray-300">
                         <div class="mt-3 max-h-80 overflow-y-auto">
                             @forelse ($empresasEmissoras as $item)
-                                <a href="{{ route('trocar-empresa', ['id' => $item->id, 'redirect' => route('nfse.inicio')]) }}"
+                                <a href="{{ route('nfse.selecionar-empresa', ['empresa' => $item->id]) }}"
                                    x-show="!busca.trim() || $el.textContent.toLocaleLowerCase('pt-BR').includes(busca.trim().toLocaleLowerCase('pt-BR')) || (busca.replace(/[^0-9]/g, '').length > 0 && $el.dataset.cnpj.includes(busca.replace(/[^0-9]/g, '')))"
                                    data-cnpj="{{ preg_replace('/\D/', '', $item->cnpj) }}"
                                    class="block border-b border-gray-200 p-3 hover:bg-gray-50">
@@ -26,7 +26,7 @@
                                     <p class="text-sm text-gray-600">{{ $item->cnpj }}</p>
                                 </a>
                             @empty
-                                <p class="text-sm text-gray-600">Nenhuma empresa ativa cadastrada.</p>
+                                <p class="text-sm text-gray-600">Nenhuma empresa habilitada para emissão de NFS-e.</p>
                             @endforelse
                         </div>
                     </div>

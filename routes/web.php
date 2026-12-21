@@ -13,6 +13,12 @@ Route::get('/', function () {
 // Rotas protegidas por autenticação
 Route::middleware(['auth'])->group(function () {
     Route::view('/nfse/inicio', 'nfse.inicio')->name('nfse.inicio');
+    Route::get('/nfse/selecionar-empresa/{empresa}', function (int $empresa) {
+        $emissora = app(\App\Services\Nfse\PreparacaoNfse::class)->empresaEmissora($empresa);
+        session(['empresa_selecionada_id' => $emissora->id]);
+
+        return redirect()->route('nfse.inicio');
+    })->whereNumber('empresa')->name('nfse.selecionar-empresa');
     Route::get('/nfse/empresas', App\Livewire\GerenciadorEmpresas::class)->name('nfse.empresas');
     Route::get('/nfse', App\Livewire\Nfse\CentralEmissao::class)->name('nfse.central');
     Route::get('/nfse/acervo/{empresa}/{documento}/xml', App\Http\Controllers\Nfse\XmlAcervoController::class)
@@ -34,7 +40,11 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/simulacoes', App\Livewire\Nfse\Simulacoes::class)->name('nfse.simulacoes');
     Route::get('/nfse/homologacao', App\Livewire\Nfse\Homologacao::class)->name('nfse.homologacao');
     Route::get('/nfse/fila-homologacao', App\Livewire\Nfse\FilaHomologacao::class)->name('nfse.fila-homologacao');
-    Route::get('/nfse/usuarios', App\Livewire\GerenciadorUsuarios::class)->name('nfse.usuarios');
+    Route::get('/nfse/usuarios', function () {
+        abort_unless(auth()->user()?->podeAdministrarUsuarios(), 403);
+
+        return redirect()->route('usuarios');
+    })->name('nfse.usuarios');
     Route::get('/nfse/historico', App\Livewire\Nfse\Historico::class)->name('nfse.historico');
     Route::get('/nfse/fila-processamento', App\Livewire\Nfse\FilaProcessamento::class)->name('nfse.fila-processamento');
     Route::get('/nfse/gerenciamento-perfis', App\Livewire\Nfse\GestaoPerfis::class)->name('nfse.gestao-perfis');

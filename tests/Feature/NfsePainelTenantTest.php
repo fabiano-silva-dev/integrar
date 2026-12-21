@@ -53,12 +53,12 @@ class NfsePainelTenantTest extends TestCase
         $this->preparo->salvarConfiguracao($this->segunda->id, ['habilitado_preparo' => true]);
         session(['empresa_selecionada_id' => $this->segunda->id]);
         $q = $this->painel->consulta('2026-11');
-        $this->assertEquals([$this->empresa->id], (clone $q)->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$this->empresa->id, $this->segunda->id], (clone $q)->pluck('id')->all());
         $r = $this->painel->resumo($q);
-        $this->assertEquals(1, $r->empresas);
-        $this->assertEquals(1, $r->habilitadas);
+        $this->assertEquals(2, $r->empresas);
+        $this->assertEquals(2, $r->habilitadas);
         $this->assertEquals(0, $r->rascunhos);
-        $this->assertEquals([$this->empresa->id], $this->painel->filtrar(clone $q, '', 'habilitadas')->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$this->empresa->id, $this->segunda->id], $this->painel->filtrar(clone $q, '', 'habilitadas')->pluck('id')->all());
     }
 
     public function test_somas_distinguem_rascunhos_lotes_descartadas_e_competencia(): void

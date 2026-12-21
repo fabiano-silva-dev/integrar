@@ -31,15 +31,22 @@ class Recorrencias extends Component
     #[Locked]
     public array $previa = [];
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            app(\App\Services\Nfse\PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        }
+    }
+
     public function mount(int $empresaId, ?string $mesInicial = null): void
     {
-        $this->empresaId = app(PreparacaoNfse::class)->empresa($empresaId)->id;
+        $this->empresaId = app(PreparacaoNfse::class)->empresaEmissora($empresaId)->id;
         $this->mes = $mesInicial && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mesInicial) ? $mesInicial : now()->format('Y-m');
     }
 
     public function novoContrato(): void
     {
-        app(PreparacaoNfse::class)->empresa($this->empresaId);
+        app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $this->voltarListagem();
         $this->limpar();
         $this->formularioAberto = true;
@@ -80,7 +87,7 @@ class Recorrencias extends Component
     public function escolherTomador(string $id): void
     {
         abort_unless($this->formularioAberto && ! $this->reajustando, 422);
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->findOrFail((int) $id);
         $this->form['tomador_id'] = $tomador->id;
         $this->buscaTomador = '';
@@ -112,7 +119,7 @@ class Recorrencias extends Component
         if (! $id) {
             return;
         }
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $servico = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($id);
         $this->form['servico_id'] = $servico->id;
         $this->form['descricao'] = $servico->descricao;
@@ -131,7 +138,7 @@ class Recorrencias extends Component
 
     public function abrirReajuste(int $id): void
     {
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $this->voltarListagem();
         $this->reajustando = Recorrencia::daEmpresa($empresa)->findOrFail($id)->id;
         $this->reajuste = ['mes' => $this->mes, 'valor' => '', 'descricao' => ''];
@@ -185,7 +192,7 @@ class Recorrencias extends Component
 
     public function render()
     {
-        $empresa = app(PreparacaoNfse::class)->empresa($this->empresaId);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $tomadores = Tomador::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'documento', 'ativo']);
         $servicos = Servico::daEmpresa($empresa)->orderBy('nome')->get(['id', 'nome', 'ativo']);
         $busca = trim($this->busca);

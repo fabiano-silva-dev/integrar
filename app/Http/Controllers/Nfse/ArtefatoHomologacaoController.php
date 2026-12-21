@@ -12,6 +12,7 @@ class ArtefatoHomologacaoController
     public function dps(int $empresa, int $dps, ArtefatosHomologacao $artefatos): Response
     {
         try {
+            app(\App\Services\Nfse\AcessoEmissaoNfse::class)->empresa($empresa, true);
             [$registro, $xml] = $artefatos->dps($empresa, $dps);
         } catch (\Illuminate\Validation\ValidationException $e) {
             abort(404);
@@ -30,6 +31,7 @@ class ArtefatoHomologacaoController
     {
         abort_unless(in_array($formato, ['xml', 'pdf'], true), 404);
         try {
+            app(\App\Services\Nfse\AcessoEmissaoNfse::class)->empresa($empresa, true);
             [$r, $xml] = $artefatos->nfse($empresa, $transmissao);
         } catch (\Illuminate\Validation\ValidationException $e) {
             abort(404);

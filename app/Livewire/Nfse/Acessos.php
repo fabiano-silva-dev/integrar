@@ -30,11 +30,18 @@ class Acessos extends Component
     public string $procuracaoAte = '';
     // Credenciais são recebidas apenas no método de gravação, não em propriedades Livewire.
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId, true);
+        }
+    }
+
     public function mount(): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
         if ($id = session('empresa_selecionada_id')) {
-            $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id);
+            $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id, true);
             $this->empresaId = $empresa->id;
             $r = AcessoEmissao::daEmpresa($empresa)->first(['modo', 'canal', 'certificado_digital_id', 'procuracao_ate']);
             if ($r) {
@@ -75,7 +82,7 @@ class Acessos extends Component
     private function empresaAtual(): \App\Models\Empresa
     {
         abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
-        return app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId);
+        return app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId, true);
     }
 
     public function enviarCertificado(#[\SensitiveParameter] string $senha): void
@@ -124,7 +131,7 @@ class Acessos extends Component
     {
         abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
         abort_unless((int) session('empresa_selecionada_id') === $this->empresaId, 403);
-        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId, true);
         $registro = match ($tipo) {
             'portal' => ValidacaoPortal::daEmpresa($empresa)->find($id),
             'api' => DiagnosticoAcesso::daEmpresa($empresa)->find($id),
@@ -140,7 +147,7 @@ class Acessos extends Component
     public function render()
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
-        $empresa = $this->empresaId ? app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId) : null;
+        $empresa = $this->empresaId ? app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId, true) : null;
         $certificados = $empresa ? app(AcessoEmissaoNfse::class)->certificados($empresa, $this->modo)->orderBy('nome')->get(['id', 'nome', 'valido_ate']) : collect();
         $status = $empresa ? AcessoEmissao::daEmpresa($empresa)->first() : null;
         $mesmoModo = $status && $status->modo === $this->modo && $status->documento_prestador === preg_replace('/\D/', '', (string) $empresa->cnpj);

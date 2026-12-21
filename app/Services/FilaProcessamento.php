@@ -39,7 +39,7 @@ class FilaProcessamento
         $this->autorizar();
         return Empresa::withoutGlobalScope('operadora')
             ->when(OperadoraContext::id() !== null, fn ($q) => $q->where('empresa_operadora_id', OperadoraContext::id()))
-            ->get(['id','empresa_operadora_id','razao_social','nome','ativo'])->keyBy('id');
+            ->emissorasNfse()->get(['id','empresa_operadora_id','razao_social','nome','ativo'])->keyBy('id');
     }
 
     private function fila()
@@ -80,7 +80,7 @@ class FilaProcessamento
             }
         }
         $empresa = $empresas->get($empresaId);
-        if (! $empresa && ! (auth()->user()->isSuperAdmin() && OperadoraContext::id() === null && $tipo === 'outro')) return null;
+        if (! $empresa && ! (auth()->user()->isSuperAdmin() && OperadoraContext::id() === null && $tipo === 'outro' && $empresaId === 0)) return null;
         $batch = $atributos['batchId'] ?? null;
         if (! is_string($batch) || ! preg_match('/^[a-f0-9-]{36}$/D', $batch)) $batch = null;
 

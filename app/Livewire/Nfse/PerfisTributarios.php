@@ -92,12 +92,19 @@ class PerfisTributarios extends Component
         'fundamento' => '',
     ];
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId, true);
+        }
+    }
+
     public function mount(?int $servicoFixoId = null, ?int $empresaEsperadaId = null, bool $modoOnboarding = false): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
         $this->vigencia = now()->format('Y-m');
         if ($id = session('empresa_selecionada_id')) {
-            $this->empresaId = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id)->id;
+            $this->empresaId = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id, true)->id;
         }
         $this->modoOnboarding = $modoOnboarding;
         if ($modoOnboarding) {
@@ -575,7 +582,7 @@ class PerfisTributarios extends Component
     {
         abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
 
-        return app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId);
+        return app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId, true);
     }
 
     public function render()

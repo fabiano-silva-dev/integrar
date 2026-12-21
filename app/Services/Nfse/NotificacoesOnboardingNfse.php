@@ -23,7 +23,8 @@ class NotificacoesOnboardingNfse
         $query = DB::query()->fromSub($cargas, 'carga')
             ->join('empresas as empresa', 'empresa.id', '=', 'carga.empresa_id')
             ->join('nfse_acessos_emissao as acesso', 'acesso.empresa_id', '=', 'carga.empresa_id')
-            ->where('empresa.empresa_operadora_id', $op)->where('empresa.ativo', true)
+            ->where('empresa.empresa_operadora_id', $op)
+            ->whereIn('empresa.id', \App\Models\Empresa::query()->emissorasNfse()->select('empresas.id'))
             ->where('acesso.empresa_operadora_id', $op)->where('acesso.usuario_id', $usuario)
             ->leftJoin('nfse_onboarding_leituras as leitura', function ($join) use ($op, $usuario) {
                 $join->on('leitura.empresa_id', '=', 'carga.empresa_id')->on('leitura.periodo_fim', '=', 'carga.fim')

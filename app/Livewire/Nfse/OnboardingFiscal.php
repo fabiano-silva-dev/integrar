@@ -36,6 +36,13 @@ class OnboardingFiscal extends Component
 
     public array $servicoForm = [];
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            $this->empresa();
+        }
+    }
+
     public function mount(): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);

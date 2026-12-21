@@ -51,11 +51,18 @@ class Homologacao extends Component
         'percentuais_tributos' => ['pTotTribFed' => '', 'pTotTribEst' => '', 'pTotTribMun' => ''],
     ];
 
+    public function hydrate(): void
+    {
+        if ($this->empresaId) {
+            app(AcessoEmissaoNfse::class)->empresa($this->empresaId, true);
+        }
+    }
+
     public function mount(): void
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         if ($id = session('empresa_selecionada_id')) {
-            $this->empresaId = app(AcessoEmissaoNfse::class)->empresa((int) $id)->id;
+            $this->empresaId = app(AcessoEmissaoNfse::class)->empresa((int) $id, true)->id;
         }
         $this->mes = now()->format('Y-m');
         if ($this->empresaId && is_string($id = request()->query('dps')) && ctype_digit($id)) {
@@ -178,7 +185,7 @@ class Homologacao extends Component
     private function empresa(): Empresa
     {
         abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
-        return app(AcessoEmissaoNfse::class)->empresa($this->empresaId);
+        return app(AcessoEmissaoNfse::class)->empresa($this->empresaId, true);
     }
 
     private function liberacao(Empresa $empresa): array

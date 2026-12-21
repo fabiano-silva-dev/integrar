@@ -24,7 +24,7 @@ class AndamentoNfse
     public static function consultar(int $empresa, string $token): array
     {
         abort_unless((int) session('empresa_selecionada_id', $empresa) === $empresa, 403);
-        app(PreparacaoNfse::class)->empresa($empresa);
+        app(PreparacaoNfse::class)->empresaEmissora($empresa);
         try {
             return Cache::get(self::chave($empresa, $token), []);
         } catch (\Throwable) {

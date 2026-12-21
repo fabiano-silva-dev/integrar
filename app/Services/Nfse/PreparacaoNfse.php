@@ -28,6 +28,15 @@ class PreparacaoNfse
         return Empresa::query()->where('empresa_operadora_id', $operadora)->where('ativo', true)->findOrFail($id);
     }
 
+    public function empresaEmissora(int $id): Empresa
+    {
+        $empresa = $this->empresa($id);
+
+        abort_unless(Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists(), 404, 'Empresa não habilitada para emissão de NFS-e.');
+
+        return $empresa;
+    }
+
     public function podeConfigurar(): bool
     {
         $user = auth()->user();
