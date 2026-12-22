@@ -51,7 +51,7 @@
                 @if($familias->isNotEmpty())
                     <div>
                         <h2 class="font-semibold">Serviços encontrados nas notas</h2>
-                        <p class="text-sm text-gray-600">{{ $familias->total() }} {{ $familias->total() === 1 ? 'código de serviço' : 'códigos de serviço' }} com {{ $totalDescricoes }} {{ $totalDescricoes === 1 ? 'descrição' : 'descrições' }} nas notas. Cada código vira um serviço cadastrado.</p>
+                        <p class="text-sm text-gray-600">{{ $familias->total() }} {{ $familias->total() === 1 ? 'grupo' : 'grupos' }} com {{ $totalDescricoes }} {{ $totalDescricoes === 1 ? 'descrição' : 'descrições' }} nas notas. Cada grupo reúne notas com os mesmos códigos nacional, municipal e NBS, e vira um serviço cadastrado.</p>
                     </div>
                     @if($organizandoDescricoes)
                         <p wire:init="organizarDescricoes" role="status" class="text-sm text-gray-600">
@@ -59,22 +59,26 @@
                         </p>
                     @endif
                     @foreach($familias as $familia)
-                        @php $resumo = $resumos[$familia['codigo']] ?? null; @endphp
+                        @php $resumo = $resumos[$familia['chave']] ?? null; @endphp
                         @php $oficial = $oficiais[$familia['codigo']] ?? null; @endphp
-                        <div wire:key="familia-{{ $familia['codigo'] }}" class="rounded-md border border-gray-200 p-4 space-y-3">
+                        <div wire:key="familia-{{ $familia['chave'] }}" class="rounded-md border border-gray-200 p-4 space-y-3">
                             <div class="flex flex-wrap items-start justify-between gap-3">
-                                <div class="min-w-0 max-w-3xl">
-                                    <p class="font-semibold text-gray-900">
-                                        <span class="font-mono">{{ $familia['codigo'] }}</span>
-                                        @if($resumo['nome'] ?? null) · {{ $resumo['nome'] }} @endif
-                                    </p>
+                                <div class="min-w-0 max-w-3xl space-y-1">
+                                    @if($resumo['nome'] ?? null)
+                                        <p class="font-semibold text-gray-900">{{ $resumo['nome'] }}</p>
+                                    @endif
+                                    <ul class="flex flex-wrap gap-2 text-xs" aria-label="Códigos fiscais">
+                                        <li class="rounded-md bg-gray-100 px-2 py-1 text-gray-800">Nacional <span class="font-mono font-semibold">{{ \App\Services\Nfse\CatalogoServicosNfse::pontuarNacional($familia['codigo']) }}</span></li>
+                                        <li class="rounded-md bg-gray-100 px-2 py-1 {{ $familia['municipal'] ? 'text-gray-800' : 'text-gray-500' }}">@if($familia['municipal']) Municipal <span class="font-mono font-semibold">{{ $familia['municipal'] }}</span> @else Sem código municipal @endif</li>
+                                        <li class="rounded-md bg-gray-100 px-2 py-1 {{ $familia['nbs'] ? 'text-gray-800' : 'text-gray-500' }}">@if($familia['nbs']) NBS <span class="font-mono font-semibold">{{ $familia['nbs'] }}</span> @else Sem NBS @endif</li>
+                                    </ul>
                                     @if($oficial)
                                         <p class="text-xs text-gray-500 break-words">{{ \Illuminate\Support\Str::limit($oficial, 160) }}</p>
                                     @endif
                                 </div>
                                 <div class="flex items-center gap-3">
                                     <span class="text-sm text-gray-600 whitespace-nowrap">{{ $familia['quantidade'] }} {{ $familia['quantidade'] === 1 ? 'nota' : 'notas' }}</span>
-                                    <button type="button" wire:click="abrirServico('{{ $familia['codigo'] }}')" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Revisar sugestão</button>
+                                    <button type="button" wire:click="abrirServico('{{ $familia['chave'] }}')" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Revisar sugestão</button>
                                 </div>
                             </div>
                             @if($resumo)
@@ -123,7 +127,6 @@
         @php
             $camposFormulario = ['nome', 'codigo', 'descricao', 'codigo_tributacao_nacional', 'codigo_tributacao_municipal', 'nbs'];
             $errosGerais = collect($errors->getMessages())->except($camposFormulario)->flatten()->unique();
-            $familiaCodigo = $familiaServico['codigo'] ?? '';
             $notasFamilia = (int) ($familiaServico['quantidade'] ?? 0);
             $descricoesFamilia = (int) ($familiaServico['descricoes'] ?? 0);
             $municipaisNotas = $seletor['municipaisNotas'] ?? [];
@@ -133,7 +136,7 @@
             <form id="nfse-onboarding-servico-form" wire:submit="confirmarServico" class="space-y-6">
                 <section class="rounded-lg border border-blue-100 bg-blue-50 p-4 space-y-2">
                     <p class="text-sm font-semibold text-blue-950">
-                        {{ $notasFamilia }} {{ $notasFamilia === 1 ? 'nota emitida' : 'notas emitidas' }} com o código <span class="font-mono">{{ \App\Services\Nfse\CatalogoServicosNfse::pontuarNacional($familiaCodigo) }}</span>{{ $descricoesFamilia > 1 ? ' e '.$descricoesFamilia.' descrições diferentes' : '' }}
+                        {{ $notasFamilia }} {{ $notasFamilia === 1 ? 'nota emitida' : 'notas emitidas' }} com os mesmos códigos fiscais{{ $descricoesFamilia > 1 ? ' e '.$descricoesFamilia.' descrições diferentes' : '' }}
                     </p>
                     <p class="text-sm text-blue-900">Todas passam a usar este serviço, e a tributação dele será sugerida com base nelas no próximo passo.</p>
                     @if(!empty($familiaServico['itens']))
@@ -170,7 +173,7 @@
                 <section class="space-y-4 border-t border-gray-200 pt-5">
                     <div>
                         <h3 class="font-semibold text-gray-900">Códigos fiscais</h3>
-                        <p class="text-xs text-gray-500">Preenchidos a partir das notas. Confira a descrição de cada código.</p>
+                        <p class="text-xs text-gray-500">São os códigos usados em todas as notas deste grupo. Confira a descrição de cada um.</p>
                     </div>
                     @foreach ([
                         'codigo_tributacao_nacional' => 'Código de tributação nacional',

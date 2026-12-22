@@ -84,13 +84,13 @@ class OnboardingFiscal extends Component
         abort_unless(app(SituacaoOnboardingFiscalNfse::class)->perfilPronto($empresa), 422, 'Confirme primeiro o perfil tributário da empresa.');
     }
 
-    public function abrirServico(string $codigo): void
+    public function abrirServico(string $chave): void
     {
         $empresa = $this->empresa();
         $this->exigirPerfil($empresa);
-        abort_unless(preg_match('/^[0-9]{6}$/D', $codigo), 404);
+        abort_unless(preg_match('/^[a-f0-9]{16}$/D', $chave), 404);
         $cadastros = app(CadastrosAcervoNfse::class);
-        $familia = $cadastros->familias($empresa)->firstWhere('codigo', $codigo);
+        $familia = $cadastros->familias($empresa)->firstWhere('chave', $chave);
         abort_unless($familia, 404);
         $nota = $cadastros->emitidas($empresa)->whereNotNull('nfse_grupo')->whereNull('nfse_servico_id')->findOrFail($familia['origem']);
         $this->resetValidation();
@@ -99,9 +99,9 @@ class OnboardingFiscal extends Component
         $this->reset('buscaNacional', 'buscaNbs', 'buscaMunicipal');
         $this->nomeSugeridoIa = false;
         $sugestao = app(SugestaoFiscalOnboardingNfse::class);
-        $resumo = $sugestao->resumosServicos($empresa, [$familia], false)[$codigo] ?? null;
+        $resumo = $sugestao->resumosServicos($empresa, [$familia], false)[$chave] ?? null;
         $this->familiaServico = [
-            'codigo' => $codigo,
+            'codigo' => $familia['codigo'],
             'quantidade' => $familia['quantidade'],
             'descricoes' => count($familia['descricoes']),
             'itens' => $resumo['itens'] ?? array_map(fn ($d) => ['texto' => $d['texto'], 'notas' => $d['quantidade']],
@@ -298,7 +298,7 @@ class OnboardingFiscal extends Component
                 $oficiais[$familia['codigo']] = $catalogo->descricao('nacional', $familia['codigo']);
             }
             $organizandoDescricoes = ! in_array($pagina, $this->organizacaoSolicitada, true)
-                && collect($familias->items())->contains(fn ($f) => count($f['descricoes']) > 1 && ! isset($resumos[$f['codigo']]));
+                && collect($familias->items())->contains(fn ($f) => count($f['descricoes']) > 1 && ! isset($resumos[$f['chave']]));
             $pendentes = $situacao->servicosPendentes($empresa);
             $temServico = Servico::daEmpresa($empresa)->where('ativo', true)->exists();
         }

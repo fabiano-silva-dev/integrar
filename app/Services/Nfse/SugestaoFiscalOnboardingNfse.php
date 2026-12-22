@@ -166,7 +166,7 @@ class SugestaoFiscalOnboardingNfse
     }
 
     /**
-     * Resume as descrições livres de cada código de serviço em poucos itens legíveis.
+     * Resume as descrições livres de cada grupo de códigos fiscais em poucos itens legíveis.
      * Sem $consultarIa, devolve apenas o que já está em cache, para não atrasar a tela.
      */
     public function resumosServicos(Empresa $empresa, iterable $familias, bool $consultarIa): array
@@ -176,12 +176,12 @@ class SugestaoFiscalOnboardingNfse
         foreach ($familias as $familia) {
             $descricoes = array_map(fn ($d) => ['texto' => $this->mascarar($d['texto']), 'notas' => $d['quantidade']],
                 array_slice($familia['descricoes'], 0, 40));
-            $chave = 'nfse-onboarding-servicos-ia:v1:'.$empresa->empresa_operadora_id.':'.$empresa->id.':'
-                .hash('sha256', json_encode([$familia['codigo'], $descricoes]));
+            $chave = 'nfse-onboarding-servicos-ia:v2:'.$empresa->empresa_operadora_id.':'.$empresa->id.':'
+                .hash('sha256', json_encode([$familia['codigo'], $familia['municipal'], $familia['nbs'], $descricoes]));
             if (is_array($salvo = Cache::get($chave))) {
-                $resumos[$familia['codigo']] = $salvo;
+                $resumos[$familia['chave']] = $salvo;
             } else {
-                $pendentes[$familia['codigo']] = ['chave' => $chave, 'descricoes' => $descricoes];
+                $pendentes[$familia['chave']] = ['chave' => $chave, 'descricoes' => $descricoes, 'codigo' => $familia['codigo']];
             }
         }
         if (! $consultarIa || $pendentes === []) {
@@ -189,22 +189,22 @@ class SugestaoFiscalOnboardingNfse
         }
         $catalogo = app(CatalogoServicosNfse::class);
         $dados = [];
-        foreach ($pendentes as $codigo => $pendente) {
-            $dados[$codigo] = ['descricao_oficial' => $catalogo->descricao('nacional', (string) $codigo),
+        foreach ($pendentes as $grupo => $pendente) {
+            $dados[$grupo] = ['codigo_nacional' => $pendente['codigo'], 'descricao_oficial' => $catalogo->descricao('nacional', $pendente['codigo']),
                 'descricoes' => array_map(fn ($d, $i) => ['i' => $i] + $d, $pendente['descricoes'], array_keys($pendente['descricoes']))];
         }
         $resposta = $this->solicitarIa($empresa,
-            'Para cada código de serviço, organize as descrições usadas nas notas em até 6 itens curtos e claros, em português, '
+            'Para cada grupo de serviço, organize as descrições usadas nas notas em até 6 itens curtos e claros, em português, '
             .'para quem está cadastrando o serviço entender o que foi prestado. Junte descrições equivalentes, corrija grafia e '
             .'remova detalhes de local, parcela ou cliente. Não invente serviços. Sugira também um nome curto e genérico para o '
             .'cadastro (até 60 caracteres). Cada descrição pertence a no máximo um item, informado pelo índice i. '
-            .'Retorne JSON {"servicos":{"codigo":{"nome":"...","itens":[{"texto":"...","indices":[0,1]}]}}}.',
+            .'Retorne JSON {"servicos":{"grupo":{"nome":"...","itens":[{"texto":"...","indices":[0,1]}]}}}, usando as mesmas chaves de grupo recebidas.',
             ['servicos' => $dados], 30);
-        foreach ($pendentes as $codigo => $pendente) {
-            $resumo = $this->validarResumo($resposta['dados']['servicos'][$codigo] ?? null, $pendente['descricoes']);
+        foreach ($pendentes as $grupo => $pendente) {
+            $resumo = $this->validarResumo($resposta['dados']['servicos'][$grupo] ?? null, $pendente['descricoes']);
             if ($resumo) {
                 Cache::put($pendente['chave'], $resumo, now()->addDays(30));
-                $resumos[$codigo] = $resumo;
+                $resumos[$grupo] = $resumo;
             }
         }
 

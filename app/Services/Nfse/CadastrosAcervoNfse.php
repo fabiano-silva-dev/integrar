@@ -159,7 +159,7 @@ class CadastrosAcervoNfse
     }
 
     /**
-     * Agrupa as sugestões pendentes pelo código de tributação nacional, reunindo
+     * Agrupa as sugestões pendentes pelos códigos fiscais (nacional, municipal e NBS), reunindo
      * as diferentes descrições livres usadas nas notas para o mesmo serviço.
      */
     public function familias(Empresa $empresa): Collection
@@ -178,36 +178,46 @@ class CadastrosAcervoNfse
             if (! is_string($codigo) || ! preg_match('/^[0-9]{6}$/D', $codigo)) {
                 continue;
             }
+            $chave = self::chaveFamilia($servico);
             // Os grupos chegam ordenados por quantidade: a origem da família é a descrição mais usada.
-            $familia = $familias[$codigo] ?? ['codigo' => $codigo, 'origem' => (int) $grupo->origem,
-                'quantidade' => 0, 'grupos' => [], 'descricoes' => [], 'variacoes' => [], 'municipais' => []];
+            $familia = $familias[$chave] ?? ['chave' => $chave, 'codigo' => $codigo,
+                'municipal' => self::codigoOpcional($servico['codigo_tributacao_municipal'] ?? null),
+                'nbs' => self::codigoOpcional($servico['nbs'] ?? null),
+                'origem' => (int) $grupo->origem, 'quantidade' => 0, 'grupos' => [], 'descricoes' => []];
             $familia['quantidade'] += (int) $grupo->quantidade;
             $familia['grupos'][] = $grupo->nfse_grupo;
-            $familia['variacoes'][json_encode([$servico['codigo_tributacao_municipal'] ?? null, $servico['nbs'] ?? null])] = true;
-            if (filled($municipal = $servico['codigo_tributacao_municipal'] ?? null)) {
-                $familia['municipais']['m'.$municipal] = ['codigo' => (string) $municipal,
-                    'quantidade' => ($familia['municipais']['m'.$municipal]['quantidade'] ?? 0) + (int) $grupo->quantidade];
-            }
             $texto = trim(preg_replace('/\s+/u', ' ', (string) $servico['descricao']));
-            $chave = $normalizar($texto);
-            $familia['descricoes'][$chave] ??= ['texto' => $texto, 'quantidade' => 0];
-            $familia['descricoes'][$chave]['quantidade'] += (int) $grupo->quantidade;
-            $familias[$codigo] = $familia;
+            $chaveDescricao = $normalizar($texto);
+            $familia['descricoes'][$chaveDescricao] ??= ['texto' => $texto, 'quantidade' => 0];
+            $familia['descricoes'][$chaveDescricao]['quantidade'] += (int) $grupo->quantidade;
+            $familias[$chave] = $familia;
         }
 
-        return collect($familias)->map(function (array $familia) {
-            $descricoes = collect($familia['descricoes'])->sortByDesc('quantidade')->values()->all();
+        return collect($familias)->map(fn (array $familia) => [
+            'descricoes' => collect($familia['descricoes'])->sortByDesc('quantidade')->values()->all(),
+            'municipais' => $familia['municipal'] === null ? [] : [['codigo' => $familia['municipal'], 'quantidade' => $familia['quantidade']]],
+        ] + $familia)->sortBy([['quantidade', 'desc'], ['codigo', 'asc'], ['chave', 'asc']])->values();
+    }
 
-            $municipais = collect($familia['municipais'])->sortByDesc('quantidade')->values()->all();
+    /** Notas só pertencem ao mesmo serviço quando os três códigos fiscais coincidem. */
+    private static function chaveFamilia(array $servico): string
+    {
+        return substr(hash('sha256', json_encode([
+            (string) ($servico['codigo_tributacao_nacional'] ?? ''),
+            self::codigoOpcional($servico['codigo_tributacao_municipal'] ?? null),
+            self::codigoOpcional($servico['nbs'] ?? null),
+        ], JSON_THROW_ON_ERROR)), 0, 16);
+    }
 
-            return ['descricoes' => $descricoes, 'variacoes' => count($familia['variacoes']), 'municipais' => $municipais] + $familia;
-        })->sortBy([['quantidade', 'desc'], ['codigo', 'asc']])->values();
+    private static function codigoOpcional(mixed $codigo): ?string
+    {
+        return is_scalar($codigo) && trim((string) $codigo) !== '' ? trim((string) $codigo) : null;
     }
 
     /**
-     * Sugestão de cadastro para todas as notas do código. O código municipal das notas pode
-     * pertencer a outro município (ISS devido no local da obra, por exemplo): só é sugerido
-     * o mais frequente que conste na lista de serviços do município da empresa.
+     * Sugestão de cadastro para todas as notas com os mesmos códigos. O código municipal das notas
+     * pode pertencer a outro município (ISS devido no local da obra, por exemplo): só é sugerido
+     * quando consta na lista de serviços do município da empresa.
      */
     public function sugestaoFamilia(Empresa $empresa, DocumentoFiscal $nota, array $familia): array
     {
@@ -235,7 +245,7 @@ class CadastrosAcervoNfse
         return $s + ['nome' => mb_substr($s['descricao'], 0, 100), 'codigo' => 'HIST-'.$nota->id];
     }
 
-    /** Com $familia, vincula também as notas de outras descrições com o mesmo código nacional. */
+    /** Com $familia, vincula também as notas de outras descrições com os mesmos códigos fiscais. */
     public function confirmar(Empresa $empresa, int $id, array $edicao, bool $familia = false): Servico
     {
         return DB::transaction(function () use ($empresa, $id, $edicao, $familia) {
@@ -260,7 +270,7 @@ class CadastrosAcervoNfse
             $servico ??= $this->preparo->salvarServico($empresa->id, null, $dados + ['ativo' => true]);
             $grupos = [$nota->nfse_grupo];
             if ($familia) {
-                $grupos = $this->familias($empresa)->firstWhere('codigo', $chaves['codigo_tributacao_nacional'])['grupos'] ?? $grupos;
+                $grupos = $this->familias($empresa)->firstWhere('chave', self::chaveFamilia($chaves))['grupos'] ?? $grupos;
             }
             $this->emitidas($empresa)->whereIn('nfse_grupo', $grupos)
                 ->whereNull('nfse_servico_id')->update(['nfse_servico_id' => $servico->id]);
