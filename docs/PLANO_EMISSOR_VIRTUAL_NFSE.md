@@ -3,16 +3,16 @@
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch principal:** `master`  
-**Versão documental:** 0.5 | 20/12/2026  
-**Situação:** EV-01 em análise avançada; levantamento estático realizado na master, sem homologação. Base: `47fc54af31e16605ec0d8bc8964b998fe70f57f9`. Complemento: `LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md`. Revisão de acesso individual na base `bc0856d228c3023613d1c88f824413037a2881cb`; nenhuma nova funcionalidade homologada.
+**Versão documental:** 0.6 | 21/12/2026  
+**Situação:** EV-01 em análise avançada; levantamento estático realizado na master, sem homologação. Base: `47fc54af31e16605ec0d8bc8964b998fe70f57f9`. Complemento: `LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md`. Revisão de acesso individual na base `bc0856d228c3023613d1c88f824413037a2881cb`; nenhuma nova funcionalidade homologada. Decisões D-01 a D-22 fechadas em 21/12/2026 (seção 7).
 
 ## 1. Objetivo e escopo
 
 Permitir que um solicitante autorizado emita NFS-e pelo WhatsApp com o mínimo de interação, em texto livre, áudio, dados cadastrais copiados e colados, fotos/imagens ou PDF contendo os dados do tomador. Identificar o tomador por documento ou nome/alias inequívoco no cadastro autorizado, valor e, quando necessário, serviço ou dados complementares. O contexto específico da empresa orienta interpretação e atendimento, sem assumir autoridade fiscal. O Emissor Virtual identifica a empresa prestadora, interpreta a mensagem, resolve os cadastros, apresenta um resumo, recebe a confirmação expressa, solicita emissão pela Central de NFS-e e devolve o PDF pelo WhatsApp, com envio ao e-mail do tomador quando disponível e habilitado.
 
-A empresa cliente é o CNPJ prestador; a empresa operadora é o escritório/tenant. O número de atendimento do Emissor Virtual é distinto dos números dos solicitantes autorizados.
+A empresa cliente é o CNPJ prestador; a empresa operadora é o escritório/tenant. O número de atendimento do Emissor Virtual é um número dedicado por escritório (D-02), distinto do número do módulo Documentos e dos números dos solicitantes autorizados.
 
-Nome de trabalho: **Emissor Virtual**. O nome comercial definitivo permanece sujeito à confirmação.
+Nome comercial: **Emissor Virtual** (D-01).
 
 ### Limites da primeira entrega (MVP proposto)
 
@@ -238,7 +238,7 @@ Sem denominador ou baseline válido, apresentar "não disponível", não zero ne
 
 - [ ] Criar seção Emissor Virtual na configuração da empresa cliente, seguindo padrões de telas existentes.
 - [ ] Ativação/desativação individual por empresa.
-- [ ] Configurar número/canal de atendimento central, sem reaproveitar indevidamente a conexão documental única por operadora, e um ou mais números de solicitantes autorizados.
+- [ ] Configurar o número de atendimento dedicado do escritório (D-02), em instância separada da conexão documental, e um ou mais números de solicitantes autorizados.
 - [ ] Vincular responsável interno habilitado por empresa, revalidando permissões e operadora antes da transmissão.
 - [ ] Configurar serviço padrão, serviços permitidos e necessidade de escolher serviço.
 - [ ] Definir se descrição complementar é permitida ou obrigatória.
@@ -548,32 +548,43 @@ Webhook/motor WhatsApp existente
 
 Não criar novas estruturas de emissão quando houver serviços reutilizáveis. Definir migrations e nomes de classes somente após EV-01. Manter segredos fora de mensagens, logs e documentos versionados.
 
-## 7. Decisões a validar
+## 7. Decisões
 
-| ID | Decisão | Proposta inicial |
-|---|---|---|
-| D-01 | Nome comercial | Emissor Virtual |
-| D-02 | Canal de atendimento | Número central; identificação pelo remetente autorizado |
-| D-03 | Números por empresa | Permitir múltiplos, sujeitos a validação |
-| D-04 | Número compartilhado por empresas | Solicitar seleção explícita |
-| D-05 | Expiração | Prazo configurável ou padrão seguro a definir |
-| D-06 | Confirmação | Obrigatória no MVP |
-| D-07 | Limites de emissão/valor | Definir por empresa/plano se necessário |
-| D-08 | Cadastro automático de tomador | Permissão por empresa, dados validados |
-| D-09 | Retenção e privacidade | Política a definir conforme necessidade operacional e LGPD |
-| D-10 | Provedor/modelo IA e indisponibilidade | Reutilizar integração existente se adequada; validar custo e segurança |
-| D-11 | Piloto | Definir empresa, município e cenário de teste |
-| D-12 | Áudio/transcrição | Primeira versão comercial; texto primeiro no desenvolvimento; selecionar provedor após prova técnica, limites e retenção |
-| D-13 | Contexto inteligente | Texto livre versionado + configuração estruturada e aliases aprovados; sem autoridade fiscal |
-| D-14 | Onboarding | Configuração guiada, pré-preenchida, revisão e simulação sem emissão imprescindíveis |
-| D-15 | Reenvio por conversa | Sugestão inicial, somente nota inequívoca e destinatário autorizado |
-| D-16 | Memória/alias e atualização cadastral | Somente dados confirmados; sugestões do acervo revisáveis, não aprender regras automaticamente |
-| D-17 | Atendimento humano | Encaminhamento de pendências técnicas ao responsável, sem prometer atendimento automático fora da política configurada |
-| D-18 | Imagens/PDF | Primeira versão comercial após homologação; selecionar parser/OCR e política de retenção e tratamento de dados, sem armazenar documento de identidade completo por padrão |
-| D-19 | Acesso individual | Reutilizar três modos existentes; separar capacidades do módulo, vincular número a responsável ativo e revalidar em cada ação, inclusive jobs |
-| D-20 | Orçamento e consumo IA | Controle por empresa e teto opcional da operadora; definir unidades, fornecedor, moeda, limites e alertas no piloto |
-| D-21 | Produtividade | Instrumentar eventos e baseline humano medido; validar métricas, amostragem, período e metas somente com dados |
-| D-22 | Modelos por segmento | Biblioteca versionada de linguagem e preferências; definir curadoria, permissões e modelos iniciais; não copiar parâmetros fiscais |
+Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Aprovada" indica que a proposta da v0.5 foi mantida; "Definida" indica escolha diferente ou detalhamento da proposta; "Adiada" indica prazo definido para decidir.
+
+| ID | Decisão | Resolução | Situação |
+|---|---|---|---|
+| D-01 | Nome comercial | **Emissor Virtual** | Definida |
+| D-02 | Canal de atendimento | **Um número de WhatsApp dedicado por escritório (operadora)**, separado da conexão do módulo Documentos. Empresa resolvida pelo remetente autorizado dentro do escritório. O modelo de canal deve prever escopo de plataforma para um número central futuro, sem implementá-lo no MVP | Definida (substitui "número central") |
+| D-03 | Números por empresa | Múltiplos números autorizados por empresa | Aprovada |
+| D-04 | Número compartilhado por empresas | Seleção explícita, somente entre empresas autorizadas | Aprovada |
+| D-05 | Expiração | **Solicitação em coleta expira em 2 horas sem interação; resumo vale 10 minutos para confirmação**, depois exige novo resumo | Definida |
+| D-06 | Confirmação | Obrigatória no MVP, sem opção de desativar | Aprovada |
+| D-07 | Limites de emissão/valor | **Teto opcional por empresa** (vazio = sem teto). Pedido acima do teto não é emitido pelo WhatsApp e vira pendência para emissão pela Central | Definida |
+| D-08 | Cadastro de tomador pela conversa | **Permitido somente se a empresa habilitar** (desligado por padrão); dados validados e exibidos no resumo antes de gravar | Definida |
+| D-09 | Retenção e privacidade | **Áudio, imagem e PDF apagados 7 dias após o encerramento da solicitação; texto e transcrições mascarados retidos por 90 dias**; eventos de auditoria sem conteúdo mantidos enquanto a nota existir | Definida |
+| D-10 | Provedor/modelo IA | **Claude como provedor preferencial** para texto livre, imagem e PDF; Gemini e Groq como alternativas, nessa ordem, em indisponibilidade ou esgotamento | Definida |
+| D-11 | Piloto | Empresa, município e cenário definidos ao fim do I2, priorizando empresa com acesso ao Portal Nacional comprovado e poucos serviços | Adiada (fim do I2) |
+| D-12 | Áudio/transcrição | Primeira versão comercial; texto primeiro no desenvolvimento. Como o Claude não transcreve áudio, a transcrição usa a primeira alternativa disponível de D-10 (Groq Whisper, depois Gemini), a confirmar na prova técnica | Definida |
+| D-13 | Contexto inteligente | Texto livre versionado + configuração estruturada e aliases aprovados; sem autoridade fiscal | Aprovada |
+| D-14 | Onboarding | Configuração guiada, pré-preenchida, retomável, com revisão e simulação sem emissão | Aprovada |
+| D-15 | Reenvio por conversa | Incluído no MVP, somente nota inequívoca e destinatário autorizado | Aprovada |
+| D-16 | Memória/alias e atualização cadastral | Somente dados confirmados; sugestões do acervo revisáveis, sem aprender regras automaticamente | Aprovada |
+| D-17 | Atendimento humano | Pendências técnicas encaminhadas ao responsável interno, sem prometer atendimento automático fora da política configurada | Aprovada |
+| D-18 | Imagens/PDF | Primeira versão comercial após homologação; extração pelo provedor de D-10 (Claude preferencial); sem armazenar documento de identidade completo além da retenção de D-09 | Definida |
+| D-19 | Acesso individual | Reutilizar os três modos existentes; capacidades do módulo separadas, número vinculado a responsável ativo e revalidação em cada ação, inclusive jobs | Aprovada |
+| D-20 | Orçamento e consumo IA | **Custo de IA pago pela plataforma (chaves da IntegraExpert)**, não pelas credenciais do escritório. Medição, reserva e limites por empresa e por operadora; valores, unidades, moeda e alertas calibrados no piloto. Repasse/cobrança ao escritório continua fora do MVP | Definida |
+| D-21 | Produtividade | Instrumentar eventos e medir baseline humano no piloto; metas somente com dados | Aprovada |
+| D-22 | Modelos por segmento | Biblioteca versionada com 4 modelos iniciais (clínica/consultório, agência/consultoria, oficina/manutenção, serviços gerais), curados pela plataforma; sem parâmetros fiscais | Aprovada |
+
+### 7.1 Consequências das decisões para a implementação
+
+- **D-02:** a tabela `conexoes_whatsapp` tem unicidade por operadora e atende o módulo Documentos. O canal do Emissor Virtual precisa de registro próprio (proposta `emissor_virtual_canais`, com tipo de escopo `operadora` no MVP) e de uma instância Evolution separada por escritório. O onboarding (passo 2) inclui conectar esse número por QR. A topologia de número central (seção 4.2 do levantamento) fica como evolução.
+- **D-10, D-12, D-18 e D-20:** hoje as chaves de IA ficam em `ConfiguracaoIaDocumento`, por operadora; só Gemini, Groq e LlamaCloud têm alternativa em `config('documentos.ia.*')`, e a chave do Claude existe apenas por operadora. O emissor precisa de uma configuração de credenciais da plataforma (Claude, Gemini e Groq), cifrada e fora do cadastro do escritório, e não deve usar as chaves que o escritório cadastrou para Documentos.
+- **D-20:** como a plataforma paga, os limites deixam de proteger só o escritório e passam a proteger o custo da IntegraExpert. A obrigatoriedade de teto por operadora (hoje "opcional" na seção 3.6) e os valores iniciais ficam a validar no piloto.
+- **D-05:** o resumo de 10 minutos precisa ser exibido ao cliente com o horário-limite; a expiração de 2 horas vale a partir da última interação.
+- **D-07:** o teto entra no resumo e nas validações de EV-07; acima dele a solicitação vai para o estado de pendência, sem transmissão.
+- **D-09:** a limpeza roda em job agendado, com teste de retenção (CT-52 e CT-65).
 
 ## 8. Evolução futura (não incluída automaticamente no MVP)
 
@@ -595,6 +606,7 @@ Não criar novas estruturas de emissão quando houver serviços reutilizáveis. 
 | 20/12/2026 | Planejamento v0.4 | Imagem/CNH e PDF como dados de entrada | Requisito da conversa; análise estática específica do serviço documental; CT-56 a CT-66 adicionados | Refinar pipeline multimodal, segurança e configuração |
 
 | 20/12/2026 | Planejamento v0.5 | Acesso individual por empresa, controle de IA, produtividade e modelos por segmento | Código de acesso revisado na base bc0856d; CT-67 a CT-90 acrescentados, 90 cenários e 12 etapas | Refinar capacidades, vínculo do responsável, contratos de consumo e configuração; homologar no piloto |
+| 21/12/2026 | Planejamento v0.6 | Decisões D-01 a D-22 fechadas: número por escritório, Claude preferencial, IA paga pela plataforma, expiração 2h/10min, teto opcional por empresa, tomador novo sob flag, retenção 7/90 dias; piloto adiado para o fim do I2 | Seção 7 e 7.1; conferência local na master 8cb1a1e (Evolution v2.3.7; chaves de IA por operadora em ConfiguracaoIaDocumento) | Concluir EV-01 localmente e refinar EV-02/03 com as decisões |
 
 ### Modelo de atualização por etapa
 
@@ -609,6 +621,6 @@ Não criar novas estruturas de emissão quando houver serviços reutilizáveis. 
 
 ## 10. Próxima ação
 
-Concluir pendências de EV-01 (checkout e ambiente), validar o contrato de canal central e responsável fiscal e detalhar EV-02/03. O primeiro incremento será uma fundação desabilitada por padrão, sem transmissão fiscal, com autorização e testes de isolamento. O relatório complementar contém a evidência histórica de arquitetura e reaproveitamento; esta versão consolida CT-01 a CT-90, incluindo áudio, imagem/PDF, contexto, onboarding, confirmação, acesso individual, controle de consumo, produtividade e modelos por segmento. Sequência recomendada: fundação de acesso individual, configuração/contexto e modelos → conversa texto/colagem e instrumentação/reserva IA → transcrição e extração de documentos (sem autorização fiscal) → simulação → integração fiscal e entrega → indicadores, calibração do consumo e piloto. Não bloquear desenvolvimento do núcleo por fornecedor de transcrição; não liberar áudio, imagens ou PDFs ao cliente sem homologação. Não alterar código até a aprovação da implementação.
+Concluir pendências de EV-01 (checkout e ambiente), validar o contrato do canal por escritório (D-02), das credenciais de IA da plataforma (D-20) e do responsável fiscal e detalhar EV-02/03. O primeiro incremento será uma fundação desabilitada por padrão, sem transmissão fiscal, com autorização e testes de isolamento. O relatório complementar contém a evidência histórica de arquitetura e reaproveitamento; esta versão consolida CT-01 a CT-90, incluindo áudio, imagem/PDF, contexto, onboarding, confirmação, acesso individual, controle de consumo, produtividade e modelos por segmento. Sequência recomendada: fundação de acesso individual, configuração/contexto e modelos → conversa texto/colagem e instrumentação/reserva IA → transcrição e extração de documentos (sem autorização fiscal) → simulação → integração fiscal e entrega → indicadores, calibração do consumo e piloto. Não bloquear desenvolvimento do núcleo por fornecedor de transcrição; não liberar áudio, imagens ou PDFs ao cliente sem homologação. Não alterar código até a aprovação da implementação.
 
 Este documento não autoriza alterações de produção, commit ou push. A publicação no repositório depende de autorização explícita.
