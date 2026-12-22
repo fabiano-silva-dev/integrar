@@ -6,6 +6,10 @@ use App\Models\Empresa;
 use App\Models\Nfse\Servico;
 use App\Services\Nfse\AcervoHistoricoNfse;
 use App\Services\Nfse\CadastrosAcervoNfse;
+use App\Services\Nfse\CatalogoMunicipalNfse;
+use App\Services\Nfse\CatalogoServicosNfse;
+use App\Services\Nfse\ComboboxNfse;
+use App\Services\Nfse\MunicipiosIbge;
 use App\Services\Nfse\DescricaoNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\SituacaoOnboardingFiscalNfse;
@@ -37,11 +41,15 @@ class OnboardingFiscal extends Component
     #[Locked]
     public bool $nomeSugeridoIa = false;
 
+    /** Resumo das notas do código em revisão, exibido no topo do modal. */
     #[Locked]
-    public int $notasServico = 0;
+    public array $familiaServico = [];
 
-    #[Locked]
-    public int $variacoesServico = 0;
+    public string $buscaNacional = '';
+
+    public string $buscaNbs = '';
+
+    public string $buscaMunicipal = '';
 
     /** Páginas cujas descrições já foram enviadas à IA nesta tela. */
     #[Locked]
@@ -87,12 +95,20 @@ class OnboardingFiscal extends Component
         $nota = $cadastros->emitidas($empresa)->whereNotNull('nfse_grupo')->whereNull('nfse_servico_id')->findOrFail($familia['origem']);
         $this->resetValidation();
         $this->origemServico = $nota->id;
-        $this->notasServico = $familia['quantidade'];
-        $this->variacoesServico = $familia['variacoes'];
-        $this->servicoForm = $cadastros->sugestao($nota);
+        $this->servicoForm = $cadastros->sugestaoFamilia($empresa, $nota, $familia);
+        $this->reset('buscaNacional', 'buscaNbs', 'buscaMunicipal');
         $this->nomeSugeridoIa = false;
         $sugestao = app(SugestaoFiscalOnboardingNfse::class);
-        $nome = $sugestao->resumosServicos($empresa, [$familia], false)[$codigo]['nome'] ?? null;
+        $resumo = $sugestao->resumosServicos($empresa, [$familia], false)[$codigo] ?? null;
+        $this->familiaServico = [
+            'codigo' => $codigo,
+            'quantidade' => $familia['quantidade'],
+            'descricoes' => count($familia['descricoes']),
+            'itens' => $resumo['itens'] ?? array_map(fn ($d) => ['texto' => $d['texto'], 'notas' => $d['quantidade']],
+                array_slice($familia['descricoes'], 0, 3)),
+            'municipais' => $familia['municipais'],
+        ];
+        $nome = $resumo['nome'] ?? null;
         $nome ??= $sugestao->nomeServico($empresa, (string) $this->servicoForm['codigo_tributacao_nacional']);
         if ($nome) {
             $this->servicoForm['nome'] = $nome;
@@ -108,6 +124,101 @@ class OnboardingFiscal extends Component
         $this->organizacaoSolicitada[] = $pagina;
         $familias = app(CadastrosAcervoNfse::class)->familias($empresa)->forPage($pagina, self::POR_PAGINA);
         app(SugestaoFiscalOnboardingNfse::class)->resumosServicos($empresa, $familias, true);
+    }
+
+    private function exigirServicoAberto(): Empresa
+    {
+        $empresa = $this->empresa();
+        abort_unless($this->origemServico, 422);
+        $this->exigirPerfil($empresa);
+
+        return $empresa;
+    }
+
+    public function escolherCodigoNacional(string $codigo): void
+    {
+        $this->exigirServicoAberto();
+        abort_unless(app(CatalogoServicosNfse::class)->descricao('nacional', $codigo) !== null, 422, 'Código inexistente no Anexo B.');
+        if (($this->servicoForm['codigo_tributacao_nacional'] ?? '') !== $codigo) {
+            $this->servicoForm['codigo_tributacao_municipal'] = '';
+            $this->servicoForm['nbs'] = '';
+        }
+        $this->servicoForm['codigo_tributacao_nacional'] = $codigo;
+        $this->buscaNacional = '';
+    }
+
+    public function limparCodigoNacional(): void
+    {
+        $this->exigirServicoAberto();
+        $this->servicoForm['codigo_tributacao_nacional'] = $this->servicoForm['codigo_tributacao_municipal'] = $this->servicoForm['nbs'] = '';
+        $this->buscaNacional = '';
+    }
+
+    public function escolherNbs(string $codigo): void
+    {
+        $this->exigirServicoAberto();
+        abort_unless(filled($this->servicoForm['codigo_tributacao_nacional'] ?? null)
+            && app(CatalogoServicosNfse::class)->descricao('nbs', $codigo) !== null, 422, 'Selecione uma NBS existente no catálogo oficial.');
+        $this->servicoForm['nbs'] = $codigo;
+        $this->buscaNbs = '';
+    }
+
+    public function limparNbs(): void
+    {
+        $this->exigirServicoAberto();
+        $this->servicoForm['nbs'] = '';
+        $this->buscaNbs = '';
+    }
+
+    public function escolherMunicipal(string $codigo): void
+    {
+        $empresa = $this->exigirServicoAberto();
+        $lista = app(CatalogoMunicipalNfse::class)->consultar($empresa->id, (string) ($this->servicoForm['codigo_tributacao_nacional'] ?? ''));
+        abort_unless(collect($lista)->contains('municipal', $codigo), 422, 'Selecione um código municipal da lista.');
+        $this->servicoForm['codigo_tributacao_municipal'] = $codigo;
+        $this->buscaMunicipal = '';
+    }
+
+    public function limparMunicipal(): void
+    {
+        $this->exigirServicoAberto();
+        $this->servicoForm['codigo_tributacao_municipal'] = '';
+        $this->buscaMunicipal = '';
+    }
+
+    /** Dados do seletor de códigos compartilhado com o cadastro de serviços da Central. */
+    private function seletorCodigos(Empresa $empresa): array
+    {
+        $form = $this->servicoForm;
+        $nacional = (string) ($form['codigo_tributacao_nacional'] ?? '');
+        $dados = ['descricaoNacional' => null, 'descricaoNbs' => null, 'opcoesNacional' => [], 'opcoesNbs' => [],
+            'opcoesMunicipais' => [], 'catalogoErro' => false];
+        try {
+            $catalogo = app(CatalogoServicosNfse::class);
+            $dados['descricaoNacional'] = $catalogo->descricao('nacional', $nacional);
+            $dados['descricaoNbs'] = $catalogo->descricao('nbs', (string) ($form['nbs'] ?? ''));
+            if ($nacional === '') {
+                $dados['opcoesNacional'] = array_map(fn ($item) => ['valor' => $item['codigo'], 'titulo' => CatalogoServicosNfse::pontuarNacional($item['codigo']).' - '.$item['descricao'], 'detalhe' => ''],
+                    $catalogo->buscar('nacional', $this->buscaNacional));
+            }
+            if (blank($form['nbs'] ?? null) && $nacional !== '') {
+                $dados['opcoesNbs'] = array_map(fn ($item) => ['valor' => $item['codigo'], 'titulo' => $item['codigo'].' - '.$item['descricao'], 'detalhe' => ''],
+                    trim($this->buscaNbs) === '' ? $catalogo->buscarNbsDoNacional($nacional, '') : $catalogo->buscar('nbs', $this->buscaNbs));
+            }
+        } catch (\RuntimeException) {
+            $dados['catalogoErro'] = true;
+        }
+        $dados['codigosMunicipais'] = app(CatalogoMunicipalNfse::class)->consultar($empresa->id, $nacional);
+        if (blank($form['codigo_tributacao_municipal'] ?? null)) {
+            $dados['opcoesMunicipais'] = ComboboxNfse::filtrar($dados['codigosMunicipais'], $this->buscaMunicipal, fn ($item) => $item['municipal'],
+                fn ($item) => CatalogoServicosNfse::pontuarMunicipal($nacional, $item['municipal']).' - '.$item['descricao']);
+        }
+        $aceitos = array_map('strval', array_column($dados['codigosMunicipais'], 'municipal'));
+        $dados['municipaisNotas'] = array_map(fn ($m) => $m + ['aceito' => in_array($m['codigo'], $aceitos, true)], $this->familiaServico['municipais'] ?? []);
+        $dados['municipioEmpresa'] = app(MunicipiosIbge::class)->rotuloCadastro($empresa->codigo_municipio_ibge, $empresa->municipio, $empresa->uf);
+        $dados['oficialFamilia'] = app(CatalogoServicosNfse::class)->descricao('nacional', (string) ($this->familiaServico['codigo'] ?? ''));
+
+        return $dados;
     }
 
     public function inserirReferenciaDescricaoServico(): void
@@ -135,7 +246,7 @@ class OnboardingFiscal extends Component
 
     public function fecharServico(): void
     {
-        $this->reset('origemServico', 'servicoForm', 'nomeSugeridoIa', 'notasServico', 'variacoesServico');
+        $this->reset('origemServico', 'servicoForm', 'nomeSugeridoIa', 'familiaServico', 'buscaNacional', 'buscaNbs', 'buscaMunicipal');
         $this->resetValidation();
     }
 
@@ -182,7 +293,7 @@ class OnboardingFiscal extends Component
             $familias = new LengthAwarePaginator($todas->forPage($pagina, self::POR_PAGINA)->values(), $todas->count(),
                 self::POR_PAGINA, $pagina, ['pageName' => 'page']);
             $resumos = app(SugestaoFiscalOnboardingNfse::class)->resumosServicos($empresa, $familias->items(), false);
-            $catalogo = app(\App\Services\Nfse\CatalogoServicosNfse::class);
+            $catalogo = app(CatalogoServicosNfse::class);
             foreach ($familias->items() as $familia) {
                 $oficiais[$familia['codigo']] = $catalogo->descricao('nacional', $familia['codigo']);
             }
@@ -191,6 +302,8 @@ class OnboardingFiscal extends Component
             $pendentes = $situacao->servicosPendentes($empresa);
             $temServico = Servico::daEmpresa($empresa)->where('ativo', true)->exists();
         }
-        return view('livewire.nfse.onboarding-fiscal', compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'temServico', 'revisarAcesso'));
+        $seletor = $empresa && $perfilPronto && $this->origemServico ? $this->seletorCodigos($empresa) : [];
+
+        return view('livewire.nfse.onboarding-fiscal', ['seletor' => $seletor] + compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'temServico', 'revisarAcesso'));
     }
 }

@@ -854,7 +854,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->salvarSenha();
         $consultoria = $this->analisarXml();
         $this->analisarXml();
-        $outra = $this->analisarXml(descricao: 'consultoria  ', nbs: '<cNBS>113011100</cNBS>');
+        $outra = $this->analisarXml(descricao: 'consultoria  ', nbs: '<cTribMun>001</cTribMun><cNBS>113011100</cNBS>');
         $planejamento = $this->analisarXml(descricao: 'Planejamento tributário contrato 12.345.678/0001-90 contato@cliente.com.br');
         session(['empresa_selecionada_id' => $this->empresa->id]);
         Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
@@ -883,7 +883,11 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             ->assertSee('Consultoria empresarial')->assertSee('Planejamento tributário')->assertDontSee('Inválido')
             ->call('abrirServico', '170101')
             ->assertSet('servicoForm.nome', 'Consultoria empresarial')
-            ->assertSee('vinculado a 4 notas')
+            ->assertSet('servicoForm.codigo_tributacao_municipal', null)
+            ->assertSet('servicoForm.codigo', 'SERV-170101')
+            ->assertSee('com o código')->assertSee('e 2 descrições diferentes')
+            ->assertSee('ainda não tem códigos municipais carregados para este serviço')
+            ->assertSee('Nas notas foram usados: 001.')
             ->call('confirmarServico')->assertHasNoErrors()
             ->assertDontSee('Serviços encontrados nas notas');
         \Illuminate\Support\Facades\Http::assertSentCount(1);

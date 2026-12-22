@@ -180,10 +180,14 @@ class CadastrosAcervoNfse
             }
             // Os grupos chegam ordenados por quantidade: a origem da família é a descrição mais usada.
             $familia = $familias[$codigo] ?? ['codigo' => $codigo, 'origem' => (int) $grupo->origem,
-                'quantidade' => 0, 'grupos' => [], 'descricoes' => [], 'variacoes' => []];
+                'quantidade' => 0, 'grupos' => [], 'descricoes' => [], 'variacoes' => [], 'municipais' => []];
             $familia['quantidade'] += (int) $grupo->quantidade;
             $familia['grupos'][] = $grupo->nfse_grupo;
             $familia['variacoes'][json_encode([$servico['codigo_tributacao_municipal'] ?? null, $servico['nbs'] ?? null])] = true;
+            if (filled($municipal = $servico['codigo_tributacao_municipal'] ?? null)) {
+                $familia['municipais']['m'.$municipal] = ['codigo' => (string) $municipal,
+                    'quantidade' => ($familia['municipais']['m'.$municipal]['quantidade'] ?? 0) + (int) $grupo->quantidade];
+            }
             $texto = trim(preg_replace('/\s+/u', ' ', (string) $servico['descricao']));
             $chave = $normalizar($texto);
             $familia['descricoes'][$chave] ??= ['texto' => $texto, 'quantidade' => 0];
@@ -194,8 +198,34 @@ class CadastrosAcervoNfse
         return collect($familias)->map(function (array $familia) {
             $descricoes = collect($familia['descricoes'])->sortByDesc('quantidade')->values()->all();
 
-            return ['descricoes' => $descricoes, 'variacoes' => count($familia['variacoes'])] + $familia;
+            $municipais = collect($familia['municipais'])->sortByDesc('quantidade')->values()->all();
+
+            return ['descricoes' => $descricoes, 'variacoes' => count($familia['variacoes']), 'municipais' => $municipais] + $familia;
         })->sortBy([['quantidade', 'desc'], ['codigo', 'asc']])->values();
+    }
+
+    /**
+     * Sugestão de cadastro para todas as notas do código. O código municipal das notas pode
+     * pertencer a outro município (ISS devido no local da obra, por exemplo): só é sugerido
+     * o mais frequente que conste na lista de serviços do município da empresa.
+     */
+    public function sugestaoFamilia(Empresa $empresa, DocumentoFiscal $nota, array $familia): array
+    {
+        $dados = $this->sugestao($nota);
+        $aceitos = collect(app(CatalogoMunicipalNfse::class)->consultar($empresa->id, $familia['codigo']))
+            ->pluck('municipal')->map(fn ($c) => (string) $c)->all();
+        $dados['codigo_tributacao_municipal'] = collect($familia['municipais'])->pluck('codigo')
+            ->first(fn ($c) => in_array($c, $aceitos, true));
+        $base = 'SERV-'.$familia['codigo'];
+        $dados['codigo'] = $base;
+        for ($n = 2; Servico::daEmpresa($empresa)->where('codigo', $dados['codigo'])->exists(); $n++) {
+            $dados['codigo'] = $base.'-'.$n;
+        }
+        if (filled($dados['nbs'] ?? null) && app(CatalogoServicosNfse::class)->descricao('nbs', (string) $dados['nbs']) === null) {
+            $dados['nbs'] = null;
+        }
+
+        return $dados;
     }
 
     public function sugestao(DocumentoFiscal $nota): array

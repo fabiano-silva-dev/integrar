@@ -38,7 +38,7 @@
 <div wire:key="servico-tributacao-{{ $campo }}" class="block text-sm">
     <p>{{ $rotulo }}</p>
     <x-nfse.combobox class="mt-1" largo :selecionado="$selecionado" :rotulo="$rotuloSelecionado" :busca-model="$model" :busca-valor="$valorBusca" :resultados="$opcoes" :selecionar-method="$escolher" :limpar-method="$limpar" :placeholder="$placeholder" :vazio="$vazio" :sem-resultados="! $selecionado && $opcoes === [] && ($campo === 'codigo_tributacao_municipal' || $campo === 'nbs' || mb_strlen(trim($valorBusca)) >= 2 || $catalogoErro)" />
-    @if($campo === 'codigo_tributacao_municipal' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar() && filled($empresa->codigo_municipio_ibge))
+    @if($campo === 'codigo_tributacao_municipal' && ($cargaMunicipal ?? true) && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar() && filled($empresa->codigo_municipio_ibge))
         <details class="mt-2 border rounded-md p-3">
             <summary class="cursor-pointer text-blue-700">Carregar tabela municipal</summary>
             <p class="text-xs text-gray-600 mt-2">Utilize a exportação Lista Simples do município, com código completo (XX.XX.XX.XXX), descrição e código original opcional separados por |. A carga substitui a lista de complementos deste município para o escritório. Não altera serviços cadastrados.</p>

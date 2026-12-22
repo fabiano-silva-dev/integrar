@@ -59,8 +59,8 @@
                         </p>
                     @endif
                     @foreach($familias as $familia)
-                        @php($resumo = $resumos[$familia['codigo']] ?? null)
-                        @php($oficial = $oficiais[$familia['codigo']] ?? null)
+                        @php $resumo = $resumos[$familia['codigo']] ?? null; @endphp
+                        @php $oficial = $oficiais[$familia['codigo']] ?? null; @endphp
                         <div wire:key="familia-{{ $familia['codigo'] }}" class="rounded-md border border-gray-200 p-4 space-y-3">
                             <div class="flex flex-wrap items-start justify-between gap-3">
                                 <div class="min-w-0 max-w-3xl">
@@ -87,7 +87,7 @@
                                     </ul>
                                 </div>
                             @endif
-                            @php($descricoes = $familia['descricoes'])
+                            @php $descricoes = $familia['descricoes']; @endphp
                             @if(!$resumo && count($descricoes) === 1)
                                 <p class="max-w-3xl text-sm text-gray-800 break-words">{{ \Illuminate\Support\Str::limit($descricoes[0]['texto'], 160) }}</p>
                             @endif
@@ -120,22 +120,111 @@
         @endif
     </section>
     @if($perfilPronto && $origemServico)
-        <x-nfse.modal-edicao titulo="Confirmar serviço" identificador="nfse-onboarding-servico" fechar="fecharServico" largura="max-w-3xl" :confirmar="true">
-            <form wire:submit="confirmarServico" class="space-y-3">
-                <p class="text-sm text-gray-600">Este serviço será vinculado a {{ $notasServico }} {{ $notasServico === 1 ? 'nota' : 'notas' }} do código {{ $servicoForm['codigo_tributacao_nacional'] ?? '' }}. {{ $nomeSugeridoIa ? 'Nome sugerido pela IA.' : '' }} Confira antes de cadastrar.</p>
-                @if($variacoesServico > 1)
-                    <p class="text-sm text-amber-800 bg-amber-50 rounded-md p-2">As notas usam {{ $variacoesServico }} combinações diferentes de código municipal e NBS. Os campos abaixo trazem a mais frequente.</p>
+        @php
+            $camposFormulario = ['nome', 'codigo', 'descricao', 'codigo_tributacao_nacional', 'codigo_tributacao_municipal', 'nbs'];
+            $errosGerais = collect($errors->getMessages())->except($camposFormulario)->flatten()->unique();
+            $familiaCodigo = $familiaServico['codigo'] ?? '';
+            $notasFamilia = (int) ($familiaServico['quantidade'] ?? 0);
+            $descricoesFamilia = (int) ($familiaServico['descricoes'] ?? 0);
+            $municipaisNotas = $seletor['municipaisNotas'] ?? [];
+            $nenhumMunicipalAceito = $municipaisNotas !== [] && ! collect($municipaisNotas)->contains('aceito', true);
+        @endphp
+        <x-nfse.modal-edicao titulo="Cadastrar serviço" identificador="nfse-onboarding-servico" fechar="fecharServico" largura="max-w-3xl" :confirmar="true">
+            <form id="nfse-onboarding-servico-form" wire:submit="confirmarServico" class="space-y-6">
+                <section class="rounded-lg border border-blue-100 bg-blue-50 p-4 space-y-2">
+                    <p class="text-sm font-semibold text-blue-950">
+                        {{ $notasFamilia }} {{ $notasFamilia === 1 ? 'nota emitida' : 'notas emitidas' }} com o código <span class="font-mono">{{ \App\Services\Nfse\CatalogoServicosNfse::pontuarNacional($familiaCodigo) }}</span>{{ $descricoesFamilia > 1 ? ' e '.$descricoesFamilia.' descrições diferentes' : '' }}
+                    </p>
+                    <p class="text-sm text-blue-900">Todas passam a usar este serviço, e a tributação dele será sugerida com base nelas no próximo passo.</p>
+                    @if(!empty($familiaServico['itens']))
+                        <ul class="flex flex-wrap gap-2 pt-1" aria-label="Serviços prestados nas notas">
+                            @foreach($familiaServico['itens'] as $item)
+                                <li class="rounded-full bg-white px-3 py-1 text-xs text-blue-900 ring-1 ring-blue-200">{{ \Illuminate\Support\Str::limit($item['texto'], 80) }} · {{ $item['notas'] }}</li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </section>
+
+                @if($errosGerais->isNotEmpty())
+                    <div role="alert" class="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                        @foreach($errosGerais as $erro)<p>{{ $erro }}</p>@endforeach
+                    </div>
                 @endif
-                @if($errors->any())<div role="alert" class="text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
-                @foreach(['nome'=>'Nome do serviço', 'codigo'=>'Código interno','codigo_tributacao_nacional'=>'Código nacional','codigo_tributacao_municipal'=>'Código municipal','nbs'=>'NBS'] as $campo=>$rotulo)
-                    <label class="block text-sm">{{ $rotulo }}<input type="text" wire:model="servicoForm.{{ $campo }}" class="block w-full rounded-md border-gray-300"></label>
-                @endforeach
-                <div>
-                    <label class="block text-sm">Descrição padrão<textarea wire:model="servicoForm.descricao" rows="3" class="block w-full rounded-md border-gray-300"></textarea></label>
+
+                <section class="space-y-3">
+                    <h3 class="font-semibold text-gray-900">Identificação</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="md:col-span-2">
+                            <label for="onboarding-servico-nome" class="block text-sm font-medium text-gray-700">Nome do serviço</label>
+                            <input id="onboarding-servico-nome" type="text" wire:model="servicoForm.nome" required class="mt-1 block w-full rounded-md border-gray-300 @error('nome') border-red-400 @enderror">
+                            @error('nome')<p class="mt-1 text-xs text-red-700">{{ $message }}</p>@else<p class="mt-1 text-xs text-gray-500">{{ $nomeSugeridoIa ? 'Sugerido pela IA a partir das notas. Você pode alterar.' : 'Como o serviço aparece nas listas e ao emitir.' }}</p>@enderror
+                        </div>
+                        <div>
+                            <label for="onboarding-servico-codigo" class="block text-sm font-medium text-gray-700">Código interno</label>
+                            <input id="onboarding-servico-codigo" type="text" wire:model="servicoForm.codigo" required class="mt-1 block w-full rounded-md border-gray-300 @error('codigo') border-red-400 @enderror">
+                            @error('codigo')<p class="mt-1 text-xs text-red-700">{{ $message }}</p>@else<p class="mt-1 text-xs text-gray-500">Para identificar o serviço em planilhas.</p>@enderror
+                        </div>
+                    </div>
+                </section>
+
+                <section class="space-y-4 border-t border-gray-200 pt-5">
+                    <div>
+                        <h3 class="font-semibold text-gray-900">Códigos fiscais</h3>
+                        <p class="text-xs text-gray-500">Preenchidos a partir das notas. Confira a descrição de cada código.</p>
+                    </div>
+                    @foreach ([
+                        'codigo_tributacao_nacional' => 'Código de tributação nacional',
+                        'codigo_tributacao_municipal' => 'Código de tributação municipal (opcional)',
+                        'nbs' => 'NBS (Nomenclatura Brasileira de Serviços)',
+                    ] as $campo => $rotulo)
+                        <div>
+                            @php
+                                $listaMunicipal = $seletor['codigosMunicipais'] ?? [];
+                                $municipio = $seletor['municipioEmpresa'] ?: 'o município da empresa';
+                                $foraDaLista = collect($municipaisNotas)->where('aceito', false)->pluck('codigo');
+                                $semListaMunicipal = $campo === 'codigo_tributacao_municipal' && $listaMunicipal === [] && filled($servicoForm['codigo_tributacao_nacional'] ?? null);
+                            @endphp
+                            @if($semListaMunicipal)
+                                <p class="block text-sm">{{ $rotulo }}</p>
+                                <div class="mt-1 rounded-md border border-dashed border-gray-300 bg-gray-50 px-3 py-2 text-sm text-gray-600">
+                                    {{ \Illuminate\Support\Str::ucfirst($municipio) }} ainda não tem códigos municipais carregados para este serviço. Pode seguir sem o código municipal.
+                                </div>
+                                @if($municipaisNotas !== [])
+                                    <p class="mt-1 text-xs text-gray-500">Nas notas foram usados: {{ collect($municipaisNotas)->take(5)->pluck('codigo')->implode(', ') }}{{ count($municipaisNotas) > 5 ? ' e outros' : '' }}.</p>
+                                @endif
+                            @else
+                                @include('livewire.nfse.partials.seletor-codigo-servico', ['form' => $servicoForm, 'cargaMunicipal' => false] + $seletor)
+                                @if($campo === 'codigo_tributacao_municipal' && $municipaisNotas !== [])
+                                    @if($nenhumMunicipalAceito)
+                                        <p class="mt-1 text-xs text-amber-800">{{ $foraDaLista->count() === 1 ? 'O código usado nas notas' : 'Os códigos usados nas notas' }} ({{ $foraDaLista->take(5)->implode(', ') }}{{ $foraDaLista->count() > 5 ? ' e outros' : '' }}) não {{ $foraDaLista->count() === 1 ? 'consta' : 'constam' }} na lista de {{ $municipio }}. Escolha um da lista ou deixe em branco.</p>
+                                    @else
+                                        <p class="mt-1 text-xs text-gray-500">
+                                            Usados nas notas: {{ collect($municipaisNotas)->take(5)->map(fn ($m) => $m['codigo'].' ('.$m['quantidade'].' '.($m['quantidade'] === 1 ? 'nota' : 'notas').')')->implode(', ') }}{{ count($municipaisNotas) > 5 ? ' e outros' : '' }}.
+                                            @if($foraDaLista->isNotEmpty()) Fora da lista de {{ $municipio }}: {{ $foraDaLista->take(5)->implode(', ') }}. @endif
+                                        </p>
+                                    @endif
+                                @endif
+                            @endif
+                            @error($campo)<p class="mt-1 text-xs text-red-700">{{ $message }}</p>@enderror
+                        </div>
+                    @endforeach
+                </section>
+
+                <section class="space-y-2 border-t border-gray-200 pt-5">
+                    <label for="onboarding-servico-descricao" class="block font-semibold text-gray-900">Descrição padrão na nota</label>
+                    <p class="text-xs text-gray-500">Texto que vem preenchido ao emitir. Veio da descrição mais usada nas notas; ajuste para servir aos próximos serviços.</p>
+                    <textarea id="onboarding-servico-descricao" wire:model="servicoForm.descricao" rows="3" required class="block w-full rounded-md border-gray-300 @error('descricao') border-red-400 @enderror"></textarea>
+                    @error('descricao')<p class="text-xs text-red-700">{{ $message }}</p>@enderror
                     @include('livewire.nfse.partials.referencia-descricao-servico')
-                </div>
-                <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-4 py-2">Confirmar e configurar tributação</button>
+                </section>
             </form>
+            <x-slot:rodape>
+                <button type="button" wire:click="fecharServico" wire:confirm="Descartar alterações não salvas?" wire:loading.attr="disabled" wire:target="confirmarServico" class="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Cancelar</button>
+                <button type="submit" form="nfse-onboarding-servico-form" wire:loading.attr="disabled" wire:target="confirmarServico" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+                    <span wire:loading.remove wire:target="confirmarServico">Cadastrar e configurar tributação</span>
+                    <span wire:loading wire:target="confirmarServico">Cadastrando…</span>
+                </button>
+            </x-slot:rodape>
         </x-nfse.modal-edicao>
     @endif
 </div>
