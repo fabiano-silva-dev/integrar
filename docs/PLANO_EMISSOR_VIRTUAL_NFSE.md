@@ -3,8 +3,8 @@
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch principal:** `master`  
-**Versão documental:** 0.6 | 21/12/2026  
-**Situação:** EV-01 em análise avançada; levantamento estático realizado na master, sem homologação. Base: `47fc54af31e16605ec0d8bc8964b998fe70f57f9`. Complemento: `LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md`. Revisão de acesso individual na base `bc0856d228c3023613d1c88f824413037a2881cb`; nenhuma nova funcionalidade homologada. Decisões D-01 a D-22 fechadas em 21/12/2026 (seção 7).
+**Versão documental:** 0.7 | 21/12/2026  
+**Situação:** núcleo implementado na master (commits 803e7e6, 773f1ba, fbcce6b, 5b3e5a8), desligado por padrão (`EMISSOR_VIRTUAL_HABILITADO=false`) e com emissão real desligada (`EMISSOR_VIRTUAL_EMISSAO_REAL=false`). Sem homologação com WhatsApp real nem com o portal. Decisões D-01 a D-22 fechadas em 21/12/2026 (seção 7). Roteiro de testes na seção 10.
 
 ## 1. Objetivo e escopo
 
@@ -48,16 +48,16 @@ Para cada etapa registrar: responsável, data da atualização, estado, arquivos
 | ID | Etapa | Estado atual | Dependências |
 |---|---|---|---|
 | EV-01 | Inventário técnico | Implementado (ambiente real de WhatsApp pendente) | — |
-| EV-02 | Configuração, contexto e onboarding por empresa | Pendente | EV-01 |
-| EV-03 | Identificação e autorização | Pendente | EV-01, EV-02 |
-| EV-04 | Gerenciamento de conversas | Pendente | EV-03 |
-| EV-05 | Interpretação multimodal (texto, áudio, imagem e PDF) | Pendente | EV-04 |
-| EV-06 | Cadastro e identificação de tomadores | Pendente | EV-04 |
-| EV-07 | Serviços e regras fiscais | Pendente | EV-02, EV-05 |
-| EV-08 | Confirmação e emissão | Pendente | EV-04 a EV-07 |
-| EV-09 | Entrega da nota | Pendente | EV-08 |
-| EV-10 | Painel e auditoria | Pendente | EV-02 a EV-09 |
-| EV-11 | Segurança transversal e resiliência | Pendente | Iniciar junto com EV-01 |
+| EV-02 | Configuração, contexto e onboarding por empresa | Implementado, sem homologação (onboarding assistido além dos modelos pendente) | EV-01 |
+| EV-03 | Identificação e autorização | Implementado, sem homologação | EV-01, EV-02 |
+| EV-04 | Gerenciamento de conversas | Implementado, sem homologação | EV-03 |
+| EV-05 | Interpretação multimodal (texto, áudio, imagem e PDF) | Implementado; mídias só com chave de IA e opção da empresa, sem homologação | EV-04 |
+| EV-06 | Cadastro e identificação de tomadores | Implementado, sem homologação | EV-04 |
+| EV-07 | Serviços e regras fiscais | Implementado (reaproveita a tributação da Central), sem homologação | EV-02, EV-05 |
+| EV-08 | Confirmação e emissão | Implementado; emissão real desligada (cria rascunho na Central) | EV-04 a EV-07 |
+| EV-09 | Entrega da nota | Implementado, sem homologação (e-mail depende do MAIL_* do ambiente) | EV-08 |
+| EV-10 | Painel e auditoria | Parcial: painel, detalhe e eventos; indicadores de produtividade e consumo pendentes | EV-02 a EV-09 |
+| EV-11 | Segurança transversal e resiliência | Parcial: isolamento e idempotência testados; revisão de segurança pendente | Iniciar junto com EV-01 |
 | EV-12 | Homologação e piloto | Pendente | EV-01 a EV-11 |
 
 ## 3. Experiência do solicitante
@@ -607,6 +607,7 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 
 | 20/12/2026 | Planejamento v0.5 | Acesso individual por empresa, controle de IA, produtividade e modelos por segmento | Código de acesso revisado na base bc0856d; CT-67 a CT-90 acrescentados, 90 cenários e 12 etapas | Refinar capacidades, vínculo do responsável, contratos de consumo e configuração; homologar no piloto |
 | 21/12/2026 | Planejamento v0.6 | Decisões D-01 a D-22 fechadas: número por escritório, Claude preferencial, IA paga pela plataforma, expiração 2h/10min, teto opcional por empresa, tomador novo sob flag, retenção 7/90 dias; piloto adiado para o fim do I2 | Seção 7 e 7.1; conferência local na master 8cb1a1e (Evolution v2.3.7; chaves de IA por operadora em ConfiguracaoIaDocumento) | Concluir EV-01 localmente e refinar EV-02/03 com as decisões |
+| 21/12/2026 | I1–I4 | Implementação do núcleo, desligada por padrão: configuração por empresa, remetentes, canal por escritório, webhook próprio, conversa com resumo e confirmação expressa, IA com limite diário, simulação, emissão em fila (rascunho na Central com a emissão real desligada), entrega do PDF por WhatsApp/e-mail, reenvio, painel e retenção | Commits 803e7e6, 773f1ba, fbcce6b, 5b3e5a8; suíte local 791 testes aprovados (6489 asserções); 29 testes do Emissor Virtual | Testes manuais (seção 10); definir a empresa piloto (D-11); homologar emissão real |
 
 ### Modelo de atualização por etapa
 
@@ -619,8 +620,18 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 - **Pendências / bloqueios:**
 - **Próximo passo:**
 
-## 10. Próxima ação
+## 10. Próxima ação — roteiro de testes
 
-Concluir pendências de EV-01 (checkout e ambiente), validar o contrato do canal por escritório (D-02), das credenciais de IA da plataforma (D-20) e do responsável fiscal e detalhar EV-02/03. O primeiro incremento será uma fundação desabilitada por padrão, sem transmissão fiscal, com autorização e testes de isolamento. O relatório complementar contém a evidência histórica de arquitetura e reaproveitamento; esta versão consolida CT-01 a CT-90, incluindo áudio, imagem/PDF, contexto, onboarding, confirmação, acesso individual, controle de consumo, produtividade e modelos por segmento. Sequência recomendada: fundação de acesso individual, configuração/contexto e modelos → conversa texto/colagem e instrumentação/reserva IA → transcrição e extração de documentos (sem autorização fiscal) → simulação → integração fiscal e entrega → indicadores, calibração do consumo e piloto. Não bloquear desenvolvimento do núcleo por fornecedor de transcrição; não liberar áudio, imagens ou PDFs ao cliente sem homologação. Não alterar código até a aprovação da implementação.
+Testes manuais no ambiente de desenvolvimento, sem emissão real:
+
+1. No `.env`, definir `EMISSOR_VIRTUAL_HABILITADO=true`, `EMISSOR_VIRTUAL_EMISSAO_REAL=false` e um `EMISSOR_VIRTUAL_WEBHOOK_SECRET` longo e aleatório. Para leitura por IA, definir ao menos `EMISSOR_VIRTUAL_CLAUDE_API_KEY` (chave da plataforma, D-20); áudio exige `EMISSOR_VIRTUAL_GROQ_API_KEY` ou `EMISSOR_VIRTUAL_GEMINI_API_KEY`. Executar `php artisan config:clear` e manter o worker das filas `documentos,default`.
+2. Em **NFS-e › Emissor Virtual**, conectar o número de atendimento pelo QR Code (a Evolution precisa alcançar `EMISSOR_VIRTUAL_WEBHOOK_URL`, padrão `APP_URL/webhooks/emissor-virtual`).
+3. Selecionar uma empresa emissora, abrir **Configurar empresa**: aplicar um modelo, escolher serviços, responsável e entrega; salvar.
+4. Usar a **Simulação** até aparecer o resumo (isso registra a simulação da versão atual da configuração); cadastrar o número do solicitante; **Ativar**.
+5. Do celular cadastrado, enviar por exemplo `CPF 529.982.247-25, 350` (com um tomador existente) e responder `SIM`: deve surgir um rascunho na Central e a solicitação como "Rascunho na Central" no painel.
+6. Conferir: número não cadastrado não recebe resposta; `cancelar`; correção de valor após o resumo; resumo vencido (10 min); valor acima do teto vira pendência no painel; empresa sem permissão de cadastro com CPF novo vira pendência.
+7. Emissão real (`EMISSOR_VIRTUAL_EMISSAO_REAL=true`) somente após validar 1 a 6, em empresa piloto, com acesso ao portal pronto: a nota é salva e emitida, o PDF chega pelo WhatsApp, e `reenvia a última nota` repete só o PDF.
+
+Pendências: indicadores de produtividade e de consumo de IA (EV-10), onboarding assistido além dos modelos, revisão de segurança (EV-11), homologação de áudio/imagem/PDF e piloto (EV-12, D-11).
 
 Este documento não autoriza alterações de produção, commit ou push. A publicação no repositório depende de autorização explícita.
