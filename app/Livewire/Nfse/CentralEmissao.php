@@ -943,6 +943,18 @@ class CentralEmissao extends Component
         session()->flash('nfse_mensagem', 'Cadastro salvo.');
     }
 
+    public function excluirServico(int $id): void
+    {
+        $empresa = $this->empresa();
+        abort_unless($this->aba === 'servicos', 404);
+        app(PreparacaoNfse::class)->excluirServico($empresa->id, $id);
+        if ($this->formularioAberto) {
+            $this->voltarListagem();
+        }
+        $this->resetValidation();
+        session()->flash('nfse_mensagem', 'Serviço excluído.');
+    }
+
     public function novaNota(): void
     {
         $this->retencaoSugerida = null;

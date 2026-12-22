@@ -5,7 +5,11 @@ namespace App\Services\Nfse;
 use App\Models\Empresa;
 use App\Models\Nfse\ConferenciaEvento;
 use App\Models\Nfse\Configuracao;
+use App\Models\Nfse\DpsLocal;
 use App\Models\Nfse\Nota;
+use App\Models\Nfse\PerfilTributario;
+use App\Models\Nfse\Recorrencia;
+use App\Models\Nfse\RegraRetencao;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Rules\CnpjOuCpfValido;
@@ -208,6 +212,45 @@ class PreparacaoNfse
             }
 
             return $this->persistir($registro, $empresa, $validos);
+        });
+    }
+
+    public function excluirServico(int $empresaId, int $id): void
+    {
+        abort_unless($this->podeConfigurarEmpresa(), 403);
+        $empresa = $this->empresa($empresaId);
+
+        DB::transaction(function () use ($empresa, $id) {
+            $this->bloquearEmpresa($empresa);
+            $servico = Servico::daEmpresa($empresa)->lockForUpdate()->findOrFail($id);
+            $notas = Nota::withTrashed()->daEmpresa($empresa)->where('servico_id', $servico->id)
+                ->selectRaw('count(*) as total, sum(deleted_at is not null) as excluidas')->first();
+            $excluidas = (int) $notas->excluidas;
+            $notas = (int) $notas->total;
+            $recorrencias = Recorrencia::daEmpresa($empresa)->where('servico_id', $servico->id)->count();
+            $perfis = PerfilTributario::daEmpresa($empresa)->where('servico_id', $servico->id)->pluck('id');
+            $perfilEmUso = $perfis->isNotEmpty() && DpsLocal::daEmpresa($empresa)->whereIn('perfil_tributario_id', $perfis)->exists();
+            $usos = array_filter([
+                $notas ? $notas.' '.($notas === 1 ? 'nota' : 'notas')
+                    .($excluidas ? ' (incluindo rascunhos excluídos, que ficam no histórico)' : '') : null,
+                $recorrencias ? $recorrencias.' '.($recorrencias === 1 ? 'recorrência' : 'recorrências') : null,
+            ]);
+            if ($usos !== [] || $perfilEmUso) {
+                throw ValidationException::withMessages(['servico' => 'Este serviço não pode ser excluído porque já foi usado'
+                    .($usos !== [] ? ' em '.implode(' e ', $usos) : ' na emissão de notas')
+                    .'. Desmarque "Ativo" para que ele não apareça em novas notas.']);
+            }
+
+            $acervo = app(AcervoHistoricoNfse::class)->notas($empresa)->where('nfse_servico_id', $servico->id)
+                ->update(['nfse_servico_id' => null]);
+            RegraRetencao::daEmpresa($empresa)->where('servico_id', $servico->id)->delete();
+            PerfilTributario::daEmpresa($empresa)->whereKey($perfis)->delete();
+            app(HistoricoNfse::class)->registrar($empresa, 'excluir_servico', 'nfse_servicos', $servico->id, [
+                'codigo' => $servico->codigo, 'nome' => $servico->nome,
+                'codigo_tributacao_nacional' => $servico->codigo_tributacao_nacional,
+                'perfis' => $perfis->count(), 'notas_acervo_liberadas' => $acervo,
+            ]);
+            $servico->delete();
         });
     }
 
