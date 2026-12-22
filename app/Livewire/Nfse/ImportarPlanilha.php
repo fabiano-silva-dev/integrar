@@ -978,6 +978,21 @@ class ImportarPlanilha extends Component
         session()->flash('nfse_importacao_mensagem', $reprocessando ? "Reprocessamento concluído: {$aptas} novos rascunhos, {$registro->quantidade_pendente} pendências restantes. Notas anteriores preservadas. Nenhuma nota transmitida." : "{$novos} novos tomadores cadastrados. {$registro->quantidade_gerada} rascunhos gerados. Nenhuma nota transmitida.");
     }
 
+    public function excluirImportacao(int $id): void
+    {
+        $svc = app(ImportacaoPlanilha::class);
+        abort_unless($svc->podeExcluirImportacao(), 403);
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
+        abort_unless(! $this->buscaNfseAtiva() && $this->reprocessamentoId === null && ! $this->arquivo, 422, 'Encerre a importação ou revisão em andamento antes de excluir.');
+
+        $this->resetValidation('arquivo');
+        $quantidade = $svc->excluir($this->empresaId, $id);
+        if ($this->historicoId === $id) {
+            $this->historicoId = null;
+        }
+        session()->flash('nfse_importacao_mensagem', "Importação excluída com {$quantidade} nota(s). Os cadastros de tomadores foram preservados.");
+    }
+
     public function abrirHistorico(int $id): void
     {
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
