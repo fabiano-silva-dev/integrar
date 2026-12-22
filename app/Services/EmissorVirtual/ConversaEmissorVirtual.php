@@ -494,7 +494,7 @@ class ConversaEmissorVirtual
             $dados['tomador_id'] = (int) $tomador->id;
             if ($tomador->enderecoIncompleto()) {
                 if (! $config->permite_cadastro_tomador) {
-                    $this->pendente($ctx, $solicitacao, 'endereco_tomador_incompleto', 'O cadastro deste cliente está sem endereço completo. O escritório vai completar e emitir a nota.');
+                    $this->pendente($ctx, $solicitacao, 'endereco_tomador_incompleto', 'O cadastro deste cliente está sem endereço completo. O escritório vai completar e emitir a nota.', $dados);
 
                     return;
                 }
@@ -505,7 +505,7 @@ class ConversaEmissorVirtual
             }
         } elseif (! empty($dados['documento'])) {
             if (! $config->permite_cadastro_tomador) {
-                $this->pendente($ctx, $solicitacao, 'tomador_nao_cadastrado', 'Este cliente não está cadastrado. O escritório vai cadastrá-lo e emitir a nota.');
+                $this->pendente($ctx, $solicitacao, 'tomador_nao_cadastrado', 'Este cliente não está cadastrado. O escritório vai cadastrá-lo e emitir a nota.', $dados);
 
                 return;
             }
@@ -525,13 +525,14 @@ class ConversaEmissorVirtual
         }
 
         // Valor e teto
+        $dados['tomador_nome'] = $tomador?->nome ?? ($dados['nome'] ?? null);
         if (empty($dados['valor'])) {
             $this->perguntar($ctx, $solicitacao, 'valor', 'Qual é o valor da nota?', null, $dados);
 
             return;
         }
         if ($config->teto_valor !== null && (float) $dados['valor'] > (float) $config->teto_valor) {
-            $this->pendente($ctx, $solicitacao, 'acima_do_teto', 'O valor de R$ '.self::moeda($dados['valor']).' passa do limite para emissão pelo WhatsApp. O escritório vai cuidar desta nota.');
+            $this->pendente($ctx, $solicitacao, 'acima_do_teto', 'O valor de R$ '.self::moeda($dados['valor']).' passa do limite para emissão pelo WhatsApp. O escritório vai cuidar desta nota.', $dados);
 
             return;
         }
@@ -690,14 +691,24 @@ class ConversaEmissorVirtual
     }
 
     /** @param Collection<int, array{empresa_id: int}> $vinculos */
-    protected function reenviar(ContextoConversa $ctx, Collection $vinculos): void
+    private function reenviar(ContextoConversa $ctx, Collection $vinculos): void
     {
-        $this->responder($ctx, null, 'Para receber novamente uma nota, fale com o escritório.');
+        $alvo = $ctx->simulacao ? null : app(EntregaEmissorVirtual::class)
+            ->solicitacaoParaReenvio($ctx->operadoraId, $ctx->numero, $vinculos->pluck('empresa_id')->all());
+        if (! $alvo) {
+            $this->responder($ctx, null, 'Não encontrei nota emitida por este número nos últimos 30 dias. Para notas anteriores, fale com o escritório.');
+
+            return;
+        }
+        $this->responder($ctx, $alvo, 'Vou enviar novamente a última nota emitida ('.($alvo->resumo['tomador'] ?? 'cliente').', R$ '.self::moeda($alvo->resumo['valor'] ?? 0).').');
+        \App\Jobs\EmissorVirtual\EntregarNotaEmissorVirtualJob::dispatch((int) $alvo->id, true);
     }
 
-    private function pendente(ContextoConversa $ctx, Solicitacao $solicitacao, string $motivo, string $resposta): void
+    private function pendente(ContextoConversa $ctx, Solicitacao $solicitacao, string $motivo, string $resposta, ?array $dados = null): void
     {
-        $solicitacao->forceFill(['estado' => $ctx->simulacao ? 'cancelada' : 'pendente', 'erro' => $motivo])->save();
+        $dados ??= (array) $solicitacao->dados;
+        unset($dados['aguardando'], $dados['opcoes'], $dados['alertas']);
+        $solicitacao->forceFill(['estado' => $ctx->simulacao ? 'cancelada' : 'pendente', 'erro' => $motivo, 'dados' => $dados])->save();
         $this->eventos->registrar($ctx->operadoraId, (int) $solicitacao->empresa_id, 'pendente', ['motivo' => $motivo], $solicitacao->id, null);
         $this->responder($ctx, $solicitacao, $resposta);
     }

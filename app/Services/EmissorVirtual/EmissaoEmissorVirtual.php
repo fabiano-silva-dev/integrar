@@ -191,6 +191,7 @@ class EmissaoEmissorVirtual
         }
         if ($nota->status === 'emitida') {
             $this->finalizar($solicitacao, 'emitida', null, 'Nota emitida com sucesso. Valor: R$ '.ConversaEmissorVirtual::moeda($nota->valor).'.');
+            \App\Jobs\EmissorVirtual\EntregarNotaEmissorVirtualJob::dispatch((int) $solicitacao->id);
 
             return;
         }

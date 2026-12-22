@@ -14,6 +14,12 @@ use App\Models\Nfse\Tomador;
 use App\Models\User;
 use App\Services\EmissorVirtual\ConfiguracaoEmissorVirtual;
 use App\Services\EmissorVirtual\ConversaEmissorVirtual;
+use App\Livewire\Nfse\EmissorVirtual as PainelEmissorVirtual;
+use App\Mail\NotaEmitidaEmissorVirtual;
+use App\Services\EmissorVirtual\LimpezaEmissorVirtual;
+use App\Services\Nfse\DanfseNotaNfse;
+use Illuminate\Support\Facades\Mail;
+use Livewire\Livewire;
 use App\Services\EmissorVirtual\EmissaoEmissorVirtual;
 use App\Jobs\EmissorVirtual\EmitirSolicitacaoEmissorVirtualJob;
 use App\Models\EmissorVirtual\Remetente;
@@ -344,6 +350,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
     public function test_emissao_real_conclui_ou_marca_incerta_sem_repetir(): void
     {
         config(['emissor_virtual.emissao_real' => true]);
+        $this->mock(DanfseNotaNfse::class, fn ($m) => $m->shouldReceive('gerar')->andReturn('%PDF-1.4 teste'));
         Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class]);
         $portal = \Mockery::mock(NotaPortalNfse::class);
         $this->app->instance(NotaPortalNfse::class, $portal);
@@ -360,7 +367,9 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $s = $this->solicitacao();
         app(EmissaoEmissorVirtual::class)->executar($s->id);
         $this->assertSame('emitida', $s->refresh()->estado);
-        $this->assertStringContainsString('Nota emitida', $this->ultimaResposta());
+        $textos = array_column($this->whatsapp->enviadas, 1);
+        $this->assertStringContainsString('Nota emitida', $textos[count($textos) - 2]);
+        $this->assertStringStartsWith('PDF:', end($textos));
 
         $this->enviar('cancelar');
         $this->enviar('CPF 529.982.247-25, 120');
@@ -377,5 +386,87 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertStringContainsString('conferir no portal', $this->ultimaResposta());
         app(EmissaoEmissorVirtual::class)->executar($outra->id);
         $this->assertSame('incerta', $outra->refresh()->estado);
+    }
+
+
+    private function comEmissaoReal(): void
+    {
+        config(['emissor_virtual.emissao_real' => true]);
+        $portal = \Mockery::mock(NotaPortalNfse::class);
+        $portal->shouldReceive('executar')->andReturnUsing(function ($empresaId, $notaId, $acao) {
+            $nota = Nota::query()->findOrFail($notaId);
+            $nota->portal = $acao === 'salvar' ? ['estado' => 'salva'] : ['estado' => 'emitida', 'chave' => str_repeat('B', 50)];
+            $nota->status = $acao === 'emitir' ? 'emitida' : 'rascunho';
+            $nota->save();
+
+            return $nota;
+        });
+        $this->app->instance(NotaPortalNfse::class, $portal);
+        $danfse = \Mockery::mock(DanfseNotaNfse::class);
+        $danfse->shouldReceive('gerar')->andReturn('%PDF-1.4 teste');
+        $this->app->instance(DanfseNotaNfse::class, $danfse);
+    }
+
+    public function test_nota_emitida_e_entregue_por_whatsapp_e_email(): void
+    {
+        Mail::fake();
+        $this->comEmissaoReal();
+        Configuracao::query()->update(['enviar_pdf_whatsapp' => true, 'enviar_email_tomador' => true]);
+        \App\Models\Nfse\Tomador::query()->whereKey($this->maria->id)->update(['email' => 'maria@example.com']);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertStringContainsString('Enviar para: maria@example.com', $this->ultimaResposta());
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        $this->assertSame('emitida', $s->estado);
+        $this->assertSame('enviado', $s->entrega['whatsapp']);
+        $this->assertSame('enviado', $s->entrega['email']);
+        $this->assertStringStartsWith('PDF:NFS-e', $this->ultimaResposta());
+        Mail::assertSent(NotaEmitidaEmissorVirtual::class, fn ($m) => $m->hasTo('maria@example.com'));
+        $this->assertSame(1, Mensagem::query()->where('tipo', 'pdf')->where('status', 'enviada')->count());
+
+        $this->enviar('reenvia a última nota');
+        $this->assertStringStartsWith('PDF:NFS-e', $this->ultimaResposta());
+        $this->assertSame(1, Nota::query()->count(), 'Reenviar nunca emite outra nota.');
+        $this->assertSame(1, $s->refresh()->entrega['reenvios']);
+        Mail::assertSentCount(1);
+    }
+
+    public function test_painel_lista_detalha_reenvia_e_marca_tratada(): void
+    {
+        config(['emissor_virtual.emissao_real' => false]);
+        Configuracao::query()->update(['teto_valor' => '100.00']);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $s = $this->solicitacao();
+        $this->assertSame('pendente', $s->estado);
+        Livewire::test(PainelEmissorVirtual::class)
+            ->assertSee('Maria Oliveira')->assertSee('Pendente no escritório')
+            ->call('abrirDetalhe', $s->id)->assertSee('Acima do teto')->assertSee('•••.982.247-••')
+            ->call('marcarTratada')->assertSee('Solicitação marcada como tratada.')
+            ->call('fecharDetalhe')->assertDontSee('Maria Oliveira')
+            ->set('filtroEstado', '')->assertSee('Maria Oliveira')
+            ->call('abrirDetalhe', $s->id)->call('reenviar')->assertSee('Só é possível reenviar notas emitidas.');
+        $this->assertNotEmpty($s->refresh()->dados['tratada']);
+
+        $restrito = User::factory()->create(['empresa_operadora_id' => $s->empresa_operadora_id, 'role' => 'operador', 'ativo' => true,
+            'modo_acesso_empresas' => 'somente']);
+        $this->actingAs($restrito);
+        Livewire::test(PainelEmissorVirtual::class)->set('filtroEstado', '')->assertDontSee('Maria Oliveira');
+    }
+
+    public function test_limpeza_aplica_retencao_e_expira_conversas_abandonadas(): void
+    {
+        $this->enviar('Emite uma nota para a Maria');
+        $s = $this->solicitacao();
+        app(ConversaEmissorVirtual::class)->simular($s->empresa()->first(), auth()->id(), 'CPF 529.982.247-25, 350');
+        $this->travel(3)->hours();
+        $r = app(LimpezaEmissorVirtual::class)->executar();
+        $this->assertSame('expirada', $s->refresh()->estado);
+        $this->assertSame(1, $r['expiradas'] >= 1 ? 1 : 0);
+        $this->travel(2)->days();
+        $this->assertSame(1, app(LimpezaEmissorVirtual::class)->executar()['simulacoes']);
+        $this->travel(91)->days();
+        app(LimpezaEmissorVirtual::class)->executar();
+        $this->assertSame(0, Mensagem::query()->whereNotNull('texto')->count());
+        $this->assertNull($s->refresh()->dados);
     }
 }

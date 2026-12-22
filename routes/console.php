@@ -21,3 +21,5 @@ Schedule::call(function () {
             }
         });
 })->name('nfse-limpar-exportacoes')->dailyAt('03:30')->withoutOverlapping();
+Schedule::call(fn () => app(\App\Services\EmissorVirtual\LimpezaEmissorVirtual::class)->executar())
+    ->name('emissor-virtual-limpeza')->dailyAt('03:45')->withoutOverlapping();
