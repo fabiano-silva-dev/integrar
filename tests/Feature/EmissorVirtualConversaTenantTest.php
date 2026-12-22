@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\ConfiguracaoPlataforma;
 use App\Models\Empresa;
 use App\Models\EmissorVirtual\Canal;
 use App\Models\EmissorVirtual\Configuracao;
@@ -31,6 +32,7 @@ use App\Services\Nfse\ConsultaCepNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
+use App\Services\Plataforma\CredenciaisPlataforma;
 use Tests\TestCase;
 
 class EmissorVirtualConversaTenantTest extends TestCase
@@ -51,12 +53,13 @@ class EmissorVirtualConversaTenantTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['emissor_virtual.habilitado' => true, 'emissor_virtual.emissao_real' => false, 'emissor_virtual.webhook_secret' => 'segredo-teste',
-            'emissor_virtual.ia.claude_api_key' => '', 'emissor_virtual.ia.gemini_api_key' => '', 'emissor_virtual.ia.groq_api_key' => '']);
+        config(['emissor_virtual.habilitado' => true, 'emissor_virtual.emissao_real' => false]);
+        ConfiguracaoPlataforma::query()->create(['chave' => CredenciaisPlataforma::WEBHOOK, 'valor' => 'segredo-teste']);
         $this->whatsapp = new class implements TransporteWhatsapp {
             public array $enviadas = [];
             public ?array $midia = null;
             public function conectar($canal): ?string { return null; }
+            public function configurarWebhook($canal): void {}
             public function estado($canal): array { return ['estado' => 'open', 'numero' => null]; }
             public function desconectar($canal): void {}
             public function enviarTexto($canal, string $numero, string $texto): ?string { $this->enviadas[] = [$numero, $texto]; return 'out-'.count($this->enviadas); }
@@ -271,7 +274,8 @@ class EmissorVirtualConversaTenantTest extends TestCase
 
     public function test_ia_complementa_valor_por_extenso_e_respeita_limite_diario(): void
     {
-        config(['emissor_virtual.ia.claude_api_key' => 'chave-teste', 'emissor_virtual.ia.limite_diario_empresa' => 1]);
+        app(CredenciaisPlataforma::class)->definir(CredenciaisPlataforma::IA_CLAUDE, 'chave-teste-claude', null);
+        config(['emissor_virtual.ia.limite_diario_empresa' => 1]);
         Http::fake(['api.anthropic.com/*' => Http::response(['content' => [['type' => 'text', 'text' => json_encode([
             'intencao' => 'emitir', 'documento' => null, 'nome_tomador' => 'Maria', 'valor' => '350', 'servico' => 'Consulta',
             'complemento' => null, 'email' => null, 'endereco' => [], 'ambiguidades' => [],

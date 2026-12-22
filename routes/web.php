@@ -152,6 +152,11 @@ Route::middleware(['auth'])->group(function () {
         ->middleware('role:super_admin')
         ->name('empresas-operadoras');
 
+    // Informações gerais da plataforma: chaves pagas pela plataforma (apenas super admin)
+    Route::get('/plataforma/configuracoes', App\Livewire\Plataforma\ConfiguracoesPlataforma::class)
+        ->middleware('role:super_admin')
+        ->name('plataforma.configuracoes');
+
     // Históricos padrão por layout (apenas admin)
     Route::get('/historicos-padrao-layout', App\Livewire\GerenciadorHistoricosPadraoLayout::class)->middleware(\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class)->name('historicos-padrao-layout');
 

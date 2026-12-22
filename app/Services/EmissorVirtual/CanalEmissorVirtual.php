@@ -33,9 +33,6 @@ class CanalEmissorVirtual
     public function conectar(): ?string
     {
         abort_unless($this->podeAdministrar(), 403);
-        if ((string) config('emissor_virtual.webhook_secret') === '') {
-            throw new \RuntimeException('Configure EMISSOR_VIRTUAL_WEBHOOK_SECRET no servidor antes de conectar o número.');
-        }
         $operadora = OperadoraContext::requireId();
         $canal = DB::transaction(function () use ($operadora) {
             $canal = Canal::withoutGlobalScopes()->where('empresa_operadora_id', $operadora)->lockForUpdate()->first();
@@ -55,6 +52,27 @@ class CanalEmissorVirtual
         $this->eventos->registrar($operadora, null, 'canal_conexao_solicitada', ['canal_id' => $canal->id]);
 
         return $qr;
+    }
+
+    /**
+     * Depois de trocar o segredo, reconfigura o recebimento em todos os escritórios (ação do superadministrador).
+     *
+     * @return array{atualizados: int, falhas: int}
+     */
+    public function reaplicarWebhooks(): array
+    {
+        $resultado = ['atualizados' => 0, 'falhas' => 0];
+        Canal::withoutGlobalScopes()->orderBy('id')->each(function (Canal $canal) use (&$resultado) {
+            try {
+                $this->transporte->configurarWebhook($canal);
+                $resultado['atualizados']++;
+            } catch (\Throwable $e) {
+                $resultado['falhas']++;
+                \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha ao reconfigurar o webhook.', ['canal_id' => $canal->id, 'tipo' => $e::class]);
+            }
+        });
+
+        return $resultado;
     }
 
     public function atualizarEstado(?Canal $canal = null): ?Canal

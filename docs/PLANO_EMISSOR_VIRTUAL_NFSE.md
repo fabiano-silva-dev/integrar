@@ -624,8 +624,8 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 
 Testes manuais no ambiente de desenvolvimento, sem emissão real:
 
-1. No `.env`, definir `EMISSOR_VIRTUAL_HABILITADO=true`, `EMISSOR_VIRTUAL_EMISSAO_REAL=false` e um `EMISSOR_VIRTUAL_WEBHOOK_SECRET` longo e aleatório. Para leitura por IA, definir ao menos `EMISSOR_VIRTUAL_CLAUDE_API_KEY` (chave da plataforma, D-20); áudio exige `EMISSOR_VIRTUAL_GROQ_API_KEY` ou `EMISSOR_VIRTUAL_GEMINI_API_KEY`. Executar `php artisan config:clear` e manter o worker das filas `documentos,default`.
-2. Em **NFS-e › Emissor Virtual**, conectar o número de atendimento pelo QR Code (a Evolution precisa alcançar `EMISSOR_VIRTUAL_WEBHOOK_URL`, padrão `APP_URL/webhooks/emissor-virtual`).
+1. No `.env`, definir apenas `EMISSOR_VIRTUAL_HABILITADO=true` e `EMISSOR_VIRTUAL_EMISSAO_REAL=false` e executar `php artisan config:clear`; manter o worker das filas `documentos,default`. Nenhuma chave fica no `.env`: como superadministrador, em **Administração › Configurações da plataforma**, cadastrar ao menos a chave do Claude (D-20; áudio exige Groq ou Gemini) e usar **Testar**. Ali também se trocam ou revogam as chaves e se gera um novo segredo do webhook (criado automaticamente na primeira conexão; o anterior vale por 15 minutos e os números conectados são reconfigurados).
+2. Em **NFS-e › Emissor Virtual**, conectar o número de atendimento pelo QR Code (a Evolution precisa alcançar o endereço de recebimento exibido nas configurações da plataforma, padrão `APP_URL/webhooks/emissor-virtual`).
 3. Selecionar uma empresa emissora, abrir **Configurar empresa**: aplicar um modelo, escolher serviços, responsável e entrega; salvar.
 4. Usar a **Simulação** até aparecer o resumo (isso registra a simulação da versão atual da configuração); cadastrar o número do solicitante; **Ativar**.
 5. Do celular cadastrado, enviar por exemplo `CPF 529.982.247-25, 350` (com um tomador existente) e responder `SIM`: deve surgir um rascunho na Central e a solicitação como "Rascunho na Central" no painel.

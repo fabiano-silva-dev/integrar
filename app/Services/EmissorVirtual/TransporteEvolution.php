@@ -5,6 +5,7 @@ namespace App\Services\EmissorVirtual;
 use App\Models\Documentos\ConexaoWhatsapp;
 use App\Models\EmissorVirtual\Canal;
 use App\Services\Documentos\EvolutionAdaptador;
+use App\Services\Plataforma\CredenciaisPlataforma;
 
 /** Reaproveita o cliente HTTP da Evolution do Drive contábil, com uma instância própria por escritório. */
 class TransporteEvolution implements TransporteWhatsapp
@@ -28,18 +29,7 @@ class TransporteEvolution implements TransporteWhatsapp
                 throw new \RuntimeException('Não foi possível criar o atendimento no WhatsApp. Tente novamente.');
             }
         }
-        $webhook = [
-            'enabled' => true,
-            'url' => (string) config('emissor_virtual.webhook_url'),
-            'byEvents' => false,
-            'base64' => false,
-            'events' => ['MESSAGES_UPSERT', 'CONNECTION_UPDATE', 'QRCODE_UPDATED'],
-            'headers' => ['x-emissor-virtual-token' => (string) config('emissor_virtual.webhook_secret')],
-        ];
-        $resposta = $this->evolution->requisicao($conexao, 'POST', "/webhook/set/{$instancia}", ['webhook' => $webhook]);
-        if (! $resposta->successful()) {
-            throw new \RuntimeException('Não foi possível configurar o recebimento de mensagens. Tente novamente.');
-        }
+        $this->configurarWebhook($canal);
         $this->evolution->requisicao($conexao, 'POST', "/settings/set/{$instancia}", [
             'rejectCall' => false, 'msgCall' => '', 'groupsIgnore' => true, 'alwaysOnline' => false,
             'readMessages' => false, 'readStatus' => false, 'syncFullHistory' => false,
@@ -47,6 +37,22 @@ class TransporteEvolution implements TransporteWhatsapp
         $dados = $this->evolution->conectarInstancia($conexao);
 
         return $this->evolution->extrairQrcodeDePayload($dados) ?? $this->evolution->obterQrcodeBase64($conexao);
+    }
+
+    public function configurarWebhook(Canal $canal): void
+    {
+        $webhook = [
+            'enabled' => true,
+            'url' => (string) config('emissor_virtual.webhook_url'),
+            'byEvents' => false,
+            'base64' => false,
+            'events' => ['MESSAGES_UPSERT', 'CONNECTION_UPDATE', 'QRCODE_UPDATED'],
+            'headers' => ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->segredoWebhook()],
+        ];
+        $resposta = $this->evolution->requisicao($this->conexao($canal), 'POST', '/webhook/set/'.$canal->nome_instancia, ['webhook' => $webhook]);
+        if (! $resposta->successful()) {
+            throw new \RuntimeException('Não foi possível configurar o recebimento de mensagens. Tente novamente.');
+        }
     }
 
     public function estado(Canal $canal): array

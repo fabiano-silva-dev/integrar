@@ -7,7 +7,7 @@ return [
     // Sem esta trava, a confirmação gera apenas o rascunho na Central; nada é transmitido ao portal.
     'emissao_real' => (bool) env('EMISSOR_VIRTUAL_EMISSAO_REAL', false),
 
-    'webhook_secret' => env('EMISSOR_VIRTUAL_WEBHOOK_SECRET', ''),
+    // O segredo do webhook e as chaves de IA ficam nas configurações da plataforma (banco, criptografados), nunca no .env.
     'webhook_url' => env('EMISSOR_VIRTUAL_WEBHOOK_URL', env('APP_URL', 'http://app:8000').'/webhooks/emissor-virtual'),
     'prefixo_instancia' => env('EMISSOR_VIRTUAL_PREFIXO_INSTANCIA', 'emissor-virtual'),
 
@@ -30,13 +30,10 @@ return [
         'max_paginas_pdf' => 5,
     ],
 
-    // D-10 e D-20: chaves da plataforma, Claude preferencial; Gemini e Groq como alternativas.
+    // D-10 e D-20: Claude preferencial; Gemini e Groq como alternativas. Chaves em Administração › Configurações da plataforma.
     'ia' => [
-        'claude_api_key' => env('EMISSOR_VIRTUAL_CLAUDE_API_KEY', ''),
         'claude_modelo' => env('EMISSOR_VIRTUAL_CLAUDE_MODELO', env('CLAUDE_MODEL', 'claude-sonnet-5-5')),
-        'gemini_api_key' => env('EMISSOR_VIRTUAL_GEMINI_API_KEY', ''),
         'gemini_modelo' => env('EMISSOR_VIRTUAL_GEMINI_MODELO', 'gemini-2.5-flash'),
-        'groq_api_key' => env('EMISSOR_VIRTUAL_GROQ_API_KEY', ''),
         'groq_modelo' => env('EMISSOR_VIRTUAL_GROQ_MODELO', 'llama-3.3-70b-versatile'),
         'groq_modelo_transcricao' => env('EMISSOR_VIRTUAL_GROQ_TRANSCRICAO', 'whisper-large-v3-turbo'),
         // Limites diários de chamadas; a empresa pode ter limite menor na configuração.

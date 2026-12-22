@@ -233,6 +233,14 @@ trait MenuTrait
                         'roles' => ['super_admin'],
                     ],
                     [
+                        'name' => 'Configurações da plataforma',
+                        'icon' => 'cog',
+                        'url' => route('plataforma.configuracoes'),
+                        'active' => request()->routeIs('plataforma.configuracoes'),
+                        'title' => 'Chaves de serviços pagos pela plataforma',
+                        'roles' => ['super_admin'],
+                    ],
+                    [
                         'name' => 'Históricos padrão por layout',
                         'icon' => 'document',
                         'url' => route('historicos-padrao-layout'),

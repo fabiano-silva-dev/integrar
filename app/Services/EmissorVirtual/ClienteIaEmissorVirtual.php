@@ -5,6 +5,7 @@ namespace App\Services\EmissorVirtual;
 use App\Models\EmissorVirtual\Configuracao;
 use App\Models\EmissorVirtual\ConsumoIa;
 use App\Services\Documentos\ClaudeDocumentoService;
+use App\Services\Plataforma\CredenciaisPlataforma;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -151,7 +152,7 @@ class ClienteIaEmissorVirtual
 
     private function chave(string $provedor): string
     {
-        return trim((string) config("emissor_virtual.ia.{$provedor}_api_key", ''));
+        return app(CredenciaisPlataforma::class)->chaveIa($provedor);
     }
 
     private function modelo(string $provedor, string $modalidade): string
