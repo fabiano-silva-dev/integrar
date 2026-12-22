@@ -51,7 +51,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->seed(PortaisIntegracaoSeeder::class);
         $operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
         $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $operadora->id, 'cnpj' => '11222333000181', 'ativo' => true]);
-        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $operadora->id, 'role' => 'operador', 'ativo' => true]));
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $operadora->id, 'role' => 'gerente', 'ativo' => true]));
         \App\Models\Nfse\Configuracao::forceCreate(['empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'habilitado_preparo' => true, 'serie_dps' => '1']);
         $this->portal = PortalIntegracao::query()->where('codigo', 'nfse_nacional')->firstOrFail();
         config(['automacao_fiscal.fake_mode' => false]);
@@ -178,7 +178,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             $this->assertArrayHasKey('empresa_id', $e->errors());
         }
         $this->assertFalse(EmpresaIntegracao::withoutGlobalScope('operadora')->where('empresa_id', $empresa->id)->exists());
-        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $operadora->id, 'role' => 'operador', 'ativo' => true]));
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $operadora->id, 'role' => 'gerente', 'ativo' => true]));
         $this->salvarSenha($empresa);
         $integracaoOutro = EmpresaIntegracao::query()->where('empresa_id', $empresa->id)->firstOrFail();
         $this->assertNotSame($agenda, $this->emitidas($integracaoOutro)->agenda_automacao_id);

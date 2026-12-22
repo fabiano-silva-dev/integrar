@@ -89,12 +89,17 @@ class NfsePreparacaoTenantTest extends TestCase
         $this->service->salvarTomador($this->empresa->id, $tomador->id, ['documento' => $tomador->documento, 'nome' => 'Alterado', 'ativo' => true]);
     }
 
-    public function test_operador_habilita_preparo_sem_permissao_administrativa(): void
+    public function test_operador_nao_habilita_preparo(): void
     {
         $this->actingAs($this->operador);
-        $this->habilitar();
-        $this->assertTrue((bool) Configuracao::daEmpresa($this->empresa)->value('habilitado_preparo'));
-        $this->assertFalse($this->service->podeConfigurar());
+        $this->assertTrue($this->service->podeEmitir());
+        try {
+            $this->habilitar();
+            $this->fail('Operador não deveria habilitar a emissão.');
+        } catch (HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+        $this->assertFalse((bool) Configuracao::daEmpresa($this->empresa)->value('habilitado_preparo'));
     }
 
     public function test_rascunho_exige_habilitacao(): void

@@ -57,12 +57,14 @@ class NfseValidacaoPortalTenantTest extends TestCase
 
     public function test_worker_aceita_operador_e_revalida_atividade_antes_do_acesso(): void
     {
-        $this->admin->update(['role' => 'operador']);
+        // Credenciais são gravadas pelo gestor; a validação pode ser solicitada por quem emite.
         $this->salvar();
+        $this->admin->update(['role' => 'operador']);
         $r = $this->service->solicitar($this->empresa->id);
         $this->runner->shouldReceive('testar')->once()->andReturn(['code' => 'ACCESS_CONFIRMED', 'identityConfirmed' => true, 'representationConfirmed' => false]);
         $this->processar($r);
         $this->assertSame('confirmada', $r->refresh()->status);
+        $this->admin->update(['role' => 'admin']);
         $this->actingAs($this->admin);
         $this->salvar();
         $r2 = $this->service->solicitar($this->empresa->id);

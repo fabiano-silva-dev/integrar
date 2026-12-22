@@ -103,14 +103,25 @@ class NfseAcessoSimulacaoTenantTest extends TestCase
         $this->acesso->salvar($this->empresa->id, ['modo' => 'certificado_representante', 'canal' => 'portal', 'certificado_digital_id' => $cert->id]);
     }
 
-    public function test_operador_configura_credenciais_protegidas(): void
+    public function test_gerente_configura_credenciais_protegidas(): void
     {
-        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]));
+        $this->actingAs(User::factory()->gerente()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'ativo' => true]));
         $r = $this->acesso->salvar($this->empresa->id, ['modo' => 'senha_propria', 'canal' => 'portal', 'login' => '11222333000181', 'senha' => 'Ficticia123']);
         $this->assertSame('pendente', $r->status_validacao);
         $this->assertNotSame('Ficticia123', $r->getRawOriginal('senha_criptografada'));
         $this->assertArrayNotHasKey('senha_criptografada', $r->toArray());
-        $this->assertFalse(app(PreparacaoNfse::class)->podeConfigurar());
+    }
+
+    public function test_operador_nao_configura_credenciais(): void
+    {
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]));
+        try {
+            $this->acesso->salvar($this->empresa->id, ['modo' => 'senha_propria', 'canal' => 'portal', 'login' => '11222333000181', 'senha' => 'Ficticia123']);
+            $this->fail('Operador não deveria gravar credenciais de emissão.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+        $this->assertFalse(\App\Models\Nfse\AcessoEmissao::daEmpresa($this->empresa)->exists());
     }
 
     public function test_simulacao_mista_idempotente_e_sem_mudar_notas(): void

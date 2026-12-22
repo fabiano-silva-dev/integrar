@@ -219,15 +219,44 @@ class GerenciadorEmpresas extends Component
             return;
         }
 
-        if ($aba === 'nfse' && ! app(PreparacaoNfse::class)->podeConfigurarEmpresa()) {
+        if (! array_key_exists($aba, $this->abasDisponiveis())) {
             return;
         }
 
         $this->aba = $aba;
     }
 
+    /**
+     * Abas da ficha conforme o perfil. No módulo de NFS-e a ficha mostra só cadastro e emissão;
+     * automação fiscal e documentos ficam no cadastro geral, restritos a quem gerencia empresas.
+     *
+     * @return array<string, string>
+     */
+    private function abasDisponiveis(): array
+    {
+        $user = Auth::user();
+        $automacao = (bool) $user?->podeGerenciarEmpresas() && ! $this->contextoNfse;
+
+        return array_filter([
+            'cadastro' => 'Dados cadastrais',
+            'nfse' => app(PreparacaoNfse::class)->podeConfigurarEmpresa() ? 'Nota de Serviço (NFS-e)' : null,
+            'integracoes' => $automacao ? 'Integrações' : null,
+            'certificados' => $automacao ? 'Certificados' : null,
+            'agendamentos' => $automacao ? 'Agendamentos' : null,
+            'historico' => $automacao ? 'Histórico de execuções' : null,
+            'documentos' => $automacao ? 'Documentos' : null,
+            'usuarios' => $user?->podeGerenciarAcessosEmpresas() ? 'Usuários autorizados' : null,
+        ]);
+    }
+
+    private function autorizarGestao(): void
+    {
+        abort_unless(Auth::user()?->podeGerenciarEmpresas(), 403);
+    }
+
     public function abrirModalCadastro(string $aba = 'certificado'): void
     {
+        $this->autorizarGestao();
         AcessoEmpresas::autorizarIntegral();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar empresas.');
@@ -287,6 +316,7 @@ class GerenciadorEmpresas extends Component
 
     public function cadastrarPorCertificado(CadastroEmpresaPorCertificadoService $service)
     {
+        $this->autorizarGestao();
         AcessoEmpresas::autorizarIntegral();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             $this->addError('certificadoArquivo', 'Selecione um escritório no menu superior.');
@@ -346,6 +376,7 @@ class GerenciadorEmpresas extends Component
 
     public function preencherCadastroIa(): void
     {
+        $this->autorizarGestao();
         abort_unless(auth()->user()?->podeAcessarSistema()
             && (($this->modo_edicao && $this->aba === 'cadastro')
                 || ($this->modalCadastroAberto && $this->modalAba === 'dados')), 403);
@@ -449,6 +480,7 @@ class GerenciadorEmpresas extends Component
     public function consultarCadastro(): void
     {
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
+        $this->autorizarGestao();
         $operadora = OperadoraContext::requireId();
         if ($this->modo_edicao) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $operadora)->findOrFail($this->empresa_id);
@@ -508,7 +540,7 @@ class GerenciadorEmpresas extends Component
 
     public function abrirConfiguracaoNfse(string $destino)
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         $empresa = app(PreparacaoNfse::class)->empresaEmissora((int) $this->empresa_id);
         abort_unless(in_array($destino, ['nfse.acessos', 'nfse.perfis-tributarios', 'nfse.preparacao'], true), 422);
         session(['empresa_selecionada_id' => $empresa->id]);
@@ -521,10 +553,15 @@ class GerenciadorEmpresas extends Component
             AcessoEmpresas::autorizarIntegral();
         }
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
+        $this->autorizarGestao();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar empresas.');
 
             return;
+        }
+        if ($this->modo_edicao) {
+            // O CNPJ identifica o prestador e o histórico fiscal; não muda depois do cadastro.
+            $this->cnpj = (string) Empresa::query()->whereKey($this->empresa_id)->value('cnpj');
         }
 
         if ($this->reaproveitarCadastroNfse()) {
@@ -599,6 +636,7 @@ class GerenciadorEmpresas extends Component
 
     public function executarAgora(int $portalRecursoId, AutomacaoExecucaoService $service): void
     {
+        $this->autorizarGestao();
         if (!$this->modo_edicao || !$this->empresa_id) {
             return;
         }
@@ -633,6 +671,7 @@ class GerenciadorEmpresas extends Component
 
     public function salvarIntegracoes(EmpresaIntegracaoService $service): void
     {
+        $this->autorizarGestao();
         if (!$this->modo_edicao || !$this->empresa_id) {
             return;
         }
@@ -712,6 +751,7 @@ class GerenciadorEmpresas extends Component
 
     public function salvarNfse(): void
     {
+        $this->autorizarGestao();
         abort_unless($this->modo_edicao && $this->empresa_id, 422);
         if ($this->contextoNfse) {
             abort_unless((int) session('empresa_selecionada_id') === (int) $this->empresa_id, 403, 'Seleção da empresa mudou. Reabra a tela.');
@@ -749,6 +789,7 @@ class GerenciadorEmpresas extends Component
 
     public function confirmarExclusao($id)
     {
+        $this->autorizarGestao();
         if ($this->contextoNfse) {
             app(PreparacaoNfse::class)->empresaEmissora((int) $id);
         }
@@ -758,6 +799,7 @@ class GerenciadorEmpresas extends Component
 
     public function excluir()
     {
+        $this->autorizarGestao();
         $empresa = $this->contextoNfse ? app(PreparacaoNfse::class)->empresaEmissora((int) $this->empresa_para_excluir) : Empresa::findOrFail($this->empresa_para_excluir);
 
         if ($empresa->importacoes()->count() > 0 || $empresa->lancamentos()->count() > 0) {
@@ -939,6 +981,10 @@ class GerenciadorEmpresas extends Component
 
     public function render()
     {
+        $abas = $this->abasDisponiveis();
+        if ($this->aba !== 'usuarios' && ! array_key_exists($this->aba, $abas)) {
+            $this->aba = 'cadastro';
+        }
         $usuariosAcesso = collect();
         if ($this->aba === 'usuarios') {
             abort_unless(Auth::user()?->podeGerenciarAcessosEmpresas() && $this->empresa_id, 403);
@@ -1024,6 +1070,8 @@ class GerenciadorEmpresas extends Component
 
         return view('livewire.gerenciador-empresas', [
             'empresas' => $empresas,
+            'abas' => $abas,
+            'podeGerenciar' => (bool) Auth::user()?->podeGerenciarEmpresas(),
             'usuariosAcesso' => $usuariosAcesso,
             'portais' => $portais,
             'agendas' => $agendas,

@@ -2,7 +2,7 @@
     $contextoNfse = \App\Services\OperadoraContext::id();
     $empresasNfse = $contextoNfse ? \App\Models\Empresa::query()->where('empresa_operadora_id', $contextoNfse)->emissorasNfse()->orderBy('nome')->get() : collect();
     $empresaNfse = $empresasNfse->firstWhere('id', session('empresa_selecionada_id'));
-    $podeConfigurarNfse = app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa();
+    $podeConfigurarNfse = app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar();
     $adminNfse = auth()->user()?->isEscritorioAdmin() || auth()->user()?->isGerente() || auth()->user()?->isSuperAdmin();
     $abaNfse = request()->query('aba', 'notas');
     $itensNfse = [
@@ -60,7 +60,7 @@
             @foreach($empresasNfse as $e)<option value="{{ $e->id }}" @selected((int)session('empresa_selecionada_id') === (int)$e->id)>{{ $e->razao_social ?: $e->nome }} · {{ $e->cnpj }}</option>@endforeach
         </select>
         @if($empresaNfse)<p class="mt-2 text-xs text-gray-300 break-words">{{ $empresaNfse->razao_social ?: $empresaNfse->nome }}<br>{{ $empresaNfse->cnpj }}</p>@endif
-        @if ($contextoNfse)
+        @if ($contextoNfse && auth()->user()?->podeGerenciarEmpresas() && auth()->user()?->temAcessoIntegralEmpresas())
             <a href="{{ route('nfse.empresas', ['novo' => 1]) }}" class="block mt-2 text-sm text-white">+ Cadastrar empresa emissora</a>
         @endif
     </div>

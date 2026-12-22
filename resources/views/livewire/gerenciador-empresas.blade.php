@@ -7,7 +7,7 @@
                     {{ $contextoNfse ? 'Somente empresas habilitadas para emissão de NFS-e. Para incluir uma empresa, informe seu CNPJ/CPF ou cadastre por certificado.' : 'Clique em uma empresa para abrir a ficha. Cadastre manualmente, por certificado ou por planilha.' }}
                 </p>
             </div>
-            @if (auth()->user()?->temAcessoIntegralEmpresas())
+            @if ($podeGerenciar && auth()->user()?->temAcessoIntegralEmpresas())
             <div class="flex flex-wrap items-center gap-2">
                 <button type="button"
                         wire:click="abrirModalCadastro('certificado')"
@@ -68,16 +68,7 @@
                     </div>
 
                     <div class="flex flex-wrap gap-2 mb-6 border-b border-gray-200 pb-3">
-                        @foreach (array_filter([
-                            'cadastro' => 'Dados cadastrais',
-                            'nfse' => app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa() ? 'Nota de Serviço (NFS-e)' : null,
-                            'integracoes' => 'Integrações',
-                            'certificados' => 'Certificados',
-                            'agendamentos' => 'Agendamentos',
-                            'historico' => 'Histórico de execuções',
-                            'documentos' => 'Documentos',
-                            'usuarios' => auth()->user()?->podeGerenciarAcessosEmpresas() ? 'Usuários autorizados' : null,
-                        ]) as $key => $label)
+                        @foreach ($abas as $key => $label)
                             <button type="button" wire:click="setAba('{{ $key }}')"
                                     class="px-3 py-2 text-sm rounded-lg {{ $aba === $key ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200' }}">
                                 {{ $label }}
@@ -88,11 +79,17 @@
                     <div @if($precisaSelecionarEscritorio) class="opacity-50 pointer-events-none" @endif>
                         @if ($aba === 'cadastro')
                             <form wire:submit.prevent="salvar" class="space-y-4">
-                                @include('livewire.partials.preencher-cadastro-ia')
+                                @unless($podeGerenciar)
+                                    <p class="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">Somente consulta. Para corrigir os dados cadastrais, fale com o gestor do escritório.</p>
+                                @endunless
+                                @if($podeGerenciar)
+                                    @include('livewire.partials.preencher-cadastro-ia')
+                                @endif
                                 @include('livewire.partials.empresa-consulta-cnpj')
                                 @php
-                                    $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
+                                    $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50 disabled:text-gray-700';
                                 @endphp
+                                <fieldset @disabled(! $podeGerenciar) class="space-y-4">
                                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-x-4 gap-y-4">
                                     <div class="sm:col-span-2 lg:col-span-6">
                                         <label class="block text-sm font-medium text-gray-700">Razão social</label>
@@ -125,6 +122,7 @@
                                         <label class="block text-sm font-medium text-gray-700">Código IBGE</label>
                                         <input type="text" wire:model="codigo_municipio_ibge" class="{{ $campo }}">
                                     </div>
+                                    @if($podeGerenciar)
                                     <div class="lg:col-span-3">
                                         <label class="block text-sm font-medium text-gray-700">Código do sistema contábil</label>
                                         <input type="text" wire:model="codigo_sistema" class="{{ $campo }}">
@@ -139,9 +137,12 @@
                                             Empresa ativa
                                         </label>
                                     </div>
+                                    @endif
                                 </div>
 
                                 @include('livewire.partials.empresa-dados-complementares')
+                                </fieldset>
+                                @if($podeGerenciar)
                                 <div class="flex justify-end space-x-3">
                                     <button type="button" wire:click="cancelarEdicao"
                                             class="bg-gray-500 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded">
@@ -152,6 +153,7 @@
                                         Atualizar
                                     </button>
                                 </div>
+                                @endif
                             </form>
                         @elseif ($aba === 'nfse')
                             <form wire:submit.prevent="salvarNfse" class="space-y-4">
@@ -180,7 +182,7 @@
                                                 IM {{ $inscricao_municipal ?: 'não informada' }}
                                             </p>
                                         </div>
-                                        <button type="button" wire:click="setAba('cadastro')" class="shrink-0 text-sm text-indigo-600 hover:underline">Editar dados cadastrais</button>
+                                        <button type="button" wire:click="setAba('cadastro')" class="shrink-0 text-sm text-indigo-600 hover:underline">{{ $podeGerenciar ? 'Editar dados cadastrais' : 'Ver dados cadastrais' }}</button>
                                     </div>
                                     <p class="mt-3 text-sm text-gray-900">{{ $linhaEndereco !== '' ? $linhaEndereco : 'Endereço não informado' }}</p>
                                     @if($localidade !== '')
@@ -191,12 +193,12 @@
                                     <h3 class="font-semibold text-gray-900">Configurações de emissão</h3>
                                     <div class="mt-3 flex flex-wrap items-end gap-4">
                                         <label class="flex items-center gap-2 pb-2 text-sm text-gray-800">
-                                            <input type="checkbox" wire:model="nfseHabilitado" class="rounded border-gray-300 text-indigo-600">
+                                            <input type="checkbox" wire:model="nfseHabilitado" @disabled(! $podeGerenciar) class="rounded border-gray-300 text-indigo-600">
                                             Habilitar emissão de NFS-e
                                         </label>
                                         <div class="w-full max-w-xs">
                                             <label class="block text-sm font-medium text-gray-700">Regime tributário</label>
-                                            <select wire:model="nfseRegime" class="mt-1 w-full border-gray-300 rounded-md">
+                                            <select wire:model="nfseRegime" @disabled(! $podeGerenciar) class="mt-1 w-full border-gray-300 rounded-md disabled:bg-gray-50 disabled:text-gray-700">
                                                 <option value="">Selecione</option>
                                                 <option value="mei">MEI</option>
                                                 <option value="simples_nacional">Simples Nacional</option>
@@ -205,9 +207,11 @@
                                             @error('regime_tributario') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
                                         </div>
                                     </div>
+                                    @if($podeGerenciar)
                                     <button type="submit" class="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
+                                    @endif
                                 </div>
-                                @if(\App\Models\Empresa::query()->emissorasNfse()->whereKey($empresa_id)->exists())
+                                @if($podeGerenciar && \App\Models\Empresa::query()->emissorasNfse()->whereKey($empresa_id)->exists())
                                 <div class="border-t border-gray-200 pt-4 space-y-2">
                                     <h3 class="font-semibold text-gray-900">Acesso ao portal e tributação</h3>
                                     <p class="text-sm text-gray-500">Configure certificado próprio, certificado do escritório por procuração ou usuário e senha nas rotinas de emissão.</p>
@@ -604,11 +608,12 @@
                                                     <button type="button"
                                                             wire:click.stop="editar({{ $empresa->id }})"
                                                             class="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-indigo-700"
-                                                            aria-label="Editar {{ $empresa->nome }}">
+                                                            aria-label="{{ $podeGerenciar ? 'Editar' : 'Abrir' }} {{ $empresa->nome }}">
                                                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                             <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125"/>
                                                         </svg>
                                                     </button>
+                                                    @if($podeGerenciar)
                                                     <button type="button"
                                                             wire:click.stop="confirmarExclusao({{ $empresa->id }})"
                                                             class="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-red-50 hover:text-red-600"
@@ -617,6 +622,7 @@
                                                             <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/>
                                                         </svg>
                                                     </button>
+                                                    @endif
                                                 </div>
                                             </td>
                                         </tr>

@@ -68,6 +68,13 @@ class User extends Authenticatable
             && $this->temAcessoIntegralEmpresas() && (bool) $this->gerencia_acesso_empresas);
     }
 
+    /** Cadastro, integrações e configuração de emissão das empresas; o operador apenas consulta. */
+    public function podeGerenciarEmpresas(): bool
+    {
+        return $this->podeAcessarSistema()
+            && ($this->isSuperAdmin() || $this->isEscritorioAdmin() || $this->isGerente());
+    }
+
     public function podeAdministrarUsuarios(): bool
     {
         return $this->isSuperAdmin() || ($this->temAcessoIntegralEmpresas()

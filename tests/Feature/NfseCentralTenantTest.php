@@ -54,26 +54,42 @@ class NfseCentralTenantTest extends TestCase
         return app(PerfisTributariosNfse::class)->cadastrar($empresa->id, null, $vigencia, ['regime' => 'normal', 'regime_especial' => 'nao', 'fundamento' => $fundamento], separarEscopos: true, somenteEmpresa: true);
     }
 
-    public function test_operador_configura_empresa_e_perfil_individual(): void
+    public function test_gerente_configura_empresa_e_perfil_individual(): void
     {
-        $this->actingAs($this->operador);
+        $gerente = User::factory()->gerente()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id]);
+        $this->actingAs($gerente);
         $cfg = app(PreparacaoNfse::class)->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'normal', 'serie_dps' => '1']);
         $this->assertTrue($cfg->habilitado_preparo);
-        $this->assertSame($this->operador->id, $this->perfil($this->empresa)->usuario_id);
+        $this->assertSame($gerente->id, $this->perfil($this->empresa)->usuario_id);
         $this->get('/nfse/acessos')->assertOk();
         $this->get('/nfse/perfis-tributarios')->assertOk();
-        $this->get('/nfse/gerenciamento-perfis')->assertForbidden();
-        $this->get('/nfse/homologacao')->assertForbidden();
-        $this->get('/nfse/simulacoes')->assertForbidden();
-        $this->get('/nfse/fila-homologacao')->assertForbidden();
-        $this->get('/configuracoes/nfse')->assertForbidden();
+        $this->get('/nfse/preparacao')->assertOk();
+    }
+
+    public function test_operador_emite_mas_nao_configura_a_empresa(): void
+    {
+        $this->actingAs($this->operador);
+        try {
+            app(PreparacaoNfse::class)->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => false, 'regime_tributario' => 'normal', 'serie_dps' => '1']);
+            $this->fail('Operador não deveria alterar a configuração de emissão.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+        $this->assertDatabaseHas('nfse_configuracoes', ['empresa_id' => $this->empresa->id, 'habilitado_preparo' => true]);
+        foreach (['/nfse/acessos', '/nfse/perfis-tributarios', '/nfse/preparacao', '/nfse/gerenciamento-perfis',
+            '/nfse/homologacao', '/nfse/simulacoes', '/nfse/fila-homologacao', '/configuracoes/nfse'] as $rota) {
+            $this->get($rota)->assertForbidden();
+        }
+        $this->get('/nfse/inicio')->assertOk()->assertDontSee('Preparar perfil e serviços')
+            ->assertDontSee('href="'.route('nfse.acessos').'"', false)->assertDontSee('href="'.route('nfse.preparacao').'"', false);
+        $this->get(route('nfse.central', ['aba' => 'notas']))->assertOk();
     }
 
     public function test_operador_nao_chama_duplicacao_diretamente(): void
     {
         $p = $this->perfil($this->empresa);
         $this->actingAs($this->operador);
-        Livewire::test(PerfisTributarios::class)->call('copiar', $p->id)->assertForbidden();
+        Livewire::test(PerfisTributarios::class)->assertForbidden();
         $this->assertSame(1, PerfilTributario::daEmpresa($this->empresa)->count());
     }
 
@@ -241,9 +257,9 @@ class NfseCentralTenantTest extends TestCase
         app(InicioNfse::class)->dados($this->externa->id, '2026-11');
     }
 
-    public function test_operador_cadastra_sem_selecao_e_encaminha_para_habilitacao(): void
+    public function test_gerente_cadastra_sem_selecao_e_encaminha_para_habilitacao(): void
     {
-        $this->actingAs($this->operador);
+        $this->actingAs(User::factory()->gerente()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id]));
         session()->forget('empresa_selecionada_id');
         Livewire::test(CadastroEmissoraParaTeste::class)->set('razao_social', 'Prestador sintético novo')->set('cnpj', '00.000.000/0001-91')->call('salvar')->assertHasNoErrors();
         $empresa = Empresa::query()->where('cnpj', '00.000.000/0001-91')->firstOrFail();
@@ -312,10 +328,10 @@ class NfseCentralTenantTest extends TestCase
         return \Illuminate\Http\UploadedFile::fake()->createWithContent('teste.pfx', $pfx);
     }
 
-    public function test_operador_cadastra_a1_proprio_sem_expor_senha(): void
+    public function test_gerente_cadastra_a1_proprio_sem_expor_senha(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');
-        $this->actingAs($this->operador);
+        $this->actingAs(User::factory()->gerente()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id]));
         Livewire::test(Acessos::class)->set('arquivoCertificado', $this->pfx('11222333000181'))
             ->call('enviarCertificado', 'SenhaSintetica')->assertHasNoErrors()->assertSet('arquivoCertificado', null);
         $cert = \App\Models\CertificadoDigital::query()->where('empresa_id', $this->empresa->id)->firstOrFail();
@@ -328,7 +344,7 @@ class NfseCentralTenantTest extends TestCase
     public function test_certificado_de_outro_titular_e_formato_invalido_nao_sao_armazenados(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');
-        $this->actingAs($this->operador);
+        $this->actingAs(User::factory()->gerente()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id]));
         Livewire::test(Acessos::class)->set('arquivoCertificado', $this->pfx('00000000000191'))
             ->call('enviarCertificado', 'SenhaSintetica')->assertHasErrors(['arquivoCertificado']);
         Livewire::test(Acessos::class)->set('arquivoCertificado', \Illuminate\Http\UploadedFile::fake()->createWithContent('arquivo.txt', 'invalido'))
@@ -337,10 +353,10 @@ class NfseCentralTenantTest extends TestCase
         $this->assertSame([], \Illuminate\Support\Facades\Storage::allFiles());
     }
 
-    public function test_operador_nao_substitui_certificado_compartilhado_do_escritorio(): void
+    public function test_operador_nao_acessa_certificados_e_acessos(): void
     {
         $this->actingAs($this->operador);
-        Livewire::test(Acessos::class)->set('modo', 'certificado_representante')->call('enviarCertificado', 'SenhaSintetica')->assertForbidden();
+        Livewire::test(Acessos::class)->assertForbidden();
     }
 
     public function test_exclusao_de_empresa_com_historico_nfse_preserva_os_dados(): void

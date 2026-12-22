@@ -58,7 +58,7 @@ class OnboardingFiscal extends Component
 
     public function mount(): void
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         if ($id = session('empresa_selecionada_id')) {
             $this->empresaId = app(AcervoHistoricoNfse::class)->empresaSelecionada((int) $id)->id;
         }
@@ -163,7 +163,7 @@ class OnboardingFiscal extends Component
 
     public function render()
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         $empresa = $this->empresaId ? $this->empresa() : null;
         $situacao = app(SituacaoOnboardingFiscalNfse::class);
         $perfilPronto = $empresa && $situacao->perfilPronto($empresa);

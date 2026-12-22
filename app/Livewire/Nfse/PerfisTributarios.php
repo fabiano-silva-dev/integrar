@@ -101,7 +101,9 @@ class PerfisTributarios extends Component
 
     public function mount(?int $servicoFixoId = null, ?int $empresaEsperadaId = null, bool $modoOnboarding = false): void
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $preparo = app(PreparacaoNfse::class);
+        // A tributação de um serviço segue no cadastro de serviços; perfis da empresa são configuração do gestor.
+        abort_unless($servicoFixoId !== null && ! $modoOnboarding ? $preparo->podeConfigurarEmpresa() : $preparo->podeConfigurar(), 403);
         $this->vigencia = now()->format('Y-m');
         if ($id = session('empresa_selecionada_id')) {
             $this->empresaId = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id, true)->id;

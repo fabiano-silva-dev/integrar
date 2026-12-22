@@ -39,7 +39,7 @@ class Acessos extends Component
 
     public function mount(): void
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         if ($id = session('empresa_selecionada_id')) {
             $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual((int) $id, true);
             $this->empresaId = $empresa->id;
@@ -146,7 +146,7 @@ class Acessos extends Component
 
     public function render()
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         $empresa = $this->empresaId ? app(AcessoEmissaoNfse::class)->empresaIndividual($this->empresaId, true) : null;
         $certificados = $empresa ? app(AcessoEmissaoNfse::class)->certificados($empresa, $this->modo)->orderBy('nome')->get(['id', 'nome', 'valido_ate']) : collect();
         $status = $empresa ? AcessoEmissao::daEmpresa($empresa)->first() : null;

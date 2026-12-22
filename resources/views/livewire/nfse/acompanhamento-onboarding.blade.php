@@ -1,5 +1,5 @@
 <div @if($andamento['acompanhar']) wire:poll.visible.15s @endif>
-    @if(!auth()->user()?->isSuperAdmin())
+    @if(!auth()->user()?->isSuperAdmin() && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
         <a href="{{ route('nfse.preparacao') }}" class="inline-block mt-2 rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white hover:bg-blue-700 text-sm">Preparação da empresa</a>
     @elseif($andamento['acompanhar'])
         @php($alerta = in_array($andamento['estado'], ['simulacao','pausada','indisponivel','falha','parcial','procuracao_expirada','certificado_indisponivel','sem_acesso','pendente'], true))

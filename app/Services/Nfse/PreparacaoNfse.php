@@ -67,7 +67,7 @@ class PreparacaoNfse
 
     public function salvarConfiguracao(int $empresaId, array $dados): Configuracao
     {
-        abort_unless($this->podeConfigurarEmpresa(), 403);
+        abort_unless($this->podeConfigurar(), 403);
         $empresa = $this->empresa($empresaId);
         $validos = Validator::make($dados, [
             'habilitado_preparo' => 'required|boolean',

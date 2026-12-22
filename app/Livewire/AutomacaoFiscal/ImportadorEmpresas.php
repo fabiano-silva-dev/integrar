@@ -41,12 +41,14 @@ class ImportadorEmpresas extends Component
     public function mount(): void
     {
         \App\Services\AcessoEmpresas::autorizarIntegral();
+        abort_unless(auth()->user()?->podeGerenciarEmpresas(), 403);
         $this->mapeamento = array_fill_keys(array_keys(ImportacaoEmpresasService::CAMPOS), '');
     }
 
     public function processarArquivo(ImportacaoEmpresasService $service): void
     {
         \App\Services\AcessoEmpresas::autorizarIntegral();
+        abort_unless(auth()->user()?->podeGerenciarEmpresas(), 403);
         abort_unless($this->step === 1, 422);
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             $this->addError('arquivo', 'Selecione um escritório no menu superior.');
@@ -82,6 +84,7 @@ class ImportadorEmpresas extends Component
     public function gerarPrevia(ImportacaoEmpresasService $service): void
     {
         \App\Services\AcessoEmpresas::autorizarIntegral();
+        abort_unless(auth()->user()?->podeGerenciarEmpresas(), 403);
         abort_unless($this->step === 2 && $this->arquivoDadosPath !== '', 422);
         abort_unless($this->operadoraImportacaoId === OperadoraContext::requireId(), 403);
         $this->validate([
@@ -99,6 +102,7 @@ class ImportadorEmpresas extends Component
     public function confirmar(ImportacaoEmpresasService $service): void
     {
         \App\Services\AcessoEmpresas::autorizarIntegral();
+        abort_unless(auth()->user()?->podeGerenciarEmpresas(), 403);
         abort_unless($this->step === 3, 422);
         abort_unless($this->operadoraImportacaoId === OperadoraContext::requireId(), 403);
         if ($this->previewItens === []) {

@@ -13,7 +13,7 @@
                 @endif
             </div>
         </header>
-        @if($empresa && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+        @if($empresa && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
             <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-600 text-sm">Perfis tributários da empresa e dos serviços</a>
         @endif
         @if (!$empresa)
@@ -37,7 +37,7 @@
                     @foreach ($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
                 </div>
             @endif
-            @if ($aba === 'servicos' && !$formularioAberto)
+            @if ($aba === 'servicos' && !$formularioAberto && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
                 <a href="{{ route('nfse.preparacao') }}" class="inline-block py-2 text-sm font-medium text-blue-700 underline">Revisar serviços sugeridos na preparação da empresa</a>
             @elseif($aba === 'tomadores' && !$formularioAberto)
                 <a href="{{ route('nfse.central', ['aba'=>'acervo']) }}" class="inline-block py-2 text-sm font-medium text-blue-700 underline">Consultar tomadores do acervo de NFS-e</a>

@@ -1,7 +1,9 @@
 <div class="mt-5 space-y-4">
+    @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
     <div class="flex flex-wrap gap-3 items-center">
         <a href="{{ route('nfse.preparacao') }}" class="rounded-md bg-blue-600 text-white px-4 py-2 text-sm font-semibold">Preparação da empresa</a>
     </div>
+    @endif
     @if(auth()->user()?->isSuperAdmin())
     @include('livewire.nfse.partials.onboarding-acervo')
     <div class="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">

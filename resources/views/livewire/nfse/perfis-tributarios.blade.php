@@ -73,7 +73,7 @@
                         @if(isset($perfilGeral->dados['regApTribSN']))<p>Apuração: {{ \App\Services\Nfse\PerfisTributariosNfse::REGIMES_APURACAO_SN[$perfilGeral->dados['regApTribSN']] ?? 'Não definida' }}</p>@endif
                         <p>Regime especial: {{ ['nao'=>'Nenhum','sim'=>'Possui regime especial','indefinido'=>'A definir'][$perfilGeral->dados['regime_especial'] ?? ''] ?? 'Não definido' }}</p>
                     @else
-                        <p class="text-red-700">Cadastre o regime e a apuração da empresa antes de salvar o serviço. <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-700">Configurar empresa</a></p>
+                        <p class="text-red-700">Cadastre o regime e a apuração da empresa antes de salvar o serviço. @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())<a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-700">Configurar empresa</a>@else Fale com o gestor do escritório.@endif</p>
                     @endif
                 </div>
             @endif

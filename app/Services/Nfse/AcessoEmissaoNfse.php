@@ -50,6 +50,7 @@ class AcessoEmissaoNfse
 
     public function salvar(int $empresaId, #[\SensitiveParameter] array $dados): AcessoEmissao
     {
+        abort_unless($this->preparo->podeConfigurar(), 403);
         $empresa = $this->empresaIndividual($empresaId);
         $v = Validator::make($dados, [
             'modo' => 'required|in:'.implode(',', self::MODOS),
