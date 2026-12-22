@@ -11,6 +11,7 @@ use App\Models\EmissorVirtual\Evento;
 use App\Models\EmissorVirtual\Mensagem;
 use App\Models\EmissorVirtual\Solicitacao;
 use App\Services\EmissorVirtual\EventosEmissorVirtual;
+use App\Services\EmissorVirtual\IndicadoresEmissorVirtual;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -32,6 +33,12 @@ class EmissorVirtual extends Component
 
     #[Url(as: 'dias')]
     public int $filtroDias = 30;
+
+    #[Url(as: 'solicitante')]
+    public string $filtroSolicitante = '';
+
+    #[Url(as: 'indicadores')]
+    public bool $mostrarIndicadores = false;
 
     #[Locked]
     public ?int $detalheId = null;
@@ -126,18 +133,39 @@ class EmissorVirtual extends Component
         return Solicitacao::query()->where('simulacao', false)->whereNotNull('empresa_id');
     }
 
+    public function alternarIndicadores(): void
+    {
+        $this->mostrarIndicadores = ! $this->mostrarIndicadores;
+    }
+
+    private function desde(): \Illuminate\Support\Carbon
+    {
+        return now()->subDays(max(1, min(365, $this->filtroDias)));
+    }
+
+    /** Período, empresa e solicitante: valem para a lista e para os indicadores. */
+    private function filtrada()
+    {
+        $consulta = $this->consulta()->where('created_at', '>=', $this->desde());
+        if (ctype_digit($this->filtroEmpresa)) {
+            $consulta->where('empresa_id', (int) $this->filtroEmpresa);
+        }
+        $digitos = preg_replace('/\D+/', '', $this->filtroSolicitante);
+        if (strlen($digitos) >= 4) {
+            $consulta->where('remetente_numero', 'like', '%'.$digitos.'%');
+        }
+
+        return $consulta;
+    }
+
     public function render()
     {
         $canais = app(CanalEmissorVirtual::class);
-        $consulta = $this->consulta()->with('empresa:id,nome,razao_social')
-            ->where('created_at', '>=', now()->subDays(max(1, min(365, $this->filtroDias))));
+        $consulta = $this->filtrada()->with('empresa:id,nome,razao_social');
         if ($this->filtroEstado === 'atencao') {
             $consulta->whereIn('estado', self::ATENCAO)->where(fn ($q) => $q->whereNull('dados->tratada'));
         } elseif (array_key_exists($this->filtroEstado, Solicitacao::ROTULOS)) {
             $consulta->where('estado', $this->filtroEstado);
-        }
-        if (ctype_digit($this->filtroEmpresa)) {
-            $consulta->where('empresa_id', (int) $this->filtroEmpresa);
         }
         $detalhe = $this->detalheId ? $this->consulta()->with(['empresa:id,nome,razao_social', 'nota:id,status,valor'])->find($this->detalheId) : null;
 
@@ -151,6 +179,8 @@ class EmissorVirtual extends Component
             'empresas' => $this->consulta()->with('empresa:id,nome,razao_social')->select('empresa_id')->distinct()->get()
                 ->map(fn ($s) => $s->empresa)->filter()->sortBy('nome')->values(),
             'detalhe' => $detalhe,
+            'indicadores' => $this->mostrarIndicadores ? app(IndicadoresEmissorVirtual::class)
+                ->calcular($this->filtrada(), $this->desde(), ctype_digit($this->filtroEmpresa) ? (int) $this->filtroEmpresa : null) : null,
             'mensagens' => $detalhe ? Mensagem::query()->where('solicitacao_id', $detalhe->id)->orderBy('id')->limit(200)->get() : collect(),
             'eventos' => $detalhe ? Evento::query()->where('solicitacao_id', $detalhe->id)->orderBy('id')->limit(100)->get() : collect(),
         ])->layout($this->layout);

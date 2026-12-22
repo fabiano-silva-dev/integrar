@@ -457,6 +457,45 @@ class EmissorVirtualConversaTenantTest extends TestCase
         Livewire::test(PainelEmissorVirtual::class)->set('filtroEstado', '')->assertDontSee('Maria Oliveira');
     }
 
+    public function test_indicadores_usam_a_coorte_do_periodo_e_respeitam_o_acesso(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->travel(2)->minutes();
+        $this->enviar('sim');
+        $this->enviar('Emite uma nota para a Maria Oliveira');
+        $this->enviar('cancelar');
+        $outra = $this->empresaEmissora('Agência Exemplo');
+        ConsumoIa::query()->create(['empresa_operadora_id' => $this->operadora->id, 'empresa_id' => $this->empresa->id, 'modalidade' => 'texto',
+            'provedor' => 'claude', 'status' => 'sucesso', 'unidades_entrada' => 100, 'unidades_saida' => 20]);
+        ConsumoIa::query()->create(['empresa_operadora_id' => $this->operadora->id, 'empresa_id' => $outra->id, 'modalidade' => 'audio',
+            'provedor' => 'groq', 'status' => 'falha']);
+
+        $i = app(\App\Services\EmissorVirtual\IndicadoresEmissorVirtual::class)->calcular(
+            Solicitacao::query()->where('simulacao', false)->whereNotNull('empresa_id'), now()->subDays(30));
+        $this->assertSame(2, $i['recebidas']);
+        $this->assertSame(1, $i['concluidas']);
+        $this->assertSame(1, $i['rascunhos']);
+        $this->assertSame(1, $i['canceladas']);
+        $this->assertEqualsWithDelta(0.5, $i['conversao'], 0.0001);
+        $this->assertSame(1, $i['com_resumo']);
+        $this->assertEqualsWithDelta(1.0, $i['sem_perguntas'], 0.0001);
+        $this->assertSame(1, $i['tempos']['confirmacao_ate_nota']['n']);
+        $this->assertSame(0, $i['tempos']['nota_ate_entrega']['n'], 'Rascunho não tem entrega: sem par válido.');
+        $this->assertSame(2, $i['ia']['chamadas']);
+        $this->assertEquals(['claude' => 1, 'groq' => 1], $i['ia']['por_provedor']);
+
+        Livewire::test(PainelEmissorVirtual::class)->assertDontSee('data-ev-indicadores', false)
+            ->call('alternarIndicadores')->assertSee('Pedidos recebidos')->assertSee('50,0%')
+            ->set('filtroSolicitante', '0000')->assertSeeHtml('data-indicador="recebidas">0<');
+
+        $restrito = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'operador', 'ativo' => true,
+            'modo_acesso_empresas' => 'somente']);
+        \Illuminate\Support\Facades\DB::table('usuario_empresa_acessos')->insert(['user_id' => $restrito->id, 'empresa_id' => $outra->id]);
+        $this->actingAs($restrito);
+        Livewire::test(PainelEmissorVirtual::class)->set('mostrarIndicadores', true)
+            ->assertSeeHtml('data-indicador="recebidas">0<')->assertSee('1 leituras · 0 com sucesso · 1 sem sucesso');
+    }
+
     public function test_limpeza_aplica_retencao_e_expira_conversas_abandonadas(): void
     {
         $this->enviar('Emite uma nota para a Maria');

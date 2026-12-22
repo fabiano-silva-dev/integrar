@@ -35,8 +35,13 @@
         </section>
 
         <section class="mt-5" aria-labelledby="ev-solicitacoes">
-            <h2 id="ev-solicitacoes" class="font-bold text-lg">Solicitações</h2>
-            <div class="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="ev-solicitacoes" class="font-bold text-lg">Solicitações</h2>
+                <button type="button" wire:click="alternarIndicadores" class="ie-list-action" aria-expanded="{{ $mostrarIndicadores ? 'true' : 'false' }}" aria-controls="ev-indicadores">
+                    {{ $mostrarIndicadores ? 'Ocultar indicadores' : 'Ver indicadores' }}
+                </button>
+            </div>
+            <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <label class="block text-sm">Situação
                     <select wire:model.live="filtroEstado" class="mt-1 w-full rounded-md border-gray-300">
                         <option value="atencao">Precisam de atenção</option>
@@ -61,7 +66,13 @@
                         <option value="90">Últimos 90 dias</option>
                     </select>
                 </label>
+                <label class="block text-sm">Solicitante
+                    <input type="search" inputmode="tel" wire:model.live.debounce.500ms="filtroSolicitante" placeholder="Parte do número" class="mt-1 w-full rounded-md border-gray-300">
+                </label>
             </div>
+            @if($indicadores)
+                @include('livewire.nfse.partials.emissor-virtual-indicadores', ['i' => $indicadores])
+            @endif
             <div class="mt-3 overflow-x-auto" wire:loading.class="opacity-60">
                 <table class="min-w-full text-sm">
                     <thead class="bg-gray-50 text-left"><tr><th class="p-3">Data</th><th class="p-3">Empresa</th><th class="p-3">Tomador</th><th class="p-3">Valor</th><th class="p-3">Situação</th><th class="p-3"><span class="sr-only">Ações</span></th></tr></thead>
