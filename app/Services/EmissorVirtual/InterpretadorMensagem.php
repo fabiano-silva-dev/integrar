@@ -11,7 +11,10 @@ use Illuminate\Support\Str;
  */
 class InterpretadorMensagem
 {
-    private const CONFIRMAR = ['sim', 's', 'confirmo', 'confirmar', 'confirma', 'confirmado', 'ok', 'okay', 'pode emitir', 'pode', 'isso', 'correto', 'certo', 'positivo', 'emitir', 'pode sim', 'sim pode emitir', 'sim, pode emitir'];
+    // Só um aceite expresso confirma a emissão; concordâncias casuais pedem o SIM.
+    private const CONFIRMAR = ['sim', 'confirmo', 'confirmar', 'confirma', 'confirmado', 'pode emitir', 'emitir', 'sim pode emitir', 'sim, pode emitir', 'sim, emitir', 'sim emitir'];
+
+    private const CONFIRMACAO_INFORMAL = ['s', 'ok', 'okay', 'pode', 'isso', 'correto', 'certo', 'positivo', 'pode sim', 'beleza', 'blz', 'ta bom', 'ta certo', 'perfeito', 'show'];
 
     private const CANCELAR = ['cancelar', 'cancela', 'cancele', 'nao', 'n', 'desistir', 'desisto', 'esquece', 'deixa', 'parar', 'cancelar solicitacao', 'nao emitir'];
 
@@ -36,6 +39,9 @@ class InterpretadorMensagem
         }
         if (in_array($n, self::CANCELAR, true)) {
             return 'cancelar';
+        }
+        if (in_array($n, self::CONFIRMACAO_INFORMAL, true)) {
+            return 'confirmacao_informal';
         }
         if (preg_match('/\b(reenvi\w*|segunda via|(manda|envia|mande|envie)\w* (de novo |novamente )?a (ultima )?nota( de novo| novamente)?)\b/', $n)) {
             return 'reenviar';

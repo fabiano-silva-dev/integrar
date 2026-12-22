@@ -74,8 +74,8 @@ class ConfiguracoesPlataformaTenantTest extends TestCase
         config(['emissor_virtual.ia.claude_api_key' => 'chave-no-env', 'emissor_virtual.webhook_secret' => 'segredo-no-env']);
         $credenciais = app(CredenciaisPlataforma::class);
         $this->assertSame('', $credenciais->chaveIa('claude'));
-        $this->assertFalse($credenciais->segredoWebhookValido('segredo-no-env'));
-        $this->postJson(route('webhooks.emissor-virtual'), [], ['x-emissor-virtual-token' => 'segredo-no-env'])->assertStatus(401);
+        $this->assertFalse($credenciais->tokenWebhookValido('ev-teste', 'segredo-no-env'));
+        $this->postJson(route('webhooks.emissor-virtual'), ['instance' => 'ev-teste'], ['x-emissor-virtual-token' => 'segredo-no-env'])->assertStatus(401);
     }
 
     public function test_somente_superadmin_acessa(): void
@@ -98,18 +98,26 @@ class ConfiguracoesPlataformaTenantTest extends TestCase
         $canal = Canal::withoutGlobalScopes()->create(['empresa_operadora_id' => $operadora->id, 'escopo' => 'operadora', 'nome_instancia' => 'ev-teste', 'estado' => 'conectado']);
 
         $this->actingAs($this->superAdmin);
+        $tokenAntigo = $credenciais->tokenWebhook('ev-teste');
         Livewire::test(ConfiguracoesPlataforma::class)->call('gerarNovoSegredo')->assertSee('aplicado a 1 número');
         $this->assertSame([$canal->id], $this->whatsapp->webhooks);
         $novo = $credenciais->segredoWebhook();
         $this->assertNotSame($primeiro, $novo);
-        $this->assertTrue($credenciais->segredoWebhookValido($novo));
-        $this->assertTrue($credenciais->segredoWebhookValido($primeiro));
-        $this->assertFalse($credenciais->segredoWebhookValido('outro'));
-        $this->postJson(route('webhooks.emissor-virtual'), [], ['x-emissor-virtual-token' => $novo])->assertOk();
+        $token = $credenciais->tokenWebhook('ev-teste');
+        $this->assertNotSame($novo, $token, 'O token enviado ao WhatsApp é derivado, nunca o segredo.');
+        $this->assertTrue($credenciais->tokenWebhookValido('ev-teste', $token));
+        $this->assertTrue($credenciais->tokenWebhookValido('ev-teste', $tokenAntigo));
+        $this->assertFalse($credenciais->tokenWebhookValido('ev-outro-escritorio', $token), 'O token de um número não vale para outro.');
+        $this->assertFalse($credenciais->tokenWebhookValido('ev-teste', $novo));
+        $this->postJson(route('webhooks.emissor-virtual'), ['instance' => 'ev-teste'], ['x-emissor-virtual-token' => $token])->assertOk();
+        $this->postJson(route('webhooks.emissor-virtual'), ['instance' => 'ev-outro'], ['x-emissor-virtual-token' => $token])->assertStatus(401);
 
         $this->travel(CredenciaisPlataforma::TOLERANCIA_SEGREDO_ANTERIOR_MINUTOS + 1)->minutes();
-        $this->assertFalse($credenciais->segredoWebhookValido($primeiro));
-        $this->postJson(route('webhooks.emissor-virtual'), [], ['x-emissor-virtual-token' => $primeiro])->assertStatus(401);
+        $this->assertFalse($credenciais->tokenWebhookValido('ev-teste', $tokenAntigo));
+
+        $antesDoVazamento = $credenciais->tokenWebhook('ev-teste');
+        Livewire::test(ConfiguracoesPlataforma::class)->call('gerarNovoSegredo', true);
+        $this->assertFalse($credenciais->tokenWebhookValido('ev-teste', $antesDoVazamento), 'Invalidar agora não deixa tolerância.');
 
         $this->whatsapp->falhar = true;
         Livewire::test(ConfiguracoesPlataforma::class)->call('gerarNovoSegredo')->assertSee('não foram reconfigurados');

@@ -49,25 +49,48 @@ class ConversaEmissorVirtual
             return;
         }
         Cache::lock('emissor-virtual:conversa:'.$canal->id.':'.$mensagem->remetente_numero, 180)->block(90, function () use ($mensagem, $canal) {
-            $mensagem->refresh();
-            if ($mensagem->status !== 'recebida') {
-                return;
+            // Com vários workers a fila não garante a ordem: mensagens anteriores do mesmo número são tratadas antes.
+            $anteriores = Mensagem::withoutGlobalScopes()->where('empresa_operadora_id', $canal->empresa_operadora_id)
+                ->where('canal_id', $canal->id)->where('remetente_numero', $mensagem->remetente_numero)
+                ->where('direcao', 'entrada')->where('status', 'recebida')->where('id', '<', $mensagem->id)->orderBy('id')->limit(20)->get();
+            foreach ($anteriores as $anterior) {
+                try {
+                    $this->processarEmOrdem($anterior, $canal);
+                } catch (\Throwable $e) {
+                    // Já marcada como falha; o job dela não a repetirá e a mensagem atual segue.
+                    \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha ao processar mensagem anterior.', ['mensagem_id' => $anterior->id, 'tipo' => $e::class]);
+                }
             }
-            $vinculos = $this->autorizacao->vinculos((int) $canal->empresa_operadora_id, (string) $mensagem->remetente_numero)
-                ->map(fn (Remetente $r) => ['empresa_id' => (int) $r->empresa_id, 'remetente_id' => (int) $r->id, 'responsavel_id' => (int) $r->responsavel_id]);
-            if ($vinculos->isEmpty()) {
-                // Número sem vínculo válido: nada é respondido nem guardado.
-                $mensagem->update(['status' => 'ignorada', 'texto' => null, 'midia' => null, 'processada_em' => now()]);
-
-                return;
-            }
-            $ctx = new ContextoConversa((int) $canal->empresa_operadora_id, (string) $mensagem->remetente_numero, $canal, $mensagem, false);
-            $solicitacao = $this->conduzir($ctx, $vinculos);
-            $mensagem->update([
-                'status' => 'processada', 'processada_em' => now(),
-                'solicitacao_id' => $solicitacao?->id, 'empresa_id' => $solicitacao?->empresa_id,
-            ]);
+            $this->processarEmOrdem($mensagem, $canal);
         });
+    }
+
+    private function processarEmOrdem(Mensagem $mensagem, Canal $canal): void
+    {
+        $mensagem->refresh();
+        if ($mensagem->status !== 'recebida') {
+            return;
+        }
+        $vinculos = $this->autorizacao->vinculos((int) $canal->empresa_operadora_id, (string) $mensagem->remetente_numero)
+            ->map(fn (Remetente $r) => ['empresa_id' => (int) $r->empresa_id, 'remetente_id' => (int) $r->id, 'responsavel_id' => (int) $r->responsavel_id]);
+        if ($vinculos->isEmpty()) {
+            // Número sem vínculo válido: nada é respondido nem guardado.
+            $mensagem->update(['status' => 'ignorada', 'texto' => null, 'midia' => null, 'processada_em' => now()]);
+
+            return;
+        }
+        $ctx = new ContextoConversa((int) $canal->empresa_operadora_id, (string) $mensagem->remetente_numero, $canal, $mensagem, false);
+        try {
+            $solicitacao = $this->conduzir($ctx, $vinculos);
+        } catch (\Throwable $e) {
+            $mensagem->update(['status' => 'falha', 'erro' => mb_substr($e::class, 0, 500), 'processada_em' => now()]);
+
+            throw $e;
+        }
+        $mensagem->update([
+            'status' => 'processada', 'processada_em' => now(),
+            'solicitacao_id' => $solicitacao?->id, 'empresa_id' => $solicitacao?->empresa_id,
+        ]);
     }
 
     /**
@@ -116,7 +139,7 @@ class ConversaEmissorVirtual
 
                 return null;
             }
-            if (in_array($intencao, ['confirmar', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
+            if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
                 $this->responder($ctx, null, 'Olá! Para emitir uma nota, envie o CPF/CNPJ ou o nome do cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.');
 
                 return null;
@@ -150,13 +173,17 @@ class ConversaEmissorVirtual
             return $this->cancelar($ctx, $solicitacao);
         } elseif ($extras === [] && $intencao === 'confirmar' && $solicitacao->estado === 'aguardando_confirmacao') {
             return $this->confirmar($ctx, $solicitacao);
+        } elseif ($extras === [] && $intencao === 'confirmacao_informal' && $solicitacao->estado === 'aguardando_confirmacao') {
+            $this->responder($ctx, $solicitacao, 'Para emitir a nota, responda *SIM*. Para corrigir, envie o dado certo; para desistir, *CANCELAR*.');
+
+            return $solicitacao;
         } elseif ($extras === [] && $intencao === 'reenviar') {
             $this->reenviar($ctx, $vinculos);
 
             return $solicitacao;
         }
 
-        if ($extras === [] && $intencao === 'confirmar') {
+        if ($extras === [] && in_array($intencao, ['confirmar', 'confirmacao_informal'], true)) {
             // "Sim" sem resumo válido não autoriza nada: segue pedindo o que falta.
             $texto = '';
         }
@@ -226,7 +253,9 @@ class ConversaEmissorVirtual
     {
         $midia = (array) $mensagem->midia;
         $limites = (array) config('emissor_virtual.midia');
-        if ((int) ($midia['bytes'] ?? 0) > (int) $limites['max_bytes']) {
+        // Sem tamanho informado não se baixa: o arquivo inteiro iria para a memória do worker.
+        $bytes = (int) ($midia['bytes'] ?? 0);
+        if ($bytes <= 0 || $bytes > (int) $limites['max_bytes']) {
             return null;
         }
         $baixado = $this->transporte->baixarMidia($ctx->canal, ['key' => (array) ($midia['key'] ?? []), 'message' => []]);
@@ -421,7 +450,9 @@ class ConversaEmissorVirtual
             $dados['complemento'] = mb_substr(trim($r['complemento']), 0, 300);
             $this->origem($dados, 'complemento', 'ia');
         }
-        if (empty($dados['email']) && is_string($r['email'] ?? null) && filter_var($r['email'], FILTER_VALIDATE_EMAIL)) {
+        // Como o CPF/CNPJ, o e-mail sugerido pela IA só vale se estiver escrito na mensagem.
+        if (empty($dados['email']) && is_string($r['email'] ?? null) && filter_var($r['email'], FILTER_VALIDATE_EMAIL)
+            && str_contains(Str::lower($texto), Str::lower($r['email']))) {
             $dados['email'] = Str::lower($r['email']);
         }
         $endereco = $this->endereco((array) ($r['endereco'] ?? []));
@@ -596,7 +627,14 @@ class ConversaEmissorVirtual
             'estado' => 'aguardando_confirmacao', 'versao_config' => (int) $config->versao,
         ])->save();
         $this->eventos->registrar($ctx->operadoraId, (int) $empresa->id, 'resumo_apresentado', ['versao' => $solicitacao->versao], $solicitacao->id, null);
-        $this->responder($ctx, $solicitacao, $this->textoResumo($resumo, $solicitacao->resumo_expira_em));
+        if ($ctx->simulacao) {
+            $this->responder($ctx, $solicitacao, $this->textoResumo($resumo, $solicitacao->resumo_expira_em));
+
+            return;
+        }
+        // O SIM só vale para o resumo efetivamente entregue e respondido depois dele.
+        $saida = $this->mensageiro->textoRegistrado($ctx->canal, $ctx->numero, $solicitacao, $this->textoResumo($resumo, $solicitacao->resumo_expira_em));
+        $solicitacao->forceFill(['dados' => [...(array) $solicitacao->dados, 'resumo_mensagem_id' => $saida->status === 'enviada' ? (int) $saida->id : null]])->save();
     }
 
     /** @return array<string, mixed>|null|false false quando ainda falta dado de endereço */
@@ -646,8 +684,10 @@ class ConversaEmissorVirtual
     private function confirmar(ContextoConversa $ctx, Solicitacao $solicitacao): Solicitacao
     {
         $config = $this->config($solicitacao);
+        $resumoEntregue = (int) ($solicitacao->dados['resumo_mensagem_id'] ?? 0);
         $valido = $solicitacao->resumo_hash && (int) $solicitacao->resumo_versao === (int) $solicitacao->versao
-            && $solicitacao->resumo_expira_em?->isFuture() && (int) $solicitacao->versao_config === (int) $config->versao;
+            && $solicitacao->resumo_expira_em?->isFuture() && (int) $solicitacao->versao_config === (int) $config->versao
+            && ($ctx->simulacao || ($resumoEntregue > 0 && (int) $ctx->mensagem->id > $resumoEntregue));
         if (! $valido) {
             $this->responder($ctx, $solicitacao, 'O resumo anterior não vale mais. Confira os dados atualizados:');
             $this->avaliar($ctx, $solicitacao);
@@ -733,7 +773,8 @@ class ConversaEmissorVirtual
         $dados['empresas'] = $empresas->pluck('id')->all();
         $solicitacao->forceFill(['dados' => $dados])->save();
         $linhas = $empresas->values()->map(fn ($e, $i) => ($i + 1).' - '.($e->razao_social ?: $e->nome))->implode("\n");
-        $this->responder($ctx, $solicitacao, "Para qual empresa é a nota?\n{$linhas}\nResponda com o número.");
+        // Sem vínculo com a solicitação: quem vê a empresa escolhida não precisa ver as demais empresas do número.
+        $this->responder($ctx, null, "Para qual empresa é a nota?\n{$linhas}\nResponda com o número.");
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
@@ -902,6 +943,13 @@ class ConversaEmissorVirtual
         $d = preg_replace('/\D/', '', (string) $documento);
 
         return strlen($d) === 11 ? '•••.'.substr($d, 3, 3).'.'.substr($d, 6, 3).'-••' : (string) CnpjOuCpfValido::format($d);
+    }
+
+    /** Para exibir a conversa no painel: CPFs (e sequências de 11 dígitos) aparecem mascarados como no resumo. */
+    public static function mascararCpfsNoTexto(?string $texto): string
+    {
+        return (string) preg_replace_callback('/(?<!\d)\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/',
+            fn ($m) => self::mascararDocumento($m[0]), (string) $texto);
     }
 
     protected function responder(ContextoConversa $ctx, ?Solicitacao $solicitacao, string $texto): void

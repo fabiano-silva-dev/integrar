@@ -58,11 +58,12 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->whatsapp = new class implements TransporteWhatsapp {
             public array $enviadas = [];
             public ?array $midia = null;
+            public bool $falharTexto = false;
             public function conectar($canal): ?string { return null; }
             public function configurarWebhook($canal): void {}
             public function estado($canal): array { return ['estado' => 'open', 'numero' => null]; }
             public function desconectar($canal): void {}
-            public function enviarTexto($canal, string $numero, string $texto): ?string { $this->enviadas[] = [$numero, $texto]; return 'out-'.count($this->enviadas); }
+            public function enviarTexto($canal, string $numero, string $texto): ?string { if ($this->falharTexto) { throw new \RuntimeException('falha'); } $this->enviadas[] = [$numero, $texto]; return 'out-'.count($this->enviadas); }
             public function enviarDocumento($canal, string $numero, string $base64, string $nomeArquivo, string $legenda): ?string { $this->enviadas[] = [$numero, 'PDF:'.$nomeArquivo]; return 'doc-'.count($this->enviadas); }
             public function baixarMidia($canal, array $dados): ?array { return $this->midia; }
         };
@@ -115,7 +116,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
 
     private function enviar(string $texto, string $numero = self::NUMERO, ?string $id = null)
     {
-        return $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => $texto], $numero.'@s.whatsapp.net', false, $id), ['x-emissor-virtual-token' => 'segredo-teste']);
+        return $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => $texto], $numero.'@s.whatsapp.net', false, $id), ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook($this->canal->nome_instancia)]);
     }
 
     private function ultimaResposta(): string
@@ -148,7 +149,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
     public function test_numero_desconhecido_grupo_e_propria_mensagem_nao_sao_registrados(): void
     {
         $this->enviar('CPF 529.982.247-25, 350', '5511988887777')->assertJson(['aceitas' => 0]);
-        $cabecalho = ['x-emissor-virtual-token' => 'segredo-teste'];
+        $cabecalho = ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook($this->canal->nome_instancia)];
         $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => 'oi'], '1203630@g.us'), $cabecalho)->assertJson(['aceitas' => 0]);
         $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => 'oi'], self::NUMERO.'@s.whatsapp.net', true), $cabecalho)->assertJson(['aceitas' => 0]);
         $this->assertSame(0, Mensagem::query()->count());
@@ -267,7 +268,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
     public function test_midia_desabilitada_pede_texto_sem_baixar_arquivo(): void
     {
         $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['audioMessage' => ['mimetype' => 'audio/ogg; codecs=opus', 'seconds' => 5]]),
-            ['x-emissor-virtual-token' => 'segredo-teste'])->assertJson(['aceitas' => 1]);
+            ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook($this->canal->nome_instancia)])->assertJson(['aceitas' => 1]);
         $this->assertStringContainsString('apenas mensagens de texto', $this->ultimaResposta());
         $this->assertNull(Mensagem::query()->where('tipo', 'audio')->value('texto'));
     }
@@ -433,6 +434,71 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame(1, Nota::query()->count(), 'Reenviar nunca emite outra nota.');
         $this->assertSame(1, $s->refresh()->entrega['reenvios']);
         Mail::assertSentCount(1);
+
+        // Número revogado: o PDF não volta a ser enviado, nem pelo painel.
+        $remetente = Remetente::query()->where('empresa_id', $this->empresa->id)->firstOrFail();
+        app(ConfiguracaoEmissorVirtual::class)->revogarRemetente($this->empresa->id, $remetente->id);
+        $pdfs = Mensagem::query()->where('tipo', 'pdf')->count();
+        app(\App\Services\EmissorVirtual\EntregaEmissorVirtual::class)->entregar($s->id, true);
+        $this->assertSame('bloqueado', $s->refresh()->entrega['whatsapp']);
+        $this->assertSame($pdfs, Mensagem::query()->where('tipo', 'pdf')->count());
+        Livewire::test(PainelEmissorVirtual::class)->set('filtroEstado', '')->call('abrirDetalhe', $s->id)->call('reenviar')
+            ->assertSee('não está mais autorizado');
+    }
+
+    public function test_sim_so_vale_depois_do_resumo_entregue_e_na_ordem_de_chegada(): void
+    {
+        // Resumo que não chegou ao celular não pode ser confirmado.
+        $this->whatsapp->falharTexto = true;
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->whatsapp->falharTexto = false;
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertStringContainsString('não vale mais', $this->whatsapp->enviadas[count($this->whatsapp->enviadas) - 2][1]);
+        $this->enviar('ok');
+        $this->assertSame('aguardando_confirmacao', $s->refresh()->estado, 'Concordância casual não confirma.');
+        $this->assertStringContainsString('responda *SIM*', $this->ultimaResposta());
+        $this->enviar('sim');
+        $this->assertSame('rascunho_criado', $s->refresh()->estado);
+
+        // Correção e SIM chegam juntos e o SIM é processado primeiro: a correção vem antes e o SIM não confirma o resumo novo.
+        Queue::fake([\App\Jobs\EmissorVirtual\ProcessarMensagemEmissorVirtualJob::class]);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('sim');
+        $mensagens = Mensagem::query()->where('direcao', 'entrada')->where('status', 'recebida')->orderBy('id')->get();
+        $this->assertCount(2, $mensagens);
+        app(ConversaEmissorVirtual::class)->processar($mensagens[1]->id);
+        $nova = $this->solicitacao();
+        $this->assertNotSame($s->id, $nova->id);
+        $this->assertSame('aguardando_confirmacao', $nova->estado, 'O SIM anterior ao resumo não confirma.');
+        $this->assertSame(0, Mensagem::query()->where('direcao', 'entrada')->where('status', 'recebida')->count());
+        app(ConversaEmissorVirtual::class)->processar($mensagens[0]->id);
+        $this->assertSame('aguardando_confirmacao', $nova->refresh()->estado);
+    }
+
+    public function test_numero_estrangeiro_nao_se_passa_por_numero_brasileiro(): void
+    {
+        app(ConfiguracaoEmissorVirtual::class)->adicionarRemetente($this->empresa->id, '(51) 98765-4321', 'Porto Alegre', $this->admin->id);
+        $this->assertSame('5551987654321', \App\Services\EmissorVirtual\NumeroWhatsapp::normalizar('(51) 98765-4321'));
+        // +51 987 654 321 (Peru): o JID chega com 11 dígitos e não recebe o 55.
+        $this->enviar('CPF 529.982.247-25, 350', '51987654321');
+        $this->assertSame(0, Mensagem::query()->where('direcao', 'entrada')->count());
+        $this->assertNull(\App\Services\EmissorVirtual\NumeroWhatsapp::deJid('51987654321'));
+        $this->assertSame('5551987654321', \App\Services\EmissorVirtual\NumeroWhatsapp::deJid('5551987654321'));
+    }
+
+    public function test_tomador_alterado_entre_confirmacao_e_emissao_vira_pendencia(): void
+    {
+        Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class]);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        $this->assertSame('confirmada', $s->estado);
+        Tomador::query()->whereKey($this->maria->id)->update(['documento' => '11144477735']);
+        app(EmissaoEmissorVirtual::class)->executar($s->id);
+        $this->assertSame('pendente', $s->refresh()->estado);
+        $this->assertSame(0, Nota::query()->count());
     }
 
     public function test_painel_lista_detalha_reenvia_e_marca_tratada(): void

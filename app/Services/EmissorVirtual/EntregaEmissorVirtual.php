@@ -4,6 +4,7 @@ namespace App\Services\EmissorVirtual;
 
 use App\Mail\NotaEmitidaEmissorVirtual;
 use App\Models\EmissorVirtual\Configuracao;
+use App\Models\EmissorVirtual\Remetente;
 use App\Models\EmissorVirtual\Solicitacao;
 use App\Models\Nfse\Nota;
 use App\Models\User;
@@ -45,14 +46,24 @@ class EntregaEmissorVirtual
         $querWhatsapp = $reenvio || ($config->enviar_pdf_whatsapp && ($entrega['whatsapp'] ?? null) !== 'enviado');
         $email = $solicitacao->resumo['email'] ?? null;
         $querEmail = ! $reenvio && $config->enviar_email_tomador && is_string($email) && ($entrega['email'] ?? null) !== 'enviado';
+        $novo = [];
+        // Número revogado ou emissor suspenso: o PDF não vai mais para o WhatsApp do solicitante, nem em reenvio.
+        $remetente = $querWhatsapp ? Remetente::withoutGlobalScopes()->where('empresa_operadora_id', $operadoraId)->find($solicitacao->remetente_id) : null;
+        if ($querWhatsapp && (! $remetente || $this->autorizacao->motivoBloqueio($remetente) !== null)) {
+            $querWhatsapp = false;
+            $novo['whatsapp'] = 'bloqueado';
+        }
         if (! $querWhatsapp && ! $querEmail) {
+            if ($novo !== []) {
+                $this->registrar($solicitacao, $novo);
+            }
+
             return;
         }
         // Erros na geração (XML ainda indisponível) sobem para a fila tentar mais tarde.
         $pdf = $this->autorizacao->comoResponsavel($responsavel, $operadoraId, (int) $empresa->id,
             fn () => app(DanfseNotaNfse::class)->gerar($empresa, $nota, (int) $responsavel->id));
         $arquivo = 'NFS-e '.substr((string) ($nota->portal['chave'] ?? $nota->id), -15).'.pdf';
-        $novo = [];
         if ($querWhatsapp) {
             $canal = $this->mensageiro->canal($solicitacao);
             $ok = $canal && $this->mensageiro->documento($canal, (string) $solicitacao->remetente_numero, $solicitacao, $pdf, $arquivo,

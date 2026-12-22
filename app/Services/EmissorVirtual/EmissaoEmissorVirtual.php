@@ -104,6 +104,15 @@ class EmissaoEmissorVirtual
         if ($config->teto_valor !== null && (float) ($solicitacao->resumo['valor'] ?? 0) > (float) $config->teto_valor) {
             return 'acima_do_teto';
         }
+        // O tomador confirmado precisa continuar sendo o mesmo cadastro (documento) e estar ativo.
+        $tomadorId = (int) ($solicitacao->resumo['tomador_id'] ?? 0);
+        if ($tomadorId > 0) {
+            $tomador = Tomador::daEmpresa($empresa)->find($tomadorId);
+            if (! $tomador || ! $tomador->ativo
+                || preg_replace('/\D/', '', (string) $tomador->documento) !== preg_replace('/\D/', '', (string) ($solicitacao->resumo['documento'] ?? ''))) {
+                return 'tomador_alterado';
+            }
+        }
 
         return null;
     }

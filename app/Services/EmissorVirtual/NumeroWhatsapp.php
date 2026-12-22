@@ -16,6 +16,17 @@ class NumeroWhatsapp
     }
 
     /**
+     * Número vindo do provedor (JID): já está no formato internacional, então nunca recebe DDI.
+     * Preencher 55 aqui faria um número estrangeiro de 10 ou 11 dígitos se passar por um brasileiro.
+     */
+    public static function deJid(?string $numero): ?string
+    {
+        $digitos = preg_replace('/\D+/', '', (string) $numero) ?? '';
+
+        return strlen($digitos) >= 12 && strlen($digitos) <= 15 ? $digitos : null;
+    }
+
+    /**
      * O WhatsApp pode identificar celulares brasileiros com ou sem o nono dígito.
      *
      * @return list<string>

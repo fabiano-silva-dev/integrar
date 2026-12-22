@@ -14,6 +14,12 @@ class MensageiroEmissorVirtual
 
     public function texto(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $texto): bool
     {
+        return $this->textoRegistrado($canal, $numero, $solicitacao, $texto)->status === 'enviada';
+    }
+
+    /** Devolve o registro da saída: a ordem dos ids mostra o que o solicitante já tinha recebido. */
+    public function textoRegistrado(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $texto): Mensagem
+    {
         return $this->registrar($canal, $numero, $solicitacao, 'texto', $texto, null,
             fn () => $this->transporte->enviarTexto($canal, $numero, $texto));
     }
@@ -21,7 +27,7 @@ class MensageiroEmissorVirtual
     public function documento(Canal $canal, string $numero, Solicitacao $solicitacao, string $binario, string $nomeArquivo, string $legenda): bool
     {
         return $this->registrar($canal, $numero, $solicitacao, 'pdf', $legenda, ['arquivo' => $nomeArquivo, 'bytes' => strlen($binario)],
-            fn () => $this->transporte->enviarDocumento($canal, $numero, base64_encode($binario), $nomeArquivo, $legenda));
+            fn () => $this->transporte->enviarDocumento($canal, $numero, base64_encode($binario), $nomeArquivo, $legenda))->status === 'enviada';
     }
 
     /** Aviso relativo a uma solicitação já encerrada na conversa (emissão, entrega). */
@@ -41,7 +47,7 @@ class MensageiroEmissorVirtual
         return Canal::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)->find($solicitacao->canal_id);
     }
 
-    private function registrar(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $tipo, string $texto, ?array $midia, callable $enviar): bool
+    private function registrar(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $tipo, string $texto, ?array $midia, callable $enviar): Mensagem
     {
         $status = 'enviada';
         $provedorId = null;
@@ -53,13 +59,11 @@ class MensageiroEmissorVirtual
             $status = 'falha';
             $erro = mb_substr($e::class, 0, 500);
         }
-        Mensagem::withoutGlobalScopes()->create([
+        return Mensagem::withoutGlobalScopes()->create([
             'empresa_operadora_id' => $canal->empresa_operadora_id, 'canal_id' => $canal->id, 'empresa_id' => $solicitacao?->empresa_id,
             'solicitacao_id' => $solicitacao?->id, 'direcao' => 'saida', 'provedor_id' => $provedorId ?: 'saida-'.Str::uuid(),
             'remetente_numero' => $numero, 'tipo' => $tipo, 'status' => $status, 'texto' => mb_substr($texto, 0, 4000),
             'midia' => $midia, 'erro' => $erro, 'processada_em' => now(),
         ]);
-
-        return $status === 'enviada';
     }
 }

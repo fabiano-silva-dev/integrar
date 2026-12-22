@@ -31,7 +31,7 @@ class ReceptorEmissorVirtual
         $tipo = str_replace('_', '.', strtolower((string) ($payload['event'] ?? $payload['type'] ?? '')));
         $data = is_array($payload['data'] ?? null) ? $payload['data'] : [];
         if ($tipo === 'connection.update') {
-            $numero = NumeroWhatsapp::normalizar($this->evolution->telefoneDeJid(is_string($data['wuid'] ?? null) ? $data['wuid'] : null));
+            $numero = NumeroWhatsapp::deJid($this->evolution->telefoneDeJid(is_string($data['wuid'] ?? null) ? $data['wuid'] : null));
             $this->canais->aplicarEstado($canal, is_string($data['state'] ?? null) ? $data['state'] : null, $numero);
 
             return 0;
@@ -94,7 +94,7 @@ class ReceptorEmissorVirtual
     {
         foreach ([$chave['remoteJid'] ?? null, $chave['senderPn'] ?? null, $chave['remoteJidAlt'] ?? null, $item['senderPn'] ?? null] as $jid) {
             if (is_string($jid) && (str_ends_with($jid, '@s.whatsapp.net') || str_ends_with($jid, '@c.us'))) {
-                return NumeroWhatsapp::normalizar($this->evolution->telefoneDeJid($jid));
+                return NumeroWhatsapp::deJid($this->evolution->telefoneDeJid($jid));
             }
         }
 

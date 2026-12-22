@@ -76,16 +76,18 @@ class ConfiguracoesPlataforma extends Component
             : $teste->testar($provedor, $valor);
     }
 
-    public function gerarNovoSegredo(CredenciaisPlataforma $credenciais, CanalEmissorVirtual $canais): void
+    /** Com $imediato (suspeita de vazamento), o segredo anterior deixa de valer na hora. */
+    public function gerarNovoSegredo(CredenciaisPlataforma $credenciais, CanalEmissorVirtual $canais, bool $imediato = false): void
     {
         $this->autorizar();
         $this->limparAvisos();
-        $credenciais->gerarNovoSegredoWebhook(auth()->id());
+        $credenciais->gerarNovoSegredoWebhook(auth()->id(), $imediato);
         $resultado = $canais->reaplicarWebhooks();
         $minutos = CredenciaisPlataforma::TOLERANCIA_SEGREDO_ANTERIOR_MINUTOS;
         if ($resultado['falhas'] > 0) {
-            $this->erro = "Novo segredo gerado, mas {$resultado['falhas']} número(s) de atendimento não foram reconfigurados. "
-                ."O segredo anterior ainda vale por {$minutos} minutos: gere de novo ou reconecte esses números no Emissor Virtual.";
+            $this->erro = "Novo segredo gerado, mas {$resultado['falhas']} número(s) de atendimento não foram reconfigurados"
+                .($imediato ? ' e deixaram de receber mensagens' : "; o segredo anterior ainda vale por {$minutos} minutos")
+                .'. Gere de novo ou reconecte esses números no Emissor Virtual.';
 
             return;
         }

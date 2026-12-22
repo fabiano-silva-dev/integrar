@@ -88,27 +88,36 @@ class CredenciaisPlataforma
         });
     }
 
-    /** Troca o segredo; o anterior continua aceito durante a tolerância para não perder mensagens em trânsito. */
-    public function gerarNovoSegredoWebhook(?int $usuarioId): string
+    /**
+     * Troca o segredo. Normalmente o anterior continua aceito durante a tolerância para não perder mensagens em trânsito;
+     * com $imediato (suspeita de vazamento) o anterior deixa de valer na hora.
+     */
+    public function gerarNovoSegredoWebhook(?int $usuarioId, bool $imediato = false): string
     {
         $novo = Str::random(64);
-        DB::transaction(function () use ($novo, $usuarioId) {
-            $anterior = $this->valor(self::WEBHOOK);
+        DB::transaction(function () use ($novo, $usuarioId, $imediato) {
+            $anterior = $imediato ? '' : $this->valor(self::WEBHOOK);
             ConfiguracaoPlataforma::query()->updateOrCreate(['chave' => self::WEBHOOK_ANTERIOR], ['valor' => $anterior !== '' ? $anterior : null, 'atualizado_por' => $usuarioId]);
             ConfiguracaoPlataforma::query()->updateOrCreate(['chave' => self::WEBHOOK], ['valor' => $novo, 'atualizado_por' => $usuarioId]);
         });
-        Log::info('Segredo do webhook do Emissor Virtual trocado.', ['usuario_id' => $usuarioId]);
+        Log::info('Segredo do webhook do Emissor Virtual trocado.', ['usuario_id' => $usuarioId, 'imediato' => $imediato]);
 
         return $novo;
     }
 
-    public function segredoWebhookValido(?string $recebido): bool
+    /** Token próprio de cada número de atendimento: o vazamento de um não permite falar pelo canal de outro escritório. */
+    public function tokenWebhook(string $instancia): string
     {
-        if (! is_string($recebido) || $recebido === '') {
+        return self::derivar($this->segredoWebhook(), $instancia);
+    }
+
+    public function tokenWebhookValido(?string $instancia, ?string $recebido): bool
+    {
+        if (! is_string($instancia) || $instancia === '' || ! is_string($recebido) || $recebido === '') {
             return false;
         }
         $atual = $this->valor(self::WEBHOOK);
-        if ($atual !== '' && hash_equals($atual, $recebido)) {
+        if ($atual !== '' && hash_equals(self::derivar($atual, $instancia), $recebido)) {
             return true;
         }
         $anterior = ConfiguracaoPlataforma::query()->where('chave', self::WEBHOOK_ANTERIOR)->first();
@@ -116,7 +125,12 @@ class CredenciaisPlataforma
 
         return $valorAnterior !== '' && $anterior->updated_at !== null
             && $anterior->updated_at->gt(now()->subMinutes(self::TOLERANCIA_SEGREDO_ANTERIOR_MINUTOS))
-            && hash_equals($valorAnterior, $recebido);
+            && hash_equals(self::derivar($valorAnterior, $instancia), $recebido);
+    }
+
+    private static function derivar(string $segredo, string $instancia): string
+    {
+        return hash_hmac('sha256', 'emissor-virtual-webhook|'.$instancia, $segredo);
     }
 
     /**

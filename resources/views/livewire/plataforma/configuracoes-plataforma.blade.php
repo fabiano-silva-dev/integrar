@@ -70,12 +70,15 @@
                         <div class="text-gray-500">Será gerado ao conectar o primeiro número de atendimento.</div>
                     @endif
                 </div>
-                <div>
+                <p class="text-xs text-gray-500">Cada número de atendimento recebe um token próprio derivado deste segredo.</p>
+                <div class="flex flex-wrap gap-2">
                     <button type="button" class="ie-list-action" wire:click="gerarNovoSegredo" wire:loading.attr="disabled" wire:target="gerarNovoSegredo"
                             wire:confirm="Gerar um novo segredo? Os números de atendimento conectados serão reconfigurados; o segredo anterior ainda vale por {{ \App\Services\Plataforma\CredenciaisPlataforma::TOLERANCIA_SEGREDO_ANTERIOR_MINUTOS }} minutos.">
                         <span wire:loading.remove wire:target="gerarNovoSegredo">Gerar novo segredo</span>
                         <span wire:loading wire:target="gerarNovoSegredo">Gerando…</span>
                     </button>
+                    <button type="button" class="ie-list-action ie-list-action-danger" wire:click="gerarNovoSegredo(true)" wire:loading.attr="disabled" wire:target="gerarNovoSegredo"
+                            wire:confirm="Invalidar o segredo agora? Use em caso de vazamento: o anterior deixa de valer imediatamente e mensagens em trânsito podem ser perdidas.">Invalidar agora</button>
                 </div>
             </div>
         </section>

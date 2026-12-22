@@ -15,8 +15,8 @@ class WebhookEmissorVirtualController extends Controller
     public function __invoke(Request $request, ReceptorEmissorVirtual $receptor, CredenciaisPlataforma $credenciais): JsonResponse
     {
         abort_unless(AutorizacaoEmissorVirtual::moduloHabilitado(), 404);
-        // Segredo exigido em qualquer ambiente e somente por cabeçalho; fica nas configurações da plataforma.
-        if (! $credenciais->segredoWebhookValido($request->header('x-emissor-virtual-token'))) {
+        // Token exigido em qualquer ambiente, somente por cabeçalho, e próprio da instância informada no evento.
+        if (! $credenciais->tokenWebhookValido(self::instancia($request), $request->header('x-emissor-virtual-token'))) {
             return response()->json(['mensagem' => 'Não autorizado.'], 401);
         }
         OperadoraContext::disableScope();
@@ -27,5 +27,12 @@ class WebhookEmissorVirtualController extends Controller
         }
 
         return response()->json(['recebido' => true, 'aceitas' => $aceitas]);
+    }
+
+    public static function instancia(Request $request): ?string
+    {
+        $instancia = $request->input('instance');
+
+        return is_string($instancia) && $instancia !== '' ? mb_substr($instancia, 0, 120) : null;
     }
 }

@@ -67,7 +67,7 @@
                     </select>
                 </label>
                 <label class="block text-sm">Solicitante
-                    <input type="search" inputmode="tel" wire:model.live.debounce.500ms="filtroSolicitante" placeholder="Parte do número" class="mt-1 w-full rounded-md border-gray-300">
+                    <input type="search" inputmode="tel" wire:model.live.debounce.500ms="filtroSolicitante" placeholder="4 últimos dígitos" class="mt-1 w-full rounded-md border-gray-300">
                 </label>
             </div>
             @if($indicadores)
@@ -123,7 +123,7 @@
                 @forelse($mensagens as $m)
                     <div wire:key="ev-msg-{{ $m->id }}" class="rounded-lg p-3 text-sm whitespace-pre-line {{ $m->direcao === 'entrada' ? 'bg-green-50 mr-8' : 'bg-blue-50 ml-8' }}">
                         <span class="block text-xs text-gray-600">{{ $m->created_at->format('d/m H:i') }} · {{ $m->direcao === 'entrada' ? 'Solicitante' : 'Emissor Virtual' }}@if($m->status === 'falha') · não entregue @endif</span>
-                        {{ $m->texto ?? ($m->tipo === 'texto' ? 'Texto removido pela política de retenção.' : 'Arquivo: '.$m->tipo) }}
+                        {{ $m->texto !== null ? \App\Services\EmissorVirtual\ConversaEmissorVirtual::mascararCpfsNoTexto($m->texto) : ($m->tipo === 'texto' ? 'Texto removido pela política de retenção.' : 'Arquivo: '.$m->tipo) }}
                     </div>
                 @empty
                     <p class="text-sm text-gray-600">Sem mensagens registradas.</p>

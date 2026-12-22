@@ -252,7 +252,7 @@ require __DIR__.'/auth.php';
 Route::post('/webhooks/evolution', App\Http\Controllers\Webhooks\WebhookEvolutionController::class)
     ->name('webhooks.evolution');
 Route::post('/webhooks/emissor-virtual', App\Http\Controllers\Webhooks\WebhookEmissorVirtualController::class)
-    ->middleware('throttle:240,1')->name('webhooks.emissor-virtual');
+    ->middleware('throttle:emissor-virtual-webhook')->name('webhooks.emissor-virtual');
 
 // Fallback: redirecionar rotas inexistentes para home (apenas em produção)
 if (app()->environment('production')) {

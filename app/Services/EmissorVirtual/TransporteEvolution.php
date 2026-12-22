@@ -47,7 +47,7 @@ class TransporteEvolution implements TransporteWhatsapp
             'byEvents' => false,
             'base64' => false,
             'events' => ['MESSAGES_UPSERT', 'CONNECTION_UPDATE', 'QRCODE_UPDATED'],
-            'headers' => ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->segredoWebhook()],
+            'headers' => ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook((string) $canal->nome_instancia)],
         ];
         $resposta = $this->evolution->requisicao($this->conexao($canal), 'POST', '/webhook/set/'.$canal->nome_instancia, ['webhook' => $webhook]);
         if (! $resposta->successful()) {
@@ -61,7 +61,7 @@ class TransporteEvolution implements TransporteWhatsapp
         $estado = $this->evolution->obterEstadoConexao($conexao);
         $numero = null;
         if (($estado['estado'] ?? null) === 'open') {
-            $numero = NumeroWhatsapp::normalizar($this->evolution->obterInfoInstancia($conexao)['telefone'] ?? null);
+            $numero = NumeroWhatsapp::deJid($this->evolution->obterInfoInstancia($conexao)['telefone'] ?? null);
         }
 
         return ['estado' => $estado['estado'] ?? null, 'numero' => $numero];

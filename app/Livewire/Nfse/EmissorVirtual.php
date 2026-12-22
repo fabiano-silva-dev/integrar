@@ -46,7 +46,8 @@ class EmissorVirtual extends Component
     #[Locked]
     public ?string $qrcode = null;
 
-    public function mount(): void
+    /** Vale para a abertura e para cada ação: permissões retiradas com a tela aberta já bloqueiam. */
+    public function boot(): void
     {
         abort_unless(AutorizacaoEmissorVirtual::moduloHabilitado(), 404);
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
@@ -111,6 +112,12 @@ class EmissorVirtual extends Component
 
             return;
         }
+        $remetente = \App\Models\EmissorVirtual\Remetente::query()->find($s->remetente_id);
+        if (! $remetente || app(\App\Services\EmissorVirtual\AutorizacaoEmissorVirtual::class)->motivoBloqueio($remetente) !== null) {
+            $this->addError('detalhe', 'O número do solicitante não está mais autorizado. O PDF não será reenviado pelo WhatsApp; baixe-o pelo link da nota.');
+
+            return;
+        }
         EntregarNotaEmissorVirtualJob::dispatch((int) $s->id, true);
         app(EventosEmissorVirtual::class)->registrar((int) $s->empresa_operadora_id, (int) $s->empresa_id, 'reenvio_solicitado', [], $s->id, (int) auth()->id());
         session()->flash('ev_detalhe', 'Reenvio do PDF solicitado. Nenhuma nova nota será emitida.');
@@ -150,9 +157,10 @@ class EmissorVirtual extends Component
         if (ctype_digit($this->filtroEmpresa)) {
             $consulta->where('empresa_id', (int) $this->filtroEmpresa);
         }
+        // Só pelo final do número, como ele aparece mascarado na tela: a busca não revela o número completo.
         $digitos = preg_replace('/\D+/', '', $this->filtroSolicitante);
         if (strlen($digitos) >= 4) {
-            $consulta->where('remetente_numero', 'like', '%'.$digitos.'%');
+            $consulta->where('remetente_numero', 'like', '%'.substr($digitos, -4));
         }
 
         return $consulta;
