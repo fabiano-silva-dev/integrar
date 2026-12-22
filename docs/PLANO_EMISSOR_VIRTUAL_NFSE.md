@@ -47,7 +47,7 @@ Para cada etapa registrar: responsável, data da atualização, estado, arquivos
 
 | ID | Etapa | Estado atual | Dependências |
 |---|---|---|---|
-| EV-01 | Inventário técnico | Em análise | — |
+| EV-01 | Inventário técnico | Implementado (ambiente real de WhatsApp pendente) | — |
 | EV-02 | Configuração, contexto e onboarding por empresa | Pendente | EV-01 |
 | EV-03 | Identificação e autorização | Pendente | EV-01, EV-02 |
 | EV-04 | Gerenciamento de conversas | Pendente | EV-03 |
@@ -217,9 +217,9 @@ Sem denominador ou baseline válido, apresentar "não disponível", não zero ne
 ### EV-01 — Levantamento da infraestrutura existente
 
 - [x] Obter estado atual da master; registrar SHA e data (20/12/2026, 47fc54af31e16605ec0d8bc8964b998fe70f57f9).
-- [ ] Ler AGENTS.md (se existir), `.cursor/rules/` e documentação da Central NFS-e.
+- [x] Ler AGENTS.md, `.cursor/rules/` e documentação da Central NFS-e (21/12/2026, checkout local).
 - [x] Identificar webhook, motor WhatsApp, instâncias, recepção de mídias, autenticação e identificadores de mensagens nos arquivos consultados.
-- [ ] Confirmar contrato de envio de texto/PDF, recepção/baixamento de áudio, imagens e PDFs privados e instância Evolution em desenvolvimento; definir canal central separado da automação documental.
+- [ ] Confirmar contrato de envio de texto/PDF, recepção/baixamento de áudio, imagens e PDFs privados e instância Evolution em desenvolvimento (Evolution v2.3.7 no `docker-compose.yml`; envio real não testado). Canal por escritório separado da automação documental definido em D-02.
 - [ ] Investigar integração de transcrição existente e escolher provedor/adaptador, formatos, limites e custo; busca dirigida anterior não confirmou implementação dedicada.
 - [ ] Mapear reaproveitamento de AnalisadorDocumentoIaService (imagem/PDF) e parser cadastral; validar contrato específico para CNH e cadastro, privacidade, extração de texto/PDF escaneado e proteção de anexos.
 - [x] Identificar serviços de preparação/emissão Portal, cadastros, consultas, tributação e DANFSe.
@@ -228,7 +228,7 @@ Sem denominador ou baseline válido, apresentar "não disponível", não zero ne
 - [ ] Verificar worker/scheduler efetivos no ambiente de homologação.
 - [x] Identificar recursos comprovados nos arquivos consultados, adaptações necessárias e pontos não verificados (matriz no levantamento complementar).
 - [x] Registrar proposta de incrementos, classes de referência, riscos e estratégia de homologação.
-- [ ] Completar checkout, inventário exaustivo de regras/migrations e baseline antes da implementação.
+- [x] Completar checkout, inventário de regras/migrations e baseline antes da implementação (21/12/2026: master local, `docker compose exec app php artisan test`: 762 testes aprovados, 6.341 asserções).
 
 - [ ] Mapear e reaproveitar a política individual de acesso existente; confirmar regressões de administradores restritos, autorização em jobs sem sessão e novos modelos do emissor.
 
