@@ -11,7 +11,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->bind(\App\Services\EmissorVirtual\TransporteWhatsapp::class, \App\Services\EmissorVirtual\TransporteEvolution::class);
     }
 
     /**
