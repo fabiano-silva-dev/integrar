@@ -33,6 +33,7 @@ class ConversaEmissorVirtual
         private readonly ClienteIaEmissorVirtual $ia,
         private readonly TransporteWhatsapp $transporte,
         private readonly EventosEmissorVirtual $eventos,
+        private readonly MensageiroEmissorVirtual $mensageiro,
     ) {}
 
     public function processar(int $mensagemId): void
@@ -675,8 +676,10 @@ class ConversaEmissorVirtual
         return $solicitacao;
     }
 
-    /** Ponto de entrada da emissão; implementado no incremento fiscal. */
-    protected function aoConfirmar(Solicitacao $solicitacao): void {}
+    private function aoConfirmar(Solicitacao $solicitacao): void
+    {
+        \App\Jobs\EmissorVirtual\EmitirSolicitacaoEmissorVirtualJob::dispatch((int) $solicitacao->id)->afterCommit();
+    }
 
     private function cancelar(ContextoConversa $ctx, Solicitacao $solicitacao): Solicitacao
     {
@@ -897,20 +900,6 @@ class ConversaEmissorVirtual
 
             return;
         }
-        $status = 'enviada';
-        $provedorId = null;
-        $erro = null;
-        try {
-            $provedorId = $this->transporte->enviarTexto($ctx->canal, $ctx->numero, $texto);
-        } catch (\Throwable $e) {
-            $status = 'falha';
-            $erro = mb_substr($e->getMessage(), 0, 500);
-        }
-        Mensagem::withoutGlobalScopes()->create([
-            'empresa_operadora_id' => $ctx->operadoraId, 'canal_id' => $ctx->canal->id, 'empresa_id' => $solicitacao?->empresa_id,
-            'solicitacao_id' => $solicitacao?->id, 'direcao' => 'saida', 'provedor_id' => $provedorId ?: 'saida-'.Str::uuid(),
-            'remetente_numero' => $ctx->numero, 'tipo' => 'texto', 'status' => $status, 'texto' => $texto, 'erro' => $erro,
-            'processada_em' => now(),
-        ]);
+        $this->mensageiro->texto($ctx->canal, $ctx->numero, $solicitacao, $texto);
     }
 }

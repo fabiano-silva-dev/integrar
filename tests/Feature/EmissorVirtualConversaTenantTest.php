@@ -14,6 +14,12 @@ use App\Models\Nfse\Tomador;
 use App\Models\User;
 use App\Services\EmissorVirtual\ConfiguracaoEmissorVirtual;
 use App\Services\EmissorVirtual\ConversaEmissorVirtual;
+use App\Services\EmissorVirtual\EmissaoEmissorVirtual;
+use App\Jobs\EmissorVirtual\EmitirSolicitacaoEmissorVirtualJob;
+use App\Models\EmissorVirtual\Remetente;
+use App\Models\Nfse\Nota;
+use App\Services\Nfse\NotaPortalNfse;
+use Illuminate\Support\Facades\Queue;
 use App\Services\EmissorVirtual\TransporteWhatsapp;
 use App\Services\Nfse\ConsultaCepNfse;
 use App\Services\Nfse\PreparacaoNfse;
@@ -124,7 +130,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertStringContainsString('R$ 350,00', $this->ultimaResposta());
         $this->enviar('Sim');
         $s->refresh();
-        $this->assertSame('confirmada', $s->estado);
+        $this->assertSame('rascunho_criado', $s->estado);
         $this->assertSame($s->resumo_hash, $s->confirmada_hash);
         $this->assertNotNull($s->intencao);
         $this->assertStringContainsString('encaminhado ao escritório', $this->ultimaResposta());
@@ -167,7 +173,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $s->refresh();
         $this->assertSame('aguardando_confirmacao', $s->estado, 'Resumo vencido não pode ser confirmado.');
         $this->enviar('sim');
-        $this->assertSame('confirmada', $s->refresh()->estado);
+        $this->assertSame('rascunho_criado', $s->refresh()->estado);
     }
 
     public function test_cancelamento_e_valores_ambiguos(): void
@@ -284,5 +290,92 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertStringContainsString('Simulação', $r['respostas'][0]);
         $this->assertSame([], $this->whatsapp->enviadas);
         $this->assertSame(0, Solicitacao::query()->where('estado', 'confirmada')->count());
+    }
+
+    public function test_confirmacao_sem_emissao_real_cria_um_unico_rascunho_na_central(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350 referente consulta de retorno');
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        $this->assertSame('rascunho_criado', $s->estado);
+        $nota = Nota::query()->findOrFail($s->nota_id);
+        $this->assertSame('rascunho', $nota->status);
+        $this->assertSame($s->intencao, $nota->intencao);
+        $this->assertSame($this->admin->id, (int) $nota->usuario_id);
+        $this->assertSame('350.00', (string) $nota->valor);
+        $this->assertSame('Consulta médica - consulta de retorno', $nota->descricao);
+        $s->forceFill(['estado' => 'confirmada'])->save();
+        app(EmissaoEmissorVirtual::class)->executar($s->id);
+        $this->assertSame(1, Nota::query()->where('intencao', $s->intencao)->count(), 'A mesma intenção nunca gera duas notas.');
+        $this->assertSame($this->admin->id, auth()->id(), 'O usuário da sessão é restaurado após a emissão.');
+    }
+
+    public function test_tomador_novo_e_cadastrado_somente_apos_confirmacao(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->mock(ConsultaCepNfse::class, fn ($m) => $m->shouldReceive('consultar')->andReturn(['logradouro' => 'Rua do Acampamento', 'bairro' => 'Centro', 'ibge' => '4316907', 'uf' => 'RS']));
+        $this->enviar('CNPJ 11.222.333/0001-81, 100');
+        $this->enviar('Empresa Cliente Ltda');
+        $this->enviar('97010000');
+        $this->enviar('45');
+        $this->enviar('sim');
+        $tomador = Tomador::query()->where('empresa_id', $this->empresa->id)->where('documento', '11222333000181')->firstOrFail();
+        $this->assertSame('45', $tomador->numero);
+        $this->assertSame('4316907', $tomador->codigo_municipio_ibge);
+        $this->assertSame($tomador->id, (int) Nota::query()->findOrFail($this->solicitacao()->nota_id)->tomador_id);
+    }
+
+    public function test_revogacao_entre_confirmacao_e_emissao_vira_pendencia(): void
+    {
+        Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class]);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        $this->assertSame('confirmada', $s->estado);
+        Queue::assertPushed(EmitirSolicitacaoEmissorVirtualJob::class, fn ($job) => $job->solicitacaoId === $s->id);
+        Remetente::query()->where('empresa_id', $this->empresa->id)->update(['ativo' => false, 'revogado_em' => now()]);
+        app(EmissaoEmissorVirtual::class)->executar($s->id);
+        $s->refresh();
+        $this->assertSame('pendente', $s->estado);
+        $this->assertNull($s->nota_id);
+        $this->assertStringContainsString('escritório vai verificar', $this->ultimaResposta());
+    }
+
+    public function test_emissao_real_conclui_ou_marca_incerta_sem_repetir(): void
+    {
+        config(['emissor_virtual.emissao_real' => true]);
+        Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class]);
+        $portal = \Mockery::mock(NotaPortalNfse::class);
+        $this->app->instance(NotaPortalNfse::class, $portal);
+        $portal->shouldReceive('executar')->andReturnUsing(function ($empresaId, $notaId, $acao) {
+            $nota = Nota::query()->findOrFail($notaId);
+            $nota->portal = $acao === 'salvar' ? ['estado' => 'salva'] : ['estado' => 'emitida', 'chave' => str_repeat('A', 50)];
+            $nota->status = $acao === 'emitir' ? 'emitida' : 'rascunho';
+            $nota->save();
+
+            return $nota;
+        });
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        app(EmissaoEmissorVirtual::class)->executar($s->id);
+        $this->assertSame('emitida', $s->refresh()->estado);
+        $this->assertStringContainsString('Nota emitida', $this->ultimaResposta());
+
+        $this->enviar('cancelar');
+        $this->enviar('CPF 529.982.247-25, 120');
+        $this->enviar('sim');
+        $outra = $this->solicitacao();
+        $portal2 = \Mockery::mock(NotaPortalNfse::class);
+        $this->app->instance(NotaPortalNfse::class, $portal2);
+        $portal2->shouldReceive('executar')->andReturnUsing(function ($empresaId, $notaId) {
+            Nota::query()->whereKey($notaId)->update(['portal' => json_encode(['estado' => 'emitindo', 'tentativa_emissao' => true])]);
+            throw new \RuntimeException('tempo esgotado');
+        });
+        app(EmissaoEmissorVirtual::class)->executar($outra->id);
+        $this->assertSame('incerta', $outra->refresh()->estado);
+        $this->assertStringContainsString('conferir no portal', $this->ultimaResposta());
+        app(EmissaoEmissorVirtual::class)->executar($outra->id);
+        $this->assertSame('incerta', $outra->refresh()->estado);
     }
 }

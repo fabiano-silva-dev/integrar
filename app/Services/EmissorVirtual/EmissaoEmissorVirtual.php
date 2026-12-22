@@ -1,0 +1,230 @@
+<?php
+
+namespace App\Services\EmissorVirtual;
+
+use App\Models\Empresa;
+use App\Models\EmissorVirtual\Configuracao;
+use App\Models\EmissorVirtual\Remetente;
+use App\Models\EmissorVirtual\Solicitacao;
+use App\Models\Nfse\Nota;
+use App\Models\Nfse\Tomador;
+use App\Models\User;
+use App\Services\Nfse\NotaPortalNfse;
+use App\Services\Nfse\PreparacaoNfse;
+use App\Services\Nfse\SessaoPortalNfse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Executa a solicitação confirmada em nome do responsável da empresa. Revalida autorização,
+ * configuração e resumo antes de qualquer gravação; uma solicitação gera no máximo uma nota.
+ */
+class EmissaoEmissorVirtual
+{
+    public function __construct(
+        private readonly AutorizacaoEmissorVirtual $autorizacao,
+        private readonly EventosEmissorVirtual $eventos,
+        private readonly MensageiroEmissorVirtual $mensageiro,
+    ) {}
+
+    public function executar(int $solicitacaoId): void
+    {
+        $solicitacao = DB::transaction(function () use ($solicitacaoId) {
+            $s = Solicitacao::withoutGlobalScopes()->lockForUpdate()->find($solicitacaoId);
+            if (! $s || $s->simulacao || $s->estado !== 'confirmada' || ! $s->confirmada_hash || $s->confirmada_hash !== $s->resumo_hash) {
+                return null;
+            }
+            $s->forceFill(['estado' => 'emitindo'])->save();
+
+            return $s;
+        });
+        if (! $solicitacao) {
+            return; // Já processada ou não confirmada: nunca repetir a emissão.
+        }
+        $operadoraId = (int) $solicitacao->empresa_operadora_id;
+        $empresa = $this->autorizacao->empresa($operadoraId, (int) $solicitacao->empresa_id);
+        $motivo = $this->revalidar($solicitacao, $empresa);
+        if ($motivo !== null) {
+            $this->finalizar($solicitacao, 'pendente', $motivo,
+                'Não foi possível emitir pelo WhatsApp neste momento. O escritório vai verificar o pedido.');
+
+            return;
+        }
+        $responsavel = User::query()->find((int) $solicitacao->responsavel_id);
+        $nota = null;
+        try {
+            $nota = $this->autorizacao->comoResponsavel($responsavel, $operadoraId, (int) $empresa->id,
+                fn () => $this->processar($solicitacao, $empresa));
+        } catch (ValidationException $e) {
+            $mensagem = mb_substr((string) collect($e->errors())->flatten()->first(), 0, 500);
+            $this->concluirFalha($solicitacao, $mensagem !== '' ? $mensagem : 'Dados não aceitos.');
+
+            return;
+        } catch (\Throwable $e) {
+            // Exceções do portal podem conter credenciais: registra-se apenas o tipo.
+            $this->concluirFalha($solicitacao, 'Falha técnica ('.class_basename($e).').');
+
+            return;
+        }
+        $this->concluir($solicitacao, $nota);
+    }
+
+    /** Job encerrado por tempo ou erro inesperado com a solicitação ainda em emissão. */
+    public function interrompida(int $solicitacaoId): void
+    {
+        $solicitacao = Solicitacao::withoutGlobalScopes()->find($solicitacaoId);
+        if ($solicitacao?->estado === 'emitindo') {
+            $this->concluirFalha($solicitacao, 'Processamento interrompido.');
+        }
+    }
+
+    private function revalidar(Solicitacao $solicitacao, ?Empresa $empresa): ?string
+    {
+        if (! $empresa) {
+            return 'empresa_indisponivel';
+        }
+        if ($solicitacao->remetente_id) {
+            $remetente = Remetente::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+                ->where('empresa_id', $empresa->id)->find($solicitacao->remetente_id);
+            $bloqueio = $remetente ? $this->autorizacao->motivoBloqueio($remetente) : 'remetente_revogado';
+            if ($bloqueio !== null) {
+                return $bloqueio;
+            }
+        }
+        $config = Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+            ->where('empresa_id', $empresa->id)->first();
+        if (! $config || ! $config->ativo || (int) $config->versao !== (int) $solicitacao->versao_config) {
+            return 'configuracao_alterada';
+        }
+        if ((int) $config->responsavel_id !== (int) $solicitacao->responsavel_id
+            || ! $this->autorizacao->responsavelValido((int) $solicitacao->responsavel_id, $empresa)
+            || $this->autorizacao->versaoAcesso((int) $solicitacao->responsavel_id) !== (int) $solicitacao->versao_acesso) {
+            return 'responsavel_alterado';
+        }
+        if ($config->teto_valor !== null && (float) ($solicitacao->resumo['valor'] ?? 0) > (float) $config->teto_valor) {
+            return 'acima_do_teto';
+        }
+
+        return null;
+    }
+
+    private function processar(Solicitacao $solicitacao, Empresa $empresa): Nota
+    {
+        $resumo = (array) $solicitacao->resumo;
+        $preparo = app(PreparacaoNfse::class);
+        $tomadorId = $this->tomador($solicitacao, $empresa, $resumo);
+        $nota = $preparo->salvarRascunho((int) $empresa->id, (string) $solicitacao->intencao, [
+            'tomador_id' => $tomadorId, 'servico_id' => (int) $resumo['servico_id'], 'competencia' => (string) $resumo['competencia'],
+            'descricao' => (string) $resumo['descricao'], 'valor' => (string) $resumo['valor'],
+        ]);
+        $solicitacao->forceFill(['nota_id' => $nota->id])->save();
+        if (! config('emissor_virtual.emissao_real')) {
+            return $nota;
+        }
+        $faltantes = $this->enderecoFaltante($nota);
+        if ($faltantes) {
+            throw ValidationException::withMessages(['endereco' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']);
+        }
+        $portal = app(NotaPortalNfse::class);
+        $sessao = new SessaoPortalNfse(300);
+        try {
+            $nota = $portal->executar((int) $empresa->id, (int) $nota->id, 'salvar', (int) $nota->versao, sessao: $sessao);
+            if (($nota->portal['estado'] ?? '') === 'salva') {
+                $nota = $portal->executar((int) $empresa->id, (int) $nota->id, 'emitir', (int) $nota->versao, sessao: $sessao);
+            }
+        } finally {
+            $sessao->encerrar();
+        }
+
+        return $nota;
+    }
+
+    /** Usa o tomador existente; cadastra ou completa o endereço só quando o resumo confirmado previu isso. */
+    private function tomador(Solicitacao $solicitacao, Empresa $empresa, array $resumo): int
+    {
+        $novo = $resumo['novo_tomador'] ?? null;
+        if (! $novo) {
+            return (int) $resumo['tomador_id'];
+        }
+        $preparo = app(PreparacaoNfse::class);
+        $existente = Tomador::daEmpresa($empresa)->where('documento', $novo['documento'])->first();
+        if ($existente && (int) $existente->id !== (int) ($novo['atualizar_id'] ?? 0) && ! $existente->enderecoIncompleto()) {
+            return (int) $existente->id; // Cadastrado no intervalo: o cadastro do escritório prevalece.
+        }
+        $base = $existente ? $existente->only(['documento', 'nome', 'email', 'telefone', 'codigo_externo', 'inscricao_municipal', 'ativo']) : [
+            'documento' => $novo['documento'], 'nome' => $novo['nome'], 'email' => $novo['email'] ?? null, 'ativo' => true,
+        ];
+        $tomador = $preparo->salvarTomador((int) $empresa->id, $existente?->id, array_merge($base, array_intersect_key((array) $novo['endereco'],
+            array_flip(['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'codigo_municipio_ibge', 'uf']))));
+        $this->eventos->registrar((int) $solicitacao->empresa_operadora_id, (int) $empresa->id,
+            $existente ? 'tomador_atualizado' : 'tomador_cadastrado', ['tomador_id' => $tomador->id], $solicitacao->id, (int) $solicitacao->responsavel_id);
+
+        return (int) $tomador->id;
+    }
+
+    /** @return list<string> */
+    private function enderecoFaltante(Nota $nota): array
+    {
+        $e = $nota->snapshot['tomador'] ?? [];
+        $faltantes = [];
+        foreach (['logradouro' => 'logradouro', 'numero' => 'número', 'bairro' => 'bairro', 'uf' => 'UF'] as $campo => $rotulo) {
+            if (blank($e[$campo] ?? null)) {
+                $faltantes[] = $rotulo;
+            }
+        }
+        if (! preg_match('/^\d{8}$/D', preg_replace('/\D/', '', (string) ($e['cep'] ?? '')))) {
+            $faltantes[] = 'CEP';
+        }
+        if (! preg_match('/^\d{7}$/D', (string) ($e['codigo_municipio_ibge'] ?? ''))) {
+            $faltantes[] = 'município';
+        }
+
+        return $faltantes;
+    }
+
+    private function concluir(Solicitacao $solicitacao, Nota $nota): void
+    {
+        if (! config('emissor_virtual.emissao_real') && $nota->status === 'rascunho') {
+            $this->finalizar($solicitacao, 'rascunho_criado', null, null);
+
+            return;
+        }
+        if ($nota->status === 'emitida') {
+            $this->finalizar($solicitacao, 'emitida', null, 'Nota emitida com sucesso. Valor: R$ '.ConversaEmissorVirtual::moeda($nota->valor).'.');
+
+            return;
+        }
+        $this->concluirFalha($solicitacao, mb_substr((string) ($nota->portal['mensagem'] ?? 'O portal não concluiu a emissão.'), 0, 500));
+    }
+
+    /** Se houve tentativa de transmissão, o resultado é incerto: nunca sugerir nova emissão. */
+    private function concluirFalha(Solicitacao $solicitacao, string $mensagem): void
+    {
+        $nota = $solicitacao->nota_id ? Nota::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+            ->where('empresa_id', $solicitacao->empresa_id)->find($solicitacao->nota_id) : null;
+        $portal = $nota?->portal ?? [];
+        if ($nota?->status === 'emitida') {
+            $this->concluir($solicitacao, $nota);
+
+            return;
+        }
+        if (in_array($portal['estado'] ?? '', ['incerta', 'salvando', 'emitindo', 'emitida'], true) || ! empty($portal['tentativa_emissao'])) {
+            $this->finalizar($solicitacao, 'incerta', $mensagem,
+                'Não consegui confirmar se a nota foi emitida. O escritório vai conferir no portal antes de qualquer nova tentativa.');
+
+            return;
+        }
+        $this->finalizar($solicitacao, 'rejeitada', $mensagem,
+            'A nota não foi emitida. O escritório vai verificar e entrar em contato.');
+    }
+
+    private function finalizar(Solicitacao $solicitacao, string $estado, ?string $erro, ?string $aviso): void
+    {
+        $solicitacao->forceFill(['estado' => $estado, 'erro' => $erro])->save();
+        $this->eventos->registrar((int) $solicitacao->empresa_operadora_id, $solicitacao->empresa_id, $estado,
+            array_filter(['nota_id' => $solicitacao->nota_id, 'motivo' => $erro]), $solicitacao->id, (int) $solicitacao->responsavel_id ?: null);
+        if ($aviso !== null) {
+            $this->mensageiro->avisar($solicitacao, $aviso);
+        }
+    }
+}
