@@ -59,6 +59,64 @@ class NfseImportacaoTenantTest extends TestCase
         return $this->service->importar($this->empresa->id, $arquivo, '2026-11-01', null, $this->config, 'Cliente', $previa['conferencia']);
     }
 
+    public function test_admin_exclui_importacao_e_notas_locais_preservando_tomadores_e_layout(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
+        $tomadorId = $nota->tomador_id;
+        $nota->update(['status' => 'descartada']);
+
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->call('abrirHistorico', $registro->id)->call('excluirImportacao', $registro->id)
+            ->assertHasNoErrors()->assertSet('historicoId', null);
+
+        $this->assertDatabaseMissing('nfse_importacoes', ['id' => $registro->id]);
+        $this->assertDatabaseMissing('nfse_notas', ['id' => $nota->id]);
+        $this->assertDatabaseHas('nfse_tomadores', ['id' => $tomadorId]);
+        $this->assertDatabaseHas('nfse_layouts_importacao', ['id' => $registro->layout_id]);
+        $this->assertDatabaseHas('nfse_atividades', ['acao' => 'excluir_importacao', 'registro_id' => $registro->id]);
+        $previa = $this->service->previa($this->empresa->id, $this->arquivo(), '2026-11-01', $registro->layout_id, []);
+        $this->assertSame(1, $previa['aptas']);
+    }
+
+    public function test_exclusao_importacao_bloqueia_nota_transmitida_ou_em_processamento(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
+        foreach ([['rascunho', ['estado' => 'emitindo']], ['rascunho', ['estado' => 'incerta']],
+            ['emitida', ['estado' => 'emitida', 'chave' => str_repeat('1', 50)]]] as [$status, $portal]) {
+            $nota->status = $status;
+            $nota->portal = $portal;
+            $nota->save();
+            try {
+                $this->service->excluir($this->empresa->id, $registro->id);
+                $this->fail('Exclusão deveria ser bloqueada.');
+            } catch (ValidationException $e) {
+                $this->assertStringContainsString('Não é possível excluir', $e->errors()['arquivo'][0]);
+            }
+            $this->assertDatabaseHas('nfse_importacoes', ['id' => $registro->id]);
+            $this->assertDatabaseHas('nfse_notas', ['id' => $nota->id, 'status' => $status]);
+            Storage::disk('local')->assertExists($registro->storage_path);
+        }
+    }
+
+    public function test_exclusao_importacao_nao_permite_operador(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]));
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->assertDontSee('excluirImportacao', false)->call('excluirImportacao', $registro->id)->assertForbidden();
+        $this->assertDatabaseHas('nfse_importacoes', ['id' => $registro->id]);
+    }
+
+    public function test_exclusao_importacao_respeita_empresa_do_registro(): void
+    {
+        $registro = $this->importarPrimeiro();
+        $this->expectException(ModelNotFoundException::class);
+        $this->service->excluir($this->outra->id, $registro->id);
+    }
+
     public function test_busca_nfs_e_na_planilha_limita_tomadores_e_nao_duplica_documentos(): void
     {
         \Illuminate\Support\Facades\Bus::fake();

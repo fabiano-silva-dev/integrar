@@ -361,6 +361,72 @@ class ImportacaoPlanilha
         });
     }
 
+    public function podeExcluirImportacao(): bool
+    {
+        return $this->preparo->podeGerenciarPerfis();
+    }
+
+    public function excluir(int $empresaId, int $importacaoId): int
+    {
+        abort_unless($this->podeExcluirImportacao(), 403);
+        $empresa = $this->empresaHabilitada($empresaId);
+
+        return DB::transaction(function () use ($empresa, $importacaoId) {
+            Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $registro = Importacao::daEmpresa($empresa)->lockForUpdate()->findOrFail($importacaoId);
+            $notas = Nota::daEmpresa($empresa)->withTrashed()->where('importacao_id', $registro->id)
+                ->orderBy('id')->lockForUpdate()->get();
+            $ids = $notas->modelKeys();
+
+            foreach ($notas as $nota) {
+                if (! in_array($nota->status, ['rascunho', 'descartada'], true)
+                    || $nota->lote_id !== null || $nota->recorrencia_id !== null || ! empty($nota->portal)) {
+                    $this->falhar('Não é possível excluir esta importação: há notas transmitidas, em processamento, vinculadas a lote ou com histórico no portal.');
+                }
+            }
+
+            // Preserva inclusive tentativas de transmissão sem autorização confirmada.
+            foreach ([\App\Models\Nfse\DpsLocal::class, \App\Models\Nfse\TransmissaoRestrita::class,
+                \App\Models\Nfse\SimulacaoItem::class] as $modelo) {
+                if ($modelo::daEmpresa($empresa)->whereIn('nota_id', $ids)->lockForUpdate()->first()) {
+                    $this->falhar('Não é possível excluir esta importação: há registros de DPS, transmissão ou simulação vinculados.');
+                }
+            }
+
+            $eventos = \App\Models\Nfse\ConferenciaEvento::daEmpresa($empresa)->whereIn('nota_id', $ids);
+            $quantidadeEventos = (clone $eventos)->count();
+            app(HistoricoNfse::class)->registrar($empresa, 'excluir_importacao', 'importacao', $registro->id, [
+                'arquivo' => $registro->arquivo_original,
+                'hash_arquivo' => $registro->hash_arquivo,
+                'competencia' => $registro->competencia->toDateString(),
+                'notas_excluidas' => $ids,
+                'pendencias_excluidas' => $registro->quantidade_pendente,
+                'eventos_conferencia_excluidos' => $quantidadeEventos,
+            ]);
+
+            $eventos->delete();
+            Nota::daEmpresa($empresa)->withTrashed()->where('importacao_id', $registro->id)->whereIn('id', $ids)->forceDelete();
+            $registro->delete();
+
+            // Só remove o arquivo após a confirmação da transação, nunca em caso de rollback.
+            $path = (string) $registro->storage_path;
+            $prefixo = OperadoraStorage::diskPath('nfse/importacoes/'.$empresa->id, $empresa->empresa_operadora_id).'/';
+            if ($path === $prefixo.basename($path) && in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['csv', 'xls', 'xlsx'], true)) {
+                DB::afterCommit(function () use ($path) {
+                    try {
+                        if (! Storage::disk('local')->delete($path)) {
+                            report(new \RuntimeException('Não foi possível remover o arquivo da importação NFS-e excluída.'));
+                        }
+                    } catch (\Throwable $e) {
+                        report($e);
+                    }
+                });
+            }
+
+            return count($ids);
+        });
+    }
+
     private function persistirTomadores(Empresa $empresa, array $linhas): array
     {
         $criados = [];
