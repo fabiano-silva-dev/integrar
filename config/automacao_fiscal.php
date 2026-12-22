@@ -46,7 +46,10 @@ return [
     'nfse_dps_restrita_prestador' => env('NFSE_DPS_RESTRITA_PRESTADOR', ''),
     'nfse_dps_local_enabled' => env('NFSE_DPS_LOCAL_ENABLED', false),
     'nfse_dps_xsd_restrita' => env('NFSE_DPS_XSD_RESTRITA') ?: resource_path('nfse/xsd/restrita/DPS_v1.01.xsd'),
-    'nfse_dps_algoritmo' => env('NFSE_DPS_ALGORITMO', ''),
+    // Algoritmo usado pela SEFIN Nacional nas notas autorizadas.
+    'nfse_dps_algoritmo' => env('NFSE_DPS_ALGORITMO', 'rsa-sha256'),
+    // Interruptor de emergência da emissão real pela API. A ativação de cada empresa é feita na tela de acesso.
+    'nfse_api_producao_enabled' => env('NFSE_API_PRODUCAO_ENABLED', true),
     'nfse_diagnostico_api_enabled' => env('NFSE_DIAGNOSTICO_API_ENABLED', false),
     'nfse_sefin_url' => env('NFSE_SEFIN_URL', 'https://sefin.nfse.gov.br/SefinNacional'),
     'nfse_sefin_timeout_s' => (int) env('NFSE_SEFIN_TIMEOUT_S', 30),

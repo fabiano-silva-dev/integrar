@@ -471,6 +471,15 @@ class CentralEmissao extends Component
         session()->flash('nfse_mensagem', 'Solicitação registrada. Confira o andamento e as pendências nesta tela.');
     }
 
+    public function consultarEmissaoApi(int $id): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $nota = app(\App\Services\Nfse\EmissaoApiNfse::class)->reconciliar($this->empresa()->id, $id);
+        session()->flash('nfse_mensagem', $nota->status === 'emitida'
+            ? 'NFS-e localizada e autorizada pela SEFIN. A nota foi marcada como emitida.'
+            : (string) ($nota->portal['mensagem'] ?? 'A SEFIN ainda não confirmou o resultado. Não emita novamente esta nota.'));
+    }
+
     public function reprocessarLoteListagem(int $id): void
     {
         abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
@@ -1101,6 +1110,11 @@ class CentralEmissao extends Component
             $this->carregarNota($registro);
             if (! $conferir || ! $preparo->podeEmitir()) {
                 session()->flash('nfse_mensagem', 'Rascunho salvo no IntegraExpert. Ainda não conferido no portal.');
+
+                return;
+            }
+            if (\App\Services\Nfse\EmissaoApiNfse::canalApi($empresa)) {
+                session()->flash('nfse_mensagem', 'Nota conferida e salva. Esta empresa emite pela API nacional: prepare o lote na conferência e emita pela listagem.');
 
                 return;
             }

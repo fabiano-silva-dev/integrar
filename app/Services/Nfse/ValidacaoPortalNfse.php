@@ -26,8 +26,11 @@ class ValidacaoPortalNfse
         if (! $acesso) {
             return ['Configure o acesso da empresa.'];
         }
+        if ($acesso->canal === 'api') {
+            return app(EmissaoApiNfse::class)->pendencias($empresa);
+        }
         if ($acesso->canal !== 'portal') {
-            return ['A confirmação de emissão via API não está disponível neste fluxo.'];
+            return ['Canal de emissão desconhecido.'];
         }
         try {
             [$a, $c] = $this->resolver($empresa, auth()->id());

@@ -64,6 +64,33 @@
                 @endif
                 <div class="md:col-span-2"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar configuração</button></div>
             </form>
+            @if($emissaoApi)
+                <div class="mt-6 border-t pt-4">
+                    <h2 class="text-lg font-bold">Emissão pela API nacional</h2>
+                    <p class="text-sm text-gray-600">As notas desta empresa são transmitidas diretamente à SEFIN Nacional, assinadas com o certificado configurado. Com certificado do escritório, a empresa precisa ter concedido procuração eletrônica para NFS-e.</p>
+                    @if($emissaoApi['pendencias'])
+                        <div class="mt-3 border border-amber-300 rounded-md p-3 text-sm text-amber-900" role="status">
+                            <strong>Pendências para emitir</strong>
+                            @foreach($emissaoApi['pendencias'] as $pendencia)<p>{{ $pendencia }}</p>@endforeach
+                        </div>
+                    @else
+                        <p class="mt-3 text-sm text-green-700" role="status">Configuração pronta para emitir pela API.</p>
+                    @endif
+                    @if($emissaoApi['serie'] === '')
+                        <p class="mt-3 text-sm text-amber-900">Informe a série da DPS nas configurações da empresa para ativar a emissão pela API.</p>
+                    @elseif($emissaoApi['numeracao'])
+                        <p class="mt-3 text-sm"><strong>Numeração da DPS:</strong> série {{ $emissaoApi['numeracao']->serie }} · último número usado {{ $emissaoApi['numeracao']->ultimo_numero }}</p>
+                    @elseif($emissaoApi['serie'] !== '' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
+                        <form wire:submit="inicializarNumeracaoApi" wire:confirm="Ativar a emissão real pela API para esta empresa? As próximas notas emitidas na Central serão transmitidas diretamente à SEFIN." class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                            <p class="text-sm md:col-span-2"><strong>Ativação:</strong> a emissão real pela API começa depois que a numeração é inicializada. Somente administradores e gerentes podem ativar.</p>
+                            <label class="block text-sm">Último número de DPS usado na série {{ $emissaoApi['serie'] }} pela API<input type="text" wire:model="ultimoNumeroApi" inputmode="numeric" required class="w-full rounded-md border-gray-300"></label>
+                            <p class="text-sm text-gray-600 md:self-end">Informe 0 somente se esta série nunca foi usada por outro sistema emissor. O Emissor Web usa outra série e não conta aqui. A numeração não pode ser reiniciada depois.</p>
+                            <label class="flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" wire:model="confirmouNumeracaoApi" class="rounded border-gray-300">Confirmo o último número usado nesta série.</label>
+                            <div><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button></div>
+                        </form>
+                    @endif
+                </div>
+            @endif
             <div class="mt-6 border-t pt-4" @if($validacoesPortal->contains(fn($v) => in_array($v->status, ['pendente', 'iniciada']))) wire:poll.5s @endif>
                 <h2 class="text-lg font-bold">Teste de acesso ao Emissor Web</h2>
                 <p class="text-sm text-gray-600">Usa a configuração salva para entrar no portal e conferir o CPF/CNPJ ativo. Na representação, também seleciona a empresa por procuração. O teste não emite notas nem comprova poderes para usar a API.</p>

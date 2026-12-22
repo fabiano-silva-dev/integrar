@@ -26,7 +26,7 @@ class AssinadorDps
         $infos = $xp->query('/n:DPS/n:infDPS');
         $ids = $xp->query('//*[@Id]');
         if ($doc->doctype || $infos->length !== 1 || $ids->length !== 1 || $xp->query('//s:Signature')->length !== 0
-            || $xp->evaluate('string(/n:DPS/n:infDPS/n:tpAmb)') !== '2') {
+            || ! in_array($xp->evaluate('string(/n:DPS/n:infDPS/n:tpAmb)'), ['1', '2'], true)) {
             throw new RuntimeException('DPS local inválida ou já assinada.');
         }
         $inf = $infos->item(0);

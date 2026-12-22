@@ -9,39 +9,42 @@ use RuntimeException;
 class TransporteSefinRestrita
 {
     public const BASE = 'https://sefin.producaorestrita.nfse.gov.br/API/SefinNacional';
+    public const PRODUCAO = 'https://sefin.nfse.gov.br/SefinNacional';
 
     public function __construct(private CertificadoDigitalService $certificados) {}
 
-    public function enviar(string $xml, CertificadoDigital $certificado): array
+    public function enviar(string $xml, CertificadoDigital $certificado, int $ambiente = 2): array
     {
-        // Defesa adicional: nem mesmo o transporte aceita DPS de produção ou substituição.
-        RetornoSefinRestrita::validarDps($xml);
+        // Defesa adicional: o ambiente do XML precisa ser o do destino; substituição não é aceita.
+        RetornoSefinRestrita::validarDps($xml, $ambiente);
         $gzip = gzencode($xml);
         if ($gzip === false) {
             throw new RuntimeException('Falha ao compactar DPS.');
         }
-        return $this->requisitar('POST', '/nfse', $certificado, json_encode(['dpsXmlGZipB64' => base64_encode($gzip)], JSON_THROW_ON_ERROR));
+        return $this->requisitar('POST', '/nfse', $certificado, json_encode(['dpsXmlGZipB64' => base64_encode($gzip)], JSON_THROW_ON_ERROR), $ambiente);
     }
 
-    public function consultarDps(string $id, CertificadoDigital $certificado): array
+    public function consultarDps(string $id, CertificadoDigital $certificado, int $ambiente = 2): array
     {
         if (! preg_match('/^DPS\d{42}$/D', $id)) {
             throw new RuntimeException('Identificador DPS inválido.');
         }
-        return $this->requisitar('GET', '/dps/'.$id, $certificado);
+        return $this->requisitar('GET', '/dps/'.$id, $certificado, null, $ambiente);
     }
 
-    public function consultarNfse(string $chave, CertificadoDigital $certificado): array
+    public function consultarNfse(string $chave, CertificadoDigital $certificado, int $ambiente = 2): array
     {
         if (! RetornoSefinRestrita::chaveValida($chave)) {
             throw new RuntimeException('Chave NFS-e inválida.');
         }
-        return $this->requisitar('GET', '/nfse/'.$chave, $certificado);
+        return $this->requisitar('GET', '/nfse/'.$chave, $certificado, null, $ambiente);
     }
 
-    private function requisitar(string $metodo, string $path, CertificadoDigital $certificado, ?string $payload = null): array
+    private function requisitar(string $metodo, string $path, CertificadoDigital $certificado, ?string $payload = null, int $ambiente = 2): array
     {
-        abort_unless(config('automacao_fiscal.nfse_dps_restrita_enabled', false), 403);
+        // Produção exige habilitação própria; homologação continua dependendo apenas da flag restrita.
+        abort_unless($ambiente === 1 ? config('automacao_fiscal.nfse_api_producao_enabled', true)
+            : ($ambiente === 2 && config('automacao_fiscal.nfse_dps_restrita_enabled', false)), 403);
         // Nunca efetuar rede enquanto a tentativa ainda estiver numa transação externa.
         if (\Illuminate\Support\Facades\DB::transactionLevel() !== 0) {
             throw new RuntimeException('Tentativa ainda não persistida fora da transação.');
@@ -54,7 +57,7 @@ class TransporteSefinRestrita
             if (! is_string($fp) || ! hash_equals(strtolower((string) $certificado->fingerprint), strtolower($fp))) {
                 throw new RuntimeException('Certificado mTLS diverge da referência.');
             }
-            $ch = curl_init(self::BASE.$path);
+            $ch = curl_init(($ambiente === 1 ? self::PRODUCAO : self::BASE).$path);
             if ($ch === false) {
                 throw new RuntimeException('Não foi possível iniciar comunicação.');
             }

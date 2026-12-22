@@ -33,9 +33,13 @@ class EmissaoLoteNfse
     {
         abort_unless(app(PreparacaoNfse::class)->podeEmitir() && (int) session('empresa_selecionada_id') === $empresaId, 403);
         $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($empresaId);
-        $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
-        $hash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
-        unset($entrada);
+        if (EmissaoApiNfse::canalApi($empresa)) {
+            $hash = app(EmissaoApiNfse::class)->hashAcesso($empresa);
+        } else {
+            $entrada = app(ValidacaoPortalNfse::class)->entradaParaNota($empresaId);
+            $hash = hash_hmac('sha256', json_encode($entrada, JSON_THROW_ON_ERROR), (string) config('app.key'));
+            unset($entrada);
+        }
         DB::transaction(function () use ($empresa, $loteId, $hash, $notaId, $versao) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             $lote = Lote::daEmpresa($empresa)->lockForUpdate()->findOrFail($loteId);
@@ -271,10 +275,14 @@ class EmissaoLoteNfse
             if ($faltantes) {
                 throw ValidationException::withMessages(['endereco' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']);
             }
-            $portal = app(NotaPortalNfse::class);
-            $nota = $portal->executar($empresaId, $notaId, 'salvar', $versao, $loteId, $token, sessao: $sessao);
-            if (($nota->portal['estado'] ?? '') === 'salva') {
-                $nota = $portal->executar($empresaId, $notaId, 'emitir', $versao, $loteId, $token, sessao: $sessao);
+            if (EmissaoApiNfse::canalApi($empresa)) {
+                $nota = app(EmissaoApiNfse::class)->emitir($empresaId, $notaId, $versao, $loteId, $token);
+            } else {
+                $portal = app(NotaPortalNfse::class);
+                $nota = $portal->executar($empresaId, $notaId, 'salvar', $versao, $loteId, $token, sessao: $sessao);
+                if (($nota->portal['estado'] ?? '') === 'salva') {
+                    $nota = $portal->executar($empresaId, $notaId, 'emitir', $versao, $loteId, $token, sessao: $sessao);
+                }
             }
             $resultado = $this->resultadoNota($nota);
         } catch (ValidationException $e) {
@@ -335,7 +343,9 @@ class EmissaoLoteNfse
         $p = $nota->portal ?? [];
         $diagnostico = ['etapa'=>$p['etapa'] ?? '', 'campo'=>$p['campo'] ?? '', 'codigo'=>$p['codigo'] ?? ''];
         if (in_array($p['estado'] ?? '', ['incerta','salvando','emitindo','emitida'], true) || ! empty($p['tentativa_emissao'])) {
-            return ['status'=>'incerta','mensagem'=>'Resultado não confirmado. Consulte o portal antes de qualquer nova emissão. '.($p['mensagem'] ?? '')] + $diagnostico;
+            return ['status'=>'incerta','mensagem'=>($p['canal'] ?? null) === 'api'
+                ? (string) ($p['mensagem'] ?? 'Resultado não confirmado pela SEFIN. Use “Consultar na SEFIN”; não emita novamente.')
+                : 'Resultado não confirmado. Consulte o portal antes de qualquer nova emissão. '.($p['mensagem'] ?? '')] + $diagnostico;
         }
         return ['status'=>'erro','mensagem'=>mb_substr((string) ($p['mensagem'] ?? 'Confira os dados da nota e o acesso ao portal.'),0,1000)] + $diagnostico;
     }

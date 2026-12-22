@@ -28,6 +28,8 @@ class Acessos extends Component
     public string $canal = 'api';
     public $certificadoId = null;
     public string $procuracaoAte = '';
+    public string $ultimoNumeroApi = '';
+    public bool $confirmouNumeracaoApi = false;
     // Credenciais são recebidas apenas no método de gravação, não em propriedades Livewire.
 
     public function hydrate(): void
@@ -107,6 +109,15 @@ class Acessos extends Component
         }
     }
 
+    public function inicializarNumeracaoApi(): void
+    {
+        $empresa = $this->empresaAtual();
+        $this->validate(['confirmouNumeracaoApi' => 'accepted'], ['accepted' => 'Confirme que o número informado é o último usado nesta série pela API.']);
+        app(\App\Services\Nfse\EmissaoApiNfse::class)->inicializarNumeracao($empresa->id, trim($this->ultimoNumeroApi));
+        $this->reset('ultimoNumeroApi', 'confirmouNumeracaoApi');
+        session()->flash('nfse_acesso_mensagem', 'Emissão pela API ativada para esta empresa.');
+    }
+
     public function testarPortal(): void
     {
         abort_unless($this->empresaId && (int) session('empresa_selecionada_id') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
@@ -174,6 +185,11 @@ class Acessos extends Component
             && (! $status->procuracao_ate || $status->procuracao_ate->toDateString() >= now()->toDateString());
         $diagnosticos = $empresa ? DiagnosticoAcesso::daEmpresa($empresa)->latest('id')->limit(10)->get(['id', 'ambiente', 'status', 'certificado_id', 'created_at', 'diagnostico_tecnico']) : collect();
         $validacoesPortal = $empresa ? ValidacaoPortal::daEmpresa($empresa)->latest('id')->limit(10)->get(['id', 'modo', 'status', 'codigo', 'created_at', 'concluida_em', 'diagnostico_tecnico']) : collect();
-        return view('livewire.nfse.acessos', compact('empresa', 'certificados', 'status', 'diagnosticos', 'validacoesPortal', 'credenciaisSalvas', 'loginMascarado', 'certificadoDisponivel', 'alterado', 'acessoPronto'))->layout($this->layout);
+        $emissaoApi = $empresa && $status?->canal === 'api' ? [
+            'pendencias' => app(\App\Services\Nfse\EmissaoApiNfse::class)->pendencias($empresa),
+            'numeracao' => app(\App\Services\Nfse\EmissaoApiNfse::class)->numeracao($empresa),
+            'serie' => ltrim((string) \App\Models\Nfse\Configuracao::daEmpresa($empresa)->value('serie_dps'), '0'),
+        ] : null;
+        return view('livewire.nfse.acessos', compact('empresa', 'certificados', 'status', 'diagnosticos', 'validacoesPortal', 'credenciaisSalvas', 'loginMascarado', 'certificadoDisponivel', 'alterado', 'acessoPronto', 'emissaoApi'))->layout($this->layout);
     }
 }

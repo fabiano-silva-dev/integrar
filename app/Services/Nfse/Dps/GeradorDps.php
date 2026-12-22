@@ -8,9 +8,9 @@ use DOMElement;
 use InvalidArgumentException;
 
 /**
- * Núcleo experimental de geração local. Somente ambiente 2 e serviço nacional
- * tributado, regular, com destinatário igual ao tomador, sem retenções,
- * benefícios, deduções ou grupo IBS/CBS.
+ * Geração local da DPS: serviço nacional tributado, regular, com destinatário
+ * igual ao tomador, sem retenções, benefícios ou deduções. O grupo IBS/CBS
+ * declarado (operação, CST e classificação) é opcional.
  * Não atribui números oficiais nem determina enquadramento fiscal.
  */
 class GeradorDps
@@ -34,8 +34,23 @@ class GeradorDps
             throw new InvalidArgumentException('Data de competência ou emissão inválida.');
         }
         $regime = $this->formato($dados['opSimpNac'] ?? '', '/^[123]$/D', 'Opção pelo Simples Nacional');
-        if (($dados['escopo_confirmado'] ?? false) !== true || ($dados['ibscbs_nao_exigido'] ?? false) !== true) {
-            throw new InvalidArgumentException('Confirme expressamente o escopo fiscal limitado e a dispensa do grupo IBS/CBS para este teste.');
+        $ambiente = $this->formato($dados['ambiente'] ?? '2', '/^[12]$/D', 'Ambiente');
+        $ibscbs = $dados['ibscbs'] ?? null;
+        if ($ibscbs !== null) {
+            if (! is_array($ibscbs)) {
+                throw new InvalidArgumentException('Grupo IBS/CBS inválido.');
+            }
+            $ibscbs = [
+                'cIndOp' => $this->formato($ibscbs['cIndOp'] ?? '', '/^\d{6}$/D', 'Indicador da operação IBS/CBS'),
+                'CST' => $this->formato($ibscbs['CST'] ?? '', '/^\d{3}$/D', 'CST IBS/CBS'),
+                'cClassTrib' => $this->formato($ibscbs['cClassTrib'] ?? '', '/^\d{6}$/D', 'Classificação tributária IBS/CBS'),
+            ];
+            if (! str_starts_with($ibscbs['cClassTrib'], $ibscbs['CST'])) {
+                throw new InvalidArgumentException('CST e classificação tributária IBS/CBS não correspondem.');
+            }
+        }
+        if (($dados['escopo_confirmado'] ?? false) !== true || ($ibscbs === null && ($dados['ibscbs_nao_exigido'] ?? false) !== true)) {
+            throw new InvalidArgumentException('Confirme expressamente o escopo fiscal limitado e informe o grupo IBS/CBS ou a sua dispensa.');
         }
         $apuracao = $dados['regApTribSN'] ?? null;
         if ($regime === '3') {
@@ -59,7 +74,7 @@ class GeradorDps
         $doc->appendChild($root);
         $inf = $this->no($root, 'infDPS');
         $inf->setAttribute('Id', $id);
-        foreach (['tpAmb' => '2', 'dhEmi' => $emissao->format('Y-m-d\TH:i:sP'), 'verAplic' => 'IntegraExpert-0.1',
+        foreach (['tpAmb' => $ambiente, 'dhEmi' => $emissao->format('Y-m-d\TH:i:sP'), 'verAplic' => 'IntegraExpert-0.1',
             'serie' => $serie, 'nDPS' => $numero, 'dCompet' => $data, 'tpEmit' => '1', 'finNFSe' => '0', 'cLocEmi' => $municipio] as $tag => $v) {
             $this->no($inf, $tag, $v);
         }
@@ -117,6 +132,15 @@ class GeradorDps
                 throw new InvalidArgumentException('Percentual de tributos acima de 100.');
             }
             $this->no($pt, $tag, $p);
+        }
+        if ($ibscbs !== null) {
+            // Mesma estrutura declarada pelo Emissor Web: consumo pessoal não, operação e classificação informadas.
+            $grupo = $this->no($inf, 'IBSCBS');
+            $this->no($grupo, 'indFinal', '0');
+            $this->no($grupo, 'cIndOp', $ibscbs['cIndOp']);
+            $trib = $this->no($this->no($grupo, 'valores'), 'trib');
+            $this->no($trib, 'CST', $ibscbs['CST']);
+            $this->no($trib, 'cClassTrib', $ibscbs['cClassTrib']);
         }
         return $doc;
     }

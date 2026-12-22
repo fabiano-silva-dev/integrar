@@ -1,0 +1,269 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\CertificadoDigital;
+use App\Models\Empresa;
+use App\Models\EmpresasOperadora;
+use App\Models\Nfse\DpsLocal;
+use App\Models\Nfse\Lote;
+use App\Models\Nfse\Nota;
+use App\Models\User;
+use App\Services\AutomacaoFiscal\CertificadoDigitalService;
+use App\Services\Nfse\AcessoEmissaoNfse;
+use App\Services\Nfse\ConferenciaNfse;
+use App\Services\Nfse\Dps\GeradorDps;
+use App\Services\Nfse\Dps\TransporteSefinRestrita;
+use App\Services\Nfse\EmissaoApiNfse;
+use App\Services\Nfse\EmissaoLoteNfse;
+use App\Services\Nfse\PreparacaoNfse;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Tests\TestCase;
+
+class NfseEmissaoApiTenantTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private const DOCUMENTO = '11222333000181';
+    private const PROCURADOR = '52998224725';
+    private const CHAVE = '43080031211222333000181000000000001726066074736113';
+
+    private Empresa $empresa;
+    private Nota $nota;
+    private CertificadoDigital $certificado;
+    private string $publico = '';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Bus::fake();
+        $op = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'cnpj' => self::DOCUMENTO, 'codigo_municipio_ibge' => '4308003', 'ativo' => true]);
+        $this->actingAs(User::factory()->admin()->create(['empresa_operadora_id' => $op->id, 'ativo' => true]));
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => 'Procurador teste'], $key, ['digest_alg' => 'sha256']), null, $key, 1, ['digest_alg' => 'sha256']);
+        openssl_pkey_export($key, $privado);
+        openssl_x509_export($cert, $this->publico);
+        // Certificado do escritório (procurador): sem empresa vinculada e titular diferente do prestador.
+        $this->certificado = CertificadoDigital::create(['empresa_operadora_id' => $op->id, 'empresa_id' => null, 'nome' => 'A1 escritório', 'tipo' => 'A1',
+            'arquivo_path' => 'teste-inexistente.pfx', 'senha_criptografada' => 'teste', 'documento_titular' => self::PROCURADOR,
+            'fingerprint' => openssl_x509_fingerprint($cert, 'sha256'), 'ativo' => true, 'valido_de' => now()->subDay(), 'valido_ate' => now()->addYear()]);
+        $pem = $this->createMock(CertificadoDigitalService::class);
+        $pem->method('extrairPem')->willReturn(['cert' => $this->publico, 'key' => $privado]);
+        $this->app->instance(CertificadoDigitalService::class, $pem);
+
+        $p = app(PreparacaoNfse::class);
+        $p->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'simples_nacional', 'serie_dps' => '1']);
+        app(AcessoEmissaoNfse::class)->salvar($this->empresa->id, ['modo' => 'certificado_representante', 'canal' => 'api', 'certificado_digital_id' => $this->certificado->id]);
+        $this->nota = $this->criarNotaEmLote();
+    }
+
+    private function criarNotaEmLote(array $tributacao = [], string $tomador = self::PROCURADOR): Nota
+    {
+        $p = app(PreparacaoNfse::class);
+        $t = $p->salvarTomador($this->empresa->id, null, ['documento' => $tomador, 'nome' => 'Tomador teste', 'cep' => '96810000',
+            'logradouro' => 'Rua A', 'numero' => '10', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4308003', 'uf' => 'RS', 'ativo' => true]);
+        $s = $p->salvarServico($this->empresa->id, null, ['codigo' => 'S'.Str::random(4), 'nome' => 'Serviço', 'descricao' => 'Serviço',
+            'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $nota = $p->salvarRascunho($this->empresa->id, (string) Str::uuid(), ['tomador_id' => $t->id, 'servico_id' => $s->id,
+            'competencia' => '2026-12-01', 'descricao' => 'Serviço', 'valor' => '100.01', 'tributacao' => $tributacao + [
+                'municipio_prestacao' => '4308003', 'regApTribSN' => '1', 'ibscbs' => '1', 'ind_op' => '100301', 'cst' => '000',
+                'cclass_trib' => '000001', 'iss_retido' => '0', 'regime_especial' => '0',
+                'percentual_federal' => '13.45', 'percentual_estadual' => '0', 'percentual_municipal' => '4.04']])->refresh();
+        app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-12', [$nota->id => $nota->versao], '');
+
+        return $nota->refresh();
+    }
+
+    private function emitir(Nota $nota): void
+    {
+        $nota->refresh();
+        app(EmissaoLoteNfse::class)->iniciar($this->empresa->id, $nota->lote_id, $nota->id, $nota->versao);
+        $lote = Lote::daEmpresa($this->empresa)->findOrFail($nota->lote_id);
+        app(EmissaoLoteNfse::class)->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $nota->id, $lote->emissao['token']);
+    }
+
+    private function retornoAutorizado(string $dpsXml, int $http = 201): array
+    {
+        $dom = new \DOMDocument;
+        $dom->loadXML($dpsXml, LIBXML_NONET);
+        $nfse = '<NFSe xmlns="'.GeradorDps::NS.'"><infNFSe Id="NFS'.self::CHAVE.'"><nNFSe>17</nNFSe><cStat>100</cStat><emit><CNPJ>'.self::DOCUMENTO.'</CNPJ></emit>'
+            .$dom->saveXML($dom->documentElement).'</infNFSe></NFSe>';
+
+        return ['http' => $http, 'body' => json_encode(['tipoAmbiente' => 1, 'idDps' => $dom->documentElement->firstChild->getAttribute('Id'),
+            'chaveAcesso' => self::CHAVE, 'nfseXmlGZipB64' => base64_encode(gzencode($nfse))])];
+    }
+
+    public function test_emite_em_producao_com_certificado_do_procurador_e_grupo_ibscbs(): void
+    {
+        app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '41');
+        $enviado = null;
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->once())->method('enviar')->willReturnCallback(function (string $xml, CertificadoDigital $c, int $ambiente) use (&$enviado) {
+            $this->assertSame(1, $ambiente);
+            $this->assertSame($this->certificado->id, $c->id);
+            $enviado = $xml;
+
+            return $this->retornoAutorizado($xml);
+        });
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+
+        $this->emitir($this->nota);
+
+        $nota = $this->nota->refresh();
+        $this->assertSame('emitida', $nota->status);
+        $this->assertSame(self::CHAVE, $nota->portal['chave']);
+        $this->assertSame('17', $nota->portal['numero_nfse']);
+        $this->assertSame('api', $nota->portal['canal']);
+        $dps = DpsLocal::daEmpresa($this->empresa)->where('ambiente', 1)->sole();
+        $this->assertSame('autorizada', $dps->status);
+        $this->assertSame(42, $dps->numero);
+        $this->assertSame(42, app(EmissaoApiNfse::class)->numeracao($this->empresa)->ultimo_numero);
+        $this->assertSame('emitida', Lote::find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
+        // XML real validado pelo XSD oficial: produção, prestador no XML e assinatura do procurador.
+        $doc = new \DOMDocument;
+        $doc->loadXML($enviado);
+        $xp = new \DOMXPath($doc);
+        $xp->registerNamespace('n', GeradorDps::NS);
+        $xp->registerNamespace('s', 'http://www.w3.org/2000/09/xmldsig#');
+        $this->assertSame('1', $xp->evaluate('string(//n:infDPS/n:tpAmb)'));
+        $this->assertSame(self::DOCUMENTO, $xp->evaluate('string(//n:prest/n:CNPJ)'));
+        $this->assertSame('100301', $xp->evaluate('string(//n:IBSCBS/n:cIndOp)'));
+        $this->assertSame('000001', $xp->evaluate('string(//n:IBSCBS/n:valores/n:trib/n:cClassTrib)'));
+        $this->assertSame('13.45', $xp->evaluate('string(//n:pTotTribFed)'));
+        $this->assertSame(preg_replace('/-----[A-Z ]+-----|\s+/', '', $this->publico), $xp->evaluate('string(//s:X509Certificate)'));
+    }
+
+    public function test_falha_de_comunicacao_bloqueia_reenvio_e_consulta_confirma_emissao(): void
+    {
+        app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '0');
+        $enviado = null;
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->once())->method('enviar')->willReturnCallback(function (string $xml) use (&$enviado) {
+            $enviado = $xml;
+            throw new RuntimeException('timeout simulado');
+        });
+        $mock->expects($this->once())->method('consultarDps')->willReturnCallback(fn ($id, $c, $ambiente) => ['http' => 200,
+            'body' => json_encode(['idDps' => $id, 'chaveAcesso' => self::CHAVE])]);
+        $mock->expects($this->once())->method('consultarNfse')->willReturnCallback(function () use (&$enviado) {
+            return $this->retornoAutorizado($enviado, 200);
+        });
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+
+        $this->emitir($this->nota);
+        $nota = $this->nota->refresh();
+        $this->assertSame('em_lote', $nota->status);
+        $this->assertSame('incerta', $nota->portal['estado']);
+        $this->assertSame('incerta', Lote::find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
+        $this->assertFalse(EmissaoLoteNfse::podeEmitirNota(Lote::find($nota->lote_id), $nota));
+
+        $nota = app(EmissaoApiNfse::class)->reconciliar($this->empresa->id, $nota->id);
+        $this->assertSame('emitida', $nota->status);
+        $this->assertSame(self::CHAVE, $nota->portal['chave']);
+        $lote = Lote::find($nota->lote_id);
+        $this->assertSame('emitida', $lote->emissao['itens'][$nota->id]['status']);
+        $this->assertSame('concluido', $lote->status);
+    }
+
+    public function test_rejeicao_permite_nova_tentativa_com_outro_numero(): void
+    {
+        app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '0');
+        $numeros = [];
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->exactly(2))->method('enviar')->willReturnCallback(function (string $xml) use (&$numeros) {
+            preg_match('~<nDPS>(\d+)</nDPS>~', $xml, $m);
+            $numeros[] = $m[1];
+
+            return count($numeros) === 1
+                ? ['http' => 400, 'body' => json_encode(['erros' => [['codigo' => 'E0718', 'descricao' => 'Contribuinte sem <b>procuração</b> para o serviço.']]])]
+                : $this->retornoAutorizado($xml);
+        });
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+
+        $this->emitir($this->nota);
+        $nota = $this->nota->refresh();
+        $this->assertSame('erro', $nota->portal['estado']);
+        $this->assertStringContainsString('E0718: Contribuinte sem procuração', $nota->portal['mensagem']);
+        $this->assertSame('erro', Lote::find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
+
+        $this->emitir($nota);
+        $this->assertSame(['1', '2'], $numeros);
+        $this->assertSame('emitida', $this->nota->refresh()->status);
+        $this->assertSame('autorizada', DpsLocal::daEmpresa($this->empresa)->where('ambiente', 1)->sole()->status);
+    }
+
+    public function test_bloqueios_impedem_transmissao(): void
+    {
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->never())->method('enviar');
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+        $api = app(EmissaoApiNfse::class);
+
+        $this->assertContains('Ative a emissão pela API na tela Acesso para emissão, informando a numeração da DPS.', $api->pendencias($this->empresa));
+        $api->inicializarNumeracao($this->empresa->id, '0');
+        $this->assertSame([], $api->pendencias($this->empresa));
+        try {
+            $api->inicializarNumeracao($this->empresa->id, '5');
+            $this->fail('Numeração reiniciada.');
+        } catch (ValidationException) {
+        }
+
+        // Sem variáveis de ambiente: a empresa ativada pela tela já pode emitir; o interruptor só suspende.
+        config(['automacao_fiscal.nfse_api_producao_enabled' => false]);
+        $this->assertContains('Emissão pela API nacional suspensa neste servidor pelo administrador do sistema.', $api->pendencias($this->empresa));
+        $this->expectException(ValidationException::class);
+        app(EmissaoLoteNfse::class)->iniciar($this->empresa->id, $this->nota->lote_id, $this->nota->id, $this->nota->versao);
+    }
+
+    public function test_ativacao_pela_tela_de_acesso_restrita_a_administrador(): void
+    {
+        $operador = User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]);
+        $admin = auth()->user();
+        $this->actingAs($operador);
+        try {
+            app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '0');
+            $this->fail('Operador ativou a emissão pela API.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+        $this->assertNull(app(EmissaoApiNfse::class)->numeracao($this->empresa));
+
+        $this->actingAs($admin);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->assertSee('Ativar emissão pela API')
+            ->set('ultimoNumeroApi', '0')->call('inicializarNumeracaoApi')->assertHasErrors('confirmouNumeracaoApi')
+            ->set('confirmouNumeracaoApi', true)->call('inicializarNumeracaoApi')->assertHasNoErrors()
+            ->assertSee('Configuração pronta para emitir pela API.')->assertSee('último número usado 0');
+        $this->assertSame([], app(EmissaoApiNfse::class)->pendencias($this->empresa));
+    }
+
+    public function test_retencao_nao_suportada_nao_transmite_e_outro_escritorio_nao_consulta(): void
+    {
+        app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '0');
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->never())->method('enviar');
+        $mock->expects($this->never())->method('consultarDps');
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+        $nota = $this->criarNotaEmLote(['iss_retido' => '2'], '11144477735');
+
+        $this->emitir($nota);
+        $item = Lote::find($nota->refresh()->lote_id)->emissao['itens'][$nota->id];
+        $this->assertSame('erro', $item['status']);
+        $this->assertStringContainsString('ISS retido', $item['mensagem']);
+        $this->assertSame(0, DpsLocal::daEmpresa($this->empresa)->where('ambiente', 1)->count());
+
+        $outro = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->actingAs(User::factory()->admin()->create(['empresa_operadora_id' => $outro->id, 'ativo' => true]));
+        try {
+            app(EmissaoApiNfse::class)->reconciliar($this->empresa->id, $nota->id);
+            $this->fail('Outro escritório consultou a nota.');
+        } catch (ValidationException|\Symfony\Component\HttpKernel\Exception\HttpException|\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            $this->assertSame('erro', Lote::withoutGlobalScopes()->find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
+        }
+    }
+}

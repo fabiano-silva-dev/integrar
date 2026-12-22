@@ -16,11 +16,11 @@ class RetornoSefinRestrita
         return (bool) preg_match('/^[A-Z0-9]{50}$/D', $chave);
     }
 
-    public static function validarDps(string $xml): DOMXPath
+    public static function validarDps(string $xml, int $ambiente = 2): DOMXPath
     {
         $xp = self::xpath($xml, 1048576);
-        if ($xp->query('/n:DPS/n:infDPS')->length !== 1
-            || self::unico($xp, '/n:DPS/n:infDPS/n:tpAmb') !== '2'
+        if (! in_array($ambiente, [1, 2], true) || $xp->query('/n:DPS/n:infDPS')->length !== 1
+            || self::unico($xp, '/n:DPS/n:infDPS/n:tpAmb') !== (string) $ambiente
             || $xp->query('/n:DPS/s:Signature')->length !== 1
             || $xp->query('//n:subst')->length !== 0) {
             throw new RuntimeException('DPS fora do escopo restrito.');
@@ -50,14 +50,14 @@ class RetornoSefinRestrita
         return array_values(array_unique($codigos));
     }
 
-    /** Confirma apenas resposta coerente com o documento de teste enviado. */
-    public static function confirmar(array $json, string $dpsXml, string $id, ?string $chaveConsultada = null): array
+    /** Confirma apenas resposta coerente com o documento enviado, no mesmo ambiente. */
+    public static function confirmar(array $json, string $dpsXml, string $id, ?string $chaveConsultada = null, int $ambiente = 2): array
     {
         $chave = $json['chaveAcesso'] ?? $chaveConsultada;
         if (! is_string($chave) || ! self::chaveValida($chave)
             || ($chaveConsultada !== null && $chave !== $chaveConsultada)
             || (isset($json['idDps']) && $json['idDps'] !== $id)
-            || (isset($json['tipoAmbiente']) && (string) $json['tipoAmbiente'] !== '2')) {
+            || (isset($json['tipoAmbiente']) && (string) $json['tipoAmbiente'] !== (string) $ambiente)) {
             throw new RuntimeException('Identidade da resposta não confirmada.');
         }
         $b64 = $json['nfseXmlGZipB64'] ?? null;
@@ -65,7 +65,7 @@ class RetornoSefinRestrita
             || ! str_starts_with($bin, "\x1f\x8b") || ! is_string($xml = self::descompactar($bin))) {
             throw new RuntimeException('XML retornado indisponível.');
         }
-        $origem = self::validarDps($dpsXml);
+        $origem = self::validarDps($dpsXml, $ambiente);
         $retorno = self::xpath($xml, 8388608);
         $prefixo = '/n:NFSe/n:infNFSe';
         $inf = $prefixo.'/n:DPS/n:infDPS';
@@ -73,7 +73,7 @@ class RetornoSefinRestrita
             || self::unico($retorno, $prefixo.'/n:cStat') !== '100'
             || self::unico($retorno, $inf.'/@Id') !== $id
             || self::unico($origem, '/n:DPS/n:infDPS/@Id') !== $id
-            || self::unico($retorno, $inf.'/n:tpAmb') !== '2') {
+            || self::unico($retorno, $inf.'/n:tpAmb') !== (string) $ambiente) {
             throw new RuntimeException('Identidade ou situação da NFS-e divergente.');
         }
         $a = $origem->query('/n:DPS/n:infDPS')->item(0);

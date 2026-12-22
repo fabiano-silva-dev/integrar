@@ -188,6 +188,9 @@
                                     @if($podeEmitirIndividual)
                                         <button type="button" wire:click="emitirNotaDoLote({{ $registro->id }}, {{ $registro->versao }})" wire:confirm="Confirma a emissão real somente da nota #{{ $registro->id }}, no valor de R$ {{ number_format($registro->valor, 2, ',', '.') }}? As outras notas permanecerão no lote sem emissão." wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="ie-list-action ie-list-action-primary">Emitir nota</button>
                                     @endif
+                                    @if($podeOperarLote && $registro->status === 'em_lote' && ($registro->portal['canal'] ?? null) === 'api' && in_array($registro->portal['estado'] ?? '', ['incerta', 'emitindo'], true))
+                                        <button type="button" wire:click="consultarEmissaoApi({{ $registro->id }})" wire:loading.attr="disabled" class="ie-list-action">Consultar na SEFIN</button>
+                                    @endif
                                     @if($temDocumento)
                                         <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline ie-list-action" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
                                         <a href="{{ route('nfse.notas.xml', ['empresa' => $empresa->id, 'nota' => $registro->id]) }}" target="_blank" rel="noopener noreferrer" class="text-blue-700 hover:underline ie-list-action" aria-label="Baixar XML da nota {{ $registro->id }}">XML</a>
