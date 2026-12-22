@@ -1,0 +1,207 @@
+<?php
+
+namespace App\Services\EmissorVirtual;
+
+use App\Rules\CnpjValido;
+use App\Rules\CpfValido;
+use Illuminate\Support\Str;
+
+/**
+ * Leitura determinística da mensagem. A IA só complementa o que estas regras não resolvem.
+ */
+class InterpretadorMensagem
+{
+    private const CONFIRMAR = ['sim', 's', 'confirmo', 'confirmar', 'confirma', 'confirmado', 'ok', 'okay', 'pode emitir', 'pode', 'isso', 'correto', 'certo', 'positivo', 'emitir', 'pode sim', 'sim pode emitir', 'sim, pode emitir'];
+
+    private const CANCELAR = ['cancelar', 'cancela', 'cancele', 'nao', 'n', 'desistir', 'desisto', 'esquece', 'deixa', 'parar', 'cancelar solicitacao', 'nao emitir'];
+
+    private const SAUDACOES = ['oi', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'opa', 'e ai', 'ajuda', 'menu', 'oi tudo bem', 'ola tudo bem'];
+
+    public static function normalizar(string $texto): string
+    {
+        $texto = Str::lower(Str::ascii(trim($texto)));
+        $texto = preg_replace('/[!?.¿¡]+$/u', '', $texto) ?? $texto;
+
+        return trim(preg_replace('/\s+/', ' ', $texto) ?? $texto);
+    }
+
+    public function intencao(string $texto): ?string
+    {
+        $n = self::normalizar($texto);
+        if ($n === '') {
+            return null;
+        }
+        if (in_array($n, self::CONFIRMAR, true)) {
+            return 'confirmar';
+        }
+        if (in_array($n, self::CANCELAR, true)) {
+            return 'cancelar';
+        }
+        if (preg_match('/\b(reenvi\w*|segunda via|(manda|envia|mande|envie)\w* (de novo |novamente )?a (ultima )?nota( de novo| novamente)?)\b/', $n)) {
+            return 'reenviar';
+        }
+        if (in_array($n, self::SAUDACOES, true)) {
+            return 'saudacao';
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{documentos: list<string>, documentos_invalidos: list<string>, valores: list<string>, email: ?string, cep: ?string, nome: ?string, complemento: ?string}
+     */
+    public function extrair(string $texto): array
+    {
+        $documentos = [];
+        $invalidos = [];
+        $resto = $texto;
+        if (preg_match_all('/(?<![\d])(\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}|\d{3}\.?\d{3}\.?\d{3}-?\d{2})(?![\d])/', $texto, $m)) {
+            foreach ($m[1] as $bruto) {
+                $digitos = preg_replace('/\D/', '', $bruto);
+                $valido = strlen($digitos) === 11 ? CpfValido::isValid($digitos) : (strlen($digitos) === 14 && CnpjValido::isValid($digitos));
+                if ($valido) {
+                    $documentos[] = $digitos;
+                } else {
+                    $invalidos[] = $digitos;
+                }
+                $resto = str_replace($bruto, ' ', $resto);
+            }
+        }
+        $email = null;
+        if (preg_match('/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/', $resto, $m)) {
+            $email = Str::lower($m[0]);
+            $resto = str_replace($m[0], ' ', $resto);
+        }
+        $cep = null;
+        if (preg_match('/\b(?:cep\s*:?\s*)?(\d{5}-\d{3}|\d{2}\.\d{3}-\d{3})\b/i', $resto, $m) || preg_match('/\bcep\s*:?\s*(\d{8})\b/i', $resto, $m)) {
+            $cep = preg_replace('/\D/', '', $m[1]);
+            $resto = str_replace($m[0], ' ', $resto);
+        }
+        // Telefones e datas não são valores da nota.
+        $resto = preg_replace('/\(?\b\d{2}\)?\s?9?\d{4}-\d{4}\b/', ' ', $resto) ?? $resto;
+        $resto = preg_replace('/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/', ' ', $resto) ?? $resto;
+
+        return [
+            'documentos' => array_values(array_unique($documentos)),
+            'documentos_invalidos' => array_values(array_unique($invalidos)),
+            'valores' => $this->valores($resto),
+            'email' => $email,
+            'cep' => $cep,
+            'nome' => $this->nome($texto),
+            'complemento' => $this->complemento($texto),
+        ];
+    }
+
+    /** @return list<string> valores em formato canônico 1234.56 */
+    public function valores(string $texto): array
+    {
+        $numero = '(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[,.]\d{1,2})?)';
+        $candidatos = [];
+        if (preg_match_all('/r\$\s*'.$numero.'/i', $texto, $m)) {
+            $candidatos = $m[1];
+        }
+        if (! $candidatos && preg_match_all('/'.$numero.'\s*(?:reais|real|rs)\b/i', $texto, $m)) {
+            $candidatos = $m[1];
+        }
+        if (! $candidatos && preg_match_all('/(?<![\d.,])(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2})(?![\d])/', $texto, $m)) {
+            $candidatos = $m[1];
+        }
+        if (! $candidatos && ! preg_match('/\b(rua|r\.|av\.?|avenida|apto|apartamento|bairro|casa|n[º°o]\.?|numero|quadra|lote|sala)\b/i', $texto)
+            && preg_match_all('/(?<![\d.,\/-])(\d{1,6}(?:\.\d{1,2})?)(?![\d,\/-])/', $texto, $m) && count($m[1]) === 1) {
+            $candidatos = $m[1];
+        }
+        $valores = [];
+        foreach ($candidatos as $c) {
+            $v = $this->canonico($c);
+            if ($v !== null) {
+                $valores[] = $v;
+            }
+        }
+
+        return array_values(array_unique($valores));
+    }
+
+    public function canonico(string $valor): ?string
+    {
+        $valor = trim($valor);
+        if (preg_match('/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/', $valor)) {
+            $valor = str_replace(',', '.', str_replace('.', '', $valor));
+        } elseif (str_contains($valor, ',')) {
+            $valor = str_replace(',', '.', $valor);
+        }
+        if (! preg_match('/^\d{1,13}(\.\d{1,2})?$/', $valor) || (float) $valor <= 0) {
+            return null;
+        }
+
+        return number_format((float) $valor, 2, '.', '');
+    }
+
+    public function nome(string $texto): ?string
+    {
+        if (! preg_match('/\b(?:para|pra|p\/)\s+(?:(?:o|a|os|as)\s+)?(?:(?:sr|sra|dr|dra)\.?\s+)?(.+)/iu', $texto, $m)) {
+            return null;
+        }
+        $extenso = 'um|uma|dois|duas|tres|três|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil';
+        $nome = preg_split('/[\d,;:\n\/]|r\$|\s(?:de|no|na|pelo|pela|no valor|valor|referente|ref|cpf|cnpj|reais|'.$extenso.')\b/iu', $m[1])[0] ?? '';
+        $nome = trim($nome, " \t-.");
+
+        return mb_strlen($nome) >= 2 && preg_match('/\pL/u', $nome) ? mb_substr($nome, 0, 80) : null;
+    }
+
+    public function complemento(string $texto): ?string
+    {
+        if (! preg_match('/\b(?:referente|ref\.?)\s+(?:(?:a|ao|aos|as|à|às)\s+)?(.+)$/iu', $texto, $m)) {
+            return null;
+        }
+        $c = trim(preg_split('/\n/', $m[1])[0] ?? '', " \t.");
+
+        return $c !== '' ? mb_substr($c, 0, 300) : null;
+    }
+
+    public function escolhaNumerica(string $texto): ?int
+    {
+        $n = self::normalizar($texto);
+        if (preg_match('/^(?:opcao\s*)?(\d{1,2})$/', $n, $m)) {
+            return (int) $m[1];
+        }
+
+        return null;
+    }
+
+    /**
+     * Serviços citados pelo nome ou por apelido aprovado.
+     *
+     * @param  array<int, string>  $nomes  id => nome
+     * @param  list<array{alias: string, servico_id: int}>  $aliases
+     * @return list<int>
+     */
+    public function servicosCitados(string $texto, array $nomes, array $aliases): array
+    {
+        $n = ' '.self::normalizar($texto).' ';
+        $ids = [];
+        foreach ($aliases as $a) {
+            $alias = self::normalizar((string) $a['alias']);
+            if ($alias !== '' && preg_match('/\b'.preg_quote($alias, '/').'\b/', $n)) {
+                $ids[] = (int) $a['servico_id'];
+            }
+        }
+        foreach ($nomes as $id => $nome) {
+            $nome = self::normalizar($nome);
+            if ($nome !== '' && preg_match('/\b'.preg_quote($nome, '/').'\b/', $n)) {
+                $ids[] = (int) $id;
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /** Há conteúdo além dos dados que as regras já reconhecem? Usado para decidir se vale chamar a IA. */
+    public function temTextoLivre(string $texto): bool
+    {
+        $n = self::normalizar($texto);
+        $n = preg_replace('/[\d\W_]+/u', ' ', $n) ?? $n;
+        $n = preg_replace('/\b(cpf|cnpj|r|rs|reais|real|valor|de|para|pra|a|o|e|nota|emite|emitir|emita|uma|um|fazer|faz|cep)\b/', ' ', $n) ?? $n;
+
+        return trim($n) !== '';
+    }
+}

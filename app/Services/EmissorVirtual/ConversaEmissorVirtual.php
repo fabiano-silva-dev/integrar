@@ -1,0 +1,916 @@
+<?php
+
+namespace App\Services\EmissorVirtual;
+
+use App\Models\Empresa;
+use App\Models\EmissorVirtual\Canal;
+use App\Models\EmissorVirtual\Configuracao;
+use App\Models\EmissorVirtual\Mensagem;
+use App\Models\EmissorVirtual\Remetente;
+use App\Models\EmissorVirtual\Solicitacao;
+use App\Models\Nfse\Servico;
+use App\Models\Nfse\Tomador;
+use App\Rules\CnpjOuCpfValido;
+use App\Services\Nfse\ConsultaCepNfse;
+use App\Services\Nfse\MunicipiosIbge;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * Conduz a conversa: acumula os dados da solicitação, pergunta só o que falta,
+ * apresenta o resumo e registra a confirmação expressa. Não transmite nada ao fisco.
+ */
+class ConversaEmissorVirtual
+{
+    /** @var list<string> respostas da simulação */
+    private array $respostas = [];
+
+    public function __construct(
+        private readonly AutorizacaoEmissorVirtual $autorizacao,
+        private readonly InterpretadorMensagem $interpretador,
+        private readonly ClienteIaEmissorVirtual $ia,
+        private readonly TransporteWhatsapp $transporte,
+        private readonly EventosEmissorVirtual $eventos,
+    ) {}
+
+    public function processar(int $mensagemId): void
+    {
+        $mensagem = Mensagem::withoutGlobalScopes()->find($mensagemId);
+        if (! $mensagem || $mensagem->direcao !== 'entrada' || $mensagem->status !== 'recebida') {
+            return;
+        }
+        $canal = Canal::withoutGlobalScopes()->find($mensagem->canal_id);
+        if (! $canal) {
+            $mensagem->update(['status' => 'ignorada', 'texto' => null, 'processada_em' => now()]);
+
+            return;
+        }
+        Cache::lock('emissor-virtual:conversa:'.$canal->id.':'.$mensagem->remetente_numero, 180)->block(90, function () use ($mensagem, $canal) {
+            $mensagem->refresh();
+            if ($mensagem->status !== 'recebida') {
+                return;
+            }
+            $vinculos = $this->autorizacao->vinculos((int) $canal->empresa_operadora_id, (string) $mensagem->remetente_numero)
+                ->map(fn (Remetente $r) => ['empresa_id' => (int) $r->empresa_id, 'remetente_id' => (int) $r->id, 'responsavel_id' => (int) $r->responsavel_id]);
+            if ($vinculos->isEmpty()) {
+                // Número sem vínculo válido: nada é respondido nem guardado.
+                $mensagem->update(['status' => 'ignorada', 'texto' => null, 'midia' => null, 'processada_em' => now()]);
+
+                return;
+            }
+            $ctx = new ContextoConversa((int) $canal->empresa_operadora_id, (string) $mensagem->remetente_numero, $canal, $mensagem, false);
+            $solicitacao = $this->conduzir($ctx, $vinculos);
+            $mensagem->update([
+                'status' => 'processada', 'processada_em' => now(),
+                'solicitacao_id' => $solicitacao?->id, 'empresa_id' => $solicitacao?->empresa_id,
+            ]);
+        });
+    }
+
+    /**
+     * Simulação na tela de configuração: mesma lógica, sem WhatsApp e sem emissão.
+     *
+     * @return array{respostas: list<string>, solicitacao: ?Solicitacao}
+     */
+    public function simular(Empresa $empresa, int $usuarioId, string $texto): array
+    {
+        $config = Configuracao::daEmpresa($empresa)->firstOrFail();
+        $this->respostas = [];
+        $ctx = new ContextoConversa((int) $empresa->empresa_operadora_id, 'sim-'.$usuarioId, null, null, true, $texto);
+        $vinculos = collect([['empresa_id' => (int) $empresa->id, 'remetente_id' => null, 'responsavel_id' => (int) $config->responsavel_id]]);
+        $solicitacao = $this->conduzir($ctx, $vinculos);
+
+        return ['respostas' => $this->respostas, 'solicitacao' => $solicitacao?->fresh()];
+    }
+
+    public function encerrarSimulacoes(Empresa $empresa, int $usuarioId): void
+    {
+        Solicitacao::daEmpresa($empresa)->where('simulacao', true)->where('remetente_numero', 'sim-'.$usuarioId)
+            ->whereIn('estado', Solicitacao::ATIVOS)->update(['estado' => 'cancelada']);
+    }
+
+    /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
+    private function conduzir(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
+    {
+        $this->expirar($ctx);
+        $solicitacao = $this->ativa($ctx);
+        if ($solicitacao && $solicitacao->empresa_id && ! $vinculos->contains('empresa_id', (int) $solicitacao->empresa_id)) {
+            $this->encerrar($solicitacao, 'cancelada', 'autorizacao_revogada');
+            $this->responder($ctx, $solicitacao, 'Não foi possível continuar esta solicitação. Procure o escritório.');
+            $solicitacao = null;
+        }
+        $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
+        $conteudo = $this->conteudo($ctx, $solicitacao, $empresaId ? (int) $empresaId : null);
+        if ($conteudo === null) {
+            return $solicitacao;
+        }
+        [$texto, $extras] = $conteudo;
+        $intencao = $extras === [] ? $this->interpretador->intencao($texto) : null;
+
+        if (! $solicitacao) {
+            if ($intencao === 'reenviar') {
+                $this->reenviar($ctx, $vinculos);
+
+                return null;
+            }
+            if (in_array($intencao, ['confirmar', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
+                $this->responder($ctx, null, 'Olá! Para emitir uma nota, envie o CPF/CNPJ ou o nome do cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.');
+
+                return null;
+            }
+            $solicitacao = $this->criar($ctx, $vinculos);
+            if ($solicitacao->estado === 'selecionando_empresa') {
+                $solicitacao->update(['dados' => ['pendente' => ['texto' => $texto, 'extras' => $extras]]]);
+                $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
+
+                return $solicitacao;
+            }
+        } elseif ($solicitacao->estado === 'selecionando_empresa') {
+            if ($intencao === 'cancelar') {
+                return $this->cancelar($ctx, $solicitacao);
+            }
+            $escolha = $this->interpretador->escolhaNumerica($texto);
+            $opcoes = array_values((array) ($solicitacao->dados['empresas'] ?? []));
+            $vinculo = $escolha !== null ? $vinculos->firstWhere('empresa_id', (int) ($opcoes[$escolha - 1] ?? 0)) : null;
+            if (! $vinculo) {
+                $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
+
+                return $solicitacao;
+            }
+            $pendente = $solicitacao->dados['pendente'] ?? ['texto' => '', 'extras' => []];
+            $solicitacao->update([
+                'empresa_id' => $vinculo['empresa_id'], 'remetente_id' => $vinculo['remetente_id'],
+                'responsavel_id' => $vinculo['responsavel_id'], 'estado' => 'coletando', 'dados' => [],
+            ]);
+            [$texto, $extras] = [(string) $pendente['texto'], (array) $pendente['extras']];
+        } elseif ($extras === [] && $intencao === 'cancelar') {
+            return $this->cancelar($ctx, $solicitacao);
+        } elseif ($extras === [] && $intencao === 'confirmar' && $solicitacao->estado === 'aguardando_confirmacao') {
+            return $this->confirmar($ctx, $solicitacao);
+        } elseif ($extras === [] && $intencao === 'reenviar') {
+            $this->reenviar($ctx, $vinculos);
+
+            return $solicitacao;
+        }
+
+        if ($extras === [] && $intencao === 'confirmar') {
+            // "Sim" sem resumo válido não autoriza nada: segue pedindo o que falta.
+            $texto = '';
+        }
+        $this->incorporar($ctx, $solicitacao, $texto, $extras);
+        $this->avaliar($ctx, $solicitacao);
+
+        return $solicitacao;
+    }
+
+    /** @return array{0: string, 1: array<string, mixed>}|null */
+    private function conteudo(ContextoConversa $ctx, ?Solicitacao $solicitacao, ?int $empresaId): ?array
+    {
+        if ($ctx->simulacao) {
+            return [(string) $ctx->textoSimulado, []];
+        }
+        $mensagem = $ctx->mensagem;
+        if ($mensagem->tipo === 'texto') {
+            return [(string) $mensagem->texto, []];
+        }
+        $config = $empresaId ? Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('empresa_id', $empresaId)->first() : null;
+        $permitido = match ($mensagem->tipo) {
+            'audio' => (bool) $config?->aceita_audio, 'imagem' => (bool) $config?->aceita_imagem, 'pdf' => (bool) $config?->aceita_pdf, default => false,
+        };
+        if (! $permitido) {
+            $this->responder($ctx, $solicitacao, 'Por aqui eu leio apenas mensagens de texto. Envie o CPF/CNPJ ou o nome do cliente e o valor da nota.');
+
+            return null;
+        }
+        $escopo = new Escopo($ctx->operadoraId, $empresaId, $solicitacao?->id, $mensagem->id);
+        try {
+            $arquivo = $this->baixar($ctx, $mensagem);
+            if ($arquivo === null) {
+                $this->responder($ctx, $solicitacao, 'Não consegui abrir o arquivo. Envie os dados por texto: CPF/CNPJ ou nome do cliente e valor.');
+
+                return null;
+            }
+            if ($mensagem->tipo === 'audio') {
+                $transcricao = $this->ia->transcricaoDisponivel() ? $this->ia->transcrever($escopo, $arquivo['base64'], $arquivo['mime']) : null;
+                if ($transcricao === null) {
+                    $this->responder($ctx, $solicitacao, 'Não consegui entender o áudio. Pode enviar o pedido por texto?');
+
+                    return null;
+                }
+                $mensagem->update(['texto' => mb_substr($transcricao, 0, 4000)]);
+
+                return [$transcricao, []];
+            }
+            $legenda = (string) $mensagem->texto;
+            $dados = $this->ia->extrairDocumento($escopo, $arquivo['base64'], $arquivo['mime'], $legenda);
+            $extras = $this->validarExtracao($dados);
+            if ($extras === null) {
+                $this->responder($ctx, $solicitacao, 'Não consegui ler com segurança os dados do cliente nesse arquivo. Envie o nome e o CPF/CNPJ por texto.');
+
+                return null;
+            }
+
+            return [$legenda, $extras];
+        } catch (LimiteIaAtingido) {
+            $this->responder($ctx, $solicitacao, 'Agora não consigo ler áudios nem documentos. Envie os dados por texto: CPF/CNPJ ou nome do cliente e valor.');
+
+            return null;
+        }
+    }
+
+    /** @return array{base64: string, mime: string}|null */
+    private function baixar(ContextoConversa $ctx, Mensagem $mensagem): ?array
+    {
+        $midia = (array) $mensagem->midia;
+        $limites = (array) config('emissor_virtual.midia');
+        if ((int) ($midia['bytes'] ?? 0) > (int) $limites['max_bytes']) {
+            return null;
+        }
+        $baixado = $this->transporte->baixarMidia($ctx->canal, ['key' => (array) ($midia['key'] ?? []), 'message' => []]);
+        $binario = $baixado ? base64_decode((string) $baixado['base64'], true) : false;
+        if ($binario === false || $binario === '' || strlen($binario) > (int) $limites['max_bytes']) {
+            return null;
+        }
+        // O tipo real do arquivo prevalece sobre o informado na mensagem.
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($binario) ?: '';
+        $aceitos = match ($mensagem->tipo) {
+            'audio' => $limites['mimes_audio'], 'imagem' => $limites['mimes_imagem'], 'pdf' => $limites['mimes_pdf'], default => [],
+        };
+        if ($mensagem->tipo === 'audio' && str_starts_with($mime, 'audio/') === false && $mime !== 'video/webm' && $mime !== 'application/ogg') {
+            return null;
+        }
+        if ($mensagem->tipo !== 'audio' && ! in_array($mime, $aceitos, true)) {
+            return null;
+        }
+        if ($mime === 'application/pdf' && preg_match_all('/\/Type\s*\/Page[^s]/', $binario) > (int) $limites['max_paginas_pdf']) {
+            return null;
+        }
+
+        return ['base64' => base64_encode($binario), 'mime' => $mime === 'application/ogg' ? 'audio/ogg' : $mime];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function validarExtracao(?array $dados): ?array
+    {
+        if (! is_array($dados) || ($dados['legivel'] ?? true) === false || (int) ($dados['titulares'] ?? 1) !== 1) {
+            return null;
+        }
+        $extras = [];
+        $documento = preg_replace('/\D/', '', (string) ($dados['documento'] ?? ''));
+        if ($documento !== '' && $this->documentoValido($documento)) {
+            $extras['documento'] = $documento;
+        }
+        if (is_string($dados['nome'] ?? null) && trim($dados['nome']) !== '') {
+            $extras['nome'] = mb_substr(trim($dados['nome']), 0, 255);
+        }
+        if (is_string($dados['email'] ?? null) && filter_var($dados['email'], FILTER_VALIDATE_EMAIL)) {
+            $extras['email'] = Str::lower($dados['email']);
+        }
+        $endereco = $this->endereco((array) ($dados['endereco'] ?? []));
+        if ($endereco) {
+            $extras['endereco'] = $endereco;
+        }
+
+        return isset($extras['documento']) || isset($extras['nome']) ? $extras : null;
+    }
+
+    private function incorporar(ContextoConversa $ctx, Solicitacao $solicitacao, string $texto, array $extras): void
+    {
+        $dados = (array) ($solicitacao->dados ?? []);
+        $antes = $dados;
+        $config = $this->config($solicitacao);
+        $aguardando = $dados['aguardando'] ?? null;
+        unset($dados['aguardando'], $dados['alertas']);
+        $e = $this->interpretador->extrair($texto);
+        $escolha = $this->interpretador->escolhaNumerica($texto);
+
+        if ($aguardando === 'tomador' && $escolha !== null && isset($dados['opcoes'][$escolha - 1])) {
+            $dados['tomador_id'] = (int) $dados['opcoes'][$escolha - 1];
+            $this->origem($dados, 'tomador_id', 'escolha');
+        } elseif ($aguardando === 'servico' && $escolha !== null && isset($dados['opcoes'][$escolha - 1])) {
+            $dados['servico_id'] = (int) $dados['opcoes'][$escolha - 1];
+            $this->origem($dados, 'servico_id', 'escolha');
+        } elseif ($aguardando === 'complemento' && trim($texto) !== '') {
+            $dados['complemento'] = mb_substr(trim($texto), 0, 300);
+            $this->origem($dados, 'complemento', 'mensagem');
+        } elseif ($aguardando === 'nome' && $e['documentos'] === [] && trim($texto) !== '') {
+            $dados['nome'] = mb_substr(trim($texto), 0, 255);
+            $this->origem($dados, 'nome', 'mensagem');
+        } elseif ($aguardando === 'numero_endereco' && trim($texto) !== '' && mb_strlen(trim($texto)) <= 30) {
+            $dados['endereco']['numero'] = trim($texto);
+            $this->origem($dados, 'endereco', 'mensagem');
+        } elseif ($aguardando === 'cep' && $e['cep'] === null && preg_match('/^\D*(\d{5})-?(\d{3})\D*$/', trim($texto), $m)) {
+            $e['cep'] = $m[1].$m[2];
+        } elseif ($aguardando === 'valor' && $e['valores'] === [] && ($v = $this->interpretador->canonico(trim(str_ireplace(['r$', 'reais'], '', $texto)))) !== null) {
+            $e['valores'] = [$v];
+        }
+        if (in_array($aguardando, ['tomador', 'servico'], true)) {
+            unset($dados['opcoes']);
+        }
+
+        if (count($e['documentos']) === 1) {
+            if (($dados['documento'] ?? null) !== $e['documentos'][0]) {
+                unset($dados['tomador_id']);
+            }
+            $dados['documento'] = $e['documentos'][0];
+            $this->origem($dados, 'documento', 'mensagem');
+        } elseif (count($e['documentos']) > 1) {
+            $dados['alertas'][] = 'documentos';
+        } elseif ($e['documentos_invalidos']) {
+            $dados['alertas'][] = 'documento_invalido';
+        }
+        if (count($e['valores']) === 1) {
+            $dados['valor'] = $e['valores'][0];
+            $this->origem($dados, 'valor', 'mensagem');
+        } elseif (count($e['valores']) > 1) {
+            $dados['alertas'][] = 'valores';
+            $dados['valores_encontrados'] = $e['valores'];
+        }
+        if ($e['email']) {
+            $dados['email'] = $e['email'];
+        }
+        if ($e['cep']) {
+            $dados['endereco']['cep'] = $e['cep'];
+        }
+        if ($e['nome'] && empty($dados['documento']) && empty($dados['tomador_id'])) {
+            $dados['nome_busca'] = $e['nome'];
+        }
+        if ($e['complemento'] && $config->complemento_descricao !== 'nao') {
+            $dados['complemento'] = $e['complemento'];
+            $this->origem($dados, 'complemento', 'mensagem');
+        }
+        $servicos = $this->servicosPermitidos($solicitacao, $config);
+        $citados = $this->interpretador->servicosCitados($texto, $servicos->pluck('nome', 'id')->all(), (array) $config->aliases_servicos);
+        $citados = array_values(array_intersect($citados, $servicos->pluck('id')->all()));
+        if (count($citados) === 1) {
+            $dados['servico_id'] = $citados[0];
+            $this->origem($dados, 'servico_id', 'mensagem');
+        }
+        foreach ($extras as $campo => $valor) {
+            if ($campo === 'endereco') {
+                $dados['endereco'] = array_merge($valor, array_filter((array) ($dados['endereco'] ?? [])));
+            } elseif ($campo !== 'documento' || empty($dados['documento'])) {
+                if ($campo === 'documento') {
+                    unset($dados['tomador_id']);
+                }
+                $dados[$campo] = $valor;
+            }
+            $this->origem($dados, $campo, 'documento_enviado');
+        }
+
+        $faltaTomador = empty($dados['documento']) && empty($dados['tomador_id']) && empty($dados['nome_busca']) && empty($dados['nome']);
+        if ((empty($dados['valor']) || $faltaTomador) && ! in_array('valores', $dados['alertas'] ?? [], true)
+            && $this->interpretador->temTextoLivre($texto) && $this->ia->disponivel()) {
+            try {
+                $this->complementarComIa($ctx, $solicitacao, $config, $servicos, $texto, $dados);
+            } catch (LimiteIaAtingido) {
+                $dados['alertas'][] = 'ia_limite';
+            }
+        }
+
+        if ($this->relevantes($dados) != $this->relevantes($antes)) {
+            $solicitacao->versao = (int) $solicitacao->versao + 1;
+            $solicitacao->resumo_hash = null;
+            $solicitacao->resumo_expira_em = null;
+            $solicitacao->estado = 'coletando';
+        }
+        $solicitacao->dados = $dados;
+        $solicitacao->expira_em = now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'));
+        $solicitacao->save();
+    }
+
+    private function complementarComIa(ContextoConversa $ctx, Solicitacao $solicitacao, Configuracao $config, Collection $servicos, string $texto, array &$dados): void
+    {
+        $escopo = new Escopo($ctx->operadoraId, (int) $solicitacao->empresa_id, $solicitacao->id, $ctx->mensagem?->id);
+        $r = $this->ia->interpretar($escopo, $texto, (string) $config->contexto, $servicos->pluck('nome')->all());
+        if (! is_array($r)) {
+            return;
+        }
+        $documento = preg_replace('/\D/', '', (string) ($r['documento'] ?? ''));
+        if (empty($dados['documento']) && $documento !== '' && $this->documentoValido($documento) && str_contains(preg_replace('/\D/', '', $texto), $documento)) {
+            // Documento só vale se os dígitos estiverem de fato na mensagem.
+            $dados['documento'] = $documento;
+            $this->origem($dados, 'documento', 'ia');
+        }
+        $valor = is_scalar($r['valor'] ?? null) ? $this->interpretador->canonico((string) $r['valor']) : null;
+        if (empty($dados['valor']) && $valor !== null) {
+            $dados['valor'] = $valor;
+            $this->origem($dados, 'valor', 'ia');
+        }
+        if (empty($dados['documento']) && empty($dados['tomador_id']) && is_string($r['nome_tomador'] ?? null) && trim($r['nome_tomador']) !== '') {
+            if (empty($dados['nome_busca'])) {
+                $dados['nome_busca'] = mb_substr(trim($r['nome_tomador']), 0, 80);
+                $this->origem($dados, 'nome_busca', 'ia');
+            } else {
+                // Alternativa usada se a leitura determinística do nome não encontrar ninguém.
+                $dados['nome_ia'] = mb_substr(trim($r['nome_tomador']), 0, 80);
+            }
+        }
+        if (empty($dados['servico_id']) && is_string($r['servico'] ?? null)) {
+            $alvo = InterpretadorMensagem::normalizar($r['servico']);
+            $servico = $servicos->first(fn ($s) => InterpretadorMensagem::normalizar($s->nome) === $alvo);
+            if ($servico) {
+                $dados['servico_id'] = (int) $servico->id;
+                $this->origem($dados, 'servico_id', 'ia');
+            }
+        }
+        if (empty($dados['complemento']) && $config->complemento_descricao !== 'nao' && is_string($r['complemento'] ?? null) && trim($r['complemento']) !== '') {
+            $dados['complemento'] = mb_substr(trim($r['complemento']), 0, 300);
+            $this->origem($dados, 'complemento', 'ia');
+        }
+        if (empty($dados['email']) && is_string($r['email'] ?? null) && filter_var($r['email'], FILTER_VALIDATE_EMAIL)) {
+            $dados['email'] = Str::lower($r['email']);
+        }
+        $endereco = $this->endereco((array) ($r['endereco'] ?? []));
+        if ($endereco) {
+            $dados['endereco'] = array_merge($endereco, array_filter((array) ($dados['endereco'] ?? [])));
+        }
+    }
+
+    private function avaliar(ContextoConversa $ctx, Solicitacao $solicitacao): void
+    {
+        $dados = (array) $solicitacao->dados;
+        $empresa = $this->autorizacao->empresa($ctx->operadoraId, (int) $solicitacao->empresa_id);
+        if (! $empresa) {
+            $this->encerrar($solicitacao, 'cancelada', 'empresa_indisponivel');
+            $this->responder($ctx, $solicitacao, 'Não foi possível continuar esta solicitação. Procure o escritório.');
+
+            return;
+        }
+        $config = $this->config($solicitacao);
+        $alertas = (array) ($dados['alertas'] ?? []);
+        if (in_array('valores', $alertas, true)) {
+            $lista = implode(' ou ', array_map(fn ($v) => 'R$ '.self::moeda($v), (array) ($dados['valores_encontrados'] ?? [])));
+            $this->perguntar($ctx, $solicitacao, 'valor', "Encontrei mais de um valor ({$lista}). Qual é o valor da nota?", null, $dados);
+
+            return;
+        }
+        if (in_array('documentos', $alertas, true)) {
+            $this->perguntar($ctx, $solicitacao, 'documento', 'Recebi mais de um CPF/CNPJ. Qual deles é o do cliente desta nota?', null, $dados);
+
+            return;
+        }
+        if (in_array('documento_invalido', $alertas, true) && empty($dados['documento'])) {
+            $this->perguntar($ctx, $solicitacao, 'documento', 'O CPF/CNPJ informado não é válido. Confira e envie novamente.', null, $dados);
+
+            return;
+        }
+        if (in_array('ia_limite', $alertas, true) && empty($dados['valor'])) {
+            $this->perguntar($ctx, $solicitacao, 'valor', 'Não consegui interpretar a mensagem. Envie no formato: CPF/CNPJ ou nome do cliente, e o valor. Exemplo: 123.456.789-09, 350,00.', null, $dados);
+
+            return;
+        }
+
+        // Tomador
+        $tomador = ! empty($dados['tomador_id']) ? Tomador::daEmpresa($empresa)->where('ativo', true)->find($dados['tomador_id']) : null;
+        if (! $tomador && ! empty($dados['documento'])) {
+            $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->where('documento', $dados['documento'])->first();
+        }
+        if (! $tomador && empty($dados['documento']) && ! empty($dados['nome_busca'])) {
+            $encontrados = $this->buscarPorNome($empresa, (string) $dados['nome_busca']);
+            if ($encontrados->isEmpty() && ! empty($dados['nome_ia'])) {
+                $encontrados = $this->buscarPorNome($empresa, (string) $dados['nome_ia']);
+            }
+            if ($encontrados->count() === 1) {
+                $tomador = $encontrados->first();
+            } elseif ($encontrados->count() > 1) {
+                $opcoes = $encontrados->take(5)->values();
+                $linhas = $opcoes->map(fn ($t, $i) => ($i + 1).' - '.$t->nome.' ('.self::mascararDocumento($t->documento).')')->implode("\n");
+                $this->perguntar($ctx, $solicitacao, 'tomador', "Encontrei mais de um cliente com esse nome:\n{$linhas}\nResponda com o número ou envie o CPF/CNPJ.", $opcoes->pluck('id')->all(), $dados);
+
+                return;
+            } else {
+                $nome = $dados['nome_busca'];
+                $this->perguntar($ctx, $solicitacao, 'documento', "Não encontrei \"{$nome}\" no cadastro. Qual é o CPF ou CNPJ do cliente?", null, $dados);
+
+                return;
+            }
+        }
+        $novoTomador = null;
+        if ($tomador) {
+            $dados['tomador_id'] = (int) $tomador->id;
+            if ($tomador->enderecoIncompleto()) {
+                if (! $config->permite_cadastro_tomador) {
+                    $this->pendente($ctx, $solicitacao, 'endereco_tomador_incompleto', 'O cadastro deste cliente está sem endereço completo. O escritório vai completar e emitir a nota.');
+
+                    return;
+                }
+                $novoTomador = $this->enderecoNecessario($ctx, $solicitacao, $dados, $tomador);
+                if ($novoTomador === false) {
+                    return;
+                }
+            }
+        } elseif (! empty($dados['documento'])) {
+            if (! $config->permite_cadastro_tomador) {
+                $this->pendente($ctx, $solicitacao, 'tomador_nao_cadastrado', 'Este cliente não está cadastrado. O escritório vai cadastrá-lo e emitir a nota.');
+
+                return;
+            }
+            if (empty($dados['nome'])) {
+                $this->perguntar($ctx, $solicitacao, 'nome', 'Cliente novo. Qual é o nome completo ou a razão social?', null, $dados);
+
+                return;
+            }
+            $novoTomador = $this->enderecoNecessario($ctx, $solicitacao, $dados, null);
+            if ($novoTomador === false) {
+                return;
+            }
+        } else {
+            $this->perguntar($ctx, $solicitacao, 'documento', 'Para quem é a nota? Envie o CPF/CNPJ ou o nome do cliente.', null, $dados);
+
+            return;
+        }
+
+        // Valor e teto
+        if (empty($dados['valor'])) {
+            $this->perguntar($ctx, $solicitacao, 'valor', 'Qual é o valor da nota?', null, $dados);
+
+            return;
+        }
+        if ($config->teto_valor !== null && (float) $dados['valor'] > (float) $config->teto_valor) {
+            $this->pendente($ctx, $solicitacao, 'acima_do_teto', 'O valor de R$ '.self::moeda($dados['valor']).' passa do limite para emissão pelo WhatsApp. O escritório vai cuidar desta nota.');
+
+            return;
+        }
+
+        // Serviço
+        $servicos = $this->servicosPermitidos($solicitacao, $config);
+        $servico = ! empty($dados['servico_id']) ? $servicos->firstWhere('id', (int) $dados['servico_id']) : null;
+        if (! $servico && $config->servico_padrao_id) {
+            $servico = $servicos->firstWhere('id', (int) $config->servico_padrao_id);
+            if ($servico) {
+                $this->origem($dados, 'servico_id', 'padrao');
+            }
+        }
+        if (! $servico && $servicos->count() === 1) {
+            $servico = $servicos->first();
+            $this->origem($dados, 'servico_id', 'padrao');
+        }
+        if (! $servico) {
+            if ($servicos->isEmpty()) {
+                $this->pendente($ctx, $solicitacao, 'sem_servico', 'Os serviços desta empresa precisam ser revisados pelo escritório antes da emissão.');
+
+                return;
+            }
+            $opcoes = $servicos->take(9)->values();
+            $linhas = $opcoes->map(fn ($s, $i) => ($i + 1).' - '.$s->nome)->implode("\n");
+            $this->perguntar($ctx, $solicitacao, 'servico', "Qual serviço?\n{$linhas}", $opcoes->pluck('id')->all(), $dados);
+
+            return;
+        }
+        $dados['servico_id'] = (int) $servico->id;
+
+        // Descrição
+        if ($config->complemento_descricao === 'obrigatorio' && empty($dados['complemento'])) {
+            $this->perguntar($ctx, $solicitacao, 'complemento', 'Qual a descrição complementar da nota?', null, $dados);
+
+            return;
+        }
+        $descricao = trim((string) ($config->descricao_padrao ?: ($servico->descricao ?: $servico->nome)));
+        if (! empty($dados['complemento']) && $config->complemento_descricao !== 'nao') {
+            $descricao .= ' - '.$dados['complemento'];
+        }
+
+        $resumo = [
+            'prestador' => $empresa->razao_social ?: $empresa->nome,
+            'tomador' => $tomador ? $tomador->nome : (string) $dados['nome'],
+            'documento' => $tomador ? $tomador->documento : (string) $dados['documento'],
+            'tomador_id' => $tomador?->id,
+            'novo_tomador' => $novoTomador,
+            'servico' => $servico->nome,
+            'servico_id' => (int) $servico->id,
+            'descricao' => mb_substr($descricao, 0, 2000),
+            'competencia' => now()->toDateString(),
+            'valor' => $dados['valor'],
+            'email' => $config->enviar_email_tomador ? ($tomador?->email ?: ($dados['email'] ?? null)) : null,
+            'versao_config' => (int) $config->versao,
+        ];
+        $hash = hash('sha256', json_encode([$solicitacao->uuid, $solicitacao->versao, $resumo], JSON_THROW_ON_ERROR));
+        $solicitacao->forceFill([
+            'dados' => $dados, 'resumo' => $resumo, 'resumo_hash' => $hash, 'resumo_versao' => $solicitacao->versao,
+            'resumo_expira_em' => now()->addMinutes((int) config('emissor_virtual.validade_resumo_minutos')),
+            'estado' => 'aguardando_confirmacao', 'versao_config' => (int) $config->versao,
+        ])->save();
+        $this->eventos->registrar($ctx->operadoraId, (int) $empresa->id, 'resumo_apresentado', ['versao' => $solicitacao->versao], $solicitacao->id, null);
+        $this->responder($ctx, $solicitacao, $this->textoResumo($resumo, $solicitacao->resumo_expira_em));
+    }
+
+    /** @return array<string, mixed>|null|false false quando ainda falta dado de endereço */
+    private function enderecoNecessario(ContextoConversa $ctx, Solicitacao $solicitacao, array &$dados, ?Tomador $tomador): array|false
+    {
+        $endereco = array_filter((array) ($dados['endereco'] ?? []));
+        if ($tomador) {
+            $endereco = array_merge(array_filter($tomador->only(['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'codigo_municipio_ibge', 'uf'])), $endereco);
+        }
+        if (empty($endereco['cep'])) {
+            $this->perguntar($ctx, $solicitacao, 'cep', 'Qual é o CEP do endereço do cliente?', null, $dados);
+
+            return false;
+        }
+        if (empty($endereco['codigo_municipio_ibge']) || empty($endereco['logradouro'])) {
+            $cep = app(ConsultaCepNfse::class)->consultar((string) $endereco['cep']);
+            if ($cep) {
+                $endereco += array_filter(['logradouro' => $cep['logradouro'] ?? null, 'bairro' => $cep['bairro'] ?? null,
+                    'codigo_municipio_ibge' => $cep['ibge'] ?? null, 'uf' => $cep['uf'] ?? null]);
+            }
+        }
+        if (empty($endereco['codigo_municipio_ibge']) || empty($endereco['uf'])) {
+            unset($endereco['cep']);
+            $dados['endereco'] = $endereco;
+            $this->perguntar($ctx, $solicitacao, 'cep', 'Não encontrei esse CEP. Pode conferir e enviar novamente?', null, $dados);
+
+            return false;
+        }
+        if (empty($endereco['logradouro']) || empty($endereco['bairro'])) {
+            $dados['endereco'] = $endereco;
+            $this->pendente($ctx, $solicitacao, 'endereco_incompleto', 'Não consegui completar o endereço pelo CEP. O escritório vai completar o cadastro e emitir a nota.');
+
+            return false;
+        }
+        if (empty($endereco['numero'])) {
+            $dados['endereco'] = $endereco;
+            $this->perguntar($ctx, $solicitacao, 'numero_endereco', 'Qual é o número do endereço do cliente? Se não houver, responda S/N.', null, $dados);
+
+            return false;
+        }
+        $dados['endereco'] = $endereco;
+
+        return ['nome' => $tomador?->nome ?? $dados['nome'], 'documento' => $tomador?->documento ?? $dados['documento'],
+            'email' => $dados['email'] ?? $tomador?->email, 'endereco' => $endereco, 'atualizar_id' => $tomador?->id];
+    }
+
+    private function confirmar(ContextoConversa $ctx, Solicitacao $solicitacao): Solicitacao
+    {
+        $config = $this->config($solicitacao);
+        $valido = $solicitacao->resumo_hash && (int) $solicitacao->resumo_versao === (int) $solicitacao->versao
+            && $solicitacao->resumo_expira_em?->isFuture() && (int) $solicitacao->versao_config === (int) $config->versao;
+        if (! $valido) {
+            $this->responder($ctx, $solicitacao, 'O resumo anterior não vale mais. Confira os dados atualizados:');
+            $this->avaliar($ctx, $solicitacao);
+
+            return $solicitacao;
+        }
+        if ($ctx->simulacao) {
+            $solicitacao->forceFill(['estado' => 'cancelada', 'dados' => [...(array) $solicitacao->dados, 'simulacao_confirmada' => true]])->save();
+            $this->responder($ctx, $solicitacao, 'Simulação: com esta confirmação, a nota seria emitida. Nada foi transmitido.');
+
+            return $solicitacao;
+        }
+        $responsavel = (int) $config->responsavel_id;
+        $solicitacao->forceFill([
+            'estado' => 'confirmada', 'confirmada_em' => now(), 'confirmada_hash' => $solicitacao->resumo_hash,
+            'responsavel_id' => $responsavel, 'versao_acesso' => $this->autorizacao->versaoAcesso($responsavel),
+            'intencao' => $solicitacao->intencao ?: (string) Str::uuid(),
+        ])->save();
+        $this->eventos->registrar($ctx->operadoraId, (int) $solicitacao->empresa_id, 'confirmada', [
+            'versao' => $solicitacao->versao, 'hash' => $solicitacao->confirmada_hash,
+        ], $solicitacao->id, null);
+        $this->responder($ctx, $solicitacao, config('emissor_virtual.emissao_real')
+            ? 'Confirmado. Estou emitindo a nota e aviso aqui quando terminar.'
+            : 'Confirmado. O pedido foi encaminhado ao escritório para emissão.');
+        $this->aoConfirmar($solicitacao);
+
+        return $solicitacao;
+    }
+
+    /** Ponto de entrada da emissão; implementado no incremento fiscal. */
+    protected function aoConfirmar(Solicitacao $solicitacao): void {}
+
+    private function cancelar(ContextoConversa $ctx, Solicitacao $solicitacao): Solicitacao
+    {
+        $this->encerrar($solicitacao, 'cancelada', null);
+        $this->responder($ctx, $solicitacao, 'Solicitação cancelada. Nenhuma nota foi emitida.');
+
+        return $solicitacao;
+    }
+
+    /** @param Collection<int, array{empresa_id: int}> $vinculos */
+    protected function reenviar(ContextoConversa $ctx, Collection $vinculos): void
+    {
+        $this->responder($ctx, null, 'Para receber novamente uma nota, fale com o escritório.');
+    }
+
+    private function pendente(ContextoConversa $ctx, Solicitacao $solicitacao, string $motivo, string $resposta): void
+    {
+        $solicitacao->forceFill(['estado' => $ctx->simulacao ? 'cancelada' : 'pendente', 'erro' => $motivo])->save();
+        $this->eventos->registrar($ctx->operadoraId, (int) $solicitacao->empresa_id, 'pendente', ['motivo' => $motivo], $solicitacao->id, null);
+        $this->responder($ctx, $solicitacao, $resposta);
+    }
+
+    private function perguntar(ContextoConversa $ctx, Solicitacao $solicitacao, string $campo, string $pergunta, ?array $opcoes = null, ?array $dados = null): void
+    {
+        $dados ??= (array) $solicitacao->dados;
+        unset($dados['alertas'], $dados['valores_encontrados']);
+        $dados['aguardando'] = $campo;
+        if ($opcoes !== null) {
+            $dados['opcoes'] = $opcoes;
+        }
+        $solicitacao->forceFill(['dados' => $dados, 'estado' => 'coletando', 'perguntas' => (int) $solicitacao->perguntas + 1])->save();
+        $this->responder($ctx, $solicitacao, $pergunta);
+    }
+
+    /** @param Collection<int, array{empresa_id: int}> $vinculos */
+    private function perguntarEmpresa(ContextoConversa $ctx, Solicitacao $solicitacao, Collection $vinculos): void
+    {
+        $empresas = Empresa::withoutGlobalScopes()->whereIn('id', $vinculos->pluck('empresa_id'))->orderBy('nome')->get(['id', 'nome', 'razao_social']);
+        $dados = (array) $solicitacao->dados;
+        $dados['empresas'] = $empresas->pluck('id')->all();
+        $solicitacao->forceFill(['dados' => $dados])->save();
+        $linhas = $empresas->values()->map(fn ($e, $i) => ($i + 1).' - '.($e->razao_social ?: $e->nome))->implode("\n");
+        $this->responder($ctx, $solicitacao, "Para qual empresa é a nota?\n{$linhas}\nResponda com o número.");
+    }
+
+    /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
+    private function criar(ContextoConversa $ctx, Collection $vinculos): Solicitacao
+    {
+        $unico = $vinculos->count() === 1 ? $vinculos->first() : null;
+        $solicitacao = new Solicitacao([
+            'uuid' => (string) Str::uuid(),
+            'canal_id' => $ctx->canal?->id,
+            'remetente_numero' => $ctx->numero,
+            'empresa_id' => $unico['empresa_id'] ?? null,
+            'remetente_id' => $unico['remetente_id'] ?? null,
+            'responsavel_id' => $unico['responsavel_id'] ?? null,
+            'estado' => $unico ? 'coletando' : 'selecionando_empresa',
+            'dados' => [],
+            'simulacao' => $ctx->simulacao,
+            'expira_em' => now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos')),
+        ]);
+        $solicitacao->empresa_operadora_id = $ctx->operadoraId;
+        $solicitacao->save();
+        if (! $ctx->simulacao) {
+            $this->eventos->registrar($ctx->operadoraId, $solicitacao->empresa_id, 'solicitacao_iniciada', [
+                'tipo' => $ctx->mensagem?->tipo,
+            ], $solicitacao->id, null);
+        }
+
+        return $solicitacao;
+    }
+
+    private function ativa(ContextoConversa $ctx): ?Solicitacao
+    {
+        return Solicitacao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
+            ->where('remetente_numero', $ctx->numero)->where('simulacao', $ctx->simulacao)
+            ->whereIn('estado', Solicitacao::ATIVOS)->latest('id')->first();
+    }
+
+    private function expirar(ContextoConversa $ctx): void
+    {
+        Solicitacao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
+            ->where('remetente_numero', $ctx->numero)->whereIn('estado', Solicitacao::ATIVOS)
+            ->where('expira_em', '<', now())->update(['estado' => 'expirada', 'updated_at' => now()]);
+    }
+
+    private function encerrar(Solicitacao $solicitacao, string $estado, ?string $motivo): void
+    {
+        $solicitacao->forceFill(['estado' => $estado, 'erro' => $motivo])->save();
+        if (! $solicitacao->simulacao) {
+            $this->eventos->registrar((int) $solicitacao->empresa_operadora_id, $solicitacao->empresa_id, $estado, array_filter(['motivo' => $motivo]), $solicitacao->id, null);
+        }
+    }
+
+    private function config(Solicitacao $solicitacao): Configuracao
+    {
+        return Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+            ->where('empresa_id', $solicitacao->empresa_id)->firstOrFail();
+    }
+
+    /** @return Collection<int, Servico> */
+    private function servicosPermitidos(Solicitacao $solicitacao, Configuracao $config): Collection
+    {
+        return Servico::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+            ->where('empresa_id', $solicitacao->empresa_id)->where('ativo', true)
+            ->whereIn('id', $config->idsServicosPermitidos())->orderBy('nome')->get();
+    }
+
+    /** @return Collection<int, Tomador> */
+    private function buscarPorNome(Empresa $empresa, string $nome): Collection
+    {
+        $alvo = InterpretadorMensagem::normalizar($nome);
+        $palavras = array_filter(explode(' ', $alvo), fn ($p) => strlen($p) >= 2);
+        if ($palavras === []) {
+            return collect();
+        }
+        $primeira = reset($palavras);
+
+        return Tomador::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('empresa_id', $empresa->id)->where('ativo', true)
+            ->where('nome', 'like', '%'.str_replace(['%', '_'], '', $primeira).'%')->limit(200)->get()
+            ->filter(function (Tomador $t) use ($palavras) {
+                $n = ' '.InterpretadorMensagem::normalizar($t->nome).' ';
+                foreach ($palavras as $p) {
+                    if (! str_contains($n, ' '.$p)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            })->values();
+    }
+
+    private function origem(array &$dados, string $campo, string $origem): void
+    {
+        $dados['origens'][$campo] = $origem;
+    }
+
+    private function relevantes(array $dados): array
+    {
+        return array_intersect_key($dados, array_flip(['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'valor', 'servico_id', 'complemento', 'email', 'endereco']));
+    }
+
+    private function documentoValido(string $documento): bool
+    {
+        $erro = false;
+        (new CnpjOuCpfValido)->validate('documento', $documento, function () use (&$erro) {
+            $erro = true;
+        });
+
+        return ! $erro && in_array(strlen($documento), [11, 14], true);
+    }
+
+    /** @return array<string, string> */
+    private function endereco(array $bruto): array
+    {
+        $e = [];
+        $cep = preg_replace('/\D/', '', (string) ($bruto['cep'] ?? ''));
+        if (strlen($cep) === 8) {
+            $e['cep'] = $cep;
+        }
+        foreach (['logradouro' => 255, 'numero' => 30, 'complemento' => 255, 'bairro' => 255] as $campo => $max) {
+            if (is_string($bruto[$campo] ?? null) && trim($bruto[$campo]) !== '') {
+                $e[$campo] = mb_substr(trim($bruto[$campo]), 0, $max);
+            }
+        }
+        $uf = strtoupper(trim((string) ($bruto['uf'] ?? '')));
+        if (preg_match('/^[A-Z]{2}$/', $uf)) {
+            $e['uf'] = $uf;
+            if (is_string($bruto['cidade'] ?? null) && ($ibge = app(MunicipiosIbge::class)->porNome($bruto['cidade'], $uf))) {
+                $e['codigo_municipio_ibge'] = $ibge;
+            }
+        }
+
+        return $e;
+    }
+
+    private function textoResumo(array $resumo, $expira): string
+    {
+        $linhas = [
+            '*Confira a nota:*',
+            'Prestador: '.$resumo['prestador'],
+            'Tomador: '.$resumo['tomador'].' ('.self::mascararDocumento($resumo['documento']).')'.($resumo['novo_tomador'] && ! $resumo['tomador_id'] ? ' · cadastro novo' : ''),
+            'Serviço: '.$resumo['servico'],
+            'Descrição: '.$resumo['descricao'],
+            'Data: '.\Illuminate\Support\Carbon::parse($resumo['competencia'])->format('d/m/Y'),
+            '*Valor: R$ '.self::moeda($resumo['valor']).'*',
+        ];
+        if ($resumo['novo_tomador']) {
+            $e = $resumo['novo_tomador']['endereco'];
+            $linhas[] = 'Endereço: '.trim(($e['logradouro'] ?? '').', '.($e['numero'] ?? '').' - '.($e['bairro'] ?? '').' - '.($e['uf'] ?? '').' - CEP '.($e['cep'] ?? ''));
+        }
+        if ($resumo['email']) {
+            $linhas[] = 'Enviar para: '.$resumo['email'];
+        }
+        $linhas[] = '';
+        $linhas[] = 'Responda *SIM* para emitir, envie a correção, ou *CANCELAR*. Este resumo vale até '.$expira->format('H:i').'.';
+
+        return implode("\n", $linhas);
+    }
+
+    public static function moeda(string|float|null $valor): string
+    {
+        return number_format((float) $valor, 2, ',', '.');
+    }
+
+    public static function mascararDocumento(?string $documento): string
+    {
+        $d = preg_replace('/\D/', '', (string) $documento);
+
+        return strlen($d) === 11 ? '•••.'.substr($d, 3, 3).'.'.substr($d, 6, 3).'-••' : (string) CnpjOuCpfValido::format($d);
+    }
+
+    protected function responder(ContextoConversa $ctx, ?Solicitacao $solicitacao, string $texto): void
+    {
+        if ($ctx->simulacao) {
+            $this->respostas[] = $texto;
+
+            return;
+        }
+        $status = 'enviada';
+        $provedorId = null;
+        $erro = null;
+        try {
+            $provedorId = $this->transporte->enviarTexto($ctx->canal, $ctx->numero, $texto);
+        } catch (\Throwable $e) {
+            $status = 'falha';
+            $erro = mb_substr($e->getMessage(), 0, 500);
+        }
+        Mensagem::withoutGlobalScopes()->create([
+            'empresa_operadora_id' => $ctx->operadoraId, 'canal_id' => $ctx->canal->id, 'empresa_id' => $solicitacao?->empresa_id,
+            'solicitacao_id' => $solicitacao?->id, 'direcao' => 'saida', 'provedor_id' => $provedorId ?: 'saida-'.Str::uuid(),
+            'remetente_numero' => $ctx->numero, 'tipo' => 'texto', 'status' => $status, 'texto' => $texto, 'erro' => $erro,
+            'processada_em' => now(),
+        ]);
+    }
+}

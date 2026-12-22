@@ -1,0 +1,288 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Empresa;
+use App\Models\EmissorVirtual\Canal;
+use App\Models\EmissorVirtual\Configuracao;
+use App\Models\EmissorVirtual\ConsumoIa;
+use App\Models\EmissorVirtual\Mensagem;
+use App\Models\EmissorVirtual\Solicitacao;
+use App\Models\EmpresasOperadora;
+use App\Models\Nfse\Servico;
+use App\Models\Nfse\Tomador;
+use App\Models\User;
+use App\Services\EmissorVirtual\ConfiguracaoEmissorVirtual;
+use App\Services\EmissorVirtual\ConversaEmissorVirtual;
+use App\Services\EmissorVirtual\TransporteWhatsapp;
+use App\Services\Nfse\ConsultaCepNfse;
+use App\Services\Nfse\PreparacaoNfse;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class EmissorVirtualConversaTenantTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private const NUMERO = '5555991112222';
+
+    private EmpresasOperadora $operadora;
+    private Empresa $empresa;
+    private User $admin;
+    private Servico $servico;
+    private Tomador $maria;
+    private Canal $canal;
+    private object $whatsapp;
+    private int $sequencia = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['emissor_virtual.habilitado' => true, 'emissor_virtual.emissao_real' => false, 'emissor_virtual.webhook_secret' => 'segredo-teste',
+            'emissor_virtual.ia.claude_api_key' => '', 'emissor_virtual.ia.gemini_api_key' => '', 'emissor_virtual.ia.groq_api_key' => '']);
+        $this->whatsapp = new class implements TransporteWhatsapp {
+            public array $enviadas = [];
+            public ?array $midia = null;
+            public function conectar($canal): ?string { return null; }
+            public function estado($canal): array { return ['estado' => 'open', 'numero' => null]; }
+            public function desconectar($canal): void {}
+            public function enviarTexto($canal, string $numero, string $texto): ?string { $this->enviadas[] = [$numero, $texto]; return 'out-'.count($this->enviadas); }
+            public function enviarDocumento($canal, string $numero, string $base64, string $nomeArquivo, string $legenda): ?string { $this->enviadas[] = [$numero, 'PDF:'.$nomeArquivo]; return 'doc-'.count($this->enviadas); }
+            public function baixarMidia($canal, array $dados): ?array { return $this->midia; }
+        };
+        $this->app->instance(TransporteWhatsapp::class, $this->whatsapp);
+
+        $this->operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->admin = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'admin', 'ativo' => true]);
+        $this->actingAs($this->admin);
+        $this->empresa = $this->empresaEmissora('Clínica Exemplo');
+        [$this->servico, $this->maria] = $this->cadastros($this->empresa);
+        $this->ativar($this->empresa, $this->servico);
+        $this->canal = Canal::query()->create(['empresa_operadora_id' => $this->operadora->id, 'nome_instancia' => 'ev-conversa-'.$this->operadora->id, 'estado' => 'conectado', 'numero' => '5555999990000']);
+    }
+
+    private function empresaEmissora(string $nome): Empresa
+    {
+        $empresa = Empresa::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'ativo' => true, 'razao_social' => $nome]);
+        app(PreparacaoNfse::class)->salvarConfiguracao($empresa->id, ['habilitado_preparo' => true]);
+
+        return $empresa;
+    }
+
+    /** @return array{0: Servico, 1: Tomador} */
+    private function cadastros(Empresa $empresa): array
+    {
+        $preparo = app(PreparacaoNfse::class);
+        $servico = $preparo->salvarServico($empresa->id, null, ['codigo' => 'C1', 'nome' => 'Consulta', 'descricao' => 'Consulta médica', 'codigo_tributacao_nacional' => '040101', 'ativo' => true]);
+        $tomador = $preparo->salvarTomador($empresa->id, null, ['documento' => '52998224725', 'nome' => 'Maria Oliveira', 'ativo' => true,
+            'cep' => '97010000', 'logradouro' => 'Rua Exemplo', 'numero' => '123', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS']);
+
+        return [$servico, $tomador];
+    }
+
+    private function ativar(Empresa $empresa, Servico $servico, array $extra = []): void
+    {
+        $config = app(ConfiguracaoEmissorVirtual::class);
+        $config->salvar($empresa->id, array_merge(['servicos_permitidos' => [$servico->id], 'servico_padrao_id' => $servico->id,
+            'complemento_descricao' => 'opcional', 'responsavel_id' => $this->admin->id], $extra), null);
+        Configuracao::daEmpresa($empresa)->update(['ativo' => true]);
+        $config->adicionarRemetente($empresa->id, self::NUMERO, 'Recepção', $this->admin->id);
+    }
+
+    private function payload(array $mensagem, string $jid = self::NUMERO.'@s.whatsapp.net', bool $fromMe = false, ?string $id = null): array
+    {
+        return ['event' => 'messages.upsert', 'instance' => $this->canal->nome_instancia, 'data' => [
+            'key' => ['remoteJid' => $jid, 'fromMe' => $fromMe, 'id' => $id ?? 'MSG'.(++$this->sequencia)],
+            'message' => $mensagem,
+        ]];
+    }
+
+    private function enviar(string $texto, string $numero = self::NUMERO, ?string $id = null)
+    {
+        return $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => $texto], $numero.'@s.whatsapp.net', false, $id), ['x-emissor-virtual-token' => 'segredo-teste']);
+    }
+
+    private function ultimaResposta(): string
+    {
+        return (string) (end($this->whatsapp->enviadas)[1] ?? '');
+    }
+
+    private function solicitacao(): Solicitacao
+    {
+        return Solicitacao::query()->where('empresa_operadora_id', $this->operadora->id)->latest('id')->firstOrFail();
+    }
+
+    public function test_documento_e_valor_geram_resumo_e_confirmacao_expressa(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350')->assertOk()->assertJson(['aceitas' => 1]);
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertSame('350.00', $s->resumo['valor']);
+        $this->assertSame($this->maria->id, $s->resumo['tomador_id']);
+        $this->assertStringContainsString('•••.982.247-••', $this->ultimaResposta());
+        $this->assertStringContainsString('R$ 350,00', $this->ultimaResposta());
+        $this->enviar('Sim');
+        $s->refresh();
+        $this->assertSame('confirmada', $s->estado);
+        $this->assertSame($s->resumo_hash, $s->confirmada_hash);
+        $this->assertNotNull($s->intencao);
+        $this->assertStringContainsString('encaminhado ao escritório', $this->ultimaResposta());
+    }
+
+    public function test_numero_desconhecido_grupo_e_propria_mensagem_nao_sao_registrados(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350', '5511988887777')->assertJson(['aceitas' => 0]);
+        $cabecalho = ['x-emissor-virtual-token' => 'segredo-teste'];
+        $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => 'oi'], '1203630@g.us'), $cabecalho)->assertJson(['aceitas' => 0]);
+        $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => 'oi'], self::NUMERO.'@s.whatsapp.net', true), $cabecalho)->assertJson(['aceitas' => 0]);
+        $this->assertSame(0, Mensagem::query()->count());
+        $this->assertSame([], $this->whatsapp->enviadas);
+        $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => 'oi']))->assertUnauthorized();
+        $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => 'oi']), ['x-emissor-virtual-token' => 'errado'])->assertUnauthorized();
+    }
+
+    public function test_mensagem_repetida_e_processada_uma_vez(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350', self::NUMERO, 'DUP1')->assertJson(['aceitas' => 1]);
+        $this->enviar('CPF 529.982.247-25, 350', self::NUMERO, 'DUP1')->assertJson(['aceitas' => 0]);
+        $this->assertSame(1, Mensagem::query()->where('direcao', 'entrada')->count());
+        $this->assertSame(1, Solicitacao::query()->count());
+    }
+
+    public function test_mensagens_fragmentadas_correcao_e_expiracao_do_resumo(): void
+    {
+        $this->enviar('Emite uma nota para a Maria');
+        $this->assertStringContainsString('valor', $this->ultimaResposta());
+        $this->enviar('R$ 350');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $hashAnterior = $s->resumo_hash;
+        $this->enviar('Na verdade é 380,00');
+        $s->refresh();
+        $this->assertSame('380.00', $s->resumo['valor']);
+        $this->assertNotSame($hashAnterior, $s->resumo_hash);
+        $this->travel(11)->minutes();
+        $this->enviar('sim');
+        $s->refresh();
+        $this->assertSame('aguardando_confirmacao', $s->estado, 'Resumo vencido não pode ser confirmado.');
+        $this->enviar('sim');
+        $this->assertSame('confirmada', $s->refresh()->estado);
+    }
+
+    public function test_cancelamento_e_valores_ambiguos(): void
+    {
+        $this->enviar('CPF 529.982.247-25 R$ 350,00 ou R$ 400,00');
+        $this->assertStringContainsString('mais de um valor', $this->ultimaResposta());
+        $this->enviar('400');
+        $this->assertSame('400.00', $this->solicitacao()->resumo['valor']);
+        $this->enviar('cancelar');
+        $this->assertSame('cancelada', $this->solicitacao()->estado);
+        $this->enviar('sim');
+        $this->assertStringContainsString('Para emitir uma nota', $this->ultimaResposta());
+    }
+
+    public function test_numero_de_duas_empresas_escolhe_explicitamente(): void
+    {
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+        $this->enviar('CPF 529.982.247-25, 200');
+        $s = $this->solicitacao();
+        $this->assertSame('selecionando_empresa', $s->estado);
+        $this->assertNull($s->empresa_id);
+        $this->assertStringContainsString('Para qual empresa', $this->ultimaResposta());
+        $this->enviar('3');
+        $this->assertSame('selecionando_empresa', $s->refresh()->estado);
+        $indice = array_search($outra->id, $s->dados['empresas'], true) + 1;
+        $this->enviar((string) $indice);
+        $s->refresh();
+        $this->assertSame($outra->id, $s->empresa_id);
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertSame('200.00', $s->resumo['valor']);
+    }
+
+    public function test_teto_e_tomador_nao_cadastrado_viram_pendencia(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['teto_valor' => '300.00']);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertSame('pendente', $this->solicitacao()->estado);
+        $this->assertSame('acima_do_teto', $this->solicitacao()->erro);
+        $this->enviar('CNPJ 11.222.333/0001-81, 100');
+        $this->assertSame('tomador_nao_cadastrado', $this->solicitacao()->erro);
+    }
+
+    public function test_tomador_novo_coleta_nome_cep_e_numero_quando_permitido(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->mock(ConsultaCepNfse::class, fn ($m) => $m->shouldReceive('consultar')->andReturn(['logradouro' => 'Rua do Acampamento', 'bairro' => 'Centro', 'ibge' => '4316907', 'uf' => 'RS']));
+        $this->enviar('CNPJ 11.222.333/0001-81, 100');
+        $this->assertStringContainsString('nome', $this->ultimaResposta());
+        $this->enviar('Empresa Cliente Ltda');
+        $this->assertStringContainsString('CEP', $this->ultimaResposta());
+        $this->enviar('97010-000');
+        $this->assertStringContainsString('número do endereço', $this->ultimaResposta());
+        $this->enviar('45');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertSame('Empresa Cliente Ltda', $s->resumo['novo_tomador']['nome']);
+        $this->assertSame('45', $s->resumo['novo_tomador']['endereco']['numero']);
+        $this->assertSame(0, Tomador::query()->where('documento', '11222333000181')->count(), 'O cadastro só é gravado após a confirmação.');
+    }
+
+    public function test_revogacao_durante_conversa_bloqueia_confirmacao(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350');
+        Configuracao::daEmpresa($this->empresa)->update(['ativo' => false]);
+        $this->enviar('sim')->assertJson(['aceitas' => 0]);
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertNull($this->solicitacao()->confirmada_em);
+    }
+
+    public function test_alteracao_da_configuracao_invalida_resumo_pendente(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350');
+        app(ConfiguracaoEmissorVirtual::class)->salvar($this->empresa->id, ['servicos_permitidos' => [$this->servico->id], 'servico_padrao_id' => $this->servico->id,
+            'complemento_descricao' => 'nao', 'responsavel_id' => $this->admin->id], 1);
+        $this->enviar('sim');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertStringContainsString('Confira a nota', $this->ultimaResposta());
+    }
+
+    public function test_midia_desabilitada_pede_texto_sem_baixar_arquivo(): void
+    {
+        $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['audioMessage' => ['mimetype' => 'audio/ogg; codecs=opus', 'seconds' => 5]]),
+            ['x-emissor-virtual-token' => 'segredo-teste'])->assertJson(['aceitas' => 1]);
+        $this->assertStringContainsString('apenas mensagens de texto', $this->ultimaResposta());
+        $this->assertNull(Mensagem::query()->where('tipo', 'audio')->value('texto'));
+    }
+
+    public function test_ia_complementa_valor_por_extenso_e_respeita_limite_diario(): void
+    {
+        config(['emissor_virtual.ia.claude_api_key' => 'chave-teste', 'emissor_virtual.ia.limite_diario_empresa' => 1]);
+        Http::fake(['api.anthropic.com/*' => Http::response(['content' => [['type' => 'text', 'text' => json_encode([
+            'intencao' => 'emitir', 'documento' => null, 'nome_tomador' => 'Maria', 'valor' => '350', 'servico' => 'Consulta',
+            'complemento' => null, 'email' => null, 'endereco' => [], 'ambiguidades' => [],
+        ])]], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 100, 'output_tokens' => 20]])]);
+        $this->enviar('Emite pra Maria trezentos e cinquenta reais referente à consulta');
+        $s = $this->solicitacao();
+        $this->assertSame('350.00', $s->resumo['valor']);
+        $this->assertSame('ia', $s->dados['origens']['valor']);
+        $this->assertSame(1, ConsumoIa::query()->where('status', 'sucesso')->count());
+        $this->enviar('cancelar');
+        $this->enviar('Emite pra Maria quatrocentos reais');
+        $this->assertSame(1, ConsumoIa::query()->count(), 'O limite diário impede nova chamada.');
+        $this->assertStringContainsString('Não consegui interpretar', $this->ultimaResposta());
+    }
+
+    public function test_simulacao_nao_envia_whatsapp_nem_confirma(): void
+    {
+        $conversa = app(ConversaEmissorVirtual::class);
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'CPF 529.982.247-25, 350');
+        $this->assertStringContainsString('Confira a nota', $r['respostas'][0]);
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'sim');
+        $this->assertStringContainsString('Simulação', $r['respostas'][0]);
+        $this->assertSame([], $this->whatsapp->enviadas);
+        $this->assertSame(0, Solicitacao::query()->where('estado', 'confirmada')->count());
+    }
+}

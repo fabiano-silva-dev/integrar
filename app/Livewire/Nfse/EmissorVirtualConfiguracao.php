@@ -26,6 +26,11 @@ class EmissorVirtualConfiguracao extends Component
 
     public array $remetente = ['numero' => '', 'nome' => '', 'responsavel_id' => ''];
 
+    public string $mensagemSimulada = '';
+
+    #[Locked]
+    public array $simulacao = [];
+
     public function hydrate(): void
     {
         if ($this->empresaId) {
@@ -164,6 +169,57 @@ class EmissorVirtualConfiguracao extends Component
     {
         app(ConfiguracaoEmissorVirtual::class)->revogarRemetente($this->empresaId, $id);
         session()->flash('ev_config_mensagem', 'Autorização revogada.');
+    }
+
+    public function simular(): void
+    {
+        $texto = trim($this->mensagemSimulada);
+        if ($texto === '' || mb_strlen($texto) > 2000) {
+            $this->addError('mensagemSimulada', 'Digite uma mensagem de até 2.000 caracteres.');
+
+            return;
+        }
+        $servico = app(ConfiguracaoEmissorVirtual::class);
+        $empresa = $servico->empresa($this->empresaId);
+        $config = $servico->obter($empresa);
+        if (! $config->exists) {
+            $this->addError('mensagemSimulada', 'Salve a configuração antes de simular.');
+
+            return;
+        }
+        $resultado = app(\App\Services\EmissorVirtual\ConversaEmissorVirtual::class)->simular($empresa, (int) auth()->id(), $texto);
+        $solicitacao = $resultado['solicitacao'];
+        $this->simulacao[] = ['de' => 'cliente', 'texto' => $texto];
+        foreach ($resultado['respostas'] as $resposta) {
+            $this->simulacao[] = ['de' => 'emissor', 'texto' => $resposta];
+        }
+        if ($solicitacao) {
+            $this->simulacao[] = ['de' => 'dados', 'texto' => $this->descreverOrigens((array) $solicitacao->dados)];
+            if ($solicitacao->resumo_hash) {
+                $servico->registrarSimulacao($empresa, (int) $config->versao);
+            }
+        }
+        $this->mensagemSimulada = '';
+    }
+
+    public function novaSimulacao(): void
+    {
+        $servico = app(ConfiguracaoEmissorVirtual::class);
+        app(\App\Services\EmissorVirtual\ConversaEmissorVirtual::class)->encerrarSimulacoes($servico->empresa($this->empresaId), (int) auth()->id());
+        $this->simulacao = [];
+    }
+
+    private function descreverOrigens(array $dados): string
+    {
+        $rotulos = ['documento' => 'CPF/CNPJ', 'valor' => 'valor', 'servico_id' => 'serviço', 'tomador_id' => 'tomador', 'nome' => 'nome',
+            'nome_busca' => 'nome pesquisado', 'complemento' => 'complemento', 'endereco' => 'endereço', 'email' => 'e-mail'];
+        $origens = ['mensagem' => 'mensagem', 'ia' => 'leitura inteligente', 'padrao' => 'padrão da empresa', 'escolha' => 'escolha', 'documento_enviado' => 'documento enviado'];
+        $partes = [];
+        foreach ((array) ($dados['origens'] ?? []) as $campo => $origem) {
+            $partes[] = ($rotulos[$campo] ?? $campo).': '.($origens[$origem] ?? $origem);
+        }
+
+        return $partes ? 'Origem dos dados — '.implode(' · ', $partes) : 'Nenhum dado identificado ainda.';
     }
 
     public function render()

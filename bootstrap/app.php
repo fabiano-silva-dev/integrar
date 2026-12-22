@@ -17,6 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->validateCsrfTokens(except: [
             'webhooks/evolution',
+            'webhooks/emissor-virtual',
         ]);
 
         $middleware->web(append: [

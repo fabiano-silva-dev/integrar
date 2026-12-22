@@ -160,6 +160,26 @@
                 </div>
             </section>
 
+            @if($config?->exists)
+                <section class="mt-6 border rounded-lg p-4" aria-labelledby="ev-simulacao">
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <h2 id="ev-simulacao" class="font-bold text-lg">Simulação</h2>
+                        @if($simulacao)<button type="button" wire:click="novaSimulacao" class="ie-list-action">Nova simulação</button>@endif
+                    </div>
+                    <p class="text-sm text-gray-600 mt-1">Escreva como o cliente escreveria. Nada é enviado ao WhatsApp nem ao portal.</p>
+                    <div class="mt-3 space-y-2" aria-live="polite">
+                        @foreach($simulacao as $i => $linha)
+                            <div wire:key="ev-sim-{{ $i }}" class="rounded-lg p-3 text-sm whitespace-pre-line {{ $linha['de'] === 'cliente' ? 'bg-green-50 ml-8' : ($linha['de'] === 'dados' ? 'bg-gray-50 text-gray-600' : 'bg-blue-50 mr-8') }}">{{ $linha['texto'] }}</div>
+                        @endforeach
+                    </div>
+                    <form wire:submit="simular" class="mt-3 flex flex-col sm:flex-row gap-2">
+                        <textarea wire:model="mensagemSimulada" rows="2" maxlength="2000" aria-label="Mensagem simulada" class="flex-1 rounded-md border-gray-300" placeholder="Ex.: emite 350 para CPF 123.456.789-09"></textarea>
+                        <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg self-start">Enviar</button>
+                    </form>
+                    @error('mensagemSimulada')<p class="text-sm text-red-700 mt-1">{{ $message }}</p>@enderror
+                </section>
+            @endif
+
             @if($modalRemetente)
                 <x-nfse.modal-edicao titulo="Autorizar número" identificador="ev-modal-remetente" fechar="fecharRemetente" largura="max-w-xl" :confirmar="true">
                     <form id="ev-form-remetente" wire:submit="salvarRemetente" class="space-y-3">
