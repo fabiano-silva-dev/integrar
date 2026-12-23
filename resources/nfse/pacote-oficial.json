@@ -4,7 +4,8 @@
     "nfse": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita",
     "rtc": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc",
     "cst": "https://dfe-portal.svrs.rs.gov.br/NFe/Documentos",
-    "implantacao": "https://www.gov.br/nfse/pt-br/noticias/cgnfs-e-informa-disponibilizado-no-ambiente-de-testes-o-release-2-das-evolucoes-da-nota-tecnica-009"
+    "implantacao": "https://www.gov.br/nfse/pt-br/noticias/cgnfs-e-informa-disponibilizado-no-ambiente-de-testes-o-release-2-das-evolucoes-da-nota-tecnica-009",
+    "producao": "https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual"
   },
   "arquivos": {
     "oficiais/anexo_c-indop_ibscbs-snnfse-prodrest-v1-01-20260122.xlsx": "f13b08dc802e82c3c43d591d06575922095595a17c94e61bc4a37c41633a744b",
@@ -29,7 +30,18 @@
     "xsd/restrita/tiposEventos_v1.01.xsd": "1b32bea21089dc232d78b62d805e9c07382f440d4e0ea2cb3fb6b82ebde68c11",
     "xsd/restrita/tiposSimples_v1.01.xsd": "e20074f552b2000227adcc89492ed9485b776ea96695b693444001d70c441e0c",
     "xsd/restrita/xmldsig-core-schema.xsd": "8c9792a056aedcadfc95bf16f2d7448a35da40df71533e20aea37d0329980c48",
-    "oficiais/anexo-b-nbs2-lista-servico-nacional-snnfse-v1.01-20260122.xlsx": "e74b0be8ad204e458932efb1716225a3fb5703a84e5475ce5c4c6789d1c61b1a"
+    "oficiais/anexo-b-nbs2-lista-servico-nacional-snnfse-v1.01-20260122.xlsx": "e74b0be8ad204e458932efb1716225a3fb5703a84e5475ce5c4c6789d1c61b1a",
+    "oficiais/esquemas-xsd-v1.01-20260209.zip": "e7935cbd9470527c6cc32984c1b2263e614183bf0139ce2733eaaed2de9a8072",
+    "xsd/producao/CNC_v1.00.xsd": "7032188bb6f137d52b16512583b739a361e6b1434c42cb539a29b8efa32f8321",
+    "xsd/producao/DPS_v1.01.xsd": "fe45e5250a48e519aba89fc6a472863b8e602ed957778fb64692804933a00d0c",
+    "xsd/producao/NFSe_v1.01.xsd": "af0bd2d8c50acba3d9c3f3f515426eca083b3f66e3211ce8dd48a7cf101818b8",
+    "xsd/producao/evento_v1.01.xsd": "986d0a1c4d27454f712169849aa7c2380aaa4560bd9c920e0ff03ba6599ae28b",
+    "xsd/producao/pedRegEvento_v1.01.xsd": "e90b6816d29cca0bd5ed8f86ad98d3b7b0d8bbfc11a7583e6ff8f98170fd4009",
+    "xsd/producao/tiposCnc_v1.00.xsd": "af606b7317824fa8fa7ad8e44bac2ad8530cd5d162ebcdec647205473c41d525",
+    "xsd/producao/tiposComplexos_v1.01.xsd": "e8e09d525574cc224ca6d1f8d8eb0366043ab2a3aa8d0d234058e6244d60e371",
+    "xsd/producao/tiposEventos_v1.01.xsd": "1b32bea21089dc232d78b62d805e9c07382f440d4e0ea2cb3fb6b82ebde68c11",
+    "xsd/producao/tiposSimples_v1.01.xsd": "70f16e2b638ab64658a7e05605274bc715d140aaf31e9b16f7bc1fba95f385fc",
+    "xsd/producao/xmldsig-core-schema.xsd": "49848f732663aecb618d72ad6130c5c3240f0a10f3a1a8544b7d48a6c726046f"
   },
   "catalogo_tributario": {
     "arquivo": "catalogos/cst-cclasstrib-v1.71.csv",

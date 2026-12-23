@@ -86,4 +86,38 @@ class NfseRecursosOficiaisTest extends TestCase
         $this->expectException(RuntimeException::class);
         $validador->validar(str_replace('<finNFSe>0</finNFSe>', '', $xml));
     }
+
+    public function test_dps_de_producao_segue_o_leiaute_101_oficial_de_producao(): void
+    {
+        $dados = [
+            'prestador' => '16679526000180', 'tomador' => '52998224725', 'nome_tomador' => 'Tomador teste',
+            'municipio_emissor' => '4308003', 'municipio_prestacao' => '4308003', 'serie' => '1', 'numero' => '17',
+            'competencia' => '2026-12-01', 'emissao' => new DateTimeImmutable('2026-12-23T10:00:00-03:00'),
+            'opSimpNac' => '3', 'regApTribSN' => '1', 'escopo_confirmado' => true, 'ambiente' => '1',
+            'ibscbs' => ['cIndOp' => '100301', 'CST' => '200', 'cClassTrib' => '200052'],
+            'valor' => '1.00', 'descricao' => 'Serviço teste', 'codigo_tributacao_nacional' => '171901',
+            'codigo_tributacao_municipal' => '001', 'nbs' => '113022100',
+            'endereco_tomador' => ['municipio' => '4316907', 'cep' => '97015110', 'logradouro' => 'Rua A', 'numero' => '1', 'bairro' => 'Centro'],
+            'percentuais_tributos' => ['pTotTribFed' => '13.45', 'pTotTribEst' => '0.00', 'pTotTribMun' => '4.61'],
+        ];
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => 'Teste local'], $key, ['digest_alg' => 'sha256']), null, $key, 1, ['digest_alg' => 'sha256']);
+        openssl_pkey_export($key, $privado);
+        openssl_x509_export($cert, $publico);
+        $xml = app(AssinadorDps::class)->assinar(app(GeradorDps::class)->gerar($dados), $publico, $privado, 'rsa-sha256');
+        $validador = app(ValidadorDps::class);
+
+        // Mesmo leiaute das DPS 1.01 autorizadas pela SEFIN de produção.
+        $validador->validar($xml);
+        $this->assertSame(realpath(resource_path('nfse/xsd/producao/DPS_v1.01.xsd')), $validador->garantirDisponivel(1));
+        $this->assertStringContainsString('<IBSCBS><finNFSe>0</finNFSe><indFinal>0</indFinal><cIndOp>100301</cIndOp><indDest>0</indDest>'
+            .'<valores><trib><gIBSCBS><CST>200</CST><cClassTrib>200052</cClassTrib></gIBSCBS></trib></valores></IBSCBS>', $xml);
+        $this->assertStringContainsString('<xDescServ>Serviço teste</xDescServ><cNBS>113022100</cNBS>', $xml);
+
+        // O leiaute de produção restrita não passa no esquema de produção.
+        $restrita = app(AssinadorDps::class)->assinar(app(GeradorDps::class)->gerar(['ambiente' => '2'] + $dados), $publico, $privado, 'rsa-sha256');
+        $validador->validar($restrita);
+        $this->expectException(RuntimeException::class);
+        $validador->validar(str_replace('<tpAmb>2</tpAmb>', '<tpAmb>1</tpAmb>', $restrita));
+    }
 }

@@ -133,14 +133,18 @@ class NfseEmissaoApiTenantTest extends TestCase
         $xp->registerNamespace('n', GeradorDps::NS);
         $xp->registerNamespace('s', 'http://www.w3.org/2000/09/xmldsig#');
         $this->assertSame('1', $xp->evaluate('string(//n:infDPS/n:tpAmb)'));
-        $this->assertSame('1.02', $doc->documentElement->getAttribute('versao'));
+        // Leiaute 1.01 da API de produção (resources/nfse/xsd/producao), igual às notas autorizadas até 27/11/2026.
+        $this->assertSame('1.01', $doc->documentElement->getAttribute('versao'));
+        $this->assertSame(0.0, $xp->evaluate('count(/n:DPS/n:infDPS/n:finNFSe | /n:DPS/n:infDPS/n:indDest)'));
+        $this->assertSame('0', $xp->evaluate('string(//n:IBSCBS/n:finNFSe)'));
+        $this->assertSame('0', $xp->evaluate('string(//n:IBSCBS/n:indDest)'));
         $this->assertSame(self::DOCUMENTO, $xp->evaluate('string(//n:prest/n:CNPJ)'));
         $this->assertSame('100301', $xp->evaluate('string(//n:IBSCBS/n:cIndOp)'));
-        $this->assertSame('000001', $xp->evaluate('string(//n:IBSCBS/n:valores/n:trib/n:cClassTrib)'));
+        $this->assertSame('000001', $xp->evaluate('string(//n:IBSCBS/n:valores/n:trib/n:gIBSCBS/n:cClassTrib)'));
         $this->assertSame('13.45', $xp->evaluate('string(//n:pTotTribFed)'));
-        // Serviço com NBS: a ordem dos elementos precisa seguir o XSD (cNBS antes de xDescServ).
+        // Serviço com NBS: no leiaute de produção, cNBS vem depois de xDescServ.
         $this->assertSame('113022100', $xp->evaluate('string(//n:cServ/n:cNBS)'));
-        $this->assertSame('n:xDescServ', 'n:'.$xp->query('//n:cServ/n:cNBS')->item(0)->nextSibling->localName);
+        $this->assertSame('xDescServ', $xp->query('//n:cServ/n:cNBS')->item(0)->previousSibling->localName);
         $this->assertSame(preg_replace('/-----[A-Z ]+-----|\s+/', '', $this->publico), $xp->evaluate('string(//s:X509Certificate)'));
     }
 

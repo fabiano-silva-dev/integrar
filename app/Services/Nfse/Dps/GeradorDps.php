@@ -17,9 +17,8 @@ class GeradorDps
 {
     public const NS = 'http://www.sped.fazenda.gov.br/nfse';
     public const VERSAO = '1.01';
-    // A SEFIN de produção valida a versão 1.01 pelo leiaute anterior; o leiaute vigente (o do pacote em
-    // resources/nfse/xsd/restrita, com IBSCBS) é declarado como 1.02, igual ao Emissor Web 1.8.
-    public const VERSAO_PRODUCAO = '1.02';
+    // A versão 1.01 tem dois leiautes: o de produção (resources/nfse/xsd/producao), aplicado pela API
+    // SEFIN de produção, e o de produção restrita (resources/nfse/xsd/restrita), já com a estrutura 1.02.
 
     public function gerar(array $dados): DOMDocument
     {
@@ -73,13 +72,16 @@ class GeradorDps
         $doc = new DOMDocument('1.0', 'UTF-8');
         $doc->formatOutput = false;
         $root = $doc->createElementNS(self::NS, 'DPS');
-        $root->setAttribute('versao', $ambiente === '1' ? self::VERSAO_PRODUCAO : self::VERSAO);
+        $producao = $ambiente === '1';
+        $root->setAttribute('versao', self::VERSAO);
         $doc->appendChild($root);
         $inf = $this->no($root, 'infDPS');
         $inf->setAttribute('Id', $id);
         foreach (['tpAmb' => $ambiente, 'dhEmi' => $emissao->format('Y-m-d\TH:i:sP'), 'verAplic' => 'IntegraExpert-0.1',
             'serie' => $serie, 'nDPS' => $numero, 'dCompet' => $data, 'tpEmit' => '1', 'finNFSe' => '0', 'cLocEmi' => $municipio] as $tag => $v) {
-            $this->no($inf, $tag, $v);
+            if ($tag !== 'finNFSe' || ! $producao) { // no leiaute de produção, finNFSe fica no grupo IBSCBS
+                $this->no($inf, $tag, $v);
+            }
         }
         $prest = $this->no($inf, 'prest');
         $this->no($prest, strlen($prestador) === 14 ? 'CNPJ' : 'CPF', $prestador);
@@ -111,15 +113,22 @@ class GeradorDps
             }
             $this->no($end, 'xBairro', $this->texto($endereco['bairro'] ?? '', 60, 'Bairro'));
         }
-        $this->no($inf, 'indDest', '0');
+        if (! $producao) {
+            $this->no($inf, 'indDest', '0');
+        }
         $serv = $this->no($inf, 'serv');
         $this->no($this->no($serv, 'locPrest'), 'cLocPrestacao', $local);
         $cs = $this->no($serv, 'cServ');
         $this->no($cs, 'cTribNac', $tributacao);
         $this->opcional($cs, 'cTribMun', $dados['codigo_tributacao_municipal'] ?? null, '/^\d{3}$/D');
-        // Ordem do XSD oficial: cNBS antes de xDescServ.
+        // Produção: xDescServ antes de cNBS; produção restrita: cNBS antes de xDescServ.
+        if ($producao) {
+            $this->no($cs, 'xDescServ', $descricao);
+        }
         $this->opcional($cs, 'cNBS', $dados['nbs'] ?? null, '/^\d{9}$/D');
-        $this->no($cs, 'xDescServ', $descricao);
+        if (! $producao) {
+            $this->no($cs, 'xDescServ', $descricao);
+        }
         $val = $this->no($inf, 'valores');
         $this->no($this->no($val, 'vServPrest'), 'vServ', $valor);
         $trib = $this->no($val, 'trib');
@@ -138,11 +147,21 @@ class GeradorDps
             $this->no($pt, $tag, $p);
         }
         if ($ibscbs !== null) {
-            // Mesma estrutura declarada pelo Emissor Web: consumo pessoal não, operação e classificação informadas.
+            // Mesma estrutura declarada pelo Emissor Web em cada leiaute: nota regular, consumo pessoal não,
+            // destinatário igual ao tomador, operação e classificação informadas.
             $grupo = $this->no($inf, 'IBSCBS');
+            if ($producao) {
+                $this->no($grupo, 'finNFSe', '0');
+            }
             $this->no($grupo, 'indFinal', '0');
             $this->no($grupo, 'cIndOp', $ibscbs['cIndOp']);
+            if ($producao) {
+                $this->no($grupo, 'indDest', '0');
+            }
             $trib = $this->no($this->no($grupo, 'valores'), 'trib');
+            if ($producao) {
+                $trib = $this->no($trib, 'gIBSCBS');
+            }
             $this->no($trib, 'CST', $ibscbs['CST']);
             $this->no($trib, 'cClassTrib', $ibscbs['cClassTrib']);
         }

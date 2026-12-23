@@ -66,7 +66,7 @@ class EmissaoApiNfse
             $p[] = 'Algoritmo de assinatura da DPS não configurado no servidor.';
         }
         try {
-            $this->validador->garantirDisponivel();
+            $this->validador->garantirDisponivel(self::AMBIENTE);
         } catch (RuntimeException) {
             $p[] = 'Esquema XSD oficial da DPS indisponível no servidor.';
         }
@@ -438,7 +438,7 @@ class EmissaoApiNfse
         } catch (\InvalidArgumentException $e) {
             $this->falhar('Dados da nota incompatíveis com a DPS: '.$e->getMessage());
         }
-        $this->validador->garantirDisponivel();
+        $this->validador->garantirDisponivel(self::AMBIENTE);
         $pem = $this->certificados->extrairPem($cert);
         try {
             $fingerprint = openssl_x509_fingerprint($pem['cert'], 'sha256');
