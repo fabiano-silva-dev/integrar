@@ -30,7 +30,12 @@ class ValidadorDps
         libxml_clear_errors();
         try {
             $doc = new DOMDocument;
-            if (! $doc->loadXML($xml, LIBXML_NONET) || $doc->doctype || ! $doc->schemaValidate($schema)) {
+            $carregado = $doc->loadXML($xml, LIBXML_NONET);
+            // O pacote oficial já traz a estrutura do leiaute 1.02, mas o padrão do atributo ainda aceita só 1.00|1.01.
+            if ($carregado && $doc->documentElement?->getAttribute('versao') === GeradorDps::VERSAO_PRODUCAO) {
+                $doc->documentElement->setAttribute('versao', GeradorDps::VERSAO);
+            }
+            if (! $carregado || $doc->doctype || ! $doc->schemaValidate($schema)) {
                 // Não expõe conteúdo fiscal, caminhos internos nem dados do certificado.
                 $codigo = libxml_get_last_error()?->code ?? 0;
                 throw new RuntimeException('DPS não passou no XSD oficial (código '.$codigo.').');

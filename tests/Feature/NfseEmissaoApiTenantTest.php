@@ -133,6 +133,7 @@ class NfseEmissaoApiTenantTest extends TestCase
         $xp->registerNamespace('n', GeradorDps::NS);
         $xp->registerNamespace('s', 'http://www.w3.org/2000/09/xmldsig#');
         $this->assertSame('1', $xp->evaluate('string(//n:infDPS/n:tpAmb)'));
+        $this->assertSame('1.02', $doc->documentElement->getAttribute('versao'));
         $this->assertSame(self::DOCUMENTO, $xp->evaluate('string(//n:prest/n:CNPJ)'));
         $this->assertSame('100301', $xp->evaluate('string(//n:IBSCBS/n:cIndOp)'));
         $this->assertSame('000001', $xp->evaluate('string(//n:IBSCBS/n:valores/n:trib/n:cClassTrib)'));
@@ -184,7 +185,7 @@ class NfseEmissaoApiTenantTest extends TestCase
             $numeros[] = $m[1];
 
             return count($numeros) === 1
-                ? ['http' => 400, 'body' => json_encode(['erros' => [['codigo' => 'E0718', 'descricao' => 'Contribuinte sem <b>procuração</b> para o serviço.']]])]
+                ? ['http' => 400, 'body' => json_encode(['erros' => [['codigo' => 'E0718', 'descricao' => 'Contribuinte sem <b>procuração</b> para o serviço.', 'complemento' => 'Detalhe técnico.']]])]
                 : $this->retornoAutorizado($xml);
         });
         $this->app->instance(TransporteSefinRestrita::class, $mock);
@@ -192,7 +193,7 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->emitir($this->nota);
         $nota = $this->nota->refresh();
         $this->assertSame('erro', $nota->portal['estado']);
-        $this->assertStringContainsString('E0718: Contribuinte sem procuração', $nota->portal['mensagem']);
+        $this->assertStringContainsString('E0718: Contribuinte sem procuração para o serviço. (Detalhe técnico.)', $nota->portal['mensagem']);
         $this->assertSame('erro', Lote::find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
 
         $this->emitir($nota);

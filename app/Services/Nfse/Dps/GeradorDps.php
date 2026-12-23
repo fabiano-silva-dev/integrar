@@ -17,6 +17,9 @@ class GeradorDps
 {
     public const NS = 'http://www.sped.fazenda.gov.br/nfse';
     public const VERSAO = '1.01';
+    // A SEFIN de produção valida a versão 1.01 pelo leiaute anterior; o leiaute vigente (o do pacote em
+    // resources/nfse/xsd/restrita, com IBSCBS) é declarado como 1.02, igual ao Emissor Web 1.8.
+    public const VERSAO_PRODUCAO = '1.02';
 
     public function gerar(array $dados): DOMDocument
     {
@@ -70,7 +73,7 @@ class GeradorDps
         $doc = new DOMDocument('1.0', 'UTF-8');
         $doc->formatOutput = false;
         $root = $doc->createElementNS(self::NS, 'DPS');
-        $root->setAttribute('versao', self::VERSAO);
+        $root->setAttribute('versao', $ambiente === '1' ? self::VERSAO_PRODUCAO : self::VERSAO);
         $doc->appendChild($root);
         $inf = $this->no($root, 'infDPS');
         $inf->setAttribute('Id', $id);

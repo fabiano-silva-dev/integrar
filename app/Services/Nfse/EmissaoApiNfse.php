@@ -545,7 +545,11 @@ class EmissaoApiNfse
             $texto = $erro['descricao'] ?? $erro['Descricao'] ?? $erro['mensagem'] ?? null;
             if (is_string($texto) && ($texto = trim(strip_tags($texto))) !== '') {
                 $codigo = $erro['codigo'] ?? $erro['Codigo'] ?? null;
-                $textos[] = (is_string($codigo) && preg_match('/^[A-Z0-9_-]{1,20}$/D', $codigo) ? $codigo.': ' : '').mb_substr($texto, 0, 300);
+                $complemento = $erro['complemento'] ?? $erro['Complemento'] ?? null;
+                // O complemento traz o detalhe técnico (por exemplo, o elemento recusado pelo esquema).
+                $complemento = is_string($complemento) ? trim(strip_tags($complemento)) : '';
+                $textos[] = (is_string($codigo) && preg_match('/^[A-Z0-9_-]{1,20}$/D', $codigo) ? $codigo.': ' : '').mb_substr($texto, 0, 300)
+                    .($complemento !== '' ? ' ('.mb_substr($complemento, 0, 500).')' : '');
             }
         }
 
