@@ -70,7 +70,7 @@ class NfseEmissaoApiTenantTest extends TestCase
         $t = $p->salvarTomador($this->empresa->id, null, ['documento' => $tomador, 'nome' => 'Tomador teste', 'cep' => '96810000',
             'logradouro' => 'Rua A', 'numero' => '10', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4308003', 'uf' => 'RS', 'ativo' => true]);
         $s = $p->salvarServico($this->empresa->id, null, ['codigo' => 'S'.Str::random(4), 'nome' => 'Serviço', 'descricao' => 'Serviço',
-            'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+            'codigo_tributacao_nacional' => '170101', 'codigo_tributacao_municipal' => '001', 'nbs' => '113022100', 'ativo' => true]);
         $nota = $p->salvarRascunho($this->empresa->id, (string) Str::uuid(), ['tomador_id' => $t->id, 'servico_id' => $s->id,
             'competencia' => '2026-12-01', 'descricao' => 'Serviço', 'valor' => '100.01', 'tributacao' => $tributacao + [
                 'municipio_prestacao' => '4308003', 'regApTribSN' => '1', 'ibscbs' => '1', 'ind_op' => '100301', 'cst' => '000',
@@ -137,6 +137,9 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->assertSame('100301', $xp->evaluate('string(//n:IBSCBS/n:cIndOp)'));
         $this->assertSame('000001', $xp->evaluate('string(//n:IBSCBS/n:valores/n:trib/n:cClassTrib)'));
         $this->assertSame('13.45', $xp->evaluate('string(//n:pTotTribFed)'));
+        // Serviço com NBS: a ordem dos elementos precisa seguir o XSD (cNBS antes de xDescServ).
+        $this->assertSame('113022100', $xp->evaluate('string(//n:cServ/n:cNBS)'));
+        $this->assertSame('n:xDescServ', 'n:'.$xp->query('//n:cServ/n:cNBS')->item(0)->nextSibling->localName);
         $this->assertSame(preg_replace('/-----[A-Z ]+-----|\s+/', '', $this->publico), $xp->evaluate('string(//s:X509Certificate)'));
     }
 

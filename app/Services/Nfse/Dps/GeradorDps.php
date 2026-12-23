@@ -114,8 +114,9 @@ class GeradorDps
         $cs = $this->no($serv, 'cServ');
         $this->no($cs, 'cTribNac', $tributacao);
         $this->opcional($cs, 'cTribMun', $dados['codigo_tributacao_municipal'] ?? null, '/^\d{3}$/D');
-        $this->no($cs, 'xDescServ', $descricao);
+        // Ordem do XSD oficial: cNBS antes de xDescServ.
         $this->opcional($cs, 'cNBS', $dados['nbs'] ?? null, '/^\d{9}$/D');
+        $this->no($cs, 'xDescServ', $descricao);
         $val = $this->no($inf, 'valores');
         $this->no($this->no($val, 'vServPrest'), 'vServ', $valor);
         $trib = $this->no($val, 'trib');
