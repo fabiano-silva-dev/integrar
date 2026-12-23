@@ -36,6 +36,13 @@ return [
             'serve' => true,
             'throw' => false,
             'report' => false,
+            // A fila e o agendador rodam como o usuário de deploy e o PHP-FPM como www-data: o privado
+            // precisa valer para o grupo (como o atualizar-producao.sh aplica), senão um lado não lê o
+            // que o outro gravou, por exemplo o XML autorizado guardado na emissão.
+            'permissions' => [
+                'file' => ['public' => 0644, 'private' => 0660],
+                'dir' => ['public' => 0755, 'private' => 02770],
+            ],
         ],
 
         'public' => [
