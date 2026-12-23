@@ -35,6 +35,25 @@ class NfseRetornoRestritaTest extends TestCase
         $this->assertStringContainsString('100.01', $r['xml']);
     }
 
+    public function test_aceita_id_da_nfse_em_id_dps_como_a_sefin_de_producao_devolve(): void
+    {
+        $r = $this->resposta();
+        $r['idDps'] = 'NFS'.self::CHAVE;
+        $this->assertSame(self::CHAVE, RetornoSefinRestrita::confirmar($r, $this->dps(), self::ID)['chave']);
+
+        $r['idDps'] = 'NFS'.substr_replace(self::CHAVE, '9', -1);
+        $this->expectException(RuntimeException::class);
+        RetornoSefinRestrita::confirmar($r, $this->dps(), self::ID);
+    }
+
+    public function test_rejeita_dps_de_outro_id_no_xml_mesmo_com_id_dps_da_nfse(): void
+    {
+        $r = $this->resposta(str_replace(self::ID, substr_replace(self::ID, '8', -1), $this->inf()));
+        $r['idDps'] = 'NFS'.self::CHAVE;
+        $this->expectException(RuntimeException::class);
+        RetornoSefinRestrita::confirmar($r, $this->dps(), self::ID);
+    }
+
     public function test_rejeita_xml_com_valor_divergente(): void
     {
         $this->expectException(RuntimeException::class);

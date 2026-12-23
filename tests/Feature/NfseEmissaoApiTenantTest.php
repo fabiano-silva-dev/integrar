@@ -127,7 +127,8 @@ class NfseEmissaoApiTenantTest extends TestCase
         $nfse = '<NFSe xmlns="'.GeradorDps::NS.'"><infNFSe Id="NFS'.self::CHAVE.'"><nNFSe>17</nNFSe><cStat>100</cStat><emit><CNPJ>'.self::DOCUMENTO.'</CNPJ></emit>'
             .$dom->saveXML($dom->documentElement).'</infNFSe></NFSe>';
 
-        return ['http' => $http, 'body' => json_encode(['tipoAmbiente' => 1, 'idDps' => $dom->documentElement->firstChild->getAttribute('Id'),
+        // Formato real da SEFIN em produção: idDps traz o Id da NFS-e, não o da DPS.
+        return ['http' => $http, 'body' => json_encode(['tipoAmbiente' => 1, 'idDps' => 'NFS'.self::CHAVE,
             'chaveAcesso' => self::CHAVE, 'nfseXmlGZipB64' => base64_encode(gzencode($nfse))])];
     }
 

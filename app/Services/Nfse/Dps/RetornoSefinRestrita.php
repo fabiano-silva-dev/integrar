@@ -139,9 +139,11 @@ class RetornoSefinRestrita
     public static function confirmar(array $json, string $dpsXml, string $id, ?string $chaveConsultada = null, int $ambiente = 2): array
     {
         $chave = $json['chaveAcesso'] ?? $chaveConsultada;
+        // Em produção a SEFIN devolve em idDps o Id da NFS-e ("NFS" + chave), e não o da DPS enviada.
+        // A DPS é conferida abaixo pelo infDPS/@Id e pelo conteúdo integral dentro do XML autorizado.
         if (! is_string($chave) || ! self::chaveValida($chave)
             || ($chaveConsultada !== null && $chave !== $chaveConsultada)
-            || (isset($json['idDps']) && $json['idDps'] !== $id)
+            || (isset($json['idDps']) && $json['idDps'] !== $id && $json['idDps'] !== 'NFS'.$chave)
             || (isset($json['tipoAmbiente']) && (string) $json['tipoAmbiente'] !== (string) $ambiente)) {
             throw new RuntimeException('Identidade da resposta não confirmada.');
         }
