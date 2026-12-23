@@ -188,7 +188,7 @@ class EmissaoApiNfse
             $xml = $this->gerarAssinado($cert, $fiscal + [
                 'ambiente' => (string) self::AMBIENTE, 'prestador' => $documento, 'municipio_emissor' => $municipio,
                 'serie' => $serie, 'numero' => (string) $numero, 'opSimpNac' => $this->regime($cfg),
-                'emissao' => new DateTimeImmutable(now()->toIso8601String()),
+                'emissao' => self::momentoEmissao((string) ($fiscal['competencia'] ?? '')),
             ]);
             $this->conferirIdentidade($xml, $id, $documento);
             // Uma DPS rejeitada não gerou NFS-e: a nova tentativa usa outro número e substitui o registro local.
@@ -532,6 +532,18 @@ class EmissaoApiNfse
     {
         return Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
             ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+    }
+
+    /**
+     * A SEFIN recusa dhEmi posterior ao seu relógio (E0008), que chegou a ficar segundos atrás do horário oficial.
+     * Recua um minuto, sem passar para antes do dia da competência.
+     */
+    public static function momentoEmissao(string $competencia): DateTimeImmutable
+    {
+        $agora = now()->subMinute();
+        $inicio = $competencia !== '' ? \Illuminate\Support\Carbon::parse($competencia, $agora->getTimezone())->startOfDay() : null;
+
+        return new DateTimeImmutable(($inicio && $agora->lt($inicio) ? $inicio : $agora)->toIso8601String());
     }
 
     /** Descrições das rejeições, sem HTML e limitadas. */

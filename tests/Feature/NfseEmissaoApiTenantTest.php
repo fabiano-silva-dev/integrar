@@ -135,6 +135,8 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->assertSame('1', $xp->evaluate('string(//n:infDPS/n:tpAmb)'));
         // Leiaute 1.01 da API de produção (resources/nfse/xsd/producao), igual às notas autorizadas até 27/11/2026.
         $this->assertSame('1.01', $doc->documentElement->getAttribute('versao'));
+        // dhEmi recuado para tolerar o relógio da SEFIN atrasado (E0008).
+        $this->assertLessThanOrEqual(now()->subSeconds(59)->getTimestamp(), strtotime($xp->evaluate('string(//n:dhEmi)')));
         $this->assertSame(0.0, $xp->evaluate('count(/n:DPS/n:infDPS/n:finNFSe | /n:DPS/n:infDPS/n:indDest)'));
         $this->assertSame('0', $xp->evaluate('string(//n:IBSCBS/n:finNFSe)'));
         $this->assertSame('0', $xp->evaluate('string(//n:IBSCBS/n:indDest)'));
@@ -146,6 +148,15 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->assertSame('113022100', $xp->evaluate('string(//n:cServ/n:cNBS)'));
         $this->assertSame('xDescServ', $xp->query('//n:cServ/n:cNBS')->item(0)->previousSibling->localName);
         $this->assertSame(preg_replace('/-----[A-Z ]+-----|\s+/', '', $this->publico), $xp->evaluate('string(//s:X509Certificate)'));
+    }
+
+    public function test_momento_de_emissao_recua_sem_sair_do_dia_da_competencia(): void
+    {
+        $this->travelTo(new \DateTimeImmutable('2026-12-23 10:00:30', new \DateTimeZone(config('app.timezone'))));
+        $this->assertSame('2026-12-23 09:59:30', EmissaoApiNfse::momentoEmissao('2026-12-23')->format('Y-m-d H:i:s'));
+        $this->travelTo(new \DateTimeImmutable('2026-12-23 00:00:30', new \DateTimeZone(config('app.timezone'))));
+        $this->assertSame('2026-12-23 00:00:00', EmissaoApiNfse::momentoEmissao('2026-12-23')->format('Y-m-d H:i:s'));
+        $this->assertSame('2026-12-22 23:59:30', EmissaoApiNfse::momentoEmissao('2026-12-01')->format('Y-m-d H:i:s'));
     }
 
     public function test_falha_de_comunicacao_bloqueia_reenvio_e_consulta_confirma_emissao(): void
