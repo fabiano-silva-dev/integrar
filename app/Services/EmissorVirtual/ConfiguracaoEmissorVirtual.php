@@ -55,7 +55,8 @@ class ConfiguracaoEmissorVirtual
             ->filter(fn (User $u) => $this->autorizacao->responsavelValido((int) $u->id, $empresa))->values();
     }
 
-    public function salvar(int $empresaId, array $dados, ?int $versaoEsperada): Configuracao
+    /** @param  array{tipo: string, empresa_id?: ?int, versao?: ?int}|null  $origem  definida pelo servidor (modelo, cópia ou IA), nunca pelo formulário */
+    public function salvar(int $empresaId, array $dados, ?int $versaoEsperada, ?array $origem = null): Configuracao
     {
         $empresa = $this->empresa($empresaId);
         $dados['aliases_servicos'] = collect($dados['aliases_servicos'] ?? [])
@@ -108,7 +109,7 @@ class ConfiguracaoEmissorVirtual
             throw ValidationException::withMessages(['responsavel_id' => 'O responsável precisa estar ativo e ter acesso a esta empresa.']);
         }
 
-        return DB::transaction(function () use ($empresa, $validos, $versaoEsperada) {
+        return DB::transaction(function () use ($empresa, $validos, $versaoEsperada, $origem) {
             Empresa::query()->whereKey($empresa->id)->lockForUpdate()->first();
             $config = Configuracao::daEmpresa($empresa)->lockForUpdate()->first();
             if ($config && $versaoEsperada !== null && (int) $config->versao !== $versaoEsperada) {
@@ -121,14 +122,21 @@ class ConfiguracaoEmissorVirtual
             $config->empresa_id = $empresa->id;
             $config->empresa_operadora_id = $empresa->empresa_operadora_id;
             $config->atualizado_por = auth()->id();
+            if ($origem !== null) {
+                $config->origem = array_filter([
+                    'tipo' => (string) $origem['tipo'], 'empresa_id' => $origem['empresa_id'] ?? null, 'versao' => $origem['versao'] ?? null,
+                    'adotado_por' => auth()->id(), 'adotado_em' => now()->toDateTimeString(),
+                ], fn ($v) => $v !== null);
+            }
             if ($config->exists) {
                 $config->versao = (int) $config->versao + 1;
             }
             $config->save();
             $alterados = array_values(array_filter(self::CAMPOS_RELEVANTES, fn ($c) => ($antes[$c] ?? null) != $config->{$c}));
-            $this->eventos->registrar((int) $empresa->empresa_operadora_id, (int) $empresa->id, 'configuracao_salva', [
-                'versao' => $config->versao, 'campos_relevantes' => $alterados,
-            ]);
+            $this->eventos->registrar((int) $empresa->empresa_operadora_id, (int) $empresa->id, 'configuracao_salva', array_filter([
+                'versao' => $config->versao, 'campos_relevantes' => $alterados, 'origem' => $origem['tipo'] ?? null,
+                'origem_empresa_id' => $origem['empresa_id'] ?? null,
+            ], fn ($v) => $v !== null));
 
             return $config->refresh();
         });

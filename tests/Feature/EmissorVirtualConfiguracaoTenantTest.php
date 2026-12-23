@@ -160,4 +160,107 @@ class EmissorVirtualConfiguracaoTenantTest extends TestCase
         $this->assertNull(NumeroWhatsapp::normalizar('123'));
         $this->assertSame('(55) 99111-2222', NumeroWhatsapp::formatar('5555991112222'));
     }
+
+    private function telaConfiguracao(): \Livewire\Features\SupportTesting\Testable
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+
+        return \Livewire\Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class);
+    }
+
+    public function test_assistente_sugere_pelo_cadastro_sem_ia_e_registra_a_origem(): void
+    {
+        $tela = $this->telaConfiguracao()->assertSee('Não configurado')->assertSee('Sugerir apelidos pelo cadastro')
+            ->call('sugerir')->assertSet('sugestao.origem', 'cadastro')->assertSee('Sugestão para revisar');
+        $this->assertNull(Configuracao::query()->where('empresa_id', $this->empresa->id)->first(), 'Sugerir não grava nada.');
+        $tela->call('usarSugestao')->assertSet('sugestao', null);
+        $this->assertContains('consulta', array_column($tela->get('form')['aliases_servicos'], 'alias'));
+        $this->assertContains((string) $this->servico->id, $tela->get('form')['servicos_permitidos']);
+        $tela->set('form.responsavel_id', (string) $this->admin->id)->call('salvar')->assertHasNoErrors()
+            ->assertSee('Pronto para simular');
+        $config = Configuracao::query()->where('empresa_id', $this->empresa->id)->firstOrFail();
+        $this->assertSame('cadastro', $config->origem['tipo']);
+        $this->assertSame($this->admin->id, $config->origem['adotado_por']);
+    }
+
+    public function test_assistente_com_ia_filtra_documentos_e_servicos_de_fora(): void
+    {
+        app(\App\Services\Plataforma\CredenciaisPlataforma::class)->definir(\App\Services\Plataforma\CredenciaisPlataforma::IA_CLAUDE, 'chave-teste-claude', null);
+        $outraEmpresa = Empresa::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'ativo' => true]);
+        app(PreparacaoNfse::class)->salvarConfiguracao($outraEmpresa->id, ['habilitado_preparo' => true]);
+        $estranho = app(PreparacaoNfse::class)->salvarServico($outraEmpresa->id, null, ['codigo' => 'X', 'nome' => 'Outro', 'descricao' => 'Outro', 'codigo_tributacao_nacional' => '040101', 'ativo' => true]);
+        \Illuminate\Support\Facades\Http::fake(['api.anthropic.com/*' => \Illuminate\Support\Facades\Http::response(['content' => [['type' => 'text', 'text' => json_encode([
+            'contexto' => 'Clientes pedem consulta pelo WhatsApp. Exemplo do CPF 529.982.247-25.',
+            'apelidos' => [['apelido' => 'retorno', 'servico_id' => $this->servico->id], ['apelido' => 'pacote 10', 'servico_id' => $this->servico->id],
+                ['apelido' => 'invasor', 'servico_id' => $estranho->id]],
+        ])]], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 50, 'output_tokens' => 30]])]);
+        $tela = $this->telaConfiguracao()->assertSee('Sugerir texto e apelidos')->call('sugerir')->assertSet('sugestao.origem', 'ia');
+        $sugestao = $tela->get('sugestao');
+        $this->assertStringNotContainsString('529', $sugestao['contexto']);
+        $this->assertSame([['alias' => 'retorno', 'servico_id' => $this->servico->id]], $sugestao['aliases']);
+        \Illuminate\Support\Facades\Http::assertSent(fn ($r) => ! str_contains($r->body(), '529.982') && str_contains($r->body(), 'Consulta'));
+        $this->assertSame(1, \App\Models\EmissorVirtual\ConsumoIa::query()->where('modalidade', 'onboarding')->where('empresa_id', $this->empresa->id)->count());
+    }
+
+    public function test_copia_preferencias_com_previa_sem_dados_fiscais_e_respeitando_acesso(): void
+    {
+        $origem = Empresa::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'ativo' => true, 'razao_social' => 'Clínica Matriz']);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarConfiguracao($origem->id, ['habilitado_preparo' => true]);
+        $consultaOrigem = $preparo->salvarServico($origem->id, null, ['codigo' => 'S9', 'nome' => 'Consulta', 'descricao' => 'Consulta', 'codigo_tributacao_nacional' => '040101', 'ativo' => true]);
+        $exame = $preparo->salvarServico($origem->id, null, ['codigo' => 'S8', 'nome' => 'Exame', 'descricao' => 'Exame', 'codigo_tributacao_nacional' => '040102', 'ativo' => true]);
+        $this->config->salvar($origem->id, [
+            'nome_atendimento' => 'Matriz', 'contexto' => 'Somos uma rede de clínicas.', 'servicos_permitidos' => [$consultaOrigem->id, $exame->id],
+            'servico_padrao_id' => $consultaOrigem->id, 'aliases_servicos' => [['alias' => 'sessão', 'servico_id' => $consultaOrigem->id], ['alias' => 'exame de sangue', 'servico_id' => $exame->id]],
+            'complemento_descricao' => 'obrigatorio', 'responsavel_id' => $this->admin->id, 'aceita_audio' => true, 'teto_valor' => '99.00',
+        ], null);
+        $outroEscritorio = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $alheia = Empresa::factory()->create(['empresa_operadora_id' => $outroEscritorio->id, 'ativo' => true]);
+
+        $tela = $this->telaConfiguracao()->call('abrirCopia')->assertSee('Clínica Matriz')->set('copiarDe', (string) $alheia->id)
+            ->assertSet('previaCopia', null)->assertHasErrors('copia')
+            ->set('copiarDe', (string) $origem->id)->assertSee('O que muda no formulário')->assertSee('Somos uma rede de clínicas.');
+        $previa = $tela->get('previaCopia');
+        $this->assertSame([['alias' => 'sessão', 'servico_id' => $this->servico->id, 'servico' => 'Consulta']], $previa['aliases']);
+        $this->assertSame(['exame de sangue'], $previa['sem_correspondencia']);
+        $this->assertNotContains('teto_valor', array_column($previa['campos'], 'campo'));
+        $tela->call('aplicarCopia')->assertSet('modalCopia', false)
+            ->assertSet('form.contexto', 'Somos uma rede de clínicas.')->assertSet('form.complemento_descricao', 'obrigatorio')->assertSet('form.aceita_audio', true)
+            ->assertSet('form.teto_valor', '')->assertSet('form.responsavel_id', '')
+            ->set('form.responsavel_id', (string) $this->admin->id)->call('salvar')->assertHasNoErrors();
+        $config = Configuracao::query()->where('empresa_id', $this->empresa->id)->firstOrFail();
+        $this->assertEquals(['tipo' => 'copia', 'empresa_id' => $origem->id, 'versao' => 1], array_intersect_key($config->origem, array_flip(['tipo', 'empresa_id', 'versao'])));
+        $this->assertNull($config->teto_valor);
+        $this->assertSame(0, \App\Models\EmissorVirtual\Remetente::query()->where('empresa_id', $this->empresa->id)->count());
+
+        $restrito = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'admin', 'ativo' => true, 'modo_acesso_empresas' => 'exceto']);
+        \Illuminate\Support\Facades\DB::table('usuario_empresa_acessos')->insert(['user_id' => $restrito->id, 'empresa_id' => $origem->id]);
+        $this->actingAs($restrito);
+        $this->assertTrue(app(\App\Services\EmissorVirtual\AssistenteConfiguracaoEmissorVirtual::class)->origensParaCopia($this->empresa)->isEmpty(),
+            'Sem acesso à empresa de origem, ela não é oferecida.');
+    }
+
+    public function test_mensagem_de_teste_para_numero_autorizado(): void
+    {
+        $fake = new class implements \App\Services\EmissorVirtual\TransporteWhatsapp {
+            public array $enviadas = [];
+            public function conectar($canal): ?string { return null; }
+            public function configurarWebhook($canal): void {}
+            public function estado($canal): array { return ['estado' => 'open', 'numero' => null]; }
+            public function desconectar($canal): void {}
+            public function enviarTexto($canal, string $numero, string $texto): ?string { $this->enviadas[] = [$numero, $texto]; return 't'; }
+            public function enviarDocumento($canal, string $numero, string $base64, string $nomeArquivo, string $legenda): ?string { return null; }
+            public function baixarMidia($canal, array $dados): ?array { return null; }
+        };
+        $this->app->instance(\App\Services\EmissorVirtual\TransporteWhatsapp::class, $fake);
+        $this->config->salvar($this->empresa->id, $this->dados(), null);
+        $remetente = $this->config->adicionarRemetente($this->empresa->id, '(55) 99111-2222', 'Recepção', $this->admin->id);
+        $this->telaConfiguracao()->call('enviarTeste', $remetente->id)->assertHasErrors('teste');
+        Canal::query()->create(['empresa_operadora_id' => $this->operadora->id, 'nome_instancia' => 'ev-teste-'.$this->operadora->id, 'estado' => 'conectado', 'numero' => '5555999990000']);
+        $this->telaConfiguracao()->call('enviarTeste', $remetente->id)->assertHasNoErrors()->assertSee('Mensagem de teste enviada')
+            ->call('enviarTeste', $remetente->id)->assertHasErrors('teste');
+        $this->assertCount(1, $fake->enviadas);
+        $this->assertSame('5555991112222', $fake->enviadas[0][0]);
+        $this->assertStringContainsString('está autorizado', $fake->enviadas[0][1]);
+    }
 }

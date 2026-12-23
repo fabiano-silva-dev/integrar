@@ -4,6 +4,7 @@ namespace App\Livewire\Nfse;
 
 use App\Models\EmissorVirtual\Remetente;
 use App\Models\Nfse\Servico;
+use App\Services\EmissorVirtual\AssistenteConfiguracaoEmissorVirtual;
 use App\Services\EmissorVirtual\ConfiguracaoEmissorVirtual;
 use App\Services\EmissorVirtual\NumeroWhatsapp;
 use Livewire\Attributes\Locked;
@@ -30,6 +31,22 @@ class EmissorVirtualConfiguracao extends Component
 
     #[Locked]
     public array $simulacao = [];
+
+    /** Sugestão do assistente (IA ou cadastro), exibida para revisão antes de ir ao formulário. */
+    #[Locked]
+    public ?array $sugestao = null;
+
+    #[Locked]
+    public bool $modalCopia = false;
+
+    public string $copiarDe = '';
+
+    #[Locked]
+    public ?array $previaCopia = null;
+
+    /** Origem do que foi adotado no formulário; gravada pelo servidor ao salvar. */
+    #[Locked]
+    public ?array $origemAdotada = null;
 
     public function hydrate(): void
     {
@@ -93,7 +110,112 @@ class EmissorVirtualConfiguracao extends Component
                 $this->form['aliases_servicos'][] = ['alias' => $alias, 'servico_id' => $destino];
             }
         }
+        $this->origemAdotada = ['tipo' => 'modelo'];
         session()->flash('ev_config_mensagem', 'Modelo aplicado. Revise o texto e os apelidos antes de salvar.');
+    }
+
+    public function sugerir(): void
+    {
+        $servico = app(ConfiguracaoEmissorVirtual::class);
+        try {
+            $this->sugestao = app(AssistenteConfiguracaoEmissorVirtual::class)
+                ->sugerir($servico->empresa($this->empresaId), (array) ($this->form['servicos_permitidos'] ?? []));
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->setErrorBag($e->errors());
+        }
+    }
+
+    public function fecharSugestao(): void
+    {
+        $this->sugestao = null;
+    }
+
+    public function usarSugestao(): void
+    {
+        if (! $this->sugestao) {
+            return;
+        }
+        if (! empty($this->sugestao['contexto'])) {
+            $this->form['contexto'] = (string) $this->sugestao['contexto'];
+        }
+        $this->adicionarApelidos((array) $this->sugestao['aliases']);
+        $this->origemAdotada = ['tipo' => $this->sugestao['origem'] === 'ia' ? 'ia' : 'cadastro'];
+        $this->sugestao = null;
+        session()->flash('ev_config_mensagem', 'Sugestão aplicada ao formulário. Revise e salve para valer.');
+    }
+
+    public function abrirCopia(): void
+    {
+        $this->resetValidation();
+        $this->copiarDe = '';
+        $this->previaCopia = null;
+        $this->modalCopia = true;
+    }
+
+    public function fecharCopia(): void
+    {
+        $this->modalCopia = false;
+        $this->previaCopia = null;
+    }
+
+    public function updatedCopiarDe(): void
+    {
+        $this->previaCopia = null;
+        if (! ctype_digit($this->copiarDe)) {
+            return;
+        }
+        $servico = app(ConfiguracaoEmissorVirtual::class);
+        try {
+            $this->previaCopia = app(AssistenteConfiguracaoEmissorVirtual::class)
+                ->previaCopia($servico->empresa($this->empresaId), (int) $this->copiarDe, $this->form);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->setErrorBag($e->errors());
+        }
+    }
+
+    public function aplicarCopia(): void
+    {
+        if (! $this->previaCopia) {
+            return;
+        }
+        foreach ($this->previaCopia['campos'] as $item) {
+            if (array_key_exists($item['campo'], AssistenteConfiguracaoEmissorVirtual::CAMPOS_COPIAVEIS)) {
+                $this->form[$item['campo']] = is_bool($item['novo']) ? $item['novo'] : (string) $item['novo'];
+            }
+        }
+        $this->adicionarApelidos($this->previaCopia['aliases']);
+        $origem = $this->previaCopia['origem'];
+        $this->origemAdotada = ['tipo' => 'copia', 'empresa_id' => (int) $origem['empresa_id'], 'versao' => (int) $origem['versao']];
+        $this->fecharCopia();
+        session()->flash('ev_config_mensagem', 'Preferências de '.$origem['nome'].' aplicadas ao formulário. Revise e salve para valer.');
+    }
+
+    public function enviarTeste(int $remetenteId): void
+    {
+        $servico = app(ConfiguracaoEmissorVirtual::class);
+        try {
+            app(AssistenteConfiguracaoEmissorVirtual::class)->enviarTeste($servico->empresa($this->empresaId), $remetenteId);
+            session()->flash('ev_config_mensagem', 'Mensagem de teste enviada. Confira no celular autorizado.');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->setErrorBag($e->errors());
+        }
+    }
+
+    /** @param list<array{alias: string, servico_id: int}> $aliases */
+    private function adicionarApelidos(array $aliases): void
+    {
+        $existentes = array_map(fn ($a) => mb_strtolower(trim((string) $a['alias'])), $this->form['aliases_servicos'] ?? []);
+        foreach ($aliases as $a) {
+            $alias = mb_strtolower(trim((string) $a['alias']));
+            if ($alias !== '' && ! in_array($alias, $existentes, true)) {
+                $this->form['aliases_servicos'][] = ['alias' => $alias, 'servico_id' => (string) $a['servico_id']];
+                $existentes[] = $alias;
+                // O serviço do apelido precisa estar entre os permitidos.
+                if (! in_array((string) $a['servico_id'], $this->form['servicos_permitidos'] ?? [], true)) {
+                    $this->form['servicos_permitidos'][] = (string) $a['servico_id'];
+                }
+            }
+        }
     }
 
     public function adicionarAlias(): void
@@ -116,12 +238,13 @@ class EmissorVirtualConfiguracao extends Component
         $dados['modelo_segmento'] = ($dados['modelo_segmento'] ?? '') ?: null;
         $dados['teto_valor'] = (string) ($dados['teto_valor'] ?? '') === '' ? null : (string) $dados['teto_valor'];
         try {
-            app(ConfiguracaoEmissorVirtual::class)->salvar($this->empresaId, $dados, $this->versao);
+            app(ConfiguracaoEmissorVirtual::class)->salvar($this->empresaId, $dados, $this->versao, $this->origemAdotada);
         } catch (\Illuminate\Validation\ValidationException $e) {
             $this->setErrorBag(collect($e->errors())->mapWithKeys(fn ($m, $k) => ['form.'.$k => $m]));
 
             return;
         }
+        $this->origemAdotada = null;
         $this->carregar();
         session()->flash('ev_config_mensagem', 'Configuração salva.');
     }
@@ -222,17 +345,45 @@ class EmissorVirtualConfiguracao extends Component
         return $partes ? 'Origem dos dados — '.implode(' · ', $partes) : 'Nenhum dado identificado ainda.';
     }
 
+    /** Como o atendimento vai entender os pedidos com o formulário atual, sem expor instruções internas. */
+    private function previaEntendimento($servicos): array
+    {
+        $nomes = $servicos->keyBy(fn ($s) => (string) $s->id);
+        $permitidos = collect($this->form['servicos_permitidos'] ?? [])->map(fn ($id) => $nomes[(string) $id]->nome ?? null)->filter();
+        $padrao = $nomes[(string) ($this->form['servico_padrao_id'] ?? '')]->nome ?? null;
+        $apelidos = collect($this->form['aliases_servicos'] ?? [])->filter(fn ($a) => trim((string) $a['alias']) !== '' && isset($nomes[(string) $a['servico_id']]))
+            ->map(fn ($a) => '"'.trim($a['alias']).'" → '.$nomes[(string) $a['servico_id']]->nome);
+        $midias = collect(['aceita_audio' => 'áudio', 'aceita_imagem' => 'foto de documento', 'aceita_pdf' => 'PDF'])->filter(fn ($r, $c) => ! empty($this->form[$c]));
+
+        return array_values(array_filter([
+            $permitidos->isNotEmpty() ? 'Serviços aceitos: '.$permitidos->implode(', ').'.' : 'Nenhum serviço permitido ainda.',
+            $padrao ? "Sem serviço citado, usa {$padrao}." : 'Sem serviço citado, pergunta qual é.',
+            $apelidos->isNotEmpty() ? 'Entende: '.$apelidos->take(8)->implode('; ').($apelidos->count() > 8 ? '…' : '').'.' : null,
+            match ($this->form['complemento_descricao'] ?? 'nao') { 'obrigatorio' => 'Pede sempre o complemento da descrição.', 'opcional' => 'Usa o complemento quando o cliente informar.', default => null },
+            ! empty($this->form['permite_cadastro_tomador']) ? 'Cadastra tomador novo pela conversa.' : 'Tomador sem cadastro vira pendência no escritório.',
+            'Lê texto'.($midias->isNotEmpty() ? ', '.$midias->implode(', ') : '').'.',
+            ($this->form['teto_valor'] ?? '') !== '' ? 'Acima de R$ '.number_format((float) $this->form['teto_valor'], 2, ',', '.').' vira pendência.' : null,
+            'Sempre mostra o resumo e só segue com SIM.',
+        ]));
+    }
+
     public function render()
     {
         $servico = app(ConfiguracaoEmissorVirtual::class);
         $empresa = $this->empresaId ? $servico->empresa($this->empresaId) : null;
         $config = $empresa ? $servico->obter($empresa) : null;
+        $assistente = app(AssistenteConfiguracaoEmissorVirtual::class);
+        $servicos = $empresa ? Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'codigo']) : collect();
 
         return view('livewire.nfse.emissor-virtual-configuracao', [
             'empresa' => $empresa,
             'config' => $config,
             'prontidao' => $empresa ? $servico->prontidao($empresa) : [],
-            'servicos' => $empresa ? Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'codigo']) : collect(),
+            'servicos' => $servicos,
+            'etapas' => $empresa ? $assistente->etapas($empresa) : null,
+            'origensCopia' => $empresa && $this->modalCopia ? $assistente->origensParaCopia($empresa) : collect(),
+            'entendimento' => $empresa ? $this->previaEntendimento($servicos) : [],
+            'iaDisponivel' => app(\App\Services\EmissorVirtual\ClienteIaEmissorVirtual::class)->disponivel(),
             'responsaveis' => $empresa ? $servico->responsaveisDisponiveis($empresa) : collect(),
             'remetentes' => $empresa ? Remetente::daEmpresa($empresa)->with('responsavel:id,name')->orderByDesc('ativo')->orderBy('nome')->get() : collect(),
             'modelos' => (array) config('emissor_virtual.modelos'),

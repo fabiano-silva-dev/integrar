@@ -18,7 +18,7 @@ class Configuracao extends RegistroNfse
     ];
 
     protected $casts = [
-        'ativo' => 'boolean', 'servicos_permitidos' => 'array', 'aliases_servicos' => 'array',
+        'ativo' => 'boolean', 'origem' => 'array', 'servicos_permitidos' => 'array', 'aliases_servicos' => 'array',
         'permite_cadastro_tomador' => 'boolean', 'enviar_pdf_whatsapp' => 'boolean', 'enviar_email_tomador' => 'boolean',
         'aceita_audio' => 'boolean', 'aceita_imagem' => 'boolean', 'aceita_pdf' => 'boolean',
         'teto_valor' => 'decimal:2', 'versao' => 'integer', 'simulado_versao' => 'integer', 'ativado_em' => 'datetime',

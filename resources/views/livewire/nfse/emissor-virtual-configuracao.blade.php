@@ -6,7 +6,7 @@
         </div>
         <p class="text-gray-600 mt-2">Emissão de NFS-e pelo WhatsApp para os números autorizados desta empresa.</p>
         @if(session('ev_config_mensagem') && ! $errors->any())<p role="status" class="mt-3 rounded-md bg-green-50 p-3 text-green-800">{{ session('ev_config_mensagem') }}</p>@endif
-        @if($errors->any() && ! $modalRemetente)<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
+        @if($errors->any() && ! $modalRemetente && ! $modalCopia)<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
 
         @if(!$empresa)
             <p class="mt-4">Selecione a empresa prestadora no cabeçalho.</p>
@@ -14,7 +14,30 @@
             <p class="mt-4 bg-gray-50 rounded-md p-3"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}
                 · <span class="{{ $config?->ativo ? 'text-green-700' : 'text-amber-900' }} font-semibold">{{ $config?->ativo ? 'Atendimento ativo' : 'Atendimento desativado' }}</span></p>
 
-            <section class="mt-5 border rounded-lg p-4" aria-labelledby="ev-prontidao">
+            @if($etapas)
+                <nav class="mt-5 border rounded-lg p-4" aria-labelledby="ev-etapas" data-ev-estado="{{ $etapas['estado'] }}">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h2 id="ev-etapas" class="font-bold text-lg">Passo a passo</h2>
+                        <span class="rounded-full px-3 py-1 text-xs font-semibold {{ in_array($etapas['estado'], ['ativo', 'pronto_para_ativar'], true) ? 'bg-green-100 text-green-800' : ($etapas['estado'] === 'suspenso' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-900') }}">{{ $etapas['rotulo'] }}</span>
+                    </div>
+                    <ol class="mt-3 grid grid-cols-1 sm:grid-cols-5 gap-2">
+                        @foreach($etapas['passos'] as $i => $passo)
+                            <li data-ev-passo="{{ $passo['chave'] }}" data-ok="{{ $passo['ok'] ? 'true' : 'false' }}">
+                                <a href="#{{ $passo['ancora'] }}" class="block rounded-md border p-2 text-sm hover:bg-gray-50 {{ $passo['ok'] ? 'border-green-300' : (($etapas['proximo']['chave'] ?? null) === $passo['chave'] ? 'border-indigo-400 ring-1 ring-indigo-300' : 'border-gray-200') }}">
+                                    <span class="block text-xs {{ $passo['ok'] ? 'text-green-700' : 'text-gray-500' }}">{{ $passo['ok'] ? 'Concluído' : 'Passo '.($i + 1) }}</span>
+                                    <span class="font-medium">{{ $passo['rotulo'] }}</span>
+                                </a>
+                            </li>
+                        @endforeach
+                    </ol>
+                    @if($etapas['proximo'])
+                        <p class="mt-3 text-sm text-gray-700"><strong>Próximo passo:</strong> {{ $etapas['proximo']['rotulo'] }}@if(! empty($etapas['proximo']['detalhe'])) — {{ $etapas['proximo']['detalhe'] }}@endif</p>
+                    @endif
+                    <p class="mt-1 text-xs text-gray-500">O progresso fica salvo: você pode sair e continuar depois de onde parou.</p>
+                </nav>
+            @endif
+
+            <section id="ev-prontidao-secao" class="mt-5 border rounded-lg p-4" aria-labelledby="ev-prontidao">
                 <h2 id="ev-prontidao" class="font-bold text-lg">Prontidão</h2>
                 <ol class="mt-2 space-y-2">
                     @foreach($prontidao as $item)
@@ -53,6 +76,14 @@
                                 <button type="button" wire:click="aplicarModelo" class="ie-list-action">Aplicar</button>
                             </div>
                         </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 rounded-md bg-indigo-50 p-3 text-sm">
+                        <span class="text-indigo-900">Para começar mais rápido:</span>
+                        <button type="button" wire:click="sugerir" wire:loading.attr="disabled" wire:target="sugerir" class="ie-list-action">
+                            <span wire:loading.remove wire:target="sugerir">{{ $iaDisponivel ? 'Sugerir texto e apelidos' : 'Sugerir apelidos pelo cadastro' }}</span>
+                            <span wire:loading wire:target="sugerir">Preparando sugestão…</span>
+                        </button>
+                        <button type="button" wire:click="abrirCopia" class="ie-list-action">Copiar de outra empresa</button>
                     </div>
                     <label class="block text-sm">Como a empresa costuma pedir as notas
                         <textarea wire:model="form.contexto" rows="4" maxlength="4000" class="w-full rounded-md border-gray-300" placeholder="Ex.: Somos uma clínica. Quando pedirem consulta, use o serviço Consulta."></textarea>
@@ -150,7 +181,7 @@
                                     <td class="p-3">{{ $formatarNumero($r->numero) }}</td>
                                     <td class="p-3">{{ $r->responsavel?->name }}</td>
                                     <td class="p-3">{{ $r->ativo ? 'Autorizado' : 'Revogado em '.$r->revogado_em?->format('d/m/Y H:i') }}</td>
-                                    <td class="p-3">@if($r->ativo)<button type="button" wire:click="revogarRemetente({{ $r->id }})" wire:confirm="Revogar a autorização deste número? Solicitações abertas dele não serão emitidas." class="ie-list-action ie-list-action-danger">Revogar</button>@endif</td>
+                                    <td class="p-3 whitespace-nowrap">@if($r->ativo)<button type="button" wire:click="enviarTeste({{ $r->id }})" wire:loading.attr="disabled" wire:target="enviarTeste({{ $r->id }})" class="ie-list-action mr-1">Enviar teste</button><button type="button" wire:click="revogarRemetente({{ $r->id }})" wire:confirm="Revogar a autorização deste número? Solicitações abertas dele não serão emitidas." class="ie-list-action ie-list-action-danger">Revogar</button>@endif</td>
                                 </tr>
                             @empty
                                 <tr><td colspan="5" class="p-3 text-gray-600">Nenhum número autorizado.</td></tr>
@@ -167,6 +198,11 @@
                         @if($simulacao)<button type="button" wire:click="novaSimulacao" class="ie-list-action">Nova simulação</button>@endif
                     </div>
                     <p class="text-sm text-gray-600 mt-1">Escreva como o cliente escreveria. Nada é enviado ao WhatsApp nem ao portal.</p>
+                    <div class="mt-3 rounded-md bg-gray-50 p-3 text-sm" data-ev-entendimento>
+                        <p class="font-semibold">Como o atendimento vai entender (formulário atual)</p>
+                        <ul class="mt-1 list-disc pl-5 text-gray-700">@foreach($entendimento as $linha)<li>{{ $linha }}</li>@endforeach</ul>
+                        <p class="mt-1 text-xs text-gray-500">A simulação usa a configuração salva; salve antes de testar mudanças.</p>
+                    </div>
                     <div class="mt-3 space-y-2" aria-live="polite">
                         @foreach($simulacao as $i => $linha)
                             <div wire:key="ev-sim-{{ $i }}" class="rounded-lg p-3 text-sm whitespace-pre-line {{ $linha['de'] === 'cliente' ? 'bg-green-50 ml-8' : ($linha['de'] === 'dados' ? 'bg-gray-50 text-gray-600' : 'bg-blue-50 mr-8') }}">{{ $linha['texto'] }}</div>
@@ -178,6 +214,67 @@
                     </form>
                     @error('mensagemSimulada')<p class="text-sm text-red-700 mt-1">{{ $message }}</p>@enderror
                 </section>
+            @endif
+
+            @if($sugestao)
+                <x-nfse.modal-edicao titulo="Sugestão para revisar" identificador="ev-modal-sugestao" fechar="fecharSugestao" largura="max-w-2xl">
+                    <p class="text-sm text-gray-600">{{ $sugestao['origem'] === 'ia' ? 'Gerada por IA a partir dos serviços e das descrições usadas nas notas da empresa, sem dados de clientes.' : 'Gerada a partir dos nomes dos serviços cadastrados.' }} Nada é salvo até você revisar o formulário e clicar em Salvar configuração.</p>
+                    @if($sugestao['contexto'])
+                        <div><p class="text-sm font-semibold">Texto sugerido</p><p class="mt-1 whitespace-pre-line rounded-md bg-gray-50 p-3 text-sm">{{ $sugestao['contexto'] }}</p></div>
+                    @endif
+                    <div>
+                        <p class="text-sm font-semibold">Apelidos sugeridos</p>
+                        @php($nomesServicos = $servicos->pluck('nome', 'id'))
+                        @forelse($sugestao['aliases'] as $a)
+                            <p class="text-sm">"{{ $a['alias'] }}" → {{ $nomesServicos[$a['servico_id']] ?? '' }}</p>
+                        @empty
+                            <p class="text-sm text-gray-600">Nenhum apelido novo.</p>
+                        @endforelse
+                    </div>
+                    <x-slot:rodape>
+                        <button type="button" wire:click="fecharSugestao" class="ie-list-action">Descartar</button>
+                        <button type="button" wire:click="usarSugestao" class="ie-list-action ie-list-action-primary">Usar no formulário</button>
+                    </x-slot:rodape>
+                </x-nfse.modal-edicao>
+            @endif
+
+            @if($modalCopia)
+                <x-nfse.modal-edicao titulo="Copiar preferências de outra empresa" identificador="ev-modal-copia" fechar="fecharCopia" largura="max-w-2xl">
+                    @if($errors->has('copia'))<div role="alert" class="border border-red-300 rounded-md bg-red-50 p-3 text-sm text-red-700">{{ $errors->first('copia') }}</div>@endif
+                    <p class="text-sm text-gray-600">Copia só preferências de linguagem e de atendimento. Não copia números autorizados, responsável, serviços permitidos, descrição fiscal, teto nem limites.</p>
+                    <label class="block text-sm">Empresa de origem
+                        <select wire:model.live="copiarDe" class="mt-1 w-full rounded-md border-gray-300">
+                            <option value="">Selecione</option>
+                            @foreach($origensCopia as $o)<option value="{{ $o->empresa_id }}">{{ $o->empresa->razao_social ?: $o->empresa->nome }}{{ $o->ativo ? ' · ativa' : '' }}</option>@endforeach
+                        </select>
+                    </label>
+                    @if($origensCopia->isEmpty())<p class="text-sm text-gray-600">Nenhuma outra empresa configurada a que você tenha acesso.</p>@endif
+                    @if($previaCopia)
+                        <div data-ev-previa-copia>
+                            <p class="text-sm font-semibold">O que muda no formulário</p>
+                            @forelse($previaCopia['campos'] as $c)
+                                <div class="mt-1 text-sm"><span class="font-medium">{{ $c['rotulo'] }}:</span>
+                                    @if(is_bool($c['novo'])) {{ $c['atual'] ? 'sim' : 'não' }} → {{ $c['novo'] ? 'sim' : 'não' }}
+                                    @else <span class="block whitespace-pre-line rounded bg-gray-50 p-2 text-gray-700">{{ \Illuminate\Support\Str::limit((string) $c['novo'], 400) }}</span>
+                                    @endif
+                                </div>
+                            @empty
+                                <p class="text-sm text-gray-600">As preferências já são iguais.</p>
+                            @endforelse
+                            @if($previaCopia['aliases'])
+                                <p class="mt-2 text-sm font-semibold">Apelidos (ligados aos serviços desta empresa)</p>
+                                @foreach($previaCopia['aliases'] as $a)<p class="text-sm">"{{ $a['alias'] }}" → {{ $a['servico'] }}</p>@endforeach
+                            @endif
+                            @if($previaCopia['sem_correspondencia'])
+                                <p class="mt-2 text-sm text-amber-900">Sem serviço correspondente nesta empresa (não serão copiados): {{ implode(', ', $previaCopia['sem_correspondencia']) }}.</p>
+                            @endif
+                        </div>
+                    @endif
+                    <x-slot:rodape>
+                        <button type="button" wire:click="fecharCopia" class="ie-list-action">Cancelar</button>
+                        <button type="button" wire:click="aplicarCopia" @disabled(! $previaCopia) class="ie-list-action ie-list-action-primary">Usar no formulário</button>
+                    </x-slot:rodape>
+                </x-nfse.modal-edicao>
             @endif
 
             @if($modalRemetente)

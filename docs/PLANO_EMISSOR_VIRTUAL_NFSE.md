@@ -3,7 +3,7 @@
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch principal:** `master`  
-**Versão documental:** 0.9 | 23/12/2026  
+**Versão documental:** 0.10 | 23/12/2026  
 **Situação:** núcleo, indicadores e revisão de segurança implementados na master (commits 803e7e6, 773f1ba, fbcce6b, 5b3e5a8, ed0404f, 90cb2ef, 001ba53 e o da liberação por escritório). Nada se configura pelo `.env`: em **Administração › Configurações da plataforma** o superadministrador libera cada escritório (desligado, somente rascunhos ou emissão real), define o limite diário de IA do escritório, cadastra as chaves de IA e gerencia o segredo e o endereço do webhook. Todo escritório começa desligado. Sem homologação com WhatsApp real nem com o portal. Decisões D-01 a D-22 fechadas em 21/12/2026 (seção 7). Roteiro de testes na seção 10.
 
 ## 1. Objetivo e escopo
@@ -48,7 +48,7 @@ Para cada etapa registrar: responsável, data da atualização, estado, arquivos
 | ID | Etapa | Estado atual | Dependências |
 |---|---|---|---|
 | EV-01 | Inventário técnico | Implementado (ambiente real de WhatsApp pendente) | — |
-| EV-02 | Configuração, contexto e onboarding por empresa | Implementado, sem homologação (onboarding assistido além dos modelos pendente) | EV-01 |
+| EV-02 | Configuração, contexto e onboarding por empresa | Implementado, sem homologação: passo a passo com estado por evidência, sugestão de texto e apelidos por IA (ou pelo cadastro), cópia de preferências de outra empresa com prévia, prévia do entendimento e mensagem de teste ao número autorizado | EV-01 |
 | EV-03 | Identificação e autorização | Implementado, sem homologação | EV-01, EV-02 |
 | EV-04 | Gerenciamento de conversas | Implementado, sem homologação | EV-03 |
 | EV-05 | Interpretação multimodal (texto, áudio, imagem e PDF) | Implementado; mídias só com chave de IA e opção da empresa, sem homologação | EV-04 |
@@ -610,6 +610,7 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 | 21/12/2026 | I1–I4 | Implementação do núcleo, desligada por padrão: configuração por empresa, remetentes, canal por escritório, webhook próprio, conversa com resumo e confirmação expressa, IA com limite diário, simulação, emissão em fila (rascunho na Central com a emissão real desligada), entrega do PDF por WhatsApp/e-mail, reenvio, painel e retenção | Commits 803e7e6, 773f1ba, fbcce6b, 5b3e5a8; suíte local 791 testes aprovados (6489 asserções); 29 testes do Emissor Virtual | Testes manuais (seção 10); definir a empresa piloto (D-11); homologar emissão real |
 | 22/12/2026 | Chaves, EV-10, EV-11 | Chaves de IA e segredo do webhook saem do `.env` para as configurações da plataforma (troca, teste, revogação, novo segredo com tolerância ou invalidação imediata); indicadores no painel; revisão de segurança: SIM só vale após o resumo entregue e em ordem de chegada, confirmação apenas expressa, número de JID sem DDI presumido, token de webhook próprio por número e limite por número, reenvio bloqueado para número revogado, e-mail da IA ancorado no texto, lista de empresas fora do detalhe, permissões checadas a cada ação, busca pelos 4 últimos dígitos e CPF mascarado na conversa, mídia sem tamanho recusada, tomador alterado vira pendência | ed0404f, 90cb2ef e commit da revisão; suíte local 798 testes aprovados (6569 asserções); 37 testes do Emissor Virtual e da plataforma | Testes manuais (seção 10); piloto (D-11) |
 | 23/12/2026 | Liberação por escritório | Módulo, emissão real, limite de IA do escritório e endereço do webhook saem do `.env` para a tela da plataforma, por escritório; nenhuma variável `EMISSOR_VIRTUAL_*` resta | Commit da liberação; 40 testes do Emissor Virtual e da plataforma | Testes manuais (seção 10); piloto (D-11) |
+| 23/12/2026 | EV-02 assistido | Passo a passo com estados (não configurado, em configuração, pronto para simular, pendências, pronto para ativar, ativo, suspenso), sugestão por IA com dados minimizados (serviços e descrições sem números) e validação dos apelidos, cópia de preferências não fiscais com remapeamento de apelidos e registro da origem (tipo, empresa, versão, quem adotou), prévia do entendimento e mensagem de teste com limite de 1 por minuto | Commit do assistente; 13 testes da configuração | Testes manuais (seção 10); piloto (D-11) |
 
 ### Modelo de atualização por etapa
 
@@ -636,7 +637,8 @@ Testes manuais no ambiente de desenvolvimento, sem emissão real:
 
 8. Conferir a segurança: responder `ok` ao resumo pede o `SIM`; um `SIM` enviado antes de o resumo chegar não confirma; depois de revogar o número no cadastro, `reenvia a última nota` e o botão de reenvio do painel não enviam o PDF; em **Configurações da plataforma**, **Gerar novo segredo** continua recebendo mensagens e **Revogar** uma chave de IA faz a leitura por IA parar.
 9. Em **Emissor Virtual**, usar **Ver indicadores** e conferir os números com a lista (mesmos filtros de empresa, período e solicitante).
+10. Na configuração da empresa: acompanhar o **Passo a passo** (o estado muda conforme as evidências); usar **Sugerir texto e apelidos** (com chave de IA) ou **Sugerir apelidos pelo cadastro** e conferir que nada é salvo até **Salvar configuração**; em **Copiar de outra empresa**, conferir a prévia (só preferências de linguagem e atendimento, apelidos ligados aos serviços desta empresa) e que teto, responsável, serviços e números não vêm junto; em **Números autorizados**, usar **Enviar teste** e conferir a mensagem no celular.
 
-Pendências: onboarding assistido além dos modelos (passos 2–5 da seção 3.3 já cobertos pela tela de configuração; falta o rascunho de contexto por IA e a cópia de configuração entre empresas), tabela de preços de IA e tempo de referência manual (custo e economia de trabalho, no piloto), homologação de áudio/imagem/PDF e piloto (EV-12, D-11).
+Pendências: tabela de preços de IA e tempo de referência manual (custo e economia de trabalho, no piloto), homologação de áudio/imagem/PDF e piloto (EV-12, D-11). Salvar rascunho parcial sem serviços e responsável segue fora do MVP: o progresso é retomado pelo estado calculado.
 
 Este documento não autoriza alterações de produção. Commit e push seguem a autorização explícita dada na conversa.
