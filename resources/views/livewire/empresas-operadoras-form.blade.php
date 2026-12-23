@@ -186,7 +186,7 @@
                                         class="{{ $empresa->ativo ? 'text-amber-700' : 'text-green-700' }} hover:underline font-semibold">
                                         {{ $empresa->ativo ? 'Desativar' : 'Ativar' }}
                                     </button>
-                                    <button wire:click="excluirEmpresa({{ $empresa->id }})" class="text-red-600 hover:underline font-semibold ie-list-action ie-list-action-danger" onclick="return confirm('Tem certeza que deseja excluir?')">Excluir</button>
+                                    <button wire:click="excluirEmpresa({{ $empresa->id }})" class="text-red-600 hover:underline font-semibold ie-list-action ie-list-action-danger" wire:confirm="Tem certeza que deseja excluir?">Excluir</button>
                                 </td>
                             </tr>
                         @empty

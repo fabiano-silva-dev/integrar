@@ -18,6 +18,8 @@
     <body class="font-sans antialiased">
         @include('layouts.shell')
 
+        <x-confirmacao-acao />
+
         @livewireScripts
     </body>
 </html>

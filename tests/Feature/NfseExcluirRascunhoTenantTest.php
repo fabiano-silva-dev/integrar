@@ -68,15 +68,16 @@ class NfseExcluirRascunhoTenantTest extends TestCase
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->set('competencia', '2026-12')
-            ->assertSeeHtml('wire:click="emitirRascunhoListagem('.$this->nota->id.', '.$this->nota->versao.')"')
+            ->assertSeeHtml('wire:click="abrirEmissaoRascunho('.$this->nota->id.')"')
             ->assertSeeHtml('wire:click="excluirRascunhoListagem('.$this->nota->id.', '.$this->nota->versao.')"')
-            ->assertDontSee('Possível duplicidade');
+            ->assertSee('sairá da listagem. O histórico fica preservado e nenhuma NFS-e é cancelada.')
+            ->assertDontSeeHtml('onclick="return confirm');
         $tela->call('excluirRascunhoListagem', $this->nota->id, $this->nota->versao)->assertHasNoErrors()
-            ->assertDontSeeHtml('emitirRascunhoListagem('.$this->nota->id);
+            ->assertDontSeeHtml('abrirEmissaoRascunho('.$this->nota->id);
         $this->assertSoftDeleted('nfse_notas', ['id' => $this->nota->id]);
     }
 
-    public function test_emitir_na_listagem_monta_lote_da_nota_e_inicia_a_emissao(): void
+    public function test_modal_confirma_emissao_monta_lote_e_acompanha_processamento(): void
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $iniciado = null;
@@ -85,38 +86,62 @@ class NfseExcluirRascunhoTenantTest extends TestCase
                 $iniciado = [$empresaId, $loteId];
             });
         });
-        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')
-            ->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao)->assertHasNoErrors();
+        $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')
+            ->call('abrirEmissaoRascunho', $this->nota->id)
+            ->assertSee('Emitir NFS-e')->assertSee('Tomador')->assertSee('R$ 10,00')->assertDontSee('Atenção:')
+            ->assertSee('Depois de autorizada, a NFS-e não pode ser editada');
+        $this->assertSame('rascunho', $this->nota->fresh()->status);
+
+        $tela->call('confirmarEmissaoRascunho')->assertHasNoErrors()
+            ->assertSet('emissaoRascunhoEnviada', true)->assertSee('Emitindo NFS-e')->assertSee('Na fila de transmissão')
+            ->assertSeeHtml('wire:poll.2s');
         $nota = $this->nota->fresh();
         $this->assertSame('em_lote', $nota->status);
         $this->assertSame([$this->empresa->id, $nota->lote_id], $iniciado);
         $lote = \App\Models\Nfse\Lote::findOrFail($nota->lote_id);
         $this->assertSame(1, (int) $lote->quantidade);
         $this->assertNull($lote->justificativa_alertas);
+
+        $lote->update(['status' => 'com_pendencias', 'emissao' => ['itens' => [$nota->id => ['status' => 'erro', 'mensagem' => 'Endereço do tomador incompleto: CEP.']]]]);
+        $tela->call('$refresh')->assertSee('Emissão não concluída')->assertSee('Endereço do tomador incompleto: CEP.')
+            ->assertSee('Corrigir pendência')->assertDontSeeHtml('wire:poll.2s');
+
+        $nota->forceFill(['status' => 'emitida', 'portal' => ['estado' => 'emitida', 'numero_nfse' => '123', 'chave' => str_repeat('A', 50)]])->saveQuietly();
+        $tela->call('$refresh')->assertSee('NFS-e autorizada · nº 123')->assertSee('Baixar PDF')
+            ->call('fecharEmissaoRascunho')->assertSet('emissaoRascunhoId', null)->assertDontSee('NFS-e autorizada');
     }
 
-    public function test_emitir_com_possivel_duplicidade_avisa_na_confirmacao_e_registra_o_aviso(): void
+    public function test_modal_avisa_possivel_duplicidade_e_registra_o_aviso(): void
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);
         app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), $this->dados);
         $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, fn ($mock) => $mock->shouldReceive('iniciar')->once());
-        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->set('competencia', '2026-12')
-            ->assertSee('Atenção: Possível duplicidade na competência.')
-            ->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao)->assertHasNoErrors();
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('abrirEmissaoRascunho', $this->nota->id)
+            ->assertSee('Possível duplicidade na competência')
+            ->call('confirmarEmissaoRascunho')->assertHasNoErrors();
         $lote = \App\Models\Nfse\Lote::findOrFail($this->nota->fresh()->lote_id);
         $this->assertStringContainsString('Possível duplicidade', $lote->justificativa_alertas);
     }
 
-    public function test_emitir_na_listagem_recusa_versao_antiga_e_nota_ja_emitida(): void
+    public function test_modal_nao_emite_nota_alterada_depois_de_aberto_nem_nota_emitida(): void
     {
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, fn ($mock) => $mock->shouldNotReceive('iniciar'));
-        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')
-            ->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao + 1)->assertHasErrors();
+        $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('abrirEmissaoRascunho', $this->nota->id);
+        app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, $this->nota->intencao, ['valor' => '20.00'] + $this->dados, $this->nota->id, $this->nota->versao);
+        $tela->call('confirmarEmissaoRascunho')->assertHasErrors()->assertSet('emissaoRascunhoEnviada', false);
         $this->assertSame('rascunho', $this->nota->fresh()->status);
+
         $this->nota->forceFill(['status' => 'emitida'])->saveQuietly();
         $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
-        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao);
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('abrirEmissaoRascunho', $this->nota->id);
+    }
+
+    public function test_navegador_nao_altera_a_nota_do_modal(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->expectException(\Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException::class);
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->set('emissaoRascunhoId', $this->nota->id);
     }
 
     public function test_bloqueia_emitidas_processamento_incerteza_e_qualquer_comando_de_emissao(): void

@@ -15,3 +15,13 @@ alwaysApply: true
 - Exibir carregamento, erros de validação e confirmação de gravação; manter foco acessível e comportamento responsivo.
 - Aplicar a regra em todos os módulos, novas telas e telas existentes afetadas pela manutenção, sem ampliar o escopo para módulos não relacionados.
 - Critério de aceitação: verificar inclusão, edição e detalhes em listagens, inclusive no mobile; nenhum formulário completo ou painel de detalhes pode aparecer abaixo da listagem.
+
+## Confirmações e processos (obrigatório)
+
+- É proibido usar `confirm()`, `alert()` ou `prompt()` do navegador, inclusive em `onclick` e em expressões Alpine. Toda confirmação usa o modal do próprio sistema.
+- Confirmação simples: usar `wire:confirm="..."`. O modal `<x-confirmacao-acao>` (`resources/js/confirmacao.js`) substitui o confirm do navegador e mostra o processamento até a resposta do servidor. Atributos opcionais no botão: `data-confirm-titulo`, `data-confirm-rotulo` e `data-confirm-perigo`. Fora do Livewire: `await window.confirmarAcao({ titulo, mensagem, rotulo })`.
+- A mensagem deve dizer em linguagem simples o que vai acontecer, com os dados que identificam o registro (por exemplo tomador e valor), e o que não vai acontecer quando houver risco de confusão (por exemplo "nenhuma NFS-e é cancelada"). Nada de "Tem certeza?" sem contexto.
+- O botão de confirmação leva o nome da ação ("Emitir NFS-e", "Excluir rascunho"), não "OK". Ações destrutivas usam o estilo de perigo.
+- Processos que levam tempo ou dependem de serviço externo (emissão, transmissão, cancelamento, importação) usam um modal próprio, que mostra um resumo antes da confirmação e, depois de confirmado, acompanha o andamento por etapas até o resultado final: sucesso (com os próximos passos, como baixar PDF/XML), pendência (com o motivo e o caminho para corrigir) ou resultado incerto (com orientação para não repetir a ação). Exemplo: `resources/views/livewire/nfse/partials/modal-emissao-rascunho.blade.php`.
+- O fluxo deve ser direto: não exigir telas ou passos intermediários que o sistema consegue fazer sozinho com segurança. Quando o processo continuar em segundo plano, informar que o modal pode ser fechado e onde acompanhar o resultado.
+- Critério de aceitação: nenhuma janela nativa do navegador aparece; cada confirmação mostra o que será feito, o processamento fica visível e o resultado final é comunicado ao usuário.

@@ -1,5 +1,6 @@
 import './bootstrap';
 import './nfse-moeda';
+import './confirmacao';
 
 // Apenas para componentes que realmente precisam de Vue (como ExportadorContabil)
 import { createApp } from 'vue';

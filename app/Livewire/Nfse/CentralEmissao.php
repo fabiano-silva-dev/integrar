@@ -41,6 +41,16 @@ class CentralEmissao extends Component
     #[Locked]
     public ?int $cancelamentoNotaId = null;
 
+    /** Modal de emissão do rascunho avulso: confirmação e acompanhamento até o resultado. */
+    #[Locked]
+    public ?int $emissaoRascunhoId = null;
+
+    #[Locked]
+    public ?int $emissaoRascunhoVersao = null;
+
+    #[Locked]
+    public bool $emissaoRascunhoEnviada = false;
+
     public string $cancelamentoMotivo = '1';
 
     public string $cancelamentoJustificativa = '';
@@ -478,14 +488,33 @@ class CentralEmissao extends Component
         session()->flash('nfse_mensagem', 'Solicitação registrada. Confira o andamento e as pendências nesta tela.');
     }
 
-    /** Emite um rascunho avulso direto da listagem: monta um lote só com ele e inicia a emissão. */
-    public function emitirRascunhoListagem(int $id, int $versao): void
+    private function rascunhoAvulsoParaEmitir(Empresa $empresa, int $id): Nota
+    {
+        abort_unless(Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists(), 422);
+
+        return Nota::daEmpresa($empresa)->whereNull('importacao_id')->whereNull('recorrencia_id')
+            ->whereNull('lote_id')->where('status', 'rascunho')->findOrFail($id);
+    }
+
+    public function abrirEmissaoRascunho(int $id): void
     {
         abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $nota = $this->rascunhoAvulsoParaEmitir($this->empresa(), $id);
+        abort_unless($nota->podeExcluirRascunho(), 422);
+        $this->resetErrorBag();
+        $this->emissaoRascunhoId = $nota->id;
+        $this->emissaoRascunhoVersao = (int) $nota->versao;
+        $this->emissaoRascunhoEnviada = false;
+    }
+
+    /** Monta um lote só com o rascunho e inicia a emissão; o modal passa a acompanhar o resultado. */
+    public function confirmarEmissaoRascunho(): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && $this->emissaoRascunhoId !== null
+            && ! $this->emissaoRascunhoEnviada && app(PreparacaoNfse::class)->podeEmitir(), 403);
         $empresa = $this->empresa();
-        abort_unless(Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists(), 422);
-        $nota = Nota::daEmpresa($empresa)->whereNull('importacao_id')->whereNull('recorrencia_id')
-            ->whereNull('lote_id')->where('status', 'rascunho')->findOrFail($id);
+        $nota = $this->rascunhoAvulsoParaEmitir($empresa, $this->emissaoRascunhoId);
+        $versao = (int) $this->emissaoRascunhoVersao;
         $conferencia = app(\App\Services\Nfse\ConferenciaNfse::class);
         $alertas = $conferencia->alertas($empresa, $nota);
         $justificativa = $alertas === [] ? '' : 'Emissão individual confirmada na listagem após o aviso: '.implode('; ', $alertas).'.';
@@ -493,9 +522,16 @@ class CentralEmissao extends Component
             $lote = $conferencia->prepararLote($empresa->id, $nota->competencia->format('Y-m'), [$nota->id => $versao], $justificativa);
             app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($empresa->id, $lote->id);
         });
+        $this->emissaoRascunhoEnviada = true;
         $this->limparSelecaoNotas();
         $this->notaConsultaId = null;
-        session()->flash('nfse_mensagem', 'Emissão da nota #'.$nota->id.' solicitada. Acompanhe a situação nesta listagem.');
+    }
+
+    public function fecharEmissaoRascunho(): void
+    {
+        $this->resetErrorBag();
+        $this->emissaoRascunhoId = $this->emissaoRascunhoVersao = null;
+        $this->emissaoRascunhoEnviada = false;
     }
 
     public function excluirRascunhoListagem(int $id, int $versao): void
