@@ -43,7 +43,7 @@ class TransporteEvolution implements TransporteWhatsapp
     {
         $webhook = [
             'enabled' => true,
-            'url' => (string) config('emissor_virtual.webhook_url'),
+            'url' => app(CredenciaisPlataforma::class)->urlWebhook(),
             'byEvents' => false,
             'base64' => false,
             'events' => ['MESSAGES_UPSERT', 'CONNECTION_UPDATE', 'QRCODE_UPDATED'],

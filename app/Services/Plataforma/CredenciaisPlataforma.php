@@ -23,6 +23,8 @@ class CredenciaisPlataforma
 
     public const WEBHOOK_ANTERIOR = 'emissor_virtual.webhook_secret_anterior';
 
+    public const WEBHOOK_URL = 'emissor_virtual.webhook_url';
+
     /** Após gerar um novo segredo, o anterior ainda vale por alguns minutos enquanto o WhatsApp é reconfigurado. */
     public const TOLERANCIA_SEGREDO_ANTERIOR_MINUTOS = 15;
 
@@ -66,6 +68,29 @@ class CredenciaisPlataforma
         $this->garantirConhecida($chave);
         ConfiguracaoPlataforma::query()->updateOrCreate(['chave' => $chave], ['valor' => null, 'atualizado_por' => $usuarioId]);
         Log::info('Configuração da plataforma revogada.', ['chave' => $chave, 'usuario_id' => $usuarioId]);
+    }
+
+    /** Endereço que a Evolution chama; por padrão, o deste servidor. Muda só se a Evolution precisar de outro caminho (proxy, rede interna). */
+    public function urlWebhook(): string
+    {
+        $definida = $this->valor(self::WEBHOOK_URL);
+
+        return $definida !== '' ? $definida : self::urlWebhookPadrao();
+    }
+
+    public static function urlWebhookPadrao(): string
+    {
+        return route('webhooks.emissor-virtual');
+    }
+
+    public function definirUrlWebhook(?string $url, ?int $usuarioId): void
+    {
+        $url = trim((string) $url);
+        if ($url !== '' && (! filter_var($url, FILTER_VALIDATE_URL) || ! preg_match('#^https?://#i', $url))) {
+            throw new \InvalidArgumentException('Informe um endereço começando com http:// ou https://.');
+        }
+        ConfiguracaoPlataforma::query()->updateOrCreate(['chave' => self::WEBHOOK_URL], ['valor' => $url !== '' ? $url : null, 'atualizado_por' => $usuarioId]);
+        Log::info('Endereço do webhook do Emissor Virtual alterado.', ['usuario_id' => $usuarioId]);
     }
 
     /** Segredo que o WhatsApp envia no cabeçalho do webhook; criado automaticamente na primeira conexão. */

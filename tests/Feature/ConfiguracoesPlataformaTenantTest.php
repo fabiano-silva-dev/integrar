@@ -7,6 +7,7 @@ use App\Models\ConfiguracaoPlataforma;
 use App\Models\EmissorVirtual\Canal;
 use App\Models\EmpresasOperadora;
 use App\Models\User;
+use App\Services\EmissorVirtual\LiberacaoEmissorVirtual;
 use App\Services\EmissorVirtual\TransporteWhatsapp;
 use App\Services\Plataforma\CredenciaisPlataforma;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -24,7 +25,6 @@ class ConfiguracoesPlataformaTenantTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['emissor_virtual.habilitado' => true]);
         ConfiguracaoPlataforma::query()->delete();
         $this->superAdmin = User::factory()->create(['empresa_operadora_id' => null, 'role' => 'super_admin', 'ativo' => true]);
         $this->whatsapp = new class implements TransporteWhatsapp {
@@ -95,6 +95,7 @@ class ConfiguracoesPlataformaTenantTest extends TestCase
         $this->assertSame($primeiro, $credenciais->segredoWebhook());
 
         $operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        LiberacaoEmissorVirtual::definir($operadora->id, 'rascunho', null, null);
         $canal = Canal::withoutGlobalScopes()->create(['empresa_operadora_id' => $operadora->id, 'escopo' => 'operadora', 'nome_instancia' => 'ev-teste', 'estado' => 'conectado']);
 
         $this->actingAs($this->superAdmin);
@@ -121,5 +122,62 @@ class ConfiguracoesPlataformaTenantTest extends TestCase
 
         $this->whatsapp->falhar = true;
         Livewire::test(ConfiguracoesPlataforma::class)->call('gerarNovoSegredo')->assertSee('não foram reconfigurados');
+    }
+
+    public function test_superadmin_libera_escritorio_sem_env_e_escolhe_emissao_real(): void
+    {
+        $operadora = EmpresasOperadora::factory()->create(['ativo' => true, 'razao_social' => 'Contabilidade Cliente Novo Ltda', 'nome_fantasia' => 'Contabilidade Cliente Novo']);
+        $this->assertFalse(LiberacaoEmissorVirtual::habilitado($operadora->id), 'Escritório novo começa desligado.');
+        config(['emissor_virtual.habilitado' => true, 'emissor_virtual.emissao_real' => true]);
+        $this->assertFalse(LiberacaoEmissorVirtual::habilitado($operadora->id), 'Variáveis de servidor não ligam o módulo.');
+
+        $this->actingAs($this->superAdmin);
+        Livewire::test(ConfiguracoesPlataforma::class)->assertSee('Contabilidade Cliente Novo')
+            ->call('abrirEscritorio', $operadora->id)->assertSet('modoEscritorio', 'desligado')
+            ->set('modoEscritorio', 'emissao_real')->assertSee('passam a emitir notas reais')
+            ->set('limiteIaEscritorio', '50')->call('salvarEscritorio')
+            ->assertSet('escritorioId', null)->assertSee('Emissão real no portal');
+        $this->assertTrue(LiberacaoEmissorVirtual::emissaoReal($operadora->id));
+        $this->assertSame(50, LiberacaoEmissorVirtual::limiteIaDiario($operadora->id));
+
+        Livewire::test(ConfiguracoesPlataforma::class)->call('abrirEscritorio', $operadora->id)
+            ->set('modoEscritorio', 'qualquer')->call('salvarEscritorio')->assertHasErrors('modoEscritorio')
+            ->set('modoEscritorio', 'rascunho')->set('limiteIaEscritorio', '')->call('salvarEscritorio')->assertHasNoErrors();
+        $this->assertTrue(LiberacaoEmissorVirtual::habilitado($operadora->id));
+        $this->assertFalse(LiberacaoEmissorVirtual::emissaoReal($operadora->id));
+        $this->assertSame(LiberacaoEmissorVirtual::LIMITE_IA_PADRAO, LiberacaoEmissorVirtual::limiteIaDiario($operadora->id));
+
+        $outra = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->assertFalse(LiberacaoEmissorVirtual::habilitado($outra->id), 'A liberação é de cada escritório.');
+        $admin = User::factory()->create(['empresa_operadora_id' => $outra->id, 'role' => 'admin', 'ativo' => true]);
+        Livewire::actingAs($admin)->test(ConfiguracoesPlataforma::class)->assertForbidden();
+    }
+
+    public function test_endereco_de_recebimento_e_definido_na_tela_e_reaplicado(): void
+    {
+        $credenciais = app(CredenciaisPlataforma::class);
+        $this->assertSame(route('webhooks.emissor-virtual'), $credenciais->urlWebhook());
+        $operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $canal = Canal::withoutGlobalScopes()->create(['empresa_operadora_id' => $operadora->id, 'escopo' => 'operadora', 'nome_instancia' => 'ev-url', 'estado' => 'conectado']);
+        $this->actingAs($this->superAdmin);
+        Livewire::test(ConfiguracoesPlataforma::class)->call('abrirUrl')
+            ->set('urlWebhook', 'ftp://errado')->call('salvarUrl')->assertHasErrors('urlWebhook')
+            ->set('urlWebhook', 'http://app:8000/webhooks/emissor-virtual')->call('salvarUrl')->assertHasNoErrors()
+            ->assertSee('aplicado a 1 número');
+        $this->assertSame('http://app:8000/webhooks/emissor-virtual', $credenciais->urlWebhook());
+        $this->assertSame([$canal->id], $this->whatsapp->webhooks);
+        Livewire::test(ConfiguracoesPlataforma::class)->call('abrirUrl')->set('urlWebhook', '')->call('salvarUrl');
+        $this->assertSame(route('webhooks.emissor-virtual'), $credenciais->urlWebhook());
+    }
+
+    public function test_webhook_de_escritorio_desligado_e_descartado(): void
+    {
+        $operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        Canal::withoutGlobalScopes()->create(['empresa_operadora_id' => $operadora->id, 'escopo' => 'operadora', 'nome_instancia' => 'ev-desligado', 'estado' => 'conectado']);
+        $token = app(CredenciaisPlataforma::class)->tokenWebhook('ev-desligado');
+        $payload = ['event' => 'messages.upsert', 'instance' => 'ev-desligado', 'data' => [
+            'key' => ['remoteJid' => '5555991112222@s.whatsapp.net', 'fromMe' => false, 'id' => 'X1'], 'message' => ['conversation' => 'oi']]];
+        $this->postJson(route('webhooks.emissor-virtual'), $payload, ['x-emissor-virtual-token' => $token])->assertOk()->assertJson(['aceitas' => 0]);
+        $this->assertSame(0, \App\Models\EmissorVirtual\Mensagem::withoutGlobalScopes()->where('empresa_operadora_id', $operadora->id)->count());
     }
 }

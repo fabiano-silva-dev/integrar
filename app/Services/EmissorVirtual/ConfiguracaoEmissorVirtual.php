@@ -144,13 +144,14 @@ class ConfiguracaoEmissorVirtual
         $config = Configuracao::daEmpresa($empresa)->first();
         $canal = Canal::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->first();
         $remetentes = Remetente::daEmpresa($empresa)->where('ativo', true)->get();
-        $pendenciasPortal = config('emissor_virtual.emissao_real') ? app(ValidacaoPortalNfse::class)->pendenciasPreparacao($empresa->id) : [];
+        $emissaoReal = LiberacaoEmissorVirtual::emissaoReal((int) $empresa->empresa_operadora_id);
+        $pendenciasPortal = $emissaoReal ? app(ValidacaoPortalNfse::class)->pendenciasPreparacao($empresa->id) : [];
         $servicosAtivos = $config ? Servico::daEmpresa($empresa)->where('ativo', true)->whereIn('id', $config->idsServicosPermitidos())->count() : 0;
         $remetentesValidos = $remetentes->filter(fn (Remetente $r) => $this->autorizacao->responsavelValido((int) $r->responsavel_id, $empresa));
 
         return [
             ['chave' => 'acesso', 'rotulo' => 'Empresa e acesso ao portal', 'ok' => $pendenciasPortal === [],
-                'detalhe' => $pendenciasPortal[0] ?? (config('emissor_virtual.emissao_real') ? null : 'Confirmações geram rascunhos na Central para emissão manual.')],
+                'detalhe' => $pendenciasPortal[0] ?? ($emissaoReal ? null : 'Confirmações geram rascunhos na Central para emissão manual.')],
             ['chave' => 'canal', 'rotulo' => 'Número de atendimento conectado', 'ok' => (bool) $canal?->conectado(),
                 'detalhe' => $canal?->conectado() ? NumeroWhatsapp::formatar($canal->numero) : 'Conecte o número do escritório.'],
             ['chave' => 'configuracao', 'rotulo' => 'Responsável e serviços', 'ok' => $config !== null && $servicosAtivos > 0

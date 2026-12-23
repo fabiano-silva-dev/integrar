@@ -19,9 +19,10 @@ class AutorizacaoEmissorVirtual
 {
     public const PAPEIS_RESPONSAVEL = ['operador', 'gerente', 'admin'];
 
-    public static function moduloHabilitado(): bool
+    /** Liberado para o escritório informado ou, sem ele, para o escritório da sessão. */
+    public static function moduloHabilitado(?int $operadoraId = null): bool
     {
-        return (bool) config('emissor_virtual.habilitado');
+        return LiberacaoEmissorVirtual::habilitado($operadoraId ?? \App\Services\OperadoraContext::id());
     }
 
     /**
@@ -31,7 +32,7 @@ class AutorizacaoEmissorVirtual
      */
     public function vinculos(int $operadoraId, string $numero): Collection
     {
-        if (! self::moduloHabilitado() || ! $this->operadoraAtiva($operadoraId)) {
+        if (! self::moduloHabilitado($operadoraId) || ! $this->operadoraAtiva($operadoraId)) {
             return collect();
         }
         $variantes = NumeroWhatsapp::variantes($numero);
@@ -48,7 +49,7 @@ class AutorizacaoEmissorVirtual
     /** Nulo quando o vínculo autoriza o atendimento fiscal neste momento. */
     public function motivoBloqueio(Remetente $remetente): ?string
     {
-        if (! self::moduloHabilitado()) {
+        if (! self::moduloHabilitado((int) $remetente->empresa_operadora_id)) {
             return 'modulo_desligado';
         }
         if (! $remetente->ativo) {

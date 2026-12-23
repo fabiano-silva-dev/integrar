@@ -1,18 +1,12 @@
 <?php
 
 return [
-    // Módulo inteiro (telas, webhook e filas). Desligado por padrão.
-    'habilitado' => (bool) env('EMISSOR_VIRTUAL_HABILITADO', false),
+    // Liberação por escritório (desligado, somente rascunhos ou emissão real), chaves de IA, segredo e endereço do
+    // webhook ficam em Administração › Configurações da plataforma, nunca no .env. Aqui só infraestrutura e padrões.
+    'prefixo_instancia' => 'emissor-virtual',
 
-    // Sem esta trava, a confirmação gera apenas o rascunho na Central; nada é transmitido ao portal.
-    'emissao_real' => (bool) env('EMISSOR_VIRTUAL_EMISSAO_REAL', false),
-
-    // O segredo do webhook e as chaves de IA ficam nas configurações da plataforma (banco, criptografados), nunca no .env.
-    'webhook_url' => env('EMISSOR_VIRTUAL_WEBHOOK_URL', env('APP_URL', 'http://app:8000').'/webhooks/emissor-virtual'),
-    'prefixo_instancia' => env('EMISSOR_VIRTUAL_PREFIXO_INSTANCIA', 'emissor-virtual'),
-
-    'fila_mensagens' => env('EMISSOR_VIRTUAL_FILA_MENSAGENS', 'documentos'),
-    'fila_emissao' => env('EMISSOR_VIRTUAL_FILA_EMISSAO', 'default'),
+    'fila_mensagens' => 'documentos',
+    'fila_emissao' => 'default',
 
     // D-05: solicitação expira sem interação; o resumo vale poucos minutos para confirmar.
     'expiracao_solicitacao_minutos' => 120,
@@ -32,13 +26,12 @@ return [
 
     // D-10 e D-20: Claude preferencial; Gemini e Groq como alternativas. Chaves em Administração › Configurações da plataforma.
     'ia' => [
-        'claude_modelo' => env('EMISSOR_VIRTUAL_CLAUDE_MODELO', env('CLAUDE_MODEL', 'claude-sonnet-5-5')),
-        'gemini_modelo' => env('EMISSOR_VIRTUAL_GEMINI_MODELO', 'gemini-2.5-flash'),
-        'groq_modelo' => env('EMISSOR_VIRTUAL_GROQ_MODELO', 'llama-3.3-70b-versatile'),
-        'groq_modelo_transcricao' => env('EMISSOR_VIRTUAL_GROQ_TRANSCRICAO', 'whisper-large-v3-turbo'),
-        // Limites diários de chamadas; a empresa pode ter limite menor na configuração.
-        'limite_diario_empresa' => (int) env('EMISSOR_VIRTUAL_LIMITE_IA_EMPRESA', 100),
-        'limite_diario_operadora' => (int) env('EMISSOR_VIRTUAL_LIMITE_IA_OPERADORA', 500),
+        'claude_modelo' => 'claude-sonnet-5-5',
+        'gemini_modelo' => 'gemini-2.5-flash',
+        'groq_modelo' => 'llama-3.3-70b-versatile',
+        'groq_modelo_transcricao' => 'whisper-large-v3-turbo',
+        // Limite diário padrão por empresa (a configuração da empresa pode reduzir); o do escritório fica na liberação.
+        'limite_diario_empresa' => 100,
         'timeout' => 30,
     ],
 

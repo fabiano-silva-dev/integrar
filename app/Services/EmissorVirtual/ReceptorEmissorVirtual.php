@@ -25,7 +25,8 @@ class ReceptorEmissorVirtual
     {
         $instancia = is_string($payload['instance'] ?? null) ? $payload['instance'] : null;
         $canal = $instancia ? Canal::withoutGlobalScopes()->where('nome_instancia', $instancia)->first() : null;
-        if (! $canal) {
+        // Escritório sem liberação: o evento é descartado sem registro.
+        if (! $canal || ! AutorizacaoEmissorVirtual::moduloHabilitado((int) $canal->empresa_operadora_id)) {
             return 0;
         }
         $tipo = str_replace('_', '.', strtolower((string) ($payload['event'] ?? $payload['type'] ?? '')));

@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Services\EmissorVirtual;
+
+use App\Models\EmissorVirtual\Liberacao;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * O que cada escritório pode usar do Emissor Virtual. Definido em Administração › Configurações da plataforma,
+ * nunca por variável de servidor: ao vender para outro escritório, basta liberá-lo na tela.
+ */
+class LiberacaoEmissorVirtual
+{
+    public const MODOS = [
+        'desligado' => 'Desligado',
+        'rascunho' => 'Somente rascunhos na Central',
+        'emissao_real' => 'Emissão real no portal',
+    ];
+
+    public const LIMITE_IA_PADRAO = 500;
+
+    public static function modo(?int $operadoraId): string
+    {
+        if (! $operadoraId) {
+            return 'desligado';
+        }
+        $modo = (string) Liberacao::query()->where('empresa_operadora_id', $operadoraId)->value('modo');
+
+        return array_key_exists($modo, self::MODOS) ? $modo : 'desligado';
+    }
+
+    public static function habilitado(?int $operadoraId): bool
+    {
+        return self::modo($operadoraId) !== 'desligado';
+    }
+
+    /** Sem emissão real, a confirmação gera apenas o rascunho na Central; nada é transmitido ao portal. */
+    public static function emissaoReal(?int $operadoraId): bool
+    {
+        return self::modo($operadoraId) === 'emissao_real';
+    }
+
+    public static function limiteIaDiario(int $operadoraId): int
+    {
+        $limite = (int) Liberacao::query()->where('empresa_operadora_id', $operadoraId)->value('limite_ia_diario');
+
+        return $limite > 0 ? $limite : self::LIMITE_IA_PADRAO;
+    }
+
+    public static function definir(int $operadoraId, string $modo, ?int $limiteIa, ?int $usuarioId): Liberacao
+    {
+        if (! array_key_exists($modo, self::MODOS)) {
+            throw new \InvalidArgumentException('Modo inválido.');
+        }
+        $liberacao = Liberacao::query()->updateOrCreate(['empresa_operadora_id' => $operadoraId], [
+            'modo' => $modo, 'limite_ia_diario' => $limiteIa && $limiteIa > 0 ? $limiteIa : null, 'atualizado_por' => $usuarioId,
+        ]);
+        Log::info('Emissor Virtual: liberação do escritório alterada.', ['operadora_id' => $operadoraId, 'modo' => $modo, 'usuario_id' => $usuarioId]);
+
+        return $liberacao;
+    }
+}

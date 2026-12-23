@@ -51,10 +51,12 @@ class EmissaoEmissorVirtual
             return;
         }
         $responsavel = User::query()->find((int) $solicitacao->responsavel_id);
+        // Decidido uma vez por emissão: uma troca de liberação no meio não mistura rascunho e envio ao portal.
+        $real = LiberacaoEmissorVirtual::emissaoReal($operadoraId);
         $nota = null;
         try {
             $nota = $this->autorizacao->comoResponsavel($responsavel, $operadoraId, (int) $empresa->id,
-                fn () => $this->processar($solicitacao, $empresa));
+                fn () => $this->processar($solicitacao, $empresa, $real));
         } catch (ValidationException $e) {
             $mensagem = mb_substr((string) collect($e->errors())->flatten()->first(), 0, 500);
             $this->concluirFalha($solicitacao, $mensagem !== '' ? $mensagem : 'Dados não aceitos.');
@@ -66,7 +68,7 @@ class EmissaoEmissorVirtual
 
             return;
         }
-        $this->concluir($solicitacao, $nota);
+        $this->concluir($solicitacao, $nota, $real);
     }
 
     /** Job encerrado por tempo ou erro inesperado com a solicitação ainda em emissão. */
@@ -117,7 +119,7 @@ class EmissaoEmissorVirtual
         return null;
     }
 
-    private function processar(Solicitacao $solicitacao, Empresa $empresa): Nota
+    private function processar(Solicitacao $solicitacao, Empresa $empresa, bool $real): Nota
     {
         $resumo = (array) $solicitacao->resumo;
         $preparo = app(PreparacaoNfse::class);
@@ -127,7 +129,7 @@ class EmissaoEmissorVirtual
             'descricao' => (string) $resumo['descricao'], 'valor' => (string) $resumo['valor'],
         ]);
         $solicitacao->forceFill(['nota_id' => $nota->id])->save();
-        if (! config('emissor_virtual.emissao_real')) {
+        if (! $real) {
             return $nota;
         }
         $faltantes = $this->enderecoFaltante($nota);
@@ -191,9 +193,9 @@ class EmissaoEmissorVirtual
         return $faltantes;
     }
 
-    private function concluir(Solicitacao $solicitacao, Nota $nota): void
+    private function concluir(Solicitacao $solicitacao, Nota $nota, bool $real = true): void
     {
-        if (! config('emissor_virtual.emissao_real') && $nota->status === 'rascunho') {
+        if (! $real && $nota->status === 'rascunho') {
             $this->finalizar($solicitacao, 'rascunho_criado', null, null);
 
             return;

@@ -709,7 +709,7 @@ class ConversaEmissorVirtual
         $this->eventos->registrar($ctx->operadoraId, (int) $solicitacao->empresa_id, 'confirmada', [
             'versao' => $solicitacao->versao, 'hash' => $solicitacao->confirmada_hash,
         ], $solicitacao->id, null);
-        $this->responder($ctx, $solicitacao, config('emissor_virtual.emissao_real')
+        $this->responder($ctx, $solicitacao, LiberacaoEmissorVirtual::emissaoReal($ctx->operadoraId)
             ? 'Confirmado. Estou emitindo a nota e aviso aqui quando terminar.'
             : 'Confirmado. O pedido foi encaminhado ao escritório para emissão.');
         $this->aoConfirmar($solicitacao);

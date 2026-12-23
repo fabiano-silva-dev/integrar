@@ -30,8 +30,8 @@ class EmissorVirtualConfiguracaoTenantTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['emissor_virtual.habilitado' => true, 'emissor_virtual.emissao_real' => false]);
         $this->operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'rascunho', null, null);
         $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'ativo' => true]);
         $this->admin = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'admin', 'ativo' => true]);
         $this->actingAs($this->admin);
@@ -102,9 +102,9 @@ class EmissorVirtualConfiguracaoTenantTest extends TestCase
         $this->assertCount(1, $autorizacao->vinculos($this->operadora->id, '555591112222'));
         $outra = EmpresasOperadora::factory()->create(['ativo' => true]);
         $this->assertCount(0, $autorizacao->vinculos($outra->id, '5555991112222'));
-        config(['emissor_virtual.habilitado' => false]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'desligado', null, null);
         $this->assertCount(0, $autorizacao->vinculos($this->operadora->id, '5555991112222'));
-        config(['emissor_virtual.habilitado' => true]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'rascunho', null, null);
         $this->config->revogarRemetente($this->empresa->id, $remetente->id);
         $this->assertCount(0, $autorizacao->vinculos($this->operadora->id, '5555991112222'));
     }
@@ -143,10 +143,10 @@ class EmissorVirtualConfiguracaoTenantTest extends TestCase
 
     public function test_telas_ficam_indisponiveis_com_modulo_desligado(): void
     {
-        config(['emissor_virtual.habilitado' => false]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'desligado', null, null);
         $this->get(route('nfse.emissor-virtual'))->assertNotFound();
         $this->get(route('nfse.emissor-virtual.configuracao'))->assertNotFound();
-        config(['emissor_virtual.habilitado' => true]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'rascunho', null, null);
         $this->withSession(['empresa_selecionada_id' => $this->empresa->id])
             ->get(route('nfse.emissor-virtual.configuracao'))->assertOk()->assertSee('Números autorizados');
         $this->get(route('nfse.emissor-virtual'))->assertOk()->assertSee('Número de atendimento do escritório');

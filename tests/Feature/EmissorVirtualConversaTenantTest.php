@@ -53,7 +53,6 @@ class EmissorVirtualConversaTenantTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['emissor_virtual.habilitado' => true, 'emissor_virtual.emissao_real' => false]);
         ConfiguracaoPlataforma::query()->create(['chave' => CredenciaisPlataforma::WEBHOOK, 'valor' => 'segredo-teste']);
         $this->whatsapp = new class implements TransporteWhatsapp {
             public array $enviadas = [];
@@ -70,6 +69,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->app->instance(TransporteWhatsapp::class, $this->whatsapp);
 
         $this->operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'rascunho', null, null);
         $this->admin = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'admin', 'ativo' => true]);
         $this->actingAs($this->admin);
         $this->empresa = $this->empresaEmissora('Clínica Exemplo');
@@ -354,7 +354,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
 
     public function test_emissao_real_conclui_ou_marca_incerta_sem_repetir(): void
     {
-        config(['emissor_virtual.emissao_real' => true]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'emissao_real', null, null);
         $this->mock(DanfseNotaNfse::class, fn ($m) => $m->shouldReceive('gerar')->andReturn('%PDF-1.4 teste'));
         Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class]);
         $portal = \Mockery::mock(NotaPortalNfse::class);
@@ -396,7 +396,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
 
     private function comEmissaoReal(): void
     {
-        config(['emissor_virtual.emissao_real' => true]);
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'emissao_real', null, null);
         $portal = \Mockery::mock(NotaPortalNfse::class);
         $portal->shouldReceive('executar')->andReturnUsing(function ($empresaId, $notaId, $acao) {
             $nota = Nota::query()->findOrFail($notaId);
@@ -503,7 +503,6 @@ class EmissorVirtualConversaTenantTest extends TestCase
 
     public function test_painel_lista_detalha_reenvia_e_marca_tratada(): void
     {
-        config(['emissor_virtual.emissao_real' => false]);
         Configuracao::query()->update(['teto_valor' => '100.00']);
         $this->enviar('CPF 529.982.247-25, 350');
         $s = $this->solicitacao();

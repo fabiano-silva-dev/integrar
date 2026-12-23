@@ -136,7 +136,7 @@ class ClienteIaEmissorVirtual
             $hoje = now()->startOfDay();
             $limiteEmpresa = min((int) config('emissor_virtual.ia.limite_diario_empresa'), (int) ($config?->limite_ia_diario ?: PHP_INT_MAX));
             $base = ConsumoIa::withoutGlobalScopes()->where('empresa_operadora_id', $escopo->operadoraId)->where('created_at', '>=', $hoje);
-            if ((clone $base)->count() >= (int) config('emissor_virtual.ia.limite_diario_operadora')
+            if ((clone $base)->count() >= LiberacaoEmissorVirtual::limiteIaDiario($escopo->operadoraId)
                 || ($escopo->empresaId && (clone $base)->where('empresa_id', $escopo->empresaId)->count() >= $limiteEmpresa)) {
                 return null;
             }
