@@ -16,6 +16,48 @@ class RetornoSefinRestrita
         return (bool) preg_match('/^[A-Z0-9]{50}$/D', $chave);
     }
 
+    /**
+     * Confere a assinatura XMLDSig da SEFIN na NFS-e (exc-c14n, RSA-SHA256) e o certificado do ambiente.
+     * Usada quando a NFS-e chega por outro meio que não a resposta da API, como o download no Emissor Nacional.
+     */
+    public static function assinaturaSefinValida(string $xml, int $ambiente): bool
+    {
+        try {
+            return self::conferirAssinaturaSefin($xml, $ambiente);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private static function conferirAssinaturaSefin(string $xml, int $ambiente): bool
+    {
+        $xp = self::xpath($xml, 8388608);
+        $xp->registerNamespace('s', 'http://www.w3.org/2000/09/xmldsig#');
+        $inf = $xp->query('/n:NFSe/n:infNFSe');
+        $info = $xp->query('/n:NFSe/s:Signature/s:SignedInfo');
+        if ($inf->length !== 1 || $info->length !== 1
+            || self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:Reference/@URI') !== '#'.$inf->item(0)->getAttribute('Id')
+            || self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:SignatureMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256'
+            || self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:Reference/s:DigestMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmlenc#sha256') {
+            return false;
+        }
+        $comentarios = self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:CanonicalizationMethod/@Algorithm') === 'http://www.w3.org/2001/10/xml-exc-c14n#WithComments';
+        $digest = base64_encode(hash('sha256', (string) $inf->item(0)->C14N(true, $comentarios), true));
+        if (! hash_equals(self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:Reference/s:DigestValue'), $digest)) {
+            return false;
+        }
+        $pem = "-----BEGIN CERTIFICATE-----\n".chunk_split(preg_replace('/\s+/', '', self::unico($xp, '/n:NFSe/s:Signature/s:KeyInfo/s:X509Data/s:X509Certificate')), 64)."-----END CERTIFICATE-----\n";
+        $cert = openssl_x509_parse($pem);
+        $cn = strtoupper((string) ($cert['subject']['CN'] ?? ''));
+        if (! $cert || ($cert['issuer']['O'] ?? null) !== 'ICP-Brasil' || ! str_ends_with($cn, '.NFSE.GOV.BR')
+            || ($ambiente === 1) !== str_contains($cn, '.PRODUCAO.')) {
+            return false;
+        }
+        $assinatura = base64_decode(preg_replace('/\s+/', '', self::unico($xp, '/n:NFSe/s:Signature/s:SignatureValue')), true);
+
+        return is_string($assinatura) && openssl_verify((string) $info->item(0)->C14N(true, $comentarios), $assinatura, $pem, OPENSSL_ALGO_SHA256) === 1;
+    }
+
     public static function validarDps(string $xml, int $ambiente = 2): DOMXPath
     {
         $xp = self::xpath($xml, 1048576);

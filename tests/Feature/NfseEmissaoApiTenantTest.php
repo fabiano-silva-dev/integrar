@@ -89,6 +89,37 @@ class NfseEmissaoApiTenantTest extends TestCase
         app(EmissaoLoteNfse::class)->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $nota->id, $lote->emissao['token']);
     }
 
+    /** NFS-e no formato da SEFIN: DPS enviada dentro de infNFSe e assinatura XMLDSig exc-c14n com certificado do ambiente. */
+    private function nfseAssinadaSefin(string $dpsXml, string $cn = 'APP1.PRODUCAO.NFSE.GOV.BR'): string
+    {
+        $dps = new \DOMDocument;
+        $dps->loadXML($dpsXml, LIBXML_NONET);
+        $doc = new \DOMDocument;
+        $doc->loadXML('<NFSe versao="1.01" xmlns="'.GeradorDps::NS.'"><infNFSe Id="NFS'.self::CHAVE.'"><nNFSe>34</nNFSe><cStat>100</cStat>'
+            .'<emit><CNPJ>'.self::DOCUMENTO.'</CNPJ></emit>'.$dps->saveXML($dps->documentElement).'</infNFSe></NFSe>', LIBXML_NONET);
+        $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+        $cert = openssl_csr_sign(openssl_csr_new(['commonName' => $cn, 'organizationName' => 'ICP-Brasil'], $key, ['digest_alg' => 'sha256']), null, $key, 1, ['digest_alg' => 'sha256']);
+        openssl_x509_export($cert, $pem);
+        $ds = 'http://www.w3.org/2000/09/xmldsig#';
+        $exc = 'http://www.w3.org/2001/10/xml-exc-c14n#WithComments';
+        $inf = $doc->documentElement->firstChild;
+        $digest = base64_encode(hash('sha256', $inf->C14N(true, true), true));
+        $assinatura = $doc->createElementNS($ds, 'Signature');
+        $doc->documentElement->appendChild($assinatura);
+        $fragmento = $doc->createDocumentFragment();
+        $fragmento->appendXML('<SignedInfo xmlns="'.$ds.'"><CanonicalizationMethod Algorithm="'.$exc.'"/>'
+            .'<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><Reference URI="#NFS'.self::CHAVE.'"><Transforms>'
+            .'<Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><Transform Algorithm="'.$exc.'"/></Transforms>'
+            .'<DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>'.$digest.'</DigestValue></Reference></SignedInfo>');
+        $assinatura->appendChild($fragmento);
+        openssl_sign($assinatura->firstChild->C14N(true, true), $valor, $key, OPENSSL_ALGO_SHA256);
+        $assinatura->appendChild($doc->createElementNS($ds, 'SignatureValue', base64_encode($valor)));
+        $assinatura->appendChild($doc->createElementNS($ds, 'KeyInfo'))->appendChild($doc->createElementNS($ds, 'X509Data'))
+            ->appendChild($doc->createElementNS($ds, 'X509Certificate', preg_replace('/-----[A-Z ]+-----|\s+/', '', $pem)));
+
+        return $doc->saveXML();
+    }
+
     private function retornoAutorizado(string $dpsXml, int $http = 201): array
     {
         $dom = new \DOMDocument;
@@ -215,6 +246,56 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->assertSame(['1', '2'], $numeros);
         $this->assertSame('emitida', $this->nota->refresh()->status);
         $this->assertSame('autorizada', DpsLocal::daEmpresa($this->empresa)->where('ambiente', 1)->sole()->status);
+    }
+
+    public function test_autorizacao_nao_conferida_fica_incerta_e_xml_oficial_registra_a_nota(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '6');
+        $enviado = null;
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->once())->method('enviar')->willReturnCallback(function (string $xml) use (&$enviado) {
+            $enviado = $xml;
+            // Resposta 201 que não passa na conferência local.
+            return ['http' => 201, 'body' => json_encode(['tipoAmbiente' => 1, 'idDps' => 'DPS-DIVERGENTE', 'chaveAcesso' => self::CHAVE])];
+        });
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+
+        $this->emitir($this->nota);
+        $nota = $this->nota->refresh();
+        $this->assertSame('incerta', $nota->portal['estado']);
+        $this->assertStringContainsString('autorizou a nota (HTTP 201)', $nota->portal['mensagem']);
+        $this->assertStringContainsString('Chave informada: '.self::CHAVE, $nota->portal['mensagem']);
+        $this->assertCount(1, \Illuminate\Support\Facades\Storage::disk('local')->allFiles());
+        $this->assertFalse(EmissaoLoteNfse::podeEmitirNota(Lote::find($nota->lote_id), $nota));
+
+        $api = app(EmissaoApiNfse::class);
+        $oficial = $this->nfseAssinadaSefin($enviado);
+        // Adulterado depois de assinado, assinado por certificado de outro ambiente ou com DPS de outra transmissão: recusado.
+        foreach ([str_replace('<nNFSe>34</nNFSe>', '<nNFSe>35</nNFSe>', $oficial), $this->nfseAssinadaSefin($enviado, 'APP1.HOMOLOGACAO.NFSE.GOV.BR'),
+            $this->nfseAssinadaSefin(str_replace('<nDPS>7</nDPS>', '<nDPS>8</nDPS>', $enviado))] as $invalido) {
+            try {
+                $api->registrarXmlAutorizado($this->empresa->id, $nota->id, $invalido);
+                $this->fail('XML inválido registrado.');
+            } catch (ValidationException) {
+            }
+        }
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]));
+        try {
+            $api->registrarXmlAutorizado($this->empresa->id, $nota->id, $oficial);
+            $this->fail('Operador registrou o XML.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+        $this->assertSame('em_lote', $nota->refresh()->status);
+
+        $this->actingAs(User::factory()->admin()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'ativo' => true]));
+        $nota = $api->registrarXmlAutorizado($this->empresa->id, $nota->id, $oficial);
+        $this->assertSame('emitida', $nota->status);
+        $this->assertSame(self::CHAVE, $nota->portal['chave']);
+        $this->assertSame('34', $nota->portal['numero_nfse']);
+        $this->assertSame('autorizada', DpsLocal::daEmpresa($this->empresa)->where('ambiente', 1)->sole()->status);
+        $this->assertSame('emitida', Lote::find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
     }
 
     public function test_bloqueios_impedem_transmissao(): void

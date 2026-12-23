@@ -119,6 +119,17 @@ class DiagnosticoEmissaoNfse
         }
     }
 
+    /** Guarda, cifrada, a resposta da API que autorizou a nota mas não pôde ser conferida. */
+    public static function guardarRespostaApi(Empresa $empresa, Nota $nota, string $operacao, string $corpo): bool
+    {
+        if (! preg_match('/^[a-f0-9-]{36}$/D', $operacao) || $corpo === '' || strlen($corpo) > 12582912) return false;
+        try {
+            return Storage::disk('local')->put(substr(self::caminho($empresa,$nota->id,$operacao), 0, -4).'-resposta-api.enc', Crypt::encryptString($corpo));
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
     public static function abrirCaptura(int $empresaId, int $notaId, int $atividadeId)
     {
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);

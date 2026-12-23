@@ -229,8 +229,17 @@ class EmissaoApiNfse
             $codigos = RetornoSefinRestrita::codigos($json);
             $mensagem = self::mensagens($json);
             if ($http === 201) {
-                $confirmada = RetornoSefinRestrita::confirmar($json, $dps->xml_criptografado, $dps->id_dps, null, self::AMBIENTE);
-                $resultado = 'emitida';
+                try {
+                    $confirmada = RetornoSefinRestrita::confirmar($json, $dps->xml_criptografado, $dps->id_dps, null, self::AMBIENTE);
+                    $resultado = 'emitida';
+                } catch (Throwable $e) {
+                    // A SEFIN autorizou, mas a resposta não passou na conferência: guarda para diagnóstico e nunca reenvia.
+                    $guardada = DiagnosticoEmissaoNfse::guardarRespostaApi($empresa, $nota, $operacao, (string) ($res['body'] ?? ''));
+                    $chave = is_string($json['chaveAcesso'] ?? null) && RetornoSefinRestrita::chaveValida($json['chaveAcesso']) ? $json['chaveAcesso'] : null;
+                    $mensagem = 'A SEFIN informou que autorizou a nota (HTTP 201), mas a resposta não pôde ser conferida: '.$e->getMessage()
+                        .($chave ? ' Chave informada: '.$chave.'.' : '').' Não emita novamente: confira a nota no Emissor Nacional e peça ao suporte o registro do XML autorizado.';
+                    $codigos = ['RESPOSTA_NAO_CONFERIDA'.($guardada ? '' : '_SEM_COPIA')];
+                }
             } elseif ($http === 400 && ($codigos !== [] || $mensagem !== '')) {
                 $resultado = 'rejeitada';
             } elseif (in_array($http, [401, 403], true)) {
@@ -244,6 +253,46 @@ class EmissaoApiNfse
 
         return $this->finalizar($empresa, $nota->id, $operacao, $dps->id, $resultado, $http, $codigos, $mensagem, $confirmada,
             (int) ((hrtime(true) - $inicio) / 1000000));
+    }
+
+    /**
+     * Registra a NFS-e autorizada a partir do XML oficial (por exemplo, baixado no Emissor Nacional) quando a
+     * resposta da API não pôde ser conferida e a consulta pelo certificado do procurador não é permitida.
+     * Exige a assinatura da SEFIN e a DPS idêntica à assinada e transmitida por esta nota; nunca reenvia.
+     */
+    public function registrarXmlAutorizado(int $empresaId, int $notaId, string $xml): Nota
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        $empresa = $this->acessos->empresaIndividual($empresaId);
+        $operacao = (string) Str::uuid();
+        [$nota, $dps, $operacaoOriginal] = DB::transaction(function () use ($empresa, $notaId, $operacao) {
+            $empresa = $this->bloquear($empresa);
+            $n = Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($notaId);
+            $p = $n->portal ?? [];
+            if (($p['canal'] ?? null) !== 'api' || $n->status !== 'em_lote' || empty($p['dps_id']) || ($p['estado'] ?? '') !== 'incerta') {
+                $this->falhar('Esta nota não tem transmissão pela API com resultado incerto.');
+            }
+            $dps = DpsLocal::daEmpresa($empresa)->where('ambiente', self::AMBIENTE)->where('nota_id', $n->id)
+                ->whereIn('status', ['enviando', 'incerta'])->lockForUpdate()->findOrFail($p['dps_id']);
+            if (! hash_equals($dps->xml_hash, hash('sha256', $dps->xml_criptografado))) {
+                throw new RuntimeException('Integridade da DPS não confirmada.');
+            }
+            DiagnosticoEmissaoNfse::registrar($empresa, $n, $operacao, 'consultar', 'inicio', ['etapa' => 'registrar_xml_autorizado', 'id_dps' => $dps->id_dps]);
+
+            return [$n, $dps, (string) ($p['operacao'] ?? '')];
+        });
+        if (strlen($xml) > 8388608 || ! RetornoSefinRestrita::assinaturaSefinValida($xml, self::AMBIENTE)) {
+            $this->falhar('O XML não tem assinatura válida da SEFIN Nacional de produção. Baixe o XML da NFS-e no Emissor Nacional.');
+        }
+        $chave = preg_match('~<infNFSe[^>]*\sId="NFS([A-Z0-9]{50})"~', $xml, $m) ? $m[1] : '';
+        try {
+            $confirmada = RetornoSefinRestrita::confirmar(['chaveAcesso' => $chave, 'idDps' => $dps->id_dps, 'tipoAmbiente' => self::AMBIENTE,
+                'nfseXmlGZipB64' => base64_encode(gzencode($xml))], $dps->xml_criptografado, $dps->id_dps, null, self::AMBIENTE);
+        } catch (RuntimeException $e) {
+            $this->falhar('Este XML não corresponde à DPS transmitida por esta nota: '.$e->getMessage());
+        }
+
+        return $this->finalizar($empresa, $nota->id, $operacaoOriginal, $dps->id, 'emitida', null, [], '', $confirmada, null, $operacao);
     }
 
     /** Consulta a DPS transmitida com resultado incerto; nunca reenvia. */
