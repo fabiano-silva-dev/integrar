@@ -23,16 +23,21 @@ class AssinadorDps
         $xp = new DOMXPath($doc);
         $xp->registerNamespace('n', GeradorDps::NS);
         $xp->registerNamespace('s', self::NS);
-        $infos = $xp->query('/n:DPS/n:infDPS');
+        // Assina a DPS ou o pedido de registro de evento (por exemplo, cancelamento), sempre pelo grupo com Id.
+        [$caminho, $padrao] = match ($doc->documentElement?->localName) {
+            'pedRegEvento' => ['/n:pedRegEvento/n:infPedReg', '/^PRE\d{56}$/D'],
+            default => ['/n:DPS/n:infDPS', '/^DPS\d{42}$/D'],
+        };
+        $infos = $xp->query($caminho);
         $ids = $xp->query('//*[@Id]');
         if ($doc->doctype || $infos->length !== 1 || $ids->length !== 1 || $xp->query('//s:Signature')->length !== 0
-            || ! in_array($xp->evaluate('string(/n:DPS/n:infDPS/n:tpAmb)'), ['1', '2'], true)) {
-            throw new RuntimeException('DPS local inválida ou já assinada.');
+            || ! in_array($xp->evaluate('string('.$caminho.'/n:tpAmb)'), ['1', '2'], true)) {
+            throw new RuntimeException('Documento local inválido ou já assinado.');
         }
         $inf = $infos->item(0);
         $id = $inf->getAttribute('Id');
-        if (! preg_match('/^DPS\d{42}$/D', $id)) {
-            throw new RuntimeException('Identificador de DPS inválido.');
+        if (! preg_match($padrao, $id)) {
+            throw new RuntimeException('Identificador do documento inválido.');
         }
         $cert = openssl_x509_read($certPem);
         $key = openssl_pkey_get_private($keyPem);
@@ -77,9 +82,11 @@ class AssinadorDps
         $v = new DOMXPath($ver);
         $v->registerNamespace('n', GeradorDps::NS);
         $v->registerNamespace('s', self::NS);
-        $infFinal = $v->query('/n:DPS/n:infDPS')->item(0);
-        $infoFinal = $v->query('/n:DPS/s:Signature/s:SignedInfo')->item(0);
-        if (! hash_equals(base64_encode(hash($hash, $infFinal->C14N(false, false), true)), $v->evaluate('string(/n:DPS/s:Signature/s:SignedInfo/s:Reference/s:DigestValue)'))
+        $raiz = '/n:'.$doc->documentElement->localName;
+        $infFinal = $v->query($caminho)->item(0);
+        $infoFinal = $v->query($raiz.'/s:Signature/s:SignedInfo')->item(0);
+        if (! $infFinal || ! $infoFinal
+            || ! hash_equals(base64_encode(hash($hash, $infFinal->C14N(false, false), true)), $v->evaluate('string('.$raiz.'/s:Signature/s:SignedInfo/s:Reference/s:DigestValue)'))
             || openssl_verify($infoFinal->C14N(false, false), $assinatura, $cert, $openssl) !== 1) {
             throw new RuntimeException('Assinatura não preservada após serialização.');
         }

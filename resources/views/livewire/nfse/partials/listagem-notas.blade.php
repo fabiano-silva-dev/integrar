@@ -158,7 +158,9 @@
                             $urlLote = $loteRegistro ? route('nfse.central', ['aba' => 'conferencia', 'mes' => $loteRegistro->competencia->format('Y-m'), 'situacao' => 'em_lote', 'lote' => $loteRegistro->id]) : null;
                             $chave = $registro->portal['chave'] ?? null;
                             $temDocumento = $registro->status === 'emitida' && is_string($chave) && preg_match('/^[A-Za-z0-9]{50}$/D', $chave);
-                            $cor = match($registro->categoria_listagem) {
+                            $estadoCancelamento = \App\Services\Nfse\CancelamentoApiNfse::estado($registro);
+                            $podeGerirCancelamento = app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar();
+                            $cor = $estadoCancelamento === 'cancelada' ? 'bg-red-50 text-red-800' : match($registro->categoria_listagem) {
                                 'emitidas' => 'bg-emerald-50 text-emerald-800',
                                 'pendencias' => 'bg-amber-50 text-amber-900',
                                 'processamento', 'lotes' => 'bg-blue-50 text-blue-800',
@@ -190,6 +192,11 @@
                                     @endif
                                     @if($podeOperarLote && $registro->status === 'em_lote' && ($registro->portal['canal'] ?? null) === 'api' && in_array($registro->portal['estado'] ?? '', ['incerta', 'emitindo'], true))
                                         <button type="button" wire:click="consultarEmissaoApi({{ $registro->id }})" wire:loading.attr="disabled" class="ie-list-action">Consultar na SEFIN</button>
+                                    @endif
+                                    @if($podeGerirCancelamento && \App\Services\Nfse\CancelamentoApiNfse::podeCancelar($registro))
+                                        <button type="button" wire:click="abrirCancelamentoNfse({{ $registro->id }})" class="ie-list-action ie-list-action-danger" aria-label="Cancelar a NFS-e da nota {{ $registro->id }}">Cancelar NFS-e</button>
+                                    @elseif($podeGerirCancelamento && \App\Services\Nfse\CancelamentoApiNfse::podeConsultar($registro))
+                                        <button type="button" wire:click="consultarCancelamentoApi({{ $registro->id }})" wire:loading.attr="disabled" class="ie-list-action">Consultar cancelamento</button>
                                     @endif
                                     @if($temDocumento)
                                         <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $registro->id, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-blue-700 hover:underline ie-list-action" title="Baixar PDF" aria-label="Baixar PDF da nota {{ $registro->id }}"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>PDF</a>
@@ -244,4 +251,5 @@
         </div>
         <div class="border-t border-gray-200 p-4">{{ $registros->links() }}</div>
     </section>
+    @include('livewire.nfse.partials.modal-cancelamento-nfse')
 </div>

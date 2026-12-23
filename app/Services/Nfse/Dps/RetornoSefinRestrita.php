@@ -20,42 +20,85 @@ class RetornoSefinRestrita
      * Confere a assinatura XMLDSig da SEFIN na NFS-e (exc-c14n, RSA-SHA256) e o certificado do ambiente.
      * Usada quando a NFS-e chega por outro meio que não a resposta da API, como o download no Emissor Nacional.
      */
-    public static function assinaturaSefinValida(string $xml, int $ambiente): bool
+    public static function assinaturaSefinValida(string $xml, int $ambiente, string $raiz = 'NFSe', string $grupo = 'infNFSe'): bool
     {
         try {
-            return self::conferirAssinaturaSefin($xml, $ambiente);
+            return self::conferirAssinaturaSefin($xml, $ambiente, $raiz, $grupo);
         } catch (\Throwable) {
             return false;
         }
     }
 
-    private static function conferirAssinaturaSefin(string $xml, int $ambiente): bool
+    private static function conferirAssinaturaSefin(string $xml, int $ambiente, string $raiz, string $grupo): bool
     {
         $xp = self::xpath($xml, 8388608);
         $xp->registerNamespace('s', 'http://www.w3.org/2000/09/xmldsig#');
-        $inf = $xp->query('/n:NFSe/n:infNFSe');
-        $info = $xp->query('/n:NFSe/s:Signature/s:SignedInfo');
+        $sig = '/n:'.$raiz.'/s:Signature';
+        $inf = $xp->query('/n:'.$raiz.'/n:'.$grupo);
+        $info = $xp->query($sig.'/s:SignedInfo');
         if ($inf->length !== 1 || $info->length !== 1
-            || self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:Reference/@URI') !== '#'.$inf->item(0)->getAttribute('Id')
-            || self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:SignatureMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256'
-            || self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:Reference/s:DigestMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmlenc#sha256') {
+            || self::unico($xp, $sig.'/s:SignedInfo/s:Reference/@URI') !== '#'.$inf->item(0)->getAttribute('Id')
+            || self::unico($xp, $sig.'/s:SignedInfo/s:SignatureMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256'
+            || self::unico($xp, $sig.'/s:SignedInfo/s:Reference/s:DigestMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmlenc#sha256') {
             return false;
         }
-        $comentarios = self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:CanonicalizationMethod/@Algorithm') === 'http://www.w3.org/2001/10/xml-exc-c14n#WithComments';
-        $digest = base64_encode(hash('sha256', (string) $inf->item(0)->C14N(true, $comentarios), true));
-        if (! hash_equals(self::unico($xp, '/n:NFSe/s:Signature/s:SignedInfo/s:Reference/s:DigestValue'), $digest)) {
+        // Canonicalização declarada: exclusiva ou inclusiva, com ou sem comentários.
+        [$exclusiva, $comentarios] = match (self::unico($xp, $sig.'/s:SignedInfo/s:CanonicalizationMethod/@Algorithm')) {
+            'http://www.w3.org/2001/10/xml-exc-c14n#WithComments' => [true, true],
+            'http://www.w3.org/2001/10/xml-exc-c14n#' => [true, false],
+            'http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments' => [false, true],
+            'http://www.w3.org/TR/2001/REC-xml-c14n-20010315' => [false, false],
+            default => [null, null],
+        };
+        if ($exclusiva === null) {
             return false;
         }
-        $pem = "-----BEGIN CERTIFICATE-----\n".chunk_split(preg_replace('/\s+/', '', self::unico($xp, '/n:NFSe/s:Signature/s:KeyInfo/s:X509Data/s:X509Certificate')), 64)."-----END CERTIFICATE-----\n";
+        $digest = base64_encode(hash('sha256', (string) $inf->item(0)->C14N($exclusiva, $comentarios), true));
+        if (! hash_equals(self::unico($xp, $sig.'/s:SignedInfo/s:Reference/s:DigestValue'), $digest)) {
+            return false;
+        }
+        $pem = "-----BEGIN CERTIFICATE-----\n".chunk_split(preg_replace('/\s+/', '', self::unico($xp, $sig.'/s:KeyInfo/s:X509Data/s:X509Certificate')), 64)."-----END CERTIFICATE-----\n";
         $cert = openssl_x509_parse($pem);
         $cn = strtoupper((string) ($cert['subject']['CN'] ?? ''));
         if (! $cert || ($cert['issuer']['O'] ?? null) !== 'ICP-Brasil' || ! str_ends_with($cn, '.NFSE.GOV.BR')
             || ($ambiente === 1) !== str_contains($cn, '.PRODUCAO.')) {
             return false;
         }
-        $assinatura = base64_decode(preg_replace('/\s+/', '', self::unico($xp, '/n:NFSe/s:Signature/s:SignatureValue')), true);
+        $assinatura = base64_decode(preg_replace('/\s+/', '', self::unico($xp, $sig.'/s:SignatureValue')), true);
 
-        return is_string($assinatura) && openssl_verify((string) $info->item(0)->C14N(true, $comentarios), $assinatura, $pem, OPENSSL_ALGO_SHA256) === 1;
+        return is_string($assinatura) && openssl_verify((string) $info->item(0)->C14N($exclusiva, $comentarios), $assinatura, $pem, OPENSSL_ALGO_SHA256) === 1;
+    }
+
+    /**
+     * Confere o evento devolvido pela SEFIN para o pedido transmitido: mesmo pedido (Id e resumo da assinatura),
+     * mesma NFS-e, mesmo ambiente e o tipo de evento esperado. Devolve o XML do evento e o número sequencial.
+     *
+     * @return array{xml: string, sequencia: int, id: string}
+     */
+    public static function confirmarEvento(array $json, string $idPedido, string $resumoPedido, string $chave, string $tipo, int $ambiente): array
+    {
+        if ((int) ($json['tipoAmbiente'] ?? 0) !== $ambiente || ! is_string($json['eventoXmlGZipB64'] ?? null)) {
+            throw new RuntimeException('Resposta do evento incompleta.');
+        }
+        $gzip = base64_decode($json['eventoXmlGZipB64'], true);
+        $xml = is_string($gzip) && strlen($gzip) <= 4194304 ? @gzdecode($gzip, 8388608) : false;
+        if (! is_string($xml) || $xml === '') {
+            throw new RuntimeException('XML do evento ilegível.');
+        }
+        $ev = self::xpath($xml, 8388608);
+        $idEvento = self::unico($ev, '/n:evento/n:infEvento/@Id');
+        $resumo = '/s:Signature/s:SignedInfo/s:Reference/s:DigestValue';
+        if (! preg_match('/^EVT'.preg_quote($chave.$tipo, '/').'(\d{3})$/D', $idEvento, $m)
+            || self::unico($ev, '/n:evento/n:infEvento/n:pedRegEvento/n:infPedReg/@Id') !== $idPedido
+            || self::unico($ev, '/n:evento/n:infEvento/n:pedRegEvento/n:infPedReg/n:chNFSe') !== $chave
+            || self::unico($ev, '/n:evento/n:infEvento/n:pedRegEvento/n:infPedReg/n:tpAmb') !== (string) $ambiente
+            || $ev->query('/n:evento/n:infEvento/n:pedRegEvento/n:infPedReg/n:e'.$tipo)->length !== 1
+            || (int) self::unico($ev, '/n:evento/n:infEvento/n:nSeqEvento') !== (int) $m[1]
+            || $resumoPedido === '' || ! hash_equals($resumoPedido, self::unico($ev, '/n:evento/n:infEvento/n:pedRegEvento'.$resumo))) {
+            throw new RuntimeException('O evento devolvido não corresponde ao pedido transmitido.');
+        }
+
+        return ['xml' => $xml, 'sequencia' => (int) $m[1], 'id' => $idEvento];
     }
 
     public static function validarDps(string $xml, int $ambiente = 2): DOMXPath

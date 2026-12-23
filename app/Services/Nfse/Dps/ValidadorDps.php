@@ -27,10 +27,21 @@ class ValidadorDps
         return $schema;
     }
 
+    /** Pedido de registro de evento (cancelamento) no esquema oficial do mesmo pacote da DPS. */
+    public function validarPedidoEvento(string $xml): void
+    {
+        $this->validarEsquema($xml, 'pedRegEvento', 'infPedReg', 'pedRegEvento_v1.01.xsd', 'Pedido de evento');
+    }
+
     public function validar(string $xml): void
     {
+        $this->validarEsquema($xml, 'DPS', 'infDPS', null, 'DPS');
+    }
+
+    private function validarEsquema(string $xml, string $raiz, string $grupo, ?string $arquivo, string $nome): void
+    {
         if ($xml === '' || strlen($xml) > 1048576 || stripos($xml, '<!DOCTYPE') !== false) {
-            throw new RuntimeException('XML da DPS inválido.');
+            throw new RuntimeException('XML do documento inválido.');
         }
         $anterior = libxml_use_internal_errors(true);
         libxml_clear_errors();
@@ -38,11 +49,14 @@ class ValidadorDps
             $doc = new DOMDocument;
             $carregado = $doc->loadXML($xml, LIBXML_NONET);
             // O esquema segue o ambiente declarado na própria DPS: produção (1) ou produção restrita (2).
-            $ambiente = $carregado ? (new \DOMXPath($doc))->evaluate('string(/*[local-name()="DPS"]/*[local-name()="infDPS"]/*[local-name()="tpAmb"])') : '';
-            if (! $carregado || $doc->doctype || ! $doc->schemaValidate($this->garantirDisponivel($ambiente === '1' ? 1 : 2))) {
+            $ambiente = $carregado ? (new \DOMXPath($doc))->evaluate('string(/*[local-name()="'.$raiz.'"]/*[local-name()="'.$grupo.'"]/*[local-name()="tpAmb"])') : '';
+            $dps = $this->garantirDisponivel($ambiente === '1' ? 1 : 2);
+            // Os demais esquemas raiz ficam no mesmo diretório oficial da DPS.
+            $schema = $arquivo === null ? $dps : dirname($dps).DIRECTORY_SEPARATOR.$arquivo;
+            if (! $carregado || $doc->doctype || $doc->documentElement?->localName !== $raiz || ! is_file($schema) || ! $doc->schemaValidate($schema)) {
                 // Não expõe conteúdo fiscal, caminhos internos nem dados do certificado.
                 $codigo = libxml_get_last_error()?->code ?? 0;
-                throw new RuntimeException('DPS não passou no XSD oficial (código '.$codigo.').');
+                throw new RuntimeException($nome.' não passou no XSD oficial (código '.$codigo.').');
             }
         } finally {
             libxml_clear_errors();

@@ -40,6 +40,28 @@ class TransporteSefinRestrita
         return $this->requisitar('GET', '/nfse/'.$chave, $certificado, null, $ambiente);
     }
 
+    /** Pedido de registro de evento (por exemplo, cancelamento) vinculado à NFS-e. */
+    public function registrarEvento(string $chave, string $xml, CertificadoDigital $certificado, int $ambiente = 2): array
+    {
+        if (! RetornoSefinRestrita::chaveValida($chave)) {
+            throw new RuntimeException('Chave NFS-e inválida.');
+        }
+        $gzip = gzencode($xml);
+        if ($gzip === false) {
+            throw new RuntimeException('Falha ao compactar o pedido de evento.');
+        }
+        return $this->requisitar('POST', '/nfse/'.$chave.'/eventos', $certificado,
+            json_encode(['pedidoRegistroEventoXmlGZipB64' => base64_encode($gzip)], JSON_THROW_ON_ERROR), $ambiente);
+    }
+
+    public function consultarEvento(string $chave, string $tipo, int $sequencia, CertificadoDigital $certificado, int $ambiente = 2): array
+    {
+        if (! RetornoSefinRestrita::chaveValida($chave) || ! preg_match('/^\d{6}$/D', $tipo) || $sequencia < 1 || $sequencia > 999) {
+            throw new RuntimeException('Evento inválido.');
+        }
+        return $this->requisitar('GET', '/nfse/'.$chave.'/eventos/'.$tipo.'/'.$sequencia, $certificado, null, $ambiente);
+    }
+
     private function requisitar(string $metodo, string $path, CertificadoDigital $certificado, ?string $payload = null, int $ambiente = 2): array
     {
         // Produção exige habilitação própria; homologação continua dependendo apenas da flag restrita.

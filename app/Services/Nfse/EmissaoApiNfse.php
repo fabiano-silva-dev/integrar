@@ -539,7 +539,7 @@ class EmissaoApiNfse
     }
 
     /** @return array{0: AcessoEmissao, 1: CertificadoDigital} */
-    private function resolverAcesso(Empresa $empresa, bool $bloquear = false): array
+    public function resolverAcesso(Empresa $empresa, bool $bloquear = false): array
     {
         $documento = preg_replace('/\D/', '', (string) $empresa->cnpj);
         $q = AcessoEmissao::withoutGlobalScope('operadora')->daEmpresa($empresa);

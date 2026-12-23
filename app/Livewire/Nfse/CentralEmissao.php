@@ -39,6 +39,13 @@ class CentralEmissao extends Component
     public ?int $empresaId = null;
 
     #[Locked]
+    public ?int $cancelamentoNotaId = null;
+
+    public string $cancelamentoMotivo = '1';
+
+    public string $cancelamentoJustificativa = '';
+
+    #[Locked]
     public ?int $editandoId = null;
 
     #[Locked]
@@ -478,6 +485,40 @@ class CentralEmissao extends Component
         session()->flash('nfse_mensagem', $nota->status === 'emitida'
             ? 'NFS-e localizada e autorizada pela SEFIN. A nota foi marcada como emitida.'
             : (string) ($nota->portal['mensagem'] ?? 'A SEFIN ainda não confirmou o resultado. Não emita novamente esta nota.'));
+    }
+
+    public function abrirCancelamentoNfse(int $id): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        $nota = Nota::daEmpresa($this->empresa())->findOrFail($id);
+        abort_unless(\App\Services\Nfse\CancelamentoApiNfse::podeCancelar($nota), 422);
+        $this->resetErrorBag();
+        $this->cancelamentoNotaId = $nota->id;
+        $this->cancelamentoMotivo = '1';
+        $this->cancelamentoJustificativa = '';
+    }
+
+    public function fecharCancelamentoNfse(): void
+    {
+        $this->resetErrorBag();
+        $this->cancelamentoNotaId = null;
+        $this->cancelamentoJustificativa = '';
+    }
+
+    public function cancelarNfseApi(): void
+    {
+        abort_unless($this->aba === 'notas' && $this->cancelamentoNotaId !== null, 422);
+        $nota = app(\App\Services\Nfse\CancelamentoApiNfse::class)->cancelar($this->empresa()->id, $this->cancelamentoNotaId,
+            $this->cancelamentoMotivo, $this->cancelamentoJustificativa);
+        $this->fecharCancelamentoNfse();
+        session()->flash('nfse_mensagem', (string) ($nota->portal['cancelamento']['mensagem'] ?? 'Pedido de cancelamento registrado.'));
+    }
+
+    public function consultarCancelamentoApi(int $id): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        $nota = app(\App\Services\Nfse\CancelamentoApiNfse::class)->consultar($this->empresa()->id, $id);
+        session()->flash('nfse_mensagem', (string) ($nota->portal['cancelamento']['mensagem'] ?? 'A SEFIN ainda não confirmou o cancelamento.'));
     }
 
     public function reprocessarLoteListagem(int $id): void

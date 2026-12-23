@@ -36,7 +36,11 @@ class Nota extends RegistroNfse
             default => match ($this->status) {
                 'rascunho' => 'Rascunho salvo localmente',
                 'em_lote' => 'Nota conferida — lote #'.$this->lote_id.' preparado',
-                'emitida' => 'Nota emitida',
+                'emitida' => match ($this->portal['cancelamento']['estado'] ?? null) {
+                    'cancelada' => 'NFS-e cancelada',
+                    'enviando', 'incerto' => 'Cancelamento pendente de confirmação',
+                    default => 'Nota emitida',
+                },
                 'rejeitada' => 'Nota rejeitada',
                 'descartada' => 'Nota descartada',
                 default => 'Nota com pendências',

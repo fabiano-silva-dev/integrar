@@ -298,6 +298,147 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->assertSame('emitida', Lote::find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
     }
 
+    /** Evento oficial devolvido pela SEFIN contendo o pedido transmitido. */
+    private function retornoEvento(string $pedido, int $http = 201): array
+    {
+        $dom = new \DOMDocument;
+        $dom->loadXML($pedido, LIBXML_NONET);
+        $evento = '<evento versao="1.01" xmlns="'.GeradorDps::NS.'"><infEvento Id="EVT'.self::CHAVE.'101101001"><verAplic>SefinNacional_1.6.0</verAplic>'
+            .'<ambGer>2</ambGer><nSeqEvento>1</nSeqEvento><dhProc>2026-12-23T16:00:00-03:00</dhProc><nDFSe>99</nDFSe>'
+            .$dom->saveXML($dom->documentElement).'</infEvento></evento>';
+
+        return ['http' => $http, 'body' => json_encode(['tipoAmbiente' => 1, 'versaoAplicativo' => 'SefinNacional_1.6.0',
+            'dataHoraProcessamento' => '2026-12-23T16:00:00-03:00', 'eventoXmlGZipB64' => base64_encode(gzencode($evento))])];
+    }
+
+    private function emitirAutorizada(TransporteSefinRestrita $mock): Nota
+    {
+        $mock->method('enviar')->willReturnCallback(fn (string $xml) => $this->retornoAutorizado($xml));
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+        app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '6');
+        $this->emitir($this->nota);
+        $this->assertSame('emitida', $this->nota->refresh()->status);
+
+        return $this->nota;
+    }
+
+    public function test_cancela_nfse_emitida_pela_api_com_evento_oficial(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $pedido = null;
+        $mock->expects($this->once())->method('registrarEvento')->willReturnCallback(function (string $chave, string $xml, CertificadoDigital $c, int $ambiente) use (&$pedido) {
+            $this->assertSame([self::CHAVE, 1, $this->certificado->id], [$chave, $ambiente, $c->id]);
+            $pedido = $xml;
+
+            return $this->retornoEvento($xml);
+        });
+        $nota = $this->emitirAutorizada($mock);
+        $servico = app(\App\Services\Nfse\CancelamentoApiNfse::class);
+        $this->assertTrue(\App\Services\Nfse\CancelamentoApiNfse::podeCancelar($nota));
+
+        foreach ([['3', 'Nota emitida em duplicidade por teste'], ['1', 'curta'], ['1', 'Nota emitida com “aspas” curvas']] as [$motivo, $texto]) {
+            try {
+                $servico->cancelar($this->empresa->id, $nota->id, $motivo, $texto);
+                $this->fail('Pedido inválido aceito.');
+            } catch (ValidationException) {
+            }
+        }
+        $operador = User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]);
+        $admin = auth()->user();
+        $this->actingAs($operador);
+        try {
+            $servico->cancelar($this->empresa->id, $nota->id, '1', 'Nota de teste de integração');
+            $this->fail('Operador cancelou a NFS-e.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'notas')
+            ->assertDontSee('Cancelar NFS-e')->call('abrirCancelamentoNfse', $nota->id)->assertForbidden();
+        $this->actingAs($admin);
+
+        // Pela Central: botão na listagem, modal com motivo e justificativa, envio e confirmação.
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'notas')
+            ->assertSee('Cancelar NFS-e')->call('abrirCancelamentoNfse', $nota->id)
+            ->assertSee('não pode ser desfeito')->assertSet('cancelamentoNotaId', $nota->id)
+            ->set('cancelamentoMotivo', '9')->set('cancelamentoJustificativa', '  Nota de teste   de integração ')
+            ->call('cancelarNfseApi')->assertHasNoErrors()->assertSet('cancelamentoNotaId', null)
+            ->assertSee('NFS-e cancelada')->assertDontSee('Cancelar NFS-e');
+        $nota->refresh();
+        $this->assertSame('cancelada', $nota->portal['cancelamento']['estado']);
+        $this->assertSame('NFS-e cancelada', $nota->situacaoOperacional());
+        $this->assertSame('emitida', $nota->status);
+        $this->assertSame('EVT'.self::CHAVE.'101101001', $nota->portal['cancelamento']['evento_id']);
+        $this->assertFalse(\App\Services\Nfse\CancelamentoApiNfse::podeCancelar($nota));
+
+        // Pedido oficial: autor é o prestador, assinado pelo procurador e válido no XSD de produção.
+        $doc = new \DOMDocument;
+        $doc->loadXML($pedido);
+        $xp = new \DOMXPath($doc);
+        $xp->registerNamespace('n', GeradorDps::NS);
+        $xp->registerNamespace('s', 'http://www.w3.org/2000/09/xmldsig#');
+        $this->assertSame('PRE'.self::CHAVE.'101101', $xp->evaluate('string(/n:pedRegEvento/n:infPedReg/@Id)'));
+        $this->assertSame(self::DOCUMENTO, $xp->evaluate('string(/n:pedRegEvento/n:infPedReg/n:CNPJAutor)'));
+        $this->assertSame(['1', '9', 'Nota de teste de integração', 'Cancelamento de NFS-e'], [
+            $xp->evaluate('string(//n:tpAmb)'), $xp->evaluate('string(//n:e101101/n:cMotivo)'),
+            $xp->evaluate('string(//n:e101101/n:xMotivo)'), $xp->evaluate('string(//n:e101101/n:xDesc)')]);
+        $this->assertStringContainsString(preg_replace('/-----[A-Z ]+-----|\s+/', '', $this->publico), $pedido);
+        $this->assertSame('#PRE'.self::CHAVE.'101101', $xp->evaluate('string(/n:pedRegEvento/s:Signature/s:SignedInfo/s:Reference/@URI)'));
+        $this->assertTrue($doc->schemaValidate(resource_path('nfse/xsd/producao/pedRegEvento_v1.01.xsd')));
+        $this->assertCount(1, array_filter(\Illuminate\Support\Facades\Storage::disk('local')->allFiles(), fn ($f) => str_ends_with($f, self::CHAVE.'-evento-101101.xml')));
+
+        try {
+            $servico->cancelar($this->empresa->id, $nota->id, '1', 'Nota de teste de integração');
+            $this->fail('NFS-e cancelada duas vezes.');
+        } catch (ValidationException) {
+        }
+    }
+
+    public function test_cancelamento_recusado_permite_novo_pedido_e_falha_de_rede_exige_consulta(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $pedidos = [];
+        $mock->expects($this->exactly(2))->method('registrarEvento')->willReturnCallback(function (string $chave, string $xml) use (&$pedidos) {
+            $pedidos[] = $xml;
+            if (count($pedidos) === 1) {
+                return ['http' => 400, 'body' => json_encode(['erros' => [['codigo' => 'E1830', 'descricao' => 'Prazo de cancelamento expirado.']]])];
+            }
+            throw new RuntimeException('Tempo esgotado');
+        });
+        $consultas = 0;
+        $mock->method('consultarEvento')->willReturnCallback(function (string $chave, string $tipo, int $seq) use (&$pedidos, &$consultas) {
+            $this->assertSame([self::CHAVE, '101101', 1], [$chave, $tipo, $seq]);
+            // Primeiro devolve um evento cujo pedido tem outro resumo de assinatura, depois o do pedido transmitido.
+            return $this->retornoEvento($consultas++ === 0
+                ? preg_replace('~<DigestValue>[^<]+</DigestValue>~', '<DigestValue>AAAA</DigestValue>', $pedidos[1]) : $pedidos[1], 200);
+        });
+        $nota = $this->emitirAutorizada($mock);
+        $servico = app(\App\Services\Nfse\CancelamentoApiNfse::class);
+
+        $nota = $servico->cancelar($this->empresa->id, $nota->id, '1', 'Nota de teste de integração');
+        $this->assertSame('rejeitado', $nota->portal['cancelamento']['estado']);
+        $this->assertStringContainsString('E1830: Prazo de cancelamento expirado.', $nota->portal['cancelamento']['mensagem']);
+        $this->assertSame('Nota emitida', $nota->situacaoOperacional());
+
+        $nota = $servico->cancelar($this->empresa->id, $nota->id, '1', 'Nota de teste de integração');
+        $this->assertSame('incerto', $nota->portal['cancelamento']['estado']);
+        $this->assertSame('Cancelamento pendente de confirmação', $nota->situacaoOperacional());
+        $this->assertCount(1, $nota->portal['cancelamento']['tentativas']);
+        $this->assertTrue(\App\Services\Nfse\CancelamentoApiNfse::podeConsultar($nota));
+        try {
+            $servico->cancelar($this->empresa->id, $nota->id, '1', 'Nota de teste de integração');
+            $this->fail('Novo pedido com cancelamento incerto.');
+        } catch (ValidationException) {
+        }
+
+        $nota = $servico->consultar($this->empresa->id, $nota->id);
+        $this->assertSame('incerto', $nota->portal['cancelamento']['estado']);
+        $nota = $servico->consultar($this->empresa->id, $nota->id);
+        $this->assertSame('cancelada', $nota->portal['cancelamento']['estado']);
+        $this->assertFalse(\App\Services\Nfse\CancelamentoApiNfse::podeConsultar($nota));
+    }
+
     public function test_bloqueios_impedem_transmissao(): void
     {
         $mock = $this->createMock(TransporteSefinRestrita::class);

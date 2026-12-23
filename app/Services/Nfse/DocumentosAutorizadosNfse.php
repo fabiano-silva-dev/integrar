@@ -79,6 +79,21 @@ class DocumentosAutorizadosNfse
             ['chave' => $nota->portal['chave'], 'sha256' => hash('sha256', $xml), 'origem' => $origem], $usuarioId);
     }
 
+    /** Guarda o XML do evento oficial (por exemplo, cancelamento) junto ao XML autorizado da nota. */
+    public function guardarEvento(Empresa $empresa, Nota $nota, string $tipo, string $xml): void
+    {
+        abort_unless(preg_match('/^\d{6}$/D', $tipo) === 1 && $xml !== '', 422);
+        $path = preg_replace('/\.xml$/D', '', $this->caminho($empresa, $nota)).'-evento-'.$tipo.'.xml';
+        $directory = '';
+        foreach (explode('/', dirname($path)) as $part) {
+            $directory = ltrim($directory.'/'.$part, '/');
+            Storage::disk('local')->makeDirectory($directory);
+        }
+        if (! Storage::disk('local')->put($path, $xml) || ! chmod(Storage::disk('local')->path($path), 0660)) {
+            throw new NfseConsultaXmlException('ARMAZENAMENTO_GRAVACAO', 'Não foi possível armazenar o XML do evento.');
+        }
+    }
+
     public function xml(Empresa $empresa, Nota $nota, int $usuarioId): string
     {
         $path = $this->caminho($empresa, $nota, $usuarioId);
