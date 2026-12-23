@@ -168,6 +168,10 @@
                             };
                             $origem = $registro->importacao_id ? 'Planilha #'.$registro->importacao_id : ($registro->recorrencia_id ? 'Recorrência #'.$registro->recorrencia_id : 'Avulsa');
                             $servicoNome = data_get($registro->snapshot, 'servico.nome');
+                            $rascunhoAvulso = $avulsa && $registro->podeExcluirRascunho() && app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir();
+                            $podeEmitirRascunho = $rascunhoAvulso && $configuracao?->habilitado_preparo;
+                            $avisosRascunho = $podeEmitirRascunho ? app(\App\Services\Nfse\ConferenciaNfse::class)->alertas($empresa, $registro) : [];
+                            $tomadorNome = data_get($registro->snapshot, 'tomador.nome') ?: 'tomador não informado';
                         @endphp
                         <tr wire:key="nota-{{ $registro->id }}" class="align-top hover:bg-gray-50">
                             <td class="px-4 py-3">
@@ -189,6 +193,12 @@
                                     @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline ie-list-action">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
                                     @if($podeEmitirIndividual)
                                         <button type="button" wire:click="emitirNotaDoLote({{ $registro->id }}, {{ $registro->versao }})" wire:confirm="Confirma a emissão real somente da nota #{{ $registro->id }}, no valor de R$ {{ number_format($registro->valor, 2, ',', '.') }}? As outras notas permanecerão no lote sem emissão." wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="ie-list-action ie-list-action-primary">Emitir nota</button>
+                                    @endif
+                                    @if($podeEmitirRascunho)
+                                        <button type="button" wire:click="emitirRascunhoListagem({{ $registro->id }}, {{ $registro->versao }})" wire:confirm="{{ $avisosRascunho ? 'Atenção: '.implode('; ', $avisosRascunho).'. ' : '' }}Emitir a NFS-e da nota #{{ $registro->id }} para {{ $tomadorNome }}, no valor de R$ {{ number_format($registro->valor, 2, ',', '.') }}?" wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="ie-list-action ie-list-action-primary" aria-label="Emitir a nota {{ $registro->id }}">Emitir</button>
+                                    @endif
+                                    @if($rascunhoAvulso)
+                                        <button type="button" wire:click="excluirRascunhoListagem({{ $registro->id }}, {{ $registro->versao }})" wire:confirm="{{ filled($registro->portal['idr'] ?? null) ? 'Excluir o rascunho #'.$registro->id.' do IntegraExpert? O rascunho salvo no Portal Nacional continuará lá. Esta ação não cancela uma NFS-e.' : 'Excluir o rascunho #'.$registro->id.' do IntegraExpert?' }}" wire:loading.attr="disabled" class="ie-list-action ie-list-action-danger" aria-label="Excluir o rascunho {{ $registro->id }}">Excluir</button>
                                     @endif
                                     @if($podeOperarLote && $registro->status === 'em_lote' && ($registro->portal['canal'] ?? null) === 'api' && in_array($registro->portal['estado'] ?? '', ['incerta', 'emitindo'], true))
                                         <button type="button" wire:click="consultarEmissaoApi({{ $registro->id }})" wire:loading.attr="disabled" class="ie-list-action">Consultar na SEFIN</button>

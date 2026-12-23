@@ -48,6 +48,8 @@
                     <div class="bg-white rounded-xl border p-4"><p class="text-sm text-gray-600">{{ $rotulo }}</p><strong class="text-2xl text-gray-900">{{ $quantidade }}</strong></div>
                 @endforeach
             </div>
+            @php($totalConcluidas = collect($inicioNfse['etapas'])->filter(fn ($etapa) => $etapa[1])->count())
+            @if($totalConcluidas < count($inicioNfse['etapas']))
             <section class="bg-white rounded-xl border p-5 mt-5">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <h2 class="font-bold text-lg">Preparação da empresa emissora</h2>
@@ -57,7 +59,6 @@
                     @endif
                 </div>
                 @php($rotasGestorNfse = [route('nfse.perfis-tributarios'), route('nfse.acessos')])
-                @php($totalConcluidas = collect($inicioNfse['etapas'])->filter(fn ($etapa) => $etapa[1])->count())
                 <p class="text-sm text-gray-600 mt-2">{{ $totalConcluidas }} de {{ count($inicioNfse['etapas']) }} etapas concluídas · competência {{ $mes }}</p>
                 <ol class="mt-3 space-y-2">
                     @foreach($inicioNfse['etapas'] as [$rotulo, $concluida, $url, $pendencias])
@@ -86,8 +87,9 @@
                         </li>
                     @endforeach
                 </ol>
-                <p class="text-sm text-gray-600 mt-3">{{ $totalConcluidas === count($inicioNfse['etapas']) ? 'Preparação cadastral concluída.' : 'Revise as etapas pendentes.' }} A conferência de cada nota, os valores de retenção e a autorização fiscal continuam necessários. A confirmação de acesso refere-se ao último teste da configuração atual.</p>
+                <p class="text-sm text-gray-600 mt-3">Revise as etapas pendentes. A conferência de cada nota, os valores de retenção e a autorização fiscal continuam necessários. A confirmação de acesso refere-se ao último teste da configuração atual.</p>
             </section>
+            @endif
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-4">
                 @foreach ($atalhos as $aba => $rotulo)
                     <a href="{{ route('nfse.central', ['aba' => $aba]) }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">

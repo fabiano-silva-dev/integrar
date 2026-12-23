@@ -251,6 +251,22 @@ class NfseCentralTenantTest extends TestCase
         $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="3" data-concluida="false"', false);
     }
 
+    public function test_inicio_oculta_preparacao_quando_todas_as_etapas_estao_concluidas(): void
+    {
+        $etapas = fn (bool $ultima) => [
+            ['Cadastro da empresa', true, '#', []], ['Configurações fiscais', true, '#', []],
+            ['Perfil tributário da empresa', true, '#', []], ['Certificados e acessos', true, '#', []],
+            ['Serviços', $ultima, '#', $ultima ? [] : ['Serviço sem perfil']],
+        ];
+        $this->partialMock(InicioNfse::class, fn ($mock) => $mock->shouldReceive('dados')
+            ->andReturn(['indicadores' => ['Rascunhos' => 0], 'etapas' => $etapas(true)], ['indicadores' => ['Rascunhos' => 0], 'etapas' => $etapas(false)]));
+
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Rascunhos')
+            ->assertDontSee('Preparação da empresa emissora')->assertDontSee('data-preparacao-etapa', false);
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Preparação da empresa emissora')
+            ->assertSee('4 de 5 etapas concluídas')->assertSee('Serviço sem perfil');
+    }
+
     public function test_checklist_recusa_empresa_de_outro_escritorio(): void
     {
         $this->expectException(\Illuminate\Validation\ValidationException::class);

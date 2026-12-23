@@ -478,6 +478,35 @@ class CentralEmissao extends Component
         session()->flash('nfse_mensagem', 'Solicitação registrada. Confira o andamento e as pendências nesta tela.');
     }
 
+    /** Emite um rascunho avulso direto da listagem: monta um lote só com ele e inicia a emissão. */
+    public function emitirRascunhoListagem(int $id, int $versao): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $empresa = $this->empresa();
+        abort_unless(Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists(), 422);
+        $nota = Nota::daEmpresa($empresa)->whereNull('importacao_id')->whereNull('recorrencia_id')
+            ->whereNull('lote_id')->where('status', 'rascunho')->findOrFail($id);
+        $conferencia = app(\App\Services\Nfse\ConferenciaNfse::class);
+        $alertas = $conferencia->alertas($empresa, $nota);
+        $justificativa = $alertas === [] ? '' : 'Emissão individual confirmada na listagem após o aviso: '.implode('; ', $alertas).'.';
+        \Illuminate\Support\Facades\DB::transaction(function () use ($empresa, $nota, $versao, $justificativa, $conferencia) {
+            $lote = $conferencia->prepararLote($empresa->id, $nota->competencia->format('Y-m'), [$nota->id => $versao], $justificativa);
+            app(\App\Services\Nfse\EmissaoLoteNfse::class)->iniciar($empresa->id, $lote->id);
+        });
+        $this->limparSelecaoNotas();
+        $this->notaConsultaId = null;
+        session()->flash('nfse_mensagem', 'Emissão da nota #'.$nota->id.' solicitada. Acompanhe a situação nesta listagem.');
+    }
+
+    public function excluirRascunhoListagem(int $id, int $versao): void
+    {
+        abort_unless($this->aba === 'notas' && ! $this->formularioAberto, 422);
+        app(PreparacaoNfse::class)->excluirRascunho($this->empresa()->id, $id, $versao);
+        $this->limparSelecaoNotas();
+        $this->notaConsultaId = null;
+        session()->flash('nfse_mensagem', 'Rascunho #'.$id.' excluído do IntegraExpert.');
+    }
+
     public function consultarEmissaoApi(int $id): void
     {
         abort_unless($this->aba === 'notas' && ! $this->formularioAberto && app(PreparacaoNfse::class)->podeEmitir(), 403);

@@ -64,6 +64,61 @@ class NfseExcluirRascunhoTenantTest extends TestCase
         $this->assertTrue($excluida->trashed());
     }
 
+    public function test_listagem_oferece_emitir_e_excluir_no_rascunho_avulso(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->set('competencia', '2026-12')
+            ->assertSeeHtml('wire:click="emitirRascunhoListagem('.$this->nota->id.', '.$this->nota->versao.')"')
+            ->assertSeeHtml('wire:click="excluirRascunhoListagem('.$this->nota->id.', '.$this->nota->versao.')"')
+            ->assertDontSee('Possível duplicidade');
+        $tela->call('excluirRascunhoListagem', $this->nota->id, $this->nota->versao)->assertHasNoErrors()
+            ->assertDontSeeHtml('emitirRascunhoListagem('.$this->nota->id);
+        $this->assertSoftDeleted('nfse_notas', ['id' => $this->nota->id]);
+    }
+
+    public function test_emitir_na_listagem_monta_lote_da_nota_e_inicia_a_emissao(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $iniciado = null;
+        $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, function ($mock) use (&$iniciado) {
+            $mock->shouldReceive('iniciar')->once()->andReturnUsing(function ($empresaId, $loteId) use (&$iniciado) {
+                $iniciado = [$empresaId, $loteId];
+            });
+        });
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')
+            ->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao)->assertHasNoErrors();
+        $nota = $this->nota->fresh();
+        $this->assertSame('em_lote', $nota->status);
+        $this->assertSame([$this->empresa->id, $nota->lote_id], $iniciado);
+        $lote = \App\Models\Nfse\Lote::findOrFail($nota->lote_id);
+        $this->assertSame(1, (int) $lote->quantidade);
+        $this->assertNull($lote->justificativa_alertas);
+    }
+
+    public function test_emitir_com_possivel_duplicidade_avisa_na_confirmacao_e_registra_o_aviso(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        app(PreparacaoNfse::class)->salvarRascunho($this->empresa->id, (string) Str::uuid(), $this->dados);
+        $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, fn ($mock) => $mock->shouldReceive('iniciar')->once());
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->set('competencia', '2026-12')
+            ->assertSee('Atenção: Possível duplicidade na competência.')
+            ->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao)->assertHasNoErrors();
+        $lote = \App\Models\Nfse\Lote::findOrFail($this->nota->fresh()->lote_id);
+        $this->assertStringContainsString('Possível duplicidade', $lote->justificativa_alertas);
+    }
+
+    public function test_emitir_na_listagem_recusa_versao_antiga_e_nota_ja_emitida(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, fn ($mock) => $mock->shouldNotReceive('iniciar'));
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')
+            ->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao + 1)->assertHasErrors();
+        $this->assertSame('rascunho', $this->nota->fresh()->status);
+        $this->nota->forceFill(['status' => 'emitida'])->saveQuietly();
+        $this->expectException(\Illuminate\Database\Eloquent\ModelNotFoundException::class);
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('emitirRascunhoListagem', $this->nota->id, $this->nota->versao);
+    }
+
     public function test_bloqueia_emitidas_processamento_incerteza_e_qualquer_comando_de_emissao(): void
     {
         $cenarios = [
