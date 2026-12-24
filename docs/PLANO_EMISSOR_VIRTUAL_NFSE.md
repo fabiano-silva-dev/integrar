@@ -3,8 +3,8 @@
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch principal:** `master`  
-**Versão documental:** 0.15 | 24/12/2026  
-**Situação:** núcleo, indicadores e revisão de segurança implementados na master (commits 803e7e6, 773f1ba, fbcce6b, 5b3e5a8, ed0404f, 90cb2ef, 001ba53 e o da liberação por escritório). Nada se configura pelo `.env`: em **Administração › Configurações da plataforma** o superadministrador libera cada escritório (desligado, somente rascunhos ou emissão real), define o limite diário de IA do escritório, cadastra as chaves de IA e gerencia o segredo e o endereço do webhook. Todo escritório começa desligado. Sem homologação com WhatsApp real nem com o portal. Decisões D-01 a D-22 fechadas em 21/12/2026 (seção 7). Roteiro de testes na seção 10.
+**Versão documental:** 0.16 | 24/12/2026  
+**Situação:** núcleo, indicadores e revisão de segurança implementados na master (commits 803e7e6, 773f1ba, fbcce6b, 5b3e5a8, ed0404f, 90cb2ef, 001ba53 e o da liberação por escritório). Nada se configura pelo `.env`: em **Administração › Configurações da plataforma** o superadministrador libera cada escritório (desligado, somente rascunhos ou emissão real), define o limite diário de IA do escritório, cadastra as chaves de IA e gerencia o segredo e o endereço do webhook. Todo escritório começa desligado. Sem homologação com WhatsApp real nem com o portal. Decisões D-01 a D-22 fechadas em 21/12/2026 (seção 7). Roteiro de testes na seção 10. A evolução da conversa (intenções, contexto, consultas ampliadas, atendimento humano) está em [PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md](PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md), com decisões D-23 a D-28 pendentes.
 
 ## 1. Objetivo e escopo
 
@@ -572,7 +572,7 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 | D-14 | Onboarding | Configuração guiada, pré-preenchida, retomável, com revisão e simulação sem emissão | Aprovada |
 | D-15 | Reenvio por conversa | Incluído no MVP, somente nota inequívoca e destinatário autorizado | Aprovada |
 | D-16 | Memória/alias e atualização cadastral | Somente dados confirmados; sugestões do acervo revisáveis, sem aprender regras automaticamente | Aprovada |
-| D-17 | Atendimento humano | Pendências técnicas encaminhadas ao responsável interno, sem prometer atendimento automático fora da política configurada | Aprovada |
+| D-17 | Atendimento humano | Pendências técnicas encaminhadas ao responsável interno, sem prometer atendimento automático fora da política configurada. Pedido explícito de falar com alguém: proposta D-23 no plano de evolução do atendimento | Aprovada |
 | D-18 | Imagens/PDF | Primeira versão comercial após homologação; extração pelo provedor de D-10 (Claude preferencial); sem armazenar documento de identidade completo além da retenção de D-09 | Definida |
 | D-19 | Acesso individual | Reutilizar os três modos existentes; capacidades do módulo separadas, número vinculado a responsável ativo e revalidação em cada ação, inclusive jobs | Aprovada |
 | D-20 | Orçamento e consumo IA | **Custo de IA pago pela plataforma (chaves da IntegraExpert)**, não pelas credenciais do escritório. Medição, reserva e limites por empresa e por operadora; valores, unidades, moeda e alertas calibrados no piloto. Repasse/cobrança ao escritório continua fora do MVP | Definida |
@@ -591,10 +591,10 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 ## 8. Evolução futura (não incluída automaticamente no MVP)
 
 - Tipos adicionais de anexos (planilhas e documentos complexos), emissão em lote por arquivo e extração avançada são evolução futura. Áudio, imagens e PDF cadastrais passam ao escopo da primeira versão comercial, após homologação.
-- Consultas ampliadas de histórico de notas pelo WhatsApp; reenvio inequívoco é sugestão para primeira entrega.
+- Consultas ampliadas de histórico de notas pelo WhatsApp (ontem, semana, mês, período, totais, última nota): etapa 3 do plano de evolução do atendimento. Já implementados: notas de hoje, PDF pelo número ou pelo cliente e reenvio da última nota.
 - Emissão de notas recorrentes com regras e confirmação apropriadas.
 - Emissão em lote e automações adicionais mediante planejamento específico.
-- Cancelamento/substituição fiscal com controles próprios.
+- Substituição fiscal com controles próprios. O cancelamento já existe: o solicitante pede pelo WhatsApp e o escritório aprova e cancela pela API nacional ou registra o cancelamento feito no Emissor Nacional.
 - Cobrança comercial de consumo, planos tarifários e indicadores comerciais avançados. Controle operacional de consumo IA e indicadores básicos de produtividade estão no MVP.
 - Ampliação do assistente para outras rotinas fiscais, sem comprometer segurança.
 
@@ -618,6 +618,8 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 | 23/12/2026 | Mês de referência da descrição | `{mes}`/`{ano}` deixam de seguir a competência no Emissor Virtual: dia 20 ao fim = mês do pedido; 1 a 15 = mês anterior; 16 a 19 = pergunta ao solicitante (só quando a descrição tem as variáveis). Competência = data do pedido (decisão do usuário) | Commit do mês de referência; teste das faixas de dias | Testes manuais (seção 10, item 12) |
 | 24/12/2026 | Consultas pelo WhatsApp | Lista das notas emitidas hoje e PDF pelo número da NFS-e ou pelo cliente (CPF/CNPJ ou nome; últimos 180 dias), restritos às empresas do número autorizado; PDF gerado em nome do responsável e enviado por job; saudação padrão anuncia as consultas | Commit das consultas; testes do módulo | Testes manuais (seção 10, item 14) |
 | 24/12/2026 | Cancelamento pelo WhatsApp | O solicitante pede o cancelamento de nota emitida (número ou cliente, com motivo); pedido fica com o escritório (tabela `emissor_virtual_cancelamentos`), que cancela pela API nacional com o evento oficial, registra cancelamento feito no Emissor Nacional ou recusa; solicitante avisado do resultado; nada é cancelado sem aprovação | Commit do cancelamento; testes do módulo | Testes manuais (seção 10, item 15) |
+| 24/12/2026 | Auditoria do atendimento | Motor de conversa auditado na base 12af103 contra o pedido de evolução do atendimento: 20 cenários executados pelo webhook (sem IA). Confirmados: escolha numérica do cliente altera o valor da nota ("2" vira R$ 2,00); agradecimento, ajuda, pedido de atendimento humano, situação, consultas por período e cancelamento ambíguo abrem um pedido de nota; escolha por ordinal ("a segunda") não é entendida; a intenção devolvida pela IA é ignorada. Correção após resumo, consulta durante pedido, SIM fora de contexto e instrução maliciosa se comportam bem | Documento `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md` v0.1; nenhum código alterado | Autorizar a etapa 0 (correção da escolha numérica) e decidir D-23 a D-28 |
+| 24/12/2026 | Etapa 0 do atendimento | A escolha do cliente ou do serviço pelo número deixa de alterar o valor da nota; escolha por ordinal ("a segunda", "a última"), pelo nome ou por palavra exclusiva da opção, com correção na mesma mensagem; empresa escolhida pelo nome | `InterpretadorMensagem::escolhaOpcao()`, `ConversaEmissorVirtual::incorporar()`; 3 testes novos; suíte 850 aprovados | Testes manuais (seção 10, item 16); etapa 1 do plano de evolução |
 
 ### Modelo de atualização por etapa
 
@@ -650,6 +652,8 @@ Testes manuais no ambiente de desenvolvimento, sem emissão real:
 13. Em **Mensagens do atendimento** (tela do escritório): editar a resposta a um cumprimento e a abertura do pedido com `{escritorio}` e `{nome}`, conferir a prévia e testar na simulação da empresa.
 14. Consultas pelo WhatsApp (sem abrir pedido nem emitir): enviar `notas de hoje` (lista número, cliente e valor das notas emitidas hoje pelas empresas do número, com o total); `PDF 123` (PDF pelo número da NFS-e); `PDF da Maria` ou `PDF CPF …` (uma nota recente do cliente: envia; várias: lista para escolher pelo número). Conferir que notas de outra empresa nunca aparecem e que um pedido em andamento continua depois da consulta.
 15. Cancelamento pelo WhatsApp: enviar `cancelar nota 123` (o atendimento pergunta o motivo; `não` desiste) ou `cancelar nota 123 porque …`; no painel do Emissor Virtual aparece **Pedidos de cancelamento**. Em **Analisar**: nota emitida pela API → escolher o motivo oficial, conferir a justificativa e **Cancelar a NFS-e** (evento na SEFIN; rejeição mantém o pedido aberto; resultado incerto → **Consultar na SEFIN**); nota do Emissor Web → cancelar no Emissor Nacional e **Já cancelei no Emissor Nacional**; ou **Recusar pedido** com resposta opcional. O solicitante recebe o resultado no WhatsApp; só administradores e gerentes decidem.
+
+16. Escolha entre opções (etapa 0 do plano de evolução do atendimento): com duas clientes de nome Maria e o pedido `350 para a Maria`, responder `2`, `a segunda`, `a Oliveira` ou `a segunda, o valor é 380`; o resumo deve trazer a cliente escolhida e o valor certo (R$ 350,00 ou R$ 380,00), nunca R$ 2,00. Com número compartilhado por duas empresas, responder com o nome da empresa.
 
 Pendências: tabela de preços de IA e tempo de referência manual (custo e economia de trabalho, no piloto), homologação de áudio/imagem/PDF e piloto (EV-12, D-11). Salvar rascunho parcial sem serviços e responsável segue fora do MVP: o progresso é retomado pelo estado calculado.
 

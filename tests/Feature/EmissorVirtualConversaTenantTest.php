@@ -885,4 +885,82 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertStringContainsString('A nota nº 15 (Maria Oliveira, R$ 350,00) já está cancelada.', $this->ultimaResposta());
         $this->assertSame(3, Nota::query()->count(), 'Pedido de cancelamento nunca cria nota.');
     }
+
+    public function test_escolha_da_opcao_nunca_vira_valor_e_aceita_ordinal_nome_e_correcao(): void
+    {
+        app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '39053344705', 'nome' => 'Maria da Silva', 'ativo' => true,
+            'cep' => '97010000', 'logradouro' => 'Rua Exemplo', 'numero' => '123', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS']);
+        $lista = function (): array {
+            $this->enviar('cancelar');
+            $this->enviar('Faz uma nota de 350 reais para a Maria');
+            $this->assertStringContainsString('Encontrei mais de um cliente', $this->ultimaResposta());
+            $opcoes = $this->solicitacao()->dados['opcoes'];
+
+            return [array_search($this->maria->id, $opcoes, true) + 1, count($opcoes)];
+        };
+        $resumo = fn () => [$this->solicitacao()->estado, (int) $this->solicitacao()->resumo['tomador_id'], $this->solicitacao()->resumo['valor']];
+        $ordinais = [1 => 'primeira', 2 => 'segunda'];
+
+        // A4: o número da opção escolhe o cliente e o valor continua R$ 350,00.
+        [$posicao] = $lista();
+        $this->enviar((string) $posicao);
+        $this->assertSame(['aguardando_confirmacao', $this->maria->id, '350.00'], $resumo());
+
+        // A5: ordinal e correção na mesma mensagem.
+        [$posicao] = $lista();
+        $this->enviar('A '.$ordinais[$posicao].'. Na verdade, o valor é 380.');
+        $this->assertSame(['aguardando_confirmacao', $this->maria->id, '380.00'], $resumo());
+
+        // Pelo nome que só uma das opções tem, e "opção N, valor X".
+        $lista();
+        $this->enviar('a Oliveira');
+        $this->assertSame(['aguardando_confirmacao', $this->maria->id, '350.00'], $resumo());
+        [$posicao] = $lista();
+        $this->enviar('opção '.$posicao.', valor 400');
+        $this->assertSame(['aguardando_confirmacao', $this->maria->id, '400.00'], $resumo());
+
+        // Opção inexistente não vira valor; a lista volta.
+        [, $total] = $lista();
+        $this->enviar((string) ($total + 3));
+        $this->assertSame('coletando', $this->solicitacao()->estado);
+        $this->assertSame('350.00', $this->solicitacao()->dados['valor']);
+        $this->assertStringContainsString('Encontrei mais de um cliente', $this->ultimaResposta());
+        // "Maria" sozinha continua ambígua; "Sim" não confirma nada.
+        $this->enviar('Maria');
+        $this->enviar('Sim, pode emitir');
+        $this->assertSame('coletando', $this->solicitacao()->estado);
+    }
+
+    public function test_empresa_escolhida_pelo_nome_ou_ordinal_com_dados_na_mesma_mensagem(): void
+    {
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+        $this->enviar('CPF 529.982.247-25');
+        $this->enviar('pelo Consultório Dois');
+        $s = $this->solicitacao();
+        $this->assertSame($outra->id, (int) $s->empresa_id);
+        $this->assertSame('coletando', $s->estado);
+        $this->enviar('cancelar');
+
+        $this->enviar('CPF 529.982.247-25');
+        $indice = array_search($outra->id, $this->solicitacao()->dados['empresas'], true) + 1;
+        $this->enviar($indice.', valor 220');
+        $s = $this->solicitacao();
+        $this->assertSame([$outra->id, 'aguardando_confirmacao', '220.00'], [(int) $s->empresa_id, $s->estado, $s->resumo['valor']]);
+    }
+
+    public function test_leitura_da_escolha_entre_opcoes(): void
+    {
+        $i = app(\App\Services\EmissorVirtual\InterpretadorMensagem::class);
+        $r = ['Maria da Silva', 'Maria Oliveira'];
+        $this->assertSame(['indice' => 2, 'resto' => ''], $i->escolhaOpcao('2', $r));
+        $this->assertSame(['indice' => 2, 'resto' => ''], $i->escolhaOpcao('opção 2', $r));
+        $this->assertSame(['indice' => 2, 'resto' => ''], $i->escolhaOpcao('a última', $r));
+        $this->assertSame(['indice' => 1, 'resto' => 'referente a dezembro'], $i->escolhaOpcao('primeira opção referente a dezembro', $r));
+        $this->assertSame(2, $i->escolhaOpcao('Maria Oliveira', $r)['indice']);
+        foreach (['Maria', '350', '2,50', '2 reais', '3', 'segunda-feira', 'R$ 2'] as $nao) {
+            $this->assertNull($i->escolhaOpcao($nao, $r), $nao);
+        }
+    }
 }

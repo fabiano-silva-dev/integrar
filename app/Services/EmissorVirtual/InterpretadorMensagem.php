@@ -255,6 +255,65 @@ class InterpretadorMensagem
         return null;
     }
 
+    private const ORDINAIS = ['primeir' => 1, 'segund' => 2, 'terceir' => 3, 'quart' => 4, 'quint' => 5, 'sext' => 6, 'setim' => 7, 'oitav' => 8, 'non' => 9];
+
+    /**
+     * Escolha entre opções numeradas: "2", "opção 2", "2ª", "a segunda", "a última" ou o nome de uma opção
+     * ("Maria Oliveira", "a Oliveira"). Devolve a posição (1…n) e o resto da mensagem, que pode trazer uma correção
+     * ("A segunda. Na verdade, o valor é 380"). O número da escolha nunca fica no resto, para não virar valor.
+     *
+     * @param  list<string>  $rotulos  textos das opções, na ordem apresentada
+     * @return array{indice: int, resto: string}|null
+     */
+    public function escolhaOpcao(string $texto, array $rotulos): ?array
+    {
+        $total = count($rotulos);
+        $original = trim($texto);
+        $n = self::normalizar($original);
+        if ($total === 0 || $n === '') {
+            return null;
+        }
+        // Casado no texto original (minúsculo, com acentos), para o resto sair intacto.
+        $minusculo = mb_strtolower($original);
+        $indice = null;
+        $casado = '';
+        if (preg_match('/^(?:(?:a|o)\s+)?(?:op[cç][aã]o|n[uú]mero|n[º°o.])?\s*(\d{1,2})(?:\s*[ªºao](?![\pL-]))?(?!\d|[,.]\d|-|\s*(?:reais|real|rs)\b)/u', $minusculo, $m)) {
+            $indice = (int) $m[1];
+            $casado = $m[0];
+        } elseif (preg_match('/^(?:(?:a|o)\s+)?(primeir|segund|terceir|quart|quint|sext|s[eé]tim|oitav|non|[uú]ltim)[ao]s?(?![\pL-])(?:\s+(?:op[cç][aã]o|cliente|empresa|servi[cç]o|da lista|delas?|deles?)(?!\pL))?/u', $minusculo, $m)) {
+            $chave = str_replace(['é', 'ú'], ['e', 'u'], $m[1]);
+            $indice = $chave === 'ultim' ? $total : self::ORDINAIS[$chave];
+            $casado = $m[0];
+        }
+        if ($indice !== null) {
+            if ($indice < 1 || $indice > $total) {
+                return null;
+            }
+
+            return ['indice' => $indice, 'resto' => trim(ltrim(mb_substr($original, mb_strlen($casado)), " \t,.;:!-"))];
+        }
+
+        // Pelo nome: o rótulo inteiro ou uma palavra que só ele tem.
+        $palavras = array_map(fn ($r) => array_values(array_filter(explode(' ', preg_replace('/[^a-z0-9 ]/', ' ', self::normalizar($r)) ?? ''), fn ($p) => strlen($p) >= 3)), $rotulos);
+        $candidatos = [];
+        foreach ($rotulos as $i => $rotulo) {
+            $alvo = self::normalizar($rotulo);
+            if ($alvo !== '' && preg_match('/\b'.preg_quote($alvo, '/').'\b/', $n)) {
+                $candidatos[$i] = true;
+
+                continue;
+            }
+            $outras = array_merge(...array_values(array_diff_key($palavras, [$i => true])) ?: [[]]);
+            foreach (array_diff($palavras[$i], $outras) as $palavra) {
+                if (preg_match('/\b'.preg_quote($palavra, '/').'\b/', $n)) {
+                    $candidatos[$i] = true;
+                }
+            }
+        }
+
+        return count($candidatos) === 1 ? ['indice' => array_key_first($candidatos) + 1, 'resto' => $original] : null;
+    }
+
     /**
      * Serviços citados pelo nome ou por apelido aprovado.
      *

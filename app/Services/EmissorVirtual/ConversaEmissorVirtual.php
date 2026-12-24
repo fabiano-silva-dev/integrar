@@ -178,9 +178,10 @@ class ConversaEmissorVirtual
             if ($intencao === 'cancelar') {
                 return $this->cancelar($ctx, $solicitacao);
             }
-            $escolha = $this->interpretador->escolhaNumerica($texto);
             $opcoes = array_values((array) ($solicitacao->dados['empresas'] ?? []));
-            $vinculo = $escolha !== null ? $vinculos->firstWhere('empresa_id', (int) ($opcoes[$escolha - 1] ?? 0)) : null;
+            $nomes = Empresa::withoutGlobalScopes()->whereIn('id', $opcoes)->get(['id', 'nome', 'razao_social'])->keyBy('id');
+            $escolhida = $this->interpretador->escolhaOpcao($texto, array_map(fn ($id) => (string) ($nomes[$id]?->razao_social ?: $nomes[$id]?->nome), $opcoes));
+            $vinculo = $escolhida !== null ? $vinculos->firstWhere('empresa_id', (int) ($opcoes[$escolhida['indice'] - 1] ?? 0)) : null;
             if (! $vinculo) {
                 $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
 
@@ -191,7 +192,12 @@ class ConversaEmissorVirtual
                 'empresa_id' => $vinculo['empresa_id'], 'remetente_id' => $vinculo['remetente_id'],
                 'responsavel_id' => $vinculo['responsavel_id'], 'estado' => 'coletando', 'dados' => [],
             ]);
+            $recebido = trim($texto);
             [$texto, $extras] = [(string) $pendente['texto'], (array) $pendente['extras']];
+            // "2, valor 380": o que vem depois da escolha soma ao pedido guardado (a escolha pelo nome não tem resto).
+            if ($escolhida['resto'] !== '' && $escolhida['resto'] !== $recebido) {
+                $texto = trim($texto."\n".$escolhida['resto']);
+            }
         } elseif ($extras === [] && $intencao === 'cancelar') {
             return $this->cancelar($ctx, $solicitacao);
         } elseif ($extras === [] && $intencao === 'confirmar' && $solicitacao->estado === 'aguardando_confirmacao') {
@@ -339,12 +345,21 @@ class ConversaEmissorVirtual
         $e = $this->interpretador->extrair($texto);
         $escolha = $this->interpretador->escolhaNumerica($texto);
 
-        if ($aguardando === 'tomador' && $escolha !== null && isset($dados['opcoes'][$escolha - 1])) {
-            $dados['tomador_id'] = (int) $dados['opcoes'][$escolha - 1];
-            $this->origem($dados, 'tomador_id', 'escolha');
-        } elseif ($aguardando === 'servico' && $escolha !== null && isset($dados['opcoes'][$escolha - 1])) {
-            $dados['servico_id'] = (int) $dados['opcoes'][$escolha - 1];
-            $this->origem($dados, 'servico_id', 'escolha');
+        $escolhida = in_array($aguardando, ['tomador', 'servico'], true)
+            ? $this->interpretador->escolhaOpcao($texto, $this->rotulosOpcoes($solicitacao, $aguardando, (array) ($dados['opcoes'] ?? []))) : null;
+        if ($escolhida !== null) {
+            $campo = $aguardando === 'tomador' ? 'tomador_id' : 'servico_id';
+            $dados[$campo] = (int) $dados['opcoes'][$escolhida['indice'] - 1];
+            $this->origem($dados, $campo, 'escolha');
+            // O resto da mensagem pode corrigir outro dado ("a segunda, o valor é 380"); o número da opção não entra.
+            $e = $this->interpretador->extrair($escolhida['resto']);
+            $texto = $escolhida['resto'];
+            if ($aguardando === 'tomador') {
+                $e['nome'] = null;
+            }
+        } elseif (in_array($aguardando, ['tomador', 'servico'], true) && $escolha !== null) {
+            // Opção inexistente ("5" com duas opções): não é valor da nota; a lista é apresentada de novo.
+            $e['valores'] = [];
         } elseif ($aguardando === 'complemento' && trim($texto) !== '') {
             $dados['complemento'] = mb_substr(trim($texto), 0, 300);
             $this->origem($dados, 'complemento', 'mensagem');
@@ -436,6 +451,21 @@ class ConversaEmissorVirtual
         $solicitacao->dados = $dados;
         $solicitacao->expira_em = now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'));
         $solicitacao->save();
+    }
+
+    /**
+     * Textos das opções apresentadas, na mesma ordem, para reconhecer a escolha pelo nome.
+     *
+     * @param  list<int>  $ids
+     * @return list<string>
+     */
+    private function rotulosOpcoes(Solicitacao $solicitacao, string $tipo, array $ids): array
+    {
+        $modelo = $tipo === 'tomador' ? Tomador::class : \App\Models\Nfse\Servico::class;
+        $nomes = $modelo::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+            ->where('empresa_id', $solicitacao->empresa_id)->whereIn('id', $ids)->pluck('nome', 'id');
+
+        return array_map(fn ($id) => (string) ($nomes[$id] ?? ''), array_values($ids));
     }
 
     private function complementarComIa(ContextoConversa $ctx, Solicitacao $solicitacao, Configuracao $config, Collection $servicos, string $texto, array &$dados): void

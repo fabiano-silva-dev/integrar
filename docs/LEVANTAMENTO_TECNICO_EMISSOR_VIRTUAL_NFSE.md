@@ -1,6 +1,6 @@
 # Emissor Virtual de NFS-e | EV-01: levantamento técnico
 
-**Data:** 20/12/2026 · **Revisão:** 1.3 (adendos de escopo e autorização individual)  
+**Data:** 20/12/2026 · **Revisão:** 1.4 (24/12/2026: estado real dos contratos, seção 15)  
 **Repositório:** fabiano-silva-dev/integrar · **Branch:** master  
 **Base auditada:** [47fc54af31e16605ec0d8bc8964b998fe70f57f9](https://github.com/fabiano-silva-dev/integrar/commit/47fc54af31e16605ec0d8bc8964b998fe70f57f9)  
 **Base complementar de acesso:** [bc0856d228c3023613d1c88f824413037a2881cb](https://github.com/fabiano-silva-dev/integrar/commit/bc0856d228c3023613d1c88f824413037a2881cb)  
@@ -92,7 +92,7 @@ PreparacaoNfse::empresa e ::podeEmitir dependem de auth; OperadoraContext::id re
 4. Revalidar revogação, versão/expiração e autorização antes de qualquer transmissão; não passar uma confirmação antiga a outra empresa.
 5. Identificar ator humano autorizado (remetente mascarado), responsável interno, origem WhatsApp, tenant, empresa e correlação. O nome do responsável interno não representa autoria humana do pedido.
 
-## 6. Fluxo de conversação e contratos propostos (não implementados)
+## 6. Fluxo de conversação e contratos propostos (implementados com ajustes: ver seção 15)
 
 | Estado | Gatilho / requisito | Próximo |
 |---|---|---|
@@ -295,3 +295,34 @@ Painel EV-10: volume, conversão, resolução sem esclarecimentos (confirmação
 Executar futuramente `docker compose exec app php artisan test --filter=TenantAcessoEmpresasTest` e novos testes unitários/Feature do emissor, com cobertura de workers sem sessão, política alterada após confirmação, concorrência e reenvio; homologar integração real de WhatsApp, IA, fiscal e navegador em ambiente apropriado, inclusive telas responsivas. A matriz do plano v0.5 mantém os 66 cenários anteriores e adiciona CT-67 a CT-90 (total 90). Nenhum dos 24 novos cenários foi executado. O acesso individual existe no código inspecionado; a integração com Emissor Virtual e os contratos aqui descritos são especificação, não implementação. Não alterar produção, fiscal ou dados reais nesta revisão.
 
 Fonte vigente: `PLANO_EMISSOR_VIRTUAL_NFSE.md` v0.5. As revisões anteriores permanecem como histórico de evidência; os requisitos mais recentes prevalecem.
+
+## 15. Adendo v1.4: contratos propostos x implementação (24/12/2026)
+
+Conferência na base `12af103`. As seções 6 e 7 eram proposta; o quadro abaixo registra o que foi implementado e onde. O detalhamento da camada de conversa e as próximas etapas estão em `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`.
+
+### 15.1 Estados da solicitação
+
+| Proposto (seção 6) | Implementado (`Solicitacao::ROTULOS`) | Observação |
+|---|---|---|
+| coletando, selecionando_empresa, aguardando_confirmacao | iguais | `ATIVOS`; o campo pendente fica em `dados.aguardando` e as opções em `dados.opcoes` |
+| confirmado | `confirmada` | Confirmação vinculada a `resumo_hash` e `versao`; SIM só depois do resumo entregue |
+| preparando_portal, pronto_para_emitir | `rascunho_criado` (modo rascunhos) e `emitindo` | O portal salva e emite no mesmo processamento; pela API nacional, a nota segue o lote da Central |
+| emitindo, incerto, emitido | `emitindo`, `incerta`, `emitida` | Incerta nunca é repetida automaticamente; API acompanhada por `AcompanharEmissaoApiEmissorVirtualJob` |
+| cancelado, expirado | `cancelada`, `expirada` | Mais `rejeitada`, `pendente` (escritório trata: teto, duplicidade, cadastro) e `falha` |
+| — | `emissor_virtual_cancelamentos` | Pedido de cancelamento fiscal com estados próprios: aguardando_motivo, aguardando_escritorio, em_confirmacao, cancelada, recusado, desistiu, expirado |
+
+### 15.2 Dados persistentes
+
+| Entidade candidata (seção 6) | Situação |
+|---|---|
+| canais, configuracoes, remetentes, solicitacoes, mensagens, eventos | Tabelas `emissor_virtual_*` com esses nomes |
+| entregas | Não virou tabela: estado da entrega em `emissor_virtual_solicitacoes.entrega` (JSON) e mensagens de saída em `emissor_virtual_mensagens`; PDF avulso registrado como evento `pdf_consultado` |
+| — (novas) | `emissor_virtual_liberacoes` (módulo por escritório), `emissor_virtual_escritorios` (nome e mensagens do atendimento), `emissor_virtual_consumos_ia`, `emissor_virtual_cancelamentos` |
+| Estado de conversa separado da solicitação | Não existe; proposto como `emissor_virtual_conversas` (decisão D-28 do plano de evolução) |
+
+### 15.3 IA (seção 7)
+
+- Implementada em `ClienteIaEmissorVirtual`, com chaves nas configurações da plataforma (`CredenciaisPlataforma`), e não em `CredenciaisIaDocumentoService`. Claude preferencial, Gemini e Groq como alternativas, limite diário por empresa e por escritório com reserva e registro de consumo.
+- O contrato estruturado previsto está no prompt de `interpretar()`: `intencao`, `documento`, `nome_tomador`, `valor`, `servico`, `complemento`, `email`, `endereco`, `ambiguidades`. A conversa usa só os campos de dados e ancora documento e e-mail no texto da mensagem. **`intencao` e `ambiguidades` são ignorados**; usá-los com lista fechada é a etapa 6 do plano de evolução.
+- A IA só é chamada depois de criada a solicitação e quando falta valor ou tomador. Por isso não ajuda a distinguir agradecimento, ajuda ou pedido de atendimento humano de um pedido de nota (etapa 1 do plano de evolução).
+
