@@ -589,13 +589,55 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $acesso->save();
     }
 
-    public function test_descricao_preenche_mes_e_ano_da_competencia(): void
+    public function test_mes_de_referencia_da_descricao_segue_o_dia_do_pedido_sem_mudar_a_competencia(): void
     {
+        $r = \App\Services\EmissorVirtual\ReferenciaDescricao::class;
+        $this->assertSame('2026-12', $r::sugerida(\Carbon\Carbon::parse('2026-12-31')));
+        $this->assertSame('2026-12', $r::sugerida(\Carbon\Carbon::parse('2026-12-20')));
+        $this->assertNull($r::sugerida(\Carbon\Carbon::parse('2026-12-19')));
+        $this->assertNull($r::sugerida(\Carbon\Carbon::parse('2026-12-16')));
+        $this->assertSame('2026-11', $r::sugerida(\Carbon\Carbon::parse('2026-12-15')));
+        $this->assertSame('2026-12', $r::sugerida(\Carbon\Carbon::parse('2027-01-01')));
+
         $this->servico->forceFill(['descricao' => 'HONORÁRIOS CONTÁBEIS REFERENTE AO MÊS DE {mes}/{ano}'])->save();
-        $this->enviar('CPF 529.982.247-25, 350');
-        $resumo = $this->solicitacao()->resumo;
-        $this->assertSame('HONORÁRIOS CONTÁBEIS REFERENTE AO MÊS DE '.now()->format('m/Y'), $resumo['descricao']);
-        $this->assertStringNotContainsString('{mes}', $this->ultimaResposta());
+        $base = 'HONORÁRIOS CONTÁBEIS REFERENTE AO MÊS DE ';
+        try {
+            \Carbon\Carbon::setTestNow('2026-12-20 10:00');
+            $this->enviar('CPF 529.982.247-25, 350');
+            $this->assertSame($base.'12/2026', $this->solicitacao()->resumo['descricao']);
+            $this->assertSame('2026-12-20', $this->solicitacao()->resumo['competencia']);
+            $this->enviar('cancelar');
+
+            \Carbon\Carbon::setTestNow('2027-01-10 10:00');
+            $this->enviar('CPF 529.982.247-25, 350');
+            $this->assertSame($base.'12/2026', $this->solicitacao()->resumo['descricao']);
+            $this->assertSame('2027-01-10', $this->solicitacao()->resumo['competencia'], 'A competência continua sendo a data do pedido.');
+            $this->enviar('cancelar');
+
+            \Carbon\Carbon::setTestNow('2027-01-17 10:00');
+            $this->enviar('CPF 529.982.247-25, 350');
+            $this->assertSame('coletando', $this->solicitacao()->estado);
+            $this->assertStringContainsString("A nota é referente a qual mês?\n1 - dezembro/2026\n2 - janeiro/2027", $this->ultimaResposta());
+            $this->enviar('2');
+            $s = $this->solicitacao();
+            $this->assertSame('aguardando_confirmacao', $s->estado);
+            $this->assertSame($base.'01/2027', $s->resumo['descricao']);
+            $this->assertEquals(350, (float) $s->resumo['valor'], 'A opção "2" não vira valor da nota.');
+            $this->enviar('cancelar');
+
+            $this->enviar('CPF 529.982.247-25, 350');
+            $this->enviar('é de dezembro');
+            $this->assertSame($base.'12/2026', $this->solicitacao()->resumo['descricao']);
+            $this->enviar('cancelar');
+
+            // Sem {mes}/{ano} na descrição não há o que perguntar, mesmo entre os dias 16 e 19.
+            $this->servico->forceFill(['descricao' => 'Consulta médica'])->save();
+            $this->enviar('CPF 529.982.247-25, 350');
+            $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+            $this->assertSame('Consulta médica', $this->solicitacao()->resumo['descricao']);
+        } finally {
+            \Carbon\Carbon::setTestNow();
+        }
     }
 
     public function test_empresa_com_api_nacional_emite_pelo_lote_e_avisa_ao_concluir(): void

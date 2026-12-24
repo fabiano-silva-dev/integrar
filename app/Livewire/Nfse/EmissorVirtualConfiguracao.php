@@ -344,7 +344,7 @@ class EmissorVirtualConfiguracao extends Component
     private function descreverOrigens(array $dados): string
     {
         $rotulos = ['documento' => 'CPF/CNPJ', 'valor' => 'valor', 'servico_id' => 'serviço', 'tomador_id' => 'tomador', 'nome' => 'nome',
-            'nome_busca' => 'nome pesquisado', 'complemento' => 'complemento', 'endereco' => 'endereço', 'email' => 'e-mail'];
+            'nome_busca' => 'nome pesquisado', 'complemento' => 'complemento', 'endereco' => 'endereço', 'email' => 'e-mail', 'referencia' => 'mês de referência'];
         $origens = ['mensagem' => 'mensagem', 'ia' => 'leitura inteligente', 'padrao' => 'padrão da empresa', 'escolha' => 'escolha', 'documento_enviado' => 'documento enviado'];
         $partes = [];
         foreach ((array) ($dados['origens'] ?? []) as $campo => $origem) {
@@ -369,6 +369,9 @@ class EmissorVirtualConfiguracao extends Component
             $padrao ? "Sem serviço citado, usa {$padrao}." : 'Sem serviço citado, pergunta qual é.',
             $apelidos->isNotEmpty() ? 'Entende: '.$apelidos->take(8)->implode('; ').($apelidos->count() > 8 ? '…' : '').'.' : null,
             match ($this->form['complemento_descricao'] ?? 'nao') { 'obrigatorio' => 'Pede sempre o complemento da descrição.', 'opcional' => 'Usa o complemento quando a empresa informar.', default => null },
+            $permitidos->isNotEmpty() && (\App\Services\EmissorVirtual\ReferenciaDescricao::usaReferencia((string) ($this->form['descricao_padrao'] ?? ''))
+                || collect($this->form['servicos_permitidos'] ?? [])->contains(fn ($id) => \App\Services\EmissorVirtual\ReferenciaDescricao::usaReferencia((string) ($nomes[(string) $id]->descricao ?? ''))))
+                ? 'Mês de {mes}/{ano} na descrição: pedido do dia 20 ao fim do mês usa o próprio mês; do dia 1 ao 15, o mês anterior; do 16 ao 19, pergunta. A competência é a data do pedido.' : null,
             ! empty($this->form['permite_cadastro_tomador']) ? 'Cadastra tomador novo pela conversa.' : 'Tomador sem cadastro vira pendência no escritório.',
             'Lê texto'.($midias->isNotEmpty() ? ', '.$midias->implode(', ') : '').'.',
             ($this->form['teto_valor'] ?? '') !== '' ? 'Acima de R$ '.number_format((float) $this->form['teto_valor'], 2, ',', '.').' vira pendência.' : null,
@@ -382,7 +385,7 @@ class EmissorVirtualConfiguracao extends Component
         $empresa = $this->empresaId ? $servico->empresa($this->empresaId) : null;
         $config = $empresa ? $servico->obter($empresa) : null;
         $assistente = app(AssistenteConfiguracaoEmissorVirtual::class);
-        $servicos = $empresa ? Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'codigo']) : collect();
+        $servicos = $empresa ? Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'codigo', 'descricao']) : collect();
 
         return view('livewire.nfse.emissor-virtual-configuracao', [
             'empresa' => $empresa,

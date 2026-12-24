@@ -338,10 +338,14 @@ class ConversaEmissorVirtual
             $this->origem($dados, 'endereco', 'mensagem');
         } elseif ($aguardando === 'cep' && $e['cep'] === null && preg_match('/^\D*(\d{5})-?(\d{3})\D*$/', trim($texto), $m)) {
             $e['cep'] = $m[1].$m[2];
+        } elseif ($aguardando === 'referencia' && ($referencia = ReferenciaDescricao::escolher($texto, (array) ($dados['opcoes'] ?? []), $escolha)) !== null) {
+            $dados['referencia'] = $referencia;
+            $this->origem($dados, 'referencia', 'escolha');
+            $e['valores'] = []; // "1" ou "2" é a opção do mês, nunca o valor da nota.
         } elseif ($aguardando === 'valor' && $e['valores'] === [] && ($v = $this->interpretador->canonico(trim(str_ireplace(['r$', 'reais'], '', $texto)))) !== null) {
             $e['valores'] = [$v];
         }
-        if (in_array($aguardando, ['tomador', 'servico'], true)) {
+        if (in_array($aguardando, ['tomador', 'servico', 'referencia'], true)) {
             unset($dados['opcoes']);
         }
 
@@ -606,10 +610,24 @@ class ConversaEmissorVirtual
 
             return;
         }
-        // Como na Central e nas recorrências, {mes} e {ano} do modelo viram a competência da nota.
+        // A competência é a data do pedido; {mes}/{ano} da descrição seguem o mês de referência (ReferenciaDescricao).
         $competencia = now()->toDateString();
-        $descricao = \App\Services\Nfse\DescricaoNfse::renderizar(
-            trim((string) ($config->descricao_padrao ?: ($servico->descricao ?: $servico->nome))), $competencia);
+        $modelo = trim((string) ($config->descricao_padrao ?: ($servico->descricao ?: $servico->nome)));
+        if (ReferenciaDescricao::usaReferencia($modelo)) {
+            $opcoes = ReferenciaDescricao::opcoes(now());
+            $referencia = ReferenciaDescricao::sugerida(now());
+            if ($referencia === null && in_array($dados['referencia'] ?? null, $opcoes, true)) {
+                $referencia = $dados['referencia'];
+            }
+            if ($referencia === null) {
+                $linhas = collect($opcoes)->map(fn ($o, $i) => ($i + 1).' - '.ReferenciaDescricao::rotulo($o))->implode("\n");
+                $this->perguntar($ctx, $solicitacao, 'referencia', "A nota é referente a qual mês?\n{$linhas}", $opcoes, $dados);
+
+                return;
+            }
+            $modelo = \App\Services\Nfse\DescricaoNfse::renderizar($modelo, $referencia.'-01');
+        }
+        $descricao = $modelo;
         if (! empty($dados['complemento']) && $config->complemento_descricao !== 'nao') {
             $descricao .= ' - '.$dados['complemento'];
         }
