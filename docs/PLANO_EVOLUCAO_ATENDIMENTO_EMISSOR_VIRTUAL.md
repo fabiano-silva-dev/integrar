@@ -2,10 +2,10 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.3 | 24/12/2026  
+**Versão documental:** 0.4 | 24/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** auditoria concluída; **etapa 0 publicada** (commit `9e014e7`); **etapa 1 implementada** (intenção antes do pedido, seção 3.2), sem commit. Demais etapas pendentes; alterações de código dependem de autorização.
+**Situação:** auditoria concluída; etapas 0 e 1 publicadas (commits `9e014e7` e `782f1b7`); **etapa 2 implementada** (contexto de conversa), sem commit. Demais etapas pendentes; alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -60,7 +60,7 @@ Este documento trata só da camada de conversa: como o Emissor Virtual entende a
 
 ### 2.3 Não implementadas
 
-Troca de empresa por pedido, encaminhamento para atendimento humano, consultas por período (ontem, semana, mês), totais, última nota, mensagem de encerramento. (Agradecimento, ajuda, fora do escopo, situação do pedido e cancelamento ambíguo foram feitos na etapa 1; consultas por período são reconhecidas e respondidas com o que existe hoje.)
+Encaminhamento para atendimento humano, consultas por período (ontem, semana, mês), totais, última nota, mensagem de encerramento. (Agradecimento, ajuda, fora do escopo, situação do pedido e cancelamento ambíguo foram feitos na etapa 1; troca de empresa e retomada do pedido, na etapa 2; consultas por período são reconhecidas e respondidas com o que existe hoje.)
 
 ## 3. Problemas confirmados no motor de conversa
 
@@ -253,14 +253,14 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 |---|---|---|---|
 | **0. Correção urgente** (implementada) | Escolha consumida não vira valor; escolha por ordinal ("primeira", "segunda") e pelo nome da opção; escolha e correção na mesma mensagem | `ConversaEmissorVirtual::incorporar()`, `InterpretadorMensagem::escolhaNumerica()` | A4 e A5 |
 | **1. Intenção antes do pedido** (implementada) | `ClassificadorIntencao` determinístico; agradecimento, ajuda, fora do escopo, cancelamento ambíguo, situação; nenhum pedido sem intenção de emissão ou dado fiscal; saudação com variações | `InterpretadorMensagem` (ou classe nova extraída dele), `conduzir()` | A1–A3, A10, A12, A13, A16 |
-| **2. Contexto de conversa** | Tabela `emissor_virtual_conversas`; "aquela nota"; retomada com lembrete do que falta; troca de empresa | migration, model, `conduzir()` | A8, troca de empresa |
+| **2. Contexto de conversa** (implementada) | Tabela `emissor_virtual_conversas`; "aquela nota"; retomada com lembrete do que falta; troca de empresa | migration, model, `conduzir()` | A8, troca de empresa |
 | **3. Consultas** | Ontem, semana, mês, período (até 12 meses), total, última nota, última do cliente | `ConsultaNotasEmissorVirtual`, `InterpretadorMensagem` | A9, A14, A15 |
 | **4. Atendimento humano** | Conforme D-23: pendência no painel, aviso ao responsável, pausa das respostas automáticas e retorno | painel, `EscritorioEmissorVirtual`, conversa | A11 |
 | **5. Simulador e diagnóstico** | Intenção, estado, pendências e uso de IA por mensagem, num painel recolhível para quem configura; evento `intencao_reconhecida` | `EmissorVirtualConfiguracao`, `EventosEmissorVirtual` | A18 |
 | **6. IA como classificador** | Usar `intencao` da IA (6.4) quando a regra devolver `indefinida`; valor por extenso determinístico | `ClienteIaEmissorVirtual`, `complementarComIa()` | A16, A17, medição de custo |
 | **7. Homologação** | EV-12 do plano do MVP: WhatsApp real, simulação completa, piloto | — | Roteiro da seção 10 do plano do MVP |
 
-**Próxima etapa proposta:** a Etapa 2 (contexto de conversa), que depende da decisão D-28.
+**Próxima etapa proposta:** a Etapa 3 (consultas por período), que depende da decisão D-27.
 
 ## 9. Decisões pendentes
 
@@ -271,7 +271,7 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 | D-25 | Agrupar mensagens consecutivas | Não implementar agora; reavaliar com dados do piloto | Proposta: adiar |
 | D-26 | IA para redigir respostas | Não usar; textos fixos com variações e campos editáveis | Proposta: não fazer |
 | D-27 | Alcance das consultas por período | Até 12 meses; listas com até 15 notas e total | Pendente |
-| D-28 | Estado de conversa | Uma linha por escritório + número, só referências, validade de 2 h, apagada pela retenção de 90 dias | Pendente |
+| D-28 | Estado de conversa | Uma linha por escritório + número, só referências, validade de 2 h, apagada pela retenção de 90 dias | **Aprovada** (24/12/2026, ao autorizar a etapa 2) |
 
 ## 10. Riscos
 
@@ -288,6 +288,7 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 
 | Data | Versão | Evento |
 |---|---|---|
+| 24/12/2026 | 0.4 | Etapa 2: tabela `emissor_virtual_conversas` (model `Conversa`), uma linha por escritório + número + simulação, com `ultima_intencao`, `ultima_solicitacao_id`, `ultima_nota_id` e `expira_em` (2 h, renovada a cada mensagem). Nota citada = PDF enviado, cancelamento pedido pelo número ou lista de hoje com uma só nota; o SIM de um novo pedido limpa a citação. "Manda o PDF dela" usa a nota citada antes da última emitida; "cancelar aquela nota" aponta a nota citada (ou a última emitida para o número) e pede *cancelar nota N*, sem cancelar nada. Intenções novas: `continuar` ("vamos continuar", "onde paramos?": repete a pergunta pendente ou o resumo) e `trocar_empresa` (pedido volta à escolha da empresa com valor, cliente, e-mail, complemento, referência e endereço; resumo anulado; evento `empresa_trocada`; com uma empresa só, explica que o escritório precisa autorizar o número na outra). Consultas, PDF e cancelamento no meio do pedido terminam com o lembrete do que falta. A mensagem de abertura do escritório passa a acompanhar também o resumo enviado direto na primeira mensagem (antes se perdia). Limpeza: contexto de simulação em 1 dia, demais em 90 dias. Testes: A8, A10 com contexto, troca de empresa, retenção; suíte 855 aprovados |
 | 24/12/2026 | 0.3 | Etapa 1: `InterpretadorMensagem::intencao()` reconhece saudação com variações, agradecimento, ajuda, atendimento humano, situação do pedido, cancelamento sem dizer qual nota e consulta por período; `pareceEmissao()` exige termo de emissão ou dado fiscal (CPF/CNPJ, valor, e-mail, CEP, "para …", "referente …"), e a conversa aceita também serviço citado ou cliente cadastrado com o nome enviado. Sem isso, nenhum pedido é aberto e a resposta é a ajuda. Com pedido em andamento, essas mensagens são respondidas sem alterar o pedido e com lembrete do que falta. A IA deixa de ser chamada para mensagens que não são pedido. Testes: A1–A3, A10, A12, A13, A16, lembretes e leitura das intenções; suíte 853 aprovados |
 | 24/12/2026 | 0.2 | Etapa 0: `InterpretadorMensagem::escolhaOpcao()` (número, "opção N", "Nª", ordinal, "a última", nome ou palavra exclusiva da opção; recusa "2,50", "2 reais", "segunda-feira" e opção inexistente); `incorporar()` lê só o resto da mensagem depois da escolha de cliente ou serviço; escolha da empresa pelo nome ou ordinal, com dados na mesma mensagem. Testes: A4, A5, escolha pelo nome, "opção N, valor X", opção inexistente, escolha da empresa e leitura isolada; suíte 850 aprovados |
 | 24/12/2026 | 0.1 | Auditoria do motor de conversa na base `12af103`: matriz de funcionalidades, defeito da escolha numérica, 8 casos que abrem pedido indevido, avaliação do pedido de evolução, matriz de intenções, cenários A1–A18, etapas 0–7 e decisões D-23 a D-28 |

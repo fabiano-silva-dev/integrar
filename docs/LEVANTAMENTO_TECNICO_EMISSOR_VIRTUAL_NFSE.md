@@ -317,7 +317,7 @@ Conferência na base `12af103`. As seções 6 e 7 eram proposta; o quadro abaixo
 |---|---|
 | canais, configuracoes, remetentes, solicitacoes, mensagens, eventos | Tabelas `emissor_virtual_*` com esses nomes |
 | entregas | Não virou tabela: estado da entrega em `emissor_virtual_solicitacoes.entrega` (JSON) e mensagens de saída em `emissor_virtual_mensagens`; PDF avulso registrado como evento `pdf_consultado` |
-| — (novas) | `emissor_virtual_liberacoes` (módulo por escritório), `emissor_virtual_escritorios` (nome e mensagens do atendimento), `emissor_virtual_consumos_ia`, `emissor_virtual_cancelamentos` |
+| — (novas) | `emissor_virtual_liberacoes` (módulo por escritório), `emissor_virtual_escritorios` (nome e mensagens do atendimento), `emissor_virtual_consumos_ia`, `emissor_virtual_cancelamentos`, `emissor_virtual_conversas` (contexto do número: última intenção, último pedido, última nota citada, validade de 2 h; só referências, retenção de 90 dias; D-28 do plano de evolução do atendimento) |
 | Estado de conversa separado da solicitação | Não existe; proposto como `emissor_virtual_conversas` (decisão D-28 do plano de evolução) |
 
 ### 15.3 IA (seção 7)

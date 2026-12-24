@@ -1036,11 +1036,89 @@ class EmissorVirtualConversaTenantTest extends TestCase
             'cancela essa nota' => 'cancelar_ambiguo', 'cancelar nota 15' => 'cancelar_nota', 'cancelar' => 'cancelar',
             'bom dia, nota de 350 para a Maria' => null, 'notas da semana' => 'consulta_periodo',
             'emite a nota do mês da Maria' => null, 'preciso emitir a nota de dezembro' => null,
+            'vamos continuar' => 'continuar', 'onde paramos?' => 'continuar', 'continua 350' => null,
+            'trocar de empresa' => 'trocar_empresa', 'não é dessa empresa' => 'trocar_empresa', 'manda aquela nota' => 'reenviar',
         ];
         foreach ($esperado as $texto => $intencao) {
             $this->assertSame($intencao, $i->intencao($texto), $texto);
         }
         $this->assertTrue($i->pareceEmissao('bom dia, nota de 350 para a Maria'));
         $this->assertFalse($i->pareceEmissao('qual a previsão do tempo?'));
+    }
+
+    public function test_contexto_resolve_aquela_nota_e_retoma_o_pedido(): void
+    {
+        $danfse = \Mockery::mock(DanfseNotaNfse::class);
+        $danfse->shouldReceive('gerar')->andReturn('%PDF-1.4 teste');
+        $this->app->instance(DanfseNotaNfse::class, $danfse);
+        $joao = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'João Pereira', 'ativo' => true]);
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15');
+        $nota16 = $this->notaEmitida($this->empresa, $joao, '120.00', '16', ['numero_nfse' => '16']);
+
+        $this->enviar('pdf da nota 16');
+        $this->assertSame($nota16->id, (int) \App\Models\EmissorVirtual\Conversa::query()->value('ultima_nota_id'));
+        $this->enviar('manda o pdf dela de novo');
+        $this->assertSame('PDF:NFS-e 16.pdf', $this->ultimaResposta(), '"Dela" é a nota citada por último.');
+        $this->enviar('quero cancelar aquela nota');
+        $this->assertSame('Se for a nota nº 16 (João Pereira, R$ 120,00), envie *cancelar nota 16*. O escritório aprova o cancelamento.', $this->ultimaResposta());
+        $this->assertSame(0, \App\Models\EmissorVirtual\PedidoCancelamento::query()->count(), 'Nada é cancelado sem dizer qual nota.');
+
+        // Passadas 2 horas, a nota citada não vale mais.
+        $this->travel(3)->hours();
+        $this->enviar('cancelar essa nota');
+        $this->assertStringStartsWith('Para cancelar uma nota já emitida, envie *cancelar nota* e o número', $this->ultimaResposta());
+
+        // Consulta no meio do pedido responde e lembra o que falta; "vamos continuar" retoma.
+        $this->enviar('nota para Maria Oliveira');
+        $this->enviar('pdf da nota 15');
+        $this->assertStringEndsWith('Seu pedido de nota continua aberto: falta o valor. Para desistir, responda *CANCELAR*.', $this->whatsapp->enviadas[count($this->whatsapp->enviadas) - 2][1]);
+        $this->enviar('notas de hoje');
+        $this->assertStringContainsString('falta o valor', $this->ultimaResposta());
+        $this->enviar('vamos continuar');
+        $this->assertStringStartsWith("Vamos continuar.\n\nQual é o valor da nota?", $this->ultimaResposta());
+        $this->enviar('350');
+        $this->enviar('onde paramos?');
+        $this->assertStringStartsWith('Vamos continuar.', $this->ultimaResposta());
+        $this->assertStringContainsString('Responda *SIM*', $this->ultimaResposta());
+        $this->enviar('sim');
+        $this->assertSame('rascunho_criado', $this->solicitacao()->estado);
+        $conversa = \App\Models\EmissorVirtual\Conversa::query()->firstOrFail();
+        $this->assertSame([null, $this->solicitacao()->id], [$conversa->ultima_nota_id, (int) $conversa->ultima_solicitacao_id], 'Depois do SIM, o assunto é o novo pedido.');
+        $this->enviar('vamos continuar');
+        $this->assertSame('Não há pedido de nota em andamento. Para emitir, envie o CPF/CNPJ ou o nome do cliente e o valor.', $this->ultimaResposta());
+        $this->assertSame(1, Solicitacao::query()->count());
+
+        $this->travel(91)->days();
+        app(LimpezaEmissorVirtual::class)->executar();
+        $this->assertSame(0, \App\Models\EmissorVirtual\Conversa::query()->count(), 'Retenção de 90 dias.');
+    }
+
+    public function test_troca_de_empresa_mantem_os_dados_e_exige_novo_resumo(): void
+    {
+        $this->assertStringContainsString('Este número emite notas só pela',
+            implode("\n", app(ConversaEmissorVirtual::class)->simular($this->empresa, (int) $this->admin->id, 'trocar de empresa')['respostas']));
+
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+        $this->enviar('trocar de empresa');
+        $this->assertStringStartsWith('Não há pedido de nota em andamento.', $this->ultimaResposta());
+
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar((string) (array_search($this->empresa->id, $this->solicitacao()->dados['empresas'], true) + 1));
+        $s = $this->solicitacao();
+        $this->assertSame([$this->empresa->id, 'aguardando_confirmacao'], [(int) $s->empresa_id, $s->estado]);
+
+        $this->enviar('é pela outra empresa');
+        $s->refresh();
+        $this->assertSame(['selecionando_empresa', null, null], [$s->estado, $s->empresa_id, $s->resumo_hash]);
+        $this->assertStringStartsWith("Tudo bem, vamos trocar a empresa. Os dados que você já enviou continuam no pedido.\n\nPara qual empresa é a nota?", $this->ultimaResposta());
+        $this->enviar('sim');
+        $this->assertSame('selecionando_empresa', $s->refresh()->estado, 'O SIM do resumo anterior não vale.');
+
+        $this->enviar((string) (array_search($outra->id, $s->dados['empresas'], true) + 1));
+        $s->refresh();
+        $this->assertSame([$outra->id, 'aguardando_confirmacao', '350.00'], [(int) $s->empresa_id, $s->estado, $s->resumo['valor']]);
+        $this->assertSame(1, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'empresa_trocada')->count());
     }
 }

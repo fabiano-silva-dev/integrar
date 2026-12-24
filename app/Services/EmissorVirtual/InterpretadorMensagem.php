@@ -55,7 +55,7 @@ class InterpretadorMensagem
         if ($this->pedidoPdf($texto) !== null) {
             return 'pdf';
         }
-        if (preg_match('/\b(reenvi\w*|segunda via|pdf|(manda|envia|mande|envie)\w* (de novo |novamente )?a (ultima )?nota( de novo| novamente)?)\b/', $n)) {
+        if (preg_match('/\b(reenvi\w*|segunda via|pdf|(manda|envia|mande|envie)\w* (de novo |novamente )?(a (ultima )?|aquela |essa |esta |dessa )nota( de novo| novamente)?)\b/', $n)) {
             return 'reenviar';
         }
         if (preg_match(self::SAUDACAO, $n)) {
@@ -71,6 +71,13 @@ class InterpretadorMensagem
      */
     private function intencaoDeConversa(string $n): ?string
     {
+        if (preg_match('/\b(troca\w*|trocar|mud\w*|outra)\b.{0,20}\bempresas?\b|\bempresa\b.{0,15}\b(errad\w*|outra)\b|\bnao e (d?essa|desta|por essa|pela|para essa|nessa) empresa\b/', $n)
+            && ! preg_match('/\d/', $n)) {
+            return 'trocar_empresa';
+        }
+        if (preg_match('/^(?:(?:ok|certo|beleza|blz|entao|bora)[\s,!.]+)?(?:vamos |pode |podemos |quero |vou )?(continuar|continua|continue|seguir|segue|retomar|retoma|voltar)\b(?:\s+(?:com |ao |o |a |do |de onde )?(?:o |a )?(?:pedido|nota|emissao|parou|paramos)\b)?[\s!.?]*$|\bonde (a gente )?paramos\b/', $n)) {
+            return 'continuar';
+        }
         if (preg_match('/\b(falar|conversar|atendimento) (com )?(alguem|uma pessoa|pessoa|humano|atendente|o contador|a contadora|contador|contadora|o escritorio|escritorio|voces)\b|\b(atendente|atendimento humano|pessoa de verdade|falar com humano)\b|\bme (ligue|liga|ligar)\b/', $n)) {
             return 'humano';
         }

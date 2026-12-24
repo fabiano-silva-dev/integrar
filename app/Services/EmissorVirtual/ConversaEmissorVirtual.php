@@ -5,6 +5,7 @@ namespace App\Services\EmissorVirtual;
 use App\Models\Empresa;
 use App\Models\EmissorVirtual\Canal;
 use App\Models\EmissorVirtual\Configuracao;
+use App\Models\EmissorVirtual\Conversa;
 use App\Models\EmissorVirtual\Mensagem;
 use App\Models\EmissorVirtual\Remetente;
 use App\Models\EmissorVirtual\Solicitacao;
@@ -29,6 +30,17 @@ class ConversaEmissorVirtual
 
     /** Abertura definida pelo escritório, colocada no início da primeira resposta de um pedido novo. */
     private ?string $abertura = null;
+
+    /** Contexto do número (D-28), carregado no início de cada mensagem e gravado no fim. */
+    private ?Conversa $conversa = null;
+
+    private ?string $intencaoAtual = null;
+
+    /** Pedido em andamento a lembrar na próxima resposta de uma consulta. */
+    private ?Solicitacao $lembrarPedido = null;
+
+    /** Dados do pedido que não dependem da empresa e continuam quando o solicitante troca de empresa. */
+    private const DADOS_SEM_EMPRESA = ['documento', 'nome', 'nome_busca', 'nome_ia', 'valor', 'email', 'complemento', 'referencia', 'endereco'];
 
     public function __construct(
         private readonly AutorizacaoEmissorVirtual $autorizacao,
@@ -116,10 +128,33 @@ class ConversaEmissorVirtual
     {
         Solicitacao::daEmpresa($empresa)->where('simulacao', true)->where('remetente_numero', 'sim-'.$usuarioId)
             ->whereIn('estado', Solicitacao::ATIVOS)->update(['estado' => 'cancelada']);
+        Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('remetente_numero', 'sim-'.$usuarioId)->where('simulacao', true)->delete();
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
     private function conduzir(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
+    {
+        $this->conversa = Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
+            ->where('remetente_numero', $ctx->numero)->where('simulacao', $ctx->simulacao)->first()
+            ?? (new Conversa)->forceFill(['empresa_operadora_id' => $ctx->operadoraId, 'remetente_numero' => $ctx->numero, 'simulacao' => $ctx->simulacao]);
+        if (! $this->conversa->vigente()) {
+            // "Aquela nota" só vale dentro da mesma conversa.
+            $this->conversa->ultima_nota_id = null;
+        }
+        $this->intencaoAtual = null;
+        $this->lembrarPedido = null;
+        $solicitacao = $this->conduzirMensagem($ctx, $vinculos);
+        $this->conversa->forceFill([
+            'ultima_intencao' => $this->intencaoAtual,
+            'ultima_solicitacao_id' => $solicitacao?->id ?? $this->conversa->ultima_solicitacao_id,
+            'expira_em' => now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos')),
+        ])->save();
+
+        return $solicitacao;
+    }
+
+    private function conduzirMensagem(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
     {
         $this->abertura = null;
         $this->expirar($ctx);
@@ -136,6 +171,7 @@ class ConversaEmissorVirtual
         }
         [$texto, $extras] = $conteudo;
         $intencao = $extras === [] ? $this->interpretador->intencao($texto) : null;
+        $this->intencaoAtual = $intencao ?? 'emissao';
         if ($extras === [] && ! in_array($intencao, ['cancelar_nota', 'notas_hoje', 'pdf'], true)
             && ! $ctx->simulacao && ($pedido = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero))) {
             $this->motivoCancelamento($ctx, $pedido, $texto, $intencao);
@@ -144,9 +180,25 @@ class ConversaEmissorVirtual
         }
         if ($intencao === 'cancelar_nota') {
             // Pedido de cancelamento fiscal: não mexe no pedido de nota em andamento.
+            $this->lembrarPedido = $solicitacao;
             $this->pedirCancelamento($ctx, $vinculos, $texto);
+            $this->lembrarPedido = null;
 
             return $solicitacao;
+        }
+        if ($intencao === 'continuar') {
+            if (! $solicitacao) {
+                $this->responder($ctx, null, 'Não há pedido de nota em andamento. Para emitir, envie o CPF/CNPJ ou o nome do cliente e o valor.');
+
+                return null;
+            }
+            $this->abertura = 'Vamos continuar.';
+            $solicitacao->estado === 'selecionando_empresa' ? $this->perguntarEmpresa($ctx, $solicitacao, $vinculos) : $this->avaliar($ctx, $solicitacao);
+
+            return $solicitacao;
+        }
+        if ($intencao === 'trocar_empresa') {
+            return $this->trocarEmpresa($ctx, $vinculos, $solicitacao);
         }
 
         if (in_array($intencao, ['agradecimento', 'ajuda', 'humano', 'situacao', 'cancelar_ambiguo', 'consulta_periodo'], true)) {
@@ -156,8 +208,10 @@ class ConversaEmissorVirtual
             return $solicitacao;
         }
         if (in_array($intencao, ['notas_hoje', 'pdf'], true)) {
-            // Consultas não mexem no pedido em andamento.
+            // Consultas não mexem no pedido em andamento; a resposta lembra o que falta nele.
+            $this->lembrarPedido = $solicitacao;
             $intencao === 'notas_hoje' ? $this->notasDeHoje($ctx, $vinculos) : $this->enviarPdf($ctx, $vinculos, $texto);
+            $this->lembrarPedido = null;
 
             return $solicitacao;
         }
@@ -202,7 +256,8 @@ class ConversaEmissorVirtual
             $pendente = $solicitacao->dados['pendente'] ?? ['texto' => '', 'extras' => []];
             $solicitacao->update([
                 'empresa_id' => $vinculo['empresa_id'], 'remetente_id' => $vinculo['remetente_id'],
-                'responsavel_id' => $vinculo['responsavel_id'], 'estado' => 'coletando', 'dados' => [],
+                'responsavel_id' => $vinculo['responsavel_id'], 'estado' => 'coletando',
+                'dados' => (array) ($solicitacao->dados['herdados'] ?? []),
             ]);
             $recebido = trim($texto);
             [$texto, $extras] = [(string) $pendente['texto'], (array) $pendente['extras']];
@@ -219,7 +274,9 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         } elseif ($extras === [] && $intencao === 'reenviar') {
+            $this->lembrarPedido = $solicitacao;
             $this->reenviar($ctx, $vinculos);
+            $this->lembrarPedido = null;
 
             return $solicitacao;
         }
@@ -719,7 +776,7 @@ class ConversaEmissorVirtual
             return;
         }
         // O SIM só vale para o resumo efetivamente entregue e respondido depois dele.
-        $saida = $this->mensageiro->textoRegistrado($ctx->canal, $ctx->numero, $solicitacao, $this->textoResumo($resumo, $solicitacao->resumo_expira_em));
+        $saida = $this->mensageiro->textoRegistrado($ctx->canal, $ctx->numero, $solicitacao, $this->comAbertura($this->textoResumo($resumo, $solicitacao->resumo_expira_em)));
         $solicitacao->forceFill(['dados' => [...(array) $solicitacao->dados, 'resumo_mensagem_id' => $saida->status === 'enviada' ? (int) $saida->id : null]])->save();
     }
 
@@ -792,6 +849,8 @@ class ConversaEmissorVirtual
             'responsavel_id' => $responsavel, 'versao_acesso' => $this->autorizacao->versaoAcesso($responsavel),
             'intencao' => $solicitacao->intencao ?: (string) Str::uuid(),
         ])->save();
+        // A nota que será emitida passa a ser o assunto: "aquela nota" deixa de apontar para a citada antes.
+        $this->conversa?->forceFill(['ultima_nota_id' => null]);
         $this->eventos->registrar($ctx->operadoraId, (int) $solicitacao->empresa_id, 'confirmada', [
             'versao' => $solicitacao->versao, 'hash' => $solicitacao->confirmada_hash,
         ], $solicitacao->id, null);
@@ -819,6 +878,12 @@ class ConversaEmissorVirtual
     /** @param Collection<int, array{empresa_id: int}> $vinculos */
     private function reenviar(ContextoConversa $ctx, Collection $vinculos): void
     {
+        if ($nota = $this->notaCitada($ctx, $vinculos)) {
+            // "Manda o PDF dela": a nota de que se falou por último nesta conversa.
+            $this->despacharPdf($ctx, $vinculos, $nota);
+
+            return;
+        }
         $alvo = $ctx->simulacao ? null : app(EntregaEmissorVirtual::class)
             ->solicitacaoParaReenvio($ctx->operadoraId, $ctx->numero, $vinculos->pluck('empresa_id')->all());
         if (! $alvo) {
@@ -880,14 +945,89 @@ class ConversaEmissorVirtual
                 .' pelos contatos de costume. Por aqui eu cuido das notas fiscais: emissão, notas de hoje e PDF.',
             'situacao' => $this->situacao($ctx, $vinculos, $solicitacao),
             'consulta_periodo' => 'Por enquanto, consigo listar as notas emitidas hoje (envie *notas de hoje*) e enviar o PDF de uma nota (exemplo: PDF da Maria). Para outros períodos, fale com o escritório.',
-            'cancelar_ambiguo' => $solicitacao
-                ? "Você quer desistir do pedido em andamento? Responda *CANCELAR*.\nPara cancelar uma nota já emitida, envie *cancelar nota* e o número. Exemplo: cancelar nota 123."
-                : 'Para cancelar uma nota já emitida, envie *cancelar nota* e o número (exemplo: cancelar nota 123) ou o nome do cliente (exemplo: cancelar nota da Maria). O escritório aprova o cancelamento.',
+            'cancelar_ambiguo' => $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao),
         };
         if ($intencao === 'situacao' || $intencao === 'cancelar_ambiguo') {
             $lembrete = '';
         }
         $this->responder($ctx, null, $texto.$lembrete);
+    }
+
+    /**
+     * "Cancelar aquela nota": nada é cancelado sem dizer qual. Aponta, nesta ordem, o pedido em andamento,
+     * a nota citada nesta conversa e a última nota emitida para o número.
+     */
+    private function textoCancelamentoAmbiguo(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao): string
+    {
+        $nota = $this->notaCitada($ctx, $vinculos) ?? $this->ultimaEmitida($ctx, $vinculos);
+        $referencia = 'Para cancelar uma nota já emitida, envie *cancelar nota* e o número (exemplo: cancelar nota 123) ou o nome do cliente (exemplo: cancelar nota da Maria).';
+        if ($nota) {
+            $numero = ConsultaNotasEmissorVirtual::numero($nota);
+            $cliente = ConsultaNotasEmissorVirtual::tomador($nota);
+            $referencia = $numero
+                ? 'Se for a nota nº '.$numero.' ('.$cliente.', R$ '.self::moeda($nota->valor).'), envie *cancelar nota '.$numero.'*.'
+                : 'Se for a nota de '.$cliente.' (R$ '.self::moeda($nota->valor).'), envie *cancelar nota da '.$cliente.'*.';
+        }
+
+        return ($solicitacao ? "Você quer desistir do pedido em andamento? Responda *CANCELAR*.\n" : '')
+            .$referencia.' O escritório aprova o cancelamento.';
+    }
+
+    private function citarNota(\App\Models\Nfse\Nota $nota): void
+    {
+        $this->conversa?->forceFill(['ultima_nota_id' => (int) $nota->id]);
+    }
+
+    /** Nota de que se falou por último nesta conversa, se ainda estiver emitida e for de uma empresa do número. */
+    private function notaCitada(ContextoConversa $ctx, Collection $vinculos): ?\App\Models\Nfse\Nota
+    {
+        $id = (int) ($this->conversa?->ultima_nota_id ?? 0);
+
+        return $id > 0 ? app(ConsultaNotasEmissorVirtual::class)->emitida($ctx->operadoraId, $vinculos->pluck('empresa_id')->all(), $id) : null;
+    }
+
+    private function ultimaEmitida(ContextoConversa $ctx, Collection $vinculos): ?\App\Models\Nfse\Nota
+    {
+        $empresas = $vinculos->pluck('empresa_id')->all();
+        $s = $ctx->simulacao ? null : app(EntregaEmissorVirtual::class)->solicitacaoParaReenvio($ctx->operadoraId, $ctx->numero, $empresas);
+
+        return $s?->nota_id ? app(ConsultaNotasEmissorVirtual::class)->emitida($ctx->operadoraId, $empresas, (int) $s->nota_id) : null;
+    }
+
+    /** "É pela outra empresa": o pedido volta à escolha da empresa, com os dados que não dependem dela. */
+    private function trocarEmpresa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao): ?Solicitacao
+    {
+        if ($vinculos->count() < 2) {
+            $empresa = $this->autorizacao->empresa($ctx->operadoraId, (int) $vinculos->first()['empresa_id']);
+            $this->responder($ctx, null, 'Este número emite notas só pela '.($empresa?->razao_social ?: $empresa?->nome ?: 'empresa cadastrada')
+                .'. Para usar outra empresa, o escritório precisa autorizar este número nela.'.($solicitacao ? "\n\n".$this->lembrete($solicitacao) : ''));
+
+            return $solicitacao;
+        }
+        if (! $solicitacao) {
+            $this->responder($ctx, null, 'Não há pedido de nota em andamento. No próximo pedido, eu pergunto para qual empresa é a nota.');
+
+            return null;
+        }
+        if ($solicitacao->estado !== 'selecionando_empresa') {
+            $dados = (array) $solicitacao->dados;
+            $herdados = array_intersect_key($dados, array_flip(self::DADOS_SEM_EMPRESA));
+            if (isset($dados['origens'])) {
+                $herdados['origens'] = array_intersect_key((array) $dados['origens'], $herdados);
+            }
+            $anterior = $solicitacao->empresa_id;
+            $solicitacao->forceFill([
+                'empresa_id' => null, 'remetente_id' => null, 'responsavel_id' => null, 'estado' => 'selecionando_empresa',
+                'resumo' => null, 'resumo_hash' => null, 'dados' => ['pendente' => ['texto' => '', 'extras' => []], 'herdados' => $herdados],
+            ])->save();
+            if (! $ctx->simulacao) {
+                $this->eventos->registrar($ctx->operadoraId, $anterior ? (int) $anterior : null, 'empresa_trocada', [], $solicitacao->id, null);
+            }
+            $this->abertura = 'Tudo bem, vamos trocar a empresa. Os dados que você já enviou continuam no pedido.';
+        }
+        $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
+
+        return $solicitacao;
     }
 
     /** O que falta no pedido em andamento, para retomar depois de uma conversa paralela. */
@@ -970,6 +1110,9 @@ class ConversaEmissorVirtual
             }
         }
         $quantidade = $notas->count();
+        if ($quantidade === 1) {
+            $this->citarNota($notas->first());
+        }
         $this->responder($ctx, null, 'Notas emitidas hoje ('.now()->format('d/m').'): '.$quantidade.' '.($quantidade === 1 ? 'nota' : 'notas')
             .', total R$ '.self::moeda($notas->sum(fn ($n) => (float) $n->valor))."\n".implode("\n", $linhas)
             ."\n\nPara receber o PDF, envie *PDF* e o número. Exemplo: PDF ".(ConsultaNotasEmissorVirtual::numero($notas->last()) ?? '123').'.');
@@ -1035,6 +1178,7 @@ class ConversaEmissorVirtual
 
             return;
         }
+        $this->citarNota($nota);
         $cancelamentos = app(CancelamentoEmissorVirtual::class);
         $descricao = CancelamentoEmissorVirtual::descricaoNota($nota);
         if (\App\Services\Nfse\CancelamentoApiNfse::estado($nota) === 'cancelada') {
@@ -1089,6 +1233,7 @@ class ConversaEmissorVirtual
 
     private function despacharPdf(ContextoConversa $ctx, Collection $vinculos, \App\Models\Nfse\Nota $nota): void
     {
+        $this->citarNota($nota);
         $numero = ConsultaNotasEmissorVirtual::numero($nota);
         $descricao = 'nota'.($numero ? ' nº '.$numero : '').' ('.ConsultaNotasEmissorVirtual::tomador($nota).', R$ '.self::moeda($nota->valor).')';
         $remetenteId = $vinculos->firstWhere('empresa_id', (int) $nota->empresa_id)['remetente_id'] ?? null;
@@ -1320,11 +1465,23 @@ class ConversaEmissorVirtual
         return $id ? (string) Remetente::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->whereKey($id)->value('nome') : '';
     }
 
-    protected function responder(ContextoConversa $ctx, ?Solicitacao $solicitacao, string $texto): void
+    /** A primeira resposta da mensagem leva a abertura pendente (mensagem do escritório, "Vamos continuar."). */
+    private function comAbertura(string $texto): string
     {
         if ($this->abertura !== null) {
             $texto = $this->abertura !== '' ? $this->abertura."\n\n".$texto : $texto;
             $this->abertura = null;
+        }
+
+        return $texto;
+    }
+
+    protected function responder(ContextoConversa $ctx, ?Solicitacao $solicitacao, string $texto): void
+    {
+        $texto = $this->comAbertura($texto);
+        if ($this->lembrarPedido !== null) {
+            $texto .= "\n\n".$this->lembrete($this->lembrarPedido->refresh());
+            $this->lembrarPedido = null;
         }
         if ($ctx->simulacao) {
             $this->respostas[] = $texto;

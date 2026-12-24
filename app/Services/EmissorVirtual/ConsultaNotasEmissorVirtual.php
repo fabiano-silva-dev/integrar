@@ -67,6 +67,12 @@ class ConsultaNotasEmissorVirtual
     }
 
     /** @param list<int> $empresas */
+    public function emitida(int $operadoraId, array $empresas, int $id): ?Nota
+    {
+        return $this->emitidas($operadoraId, $empresas)->find($id);
+    }
+
+    /** @param list<int> $empresas */
     public function porNumero(int $operadoraId, array $empresas, string $numero): ?Nota
     {
         $numero = ltrim($numero, '0');
