@@ -963,4 +963,84 @@ class EmissorVirtualConversaTenantTest extends TestCase
             $this->assertNull($i->escolhaOpcao($nao, $r), $nao);
         }
     }
+
+    public function test_conversa_sem_pedido_de_nota_nao_abre_solicitacao(): void
+    {
+        $casos = [
+            'Bom dia, tudo bem?' => 'Para emitir uma nota',
+            'Obrigado pela nota' => 'Por nada!',
+            'valeu' => 'Por nada!',
+            'Como funciona?' => 'Posso ajudar com:',
+            'O que você consegue fazer?' => 'Posso ajudar com:',
+            'ajuda' => 'Posso ajudar com:',
+            'Quero falar com alguém do escritório' => 'Para falar com uma pessoa, procure o',
+            'Qual a previsão do tempo amanhã?' => 'Não entendi o pedido.',
+            'Quais notas emiti ontem?' => 'Por enquanto, consigo listar as notas emitidas hoje',
+            'Quanto faturei este mês?' => 'Por enquanto, consigo listar as notas emitidas hoje',
+            'Quero cancelar aquela nota' => 'Para cancelar uma nota já emitida, envie *cancelar nota*',
+            'A nota saiu?' => 'Não encontrei pedido de nota deste número',
+            'Sim' => 'Para emitir uma nota',
+        ];
+        foreach ($casos as $mensagem => $esperado) {
+            $this->enviar($mensagem);
+            $this->assertStringContainsString($esperado, $this->ultimaResposta(), $mensagem);
+        }
+        $this->assertSame(0, Solicitacao::query()->count(), 'Nenhuma conversa acima é pedido de nota.');
+        $this->assertSame(1, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'atendimento_humano_pedido')->count());
+
+        // Pedidos de nota continuam abrindo: termo de emissão, dado fiscal, cliente cadastrado ou serviço citado.
+        foreach (['Preciso emitir uma nota', 'CPF 529.982.247-25', '350', 'Maria Oliveira', 'consulta'] as $pedido) {
+            $this->enviar('cancelar');
+            $antes = Solicitacao::query()->count();
+            $this->enviar($pedido);
+            $this->assertSame($antes + 1, Solicitacao::query()->count(), $pedido);
+        }
+    }
+
+    public function test_conversa_durante_o_pedido_responde_e_lembra_o_que_falta(): void
+    {
+        $this->enviar('nota para Maria Oliveira');
+        $s = $this->solicitacao();
+        $this->assertSame('valor', $s->dados['aguardando']);
+
+        $this->enviar('obrigado');
+        $this->assertSame("Por nada! Quando precisar, é só mandar mensagem.\n\nSeu pedido de nota continua aberto: falta o valor. Para desistir, responda *CANCELAR*.", $this->ultimaResposta());
+        $this->enviar('a nota saiu?');
+        $this->assertStringContainsString('falta o valor', $this->ultimaResposta());
+        $this->enviar('cancela a nota');
+        $this->assertStringContainsString('Você quer desistir do pedido em andamento? Responda *CANCELAR*.', $this->ultimaResposta());
+        $this->assertSame(['coletando', 'valor'], [$s->refresh()->estado, $s->dados['aguardando']], 'Nada muda no pedido.');
+        $this->assertArrayNotHasKey('complemento', $s->dados);
+
+        $this->enviar('350');
+        $this->enviar('como funciona?');
+        $this->assertStringContainsString('O resumo da nota de Maria Oliveira, R$ 350,00 continua aguardando: responda *SIM*', $this->ultimaResposta());
+        $this->enviar('sim');
+        $this->assertSame('rascunho_criado', $s->refresh()->estado);
+
+        // Depois de confirmar, "a nota saiu?" fala do último pedido, sem abrir outro.
+        $this->enviar('e aí, a nota saiu?');
+        $this->assertSame('A nota de Maria Oliveira, R$ 350,00, foi encaminhada ao escritório para emissão.', $this->ultimaResposta());
+        $this->assertSame(1, Solicitacao::query()->count());
+    }
+
+    public function test_leitura_das_intencoes_de_conversa(): void
+    {
+        $i = app(\App\Services\EmissorVirtual\InterpretadorMensagem::class);
+        $esperado = [
+            'oi' => 'saudacao', 'Boa tarde pessoal!' => 'saudacao', 'olá, tudo bem com você?' => 'saudacao',
+            'ok, obrigada!' => 'agradecimento', 'muito obrigado pela ajuda' => 'agradecimento', 'obrigado, emite outra de 200' => null,
+            'me ajuda' => 'ajuda', 'como eu emito uma nota?' => 'ajuda',
+            'preciso falar com o contador' => 'humano', 'quero um atendente' => 'humano',
+            'já foi emitida?' => 'situacao', 'cadê a nota?' => 'situacao', 'status do pedido' => 'situacao',
+            'cancela essa nota' => 'cancelar_ambiguo', 'cancelar nota 15' => 'cancelar_nota', 'cancelar' => 'cancelar',
+            'bom dia, nota de 350 para a Maria' => null, 'notas da semana' => 'consulta_periodo',
+            'emite a nota do mês da Maria' => null, 'preciso emitir a nota de dezembro' => null,
+        ];
+        foreach ($esperado as $texto => $intencao) {
+            $this->assertSame($intencao, $i->intencao($texto), $texto);
+        }
+        $this->assertTrue($i->pareceEmissao('bom dia, nota de 350 para a Maria'));
+        $this->assertFalse($i->pareceEmissao('qual a previsão do tempo?'));
+    }
 }

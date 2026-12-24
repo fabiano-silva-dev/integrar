@@ -18,7 +18,10 @@ class InterpretadorMensagem
 
     private const CANCELAR = ['cancelar', 'cancela', 'cancele', 'nao', 'n', 'desistir', 'desisto', 'esquece', 'deixa', 'parar', 'cancelar solicitacao', 'nao emitir'];
 
-    private const SAUDACOES = ['oi', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'opa', 'e ai', 'ajuda', 'menu', 'oi tudo bem', 'ola tudo bem'];
+    private const SAUDACAO = '/^(?:oi+|ola|opa|hey|alo|e ai|eai|bom dia|boa tarde|boa noite)(?:[\s,!.?]+(?:oi|ola|bom dia|boa tarde|boa noite|tudo (?:bem|bom|certo|joia|tranquilo|ok)|td (?:bem|bom)|como vai|como (?:vc|voce) (?:esta|ta)|pessoal|gente|equipe|amig[oa]|tudo bem com (?:vc|voce|voces)|e voce))*[\s,!.?]*$/';
+
+    // Pedidos de nota costumam citar um destes termos; sem eles e sem dado fiscal, a mensagem não abre pedido.
+    private const TERMOS_EMISSAO = '/\b(emit\w*|emita|emite|nota|notinha|notas|nfs-?e|nfe|nf|fatur\w*|cobr\w*|recibo)\b/';
 
     public static function normalizar(string $texto): string
     {
@@ -55,11 +58,55 @@ class InterpretadorMensagem
         if (preg_match('/\b(reenvi\w*|segunda via|pdf|(manda|envia|mande|envie)\w* (de novo |novamente )?a (ultima )?nota( de novo| novamente)?)\b/', $n)) {
             return 'reenviar';
         }
-        if (in_array($n, self::SAUDACOES, true)) {
+        if (preg_match(self::SAUDACAO, $n)) {
             return 'saudacao';
         }
 
+        return $this->intencaoDeConversa($n);
+    }
+
+    /**
+     * Mensagens que não são pedido de nota: agradecimento, ajuda, atendimento humano, situação do pedido e
+     * cancelamento sem dizer qual nota. Nenhuma delas cria ou altera solicitação.
+     */
+    private function intencaoDeConversa(string $n): ?string
+    {
+        if (preg_match('/\b(falar|conversar|atendimento) (com )?(alguem|uma pessoa|pessoa|humano|atendente|o contador|a contadora|contador|contadora|o escritorio|escritorio|voces)\b|\b(atendente|atendimento humano|pessoa de verdade|falar com humano)\b|\bme (ligue|liga|ligar)\b/', $n)) {
+            return 'humano';
+        }
+        if (preg_match('/\b(cancel\w*|anul\w*)\b/', $n) && preg_match('/\b(nota|notas|nfs-?e)\b/', $n)) {
+            return 'cancelar_ambiguo';
+        }
+        // Consultas por período ainda não existem (etapa 3 do plano de evolução): não viram pedido de nota.
+        if (preg_match('/\b(ontem|semana|mes|periodo|ano|total|quanto (eu )?(faturei|emiti|vendi)|faturamento|quantas notas|ultima nota|ultimas notas)\b/', $n)
+            && preg_match('/\b(notas?|nfs-?es?|emiti\w*|emitid\w*|faturei|faturamento|vendi|total|quantas)\b/', $n)
+            && ! preg_match('/\b(emit[ae]|emitir|faz|faca|fazer|gera|gerar)\b|\d/', $n)) {
+            return 'consulta_periodo';
+        }
+        if (preg_match('/^(?:(?:ok|certo|show|beleza|blz|perfeito|otimo|top|massa|combinado|entendi|ta|ta bom)[\s,!.]+)?(?:muito |mt |mto )?(obrigad[oa]s?|obg|obgd[oa]?|brigad[oa]|valeu|vlw|agradec\w*|grat[oa])\b/', $n)
+            && ! preg_match('/\d|\bemit/', $n) && strlen($n) <= 80) {
+            return 'agradecimento';
+        }
+        if (! preg_match('/\d/', $n) && preg_match('/\b(saiu|ja saiu|cade|status|situacao|andamento|ja (?:foi )?emitid\w*|foi emitid\w*|ja emitiu|emitiu|deu certo)\b/', $n)
+            && (preg_match('/\b(nota|pedido|nfs-?e|ela|isso)\b/', $n) || preg_match('/^(e ai[, ]+)?(ja )?(saiu|deu certo|foi emitid\w*|emitiu)\b/', $n))) {
+            return 'situacao';
+        }
+        if (preg_match('/^(ajuda|menu|opcoes|comandos|help|duvida|socorro|instrucoes)$|\bcomo (funciona|faco|faz|uso|usar|eu (faco|peco|emito|consigo))\b|\bo que (voce|vc|voces|da pra|eu posso|posso)\b|\b(me ajuda|preciso de ajuda|tenho uma duvida|quais as opcoes)\b/', $n)) {
+            return 'ajuda';
+        }
+
         return null;
+    }
+
+    /** A mensagem tem algo de pedido de nota: dado fiscal reconhecido ou termo de emissão. */
+    public function pareceEmissao(string $texto): bool
+    {
+        $e = $this->extrair($texto);
+        if ($e['documentos'] || $e['documentos_invalidos'] || $e['valores'] || $e['email'] || $e['cep'] || $e['nome'] || $e['complemento']) {
+            return true;
+        }
+
+        return (bool) preg_match(self::TERMOS_EMISSAO, self::normalizar($texto));
     }
 
     /**

@@ -149,6 +149,12 @@ class ConversaEmissorVirtual
             return $solicitacao;
         }
 
+        if (in_array($intencao, ['agradecimento', 'ajuda', 'humano', 'situacao', 'cancelar_ambiguo', 'consulta_periodo'], true)) {
+            // Conversa, não pedido: responde e mantém o pedido em andamento como está.
+            $this->responderConversa($ctx, $vinculos, $solicitacao, $intencao);
+
+            return $solicitacao;
+        }
         if (in_array($intencao, ['notas_hoje', 'pdf'], true)) {
             // Consultas não mexem no pedido em andamento.
             $intencao === 'notas_hoje' ? $this->notasDeHoje($ctx, $vinculos) : $this->enviarPdf($ctx, $vinculos, $texto);
@@ -163,6 +169,12 @@ class ConversaEmissorVirtual
             }
             if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
                 $this->responder($ctx, null, EscritorioEmissorVirtual::mensagem($ctx->operadoraId, 'saudacao', $this->nomeSolicitante($ctx, $vinculos)));
+
+                return null;
+            }
+            if ($extras === [] && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
+                // Sem intenção de emitir nem dado fiscal: não abre pedido.
+                $this->responder($ctx, null, "Não entendi o pedido. Por aqui eu cuido das notas fiscais de serviço.\n\n".self::textoAjuda());
 
                 return null;
             }
@@ -816,6 +828,119 @@ class ConversaEmissorVirtual
         }
         $this->responder($ctx, $alvo, 'Vou enviar novamente a última nota emitida ('.($alvo->resumo['tomador'] ?? 'cliente').', R$ '.self::moeda($alvo->resumo['valor'] ?? 0).').');
         \App\Jobs\EmissorVirtual\EntregarNotaEmissorVirtualJob::dispatch((int) $alvo->id, true);
+    }
+
+    public static function textoAjuda(): string
+    {
+        return "Posso ajudar com:\n"
+            ."• *Emitir nota*: envie o CPF/CNPJ ou o nome do cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00\n"
+            ."• *Notas de hoje*: envie notas de hoje\n"
+            ."• *PDF de uma nota*: PDF 123 ou PDF da Maria\n"
+            ."• *Situação do pedido*: a nota saiu?\n"
+            ."• *Cancelar uma nota emitida*: cancelar nota 123 (o escritório aprova)";
+    }
+
+    /** Pedido de nota: termo de emissão, dado fiscal, serviço citado ou cliente cadastrado com esse nome. */
+    private function pareceEmissao(ContextoConversa $ctx, Collection $vinculos, string $texto): bool
+    {
+        if ($this->interpretador->pareceEmissao($texto)) {
+            return true;
+        }
+        $nome = trim((string) preg_replace('/[^\pL\s]/u', ' ', $texto));
+        if ($vinculos->count() !== 1 || mb_strlen($nome) < 3 || str_word_count(InterpretadorMensagem::normalizar($nome)) > 6) {
+            return false;
+        }
+        $empresaId = (int) $vinculos->first()['empresa_id'];
+        $empresa = $this->autorizacao->empresa($ctx->operadoraId, $empresaId);
+        $config = Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('empresa_id', $empresaId)->first();
+        if (! $empresa || ! $config) {
+            return false;
+        }
+        $servicos = \App\Models\Nfse\Servico::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('empresa_id', $empresaId)
+            ->whereIn('id', $config->idsServicosPermitidos())->pluck('nome', 'id')->all();
+        if ($this->interpretador->servicosCitados($texto, $servicos, (array) $config->aliases_servicos) !== []) {
+            return true;
+        }
+
+        return $this->buscarPorNome($empresa, $nome)->isNotEmpty();
+    }
+
+    /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
+    private function responderConversa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $intencao): void
+    {
+        $lembrete = $solicitacao ? "\n\n".$this->lembrete($solicitacao) : '';
+        if ($intencao === 'humano') {
+            $this->eventos->registrar($ctx->operadoraId, $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? (int) $vinculos->first()['empresa_id'] : null),
+                'atendimento_humano_pedido', [], $solicitacao?->id, null);
+        }
+        $texto = match ($intencao) {
+            'agradecimento' => 'Por nada! Quando precisar, é só mandar mensagem.',
+            'ajuda' => self::textoAjuda(),
+            'humano' => 'Para falar com uma pessoa, procure o '.EscritorioEmissorVirtual::nomeAtendimento($ctx->operadoraId)
+                .' pelos contatos de costume. Por aqui eu cuido das notas fiscais: emissão, notas de hoje e PDF.',
+            'situacao' => $this->situacao($ctx, $vinculos, $solicitacao),
+            'consulta_periodo' => 'Por enquanto, consigo listar as notas emitidas hoje (envie *notas de hoje*) e enviar o PDF de uma nota (exemplo: PDF da Maria). Para outros períodos, fale com o escritório.',
+            'cancelar_ambiguo' => $solicitacao
+                ? "Você quer desistir do pedido em andamento? Responda *CANCELAR*.\nPara cancelar uma nota já emitida, envie *cancelar nota* e o número. Exemplo: cancelar nota 123."
+                : 'Para cancelar uma nota já emitida, envie *cancelar nota* e o número (exemplo: cancelar nota 123) ou o nome do cliente (exemplo: cancelar nota da Maria). O escritório aprova o cancelamento.',
+        };
+        if ($intencao === 'situacao' || $intencao === 'cancelar_ambiguo') {
+            $lembrete = '';
+        }
+        $this->responder($ctx, null, $texto.$lembrete);
+    }
+
+    /** O que falta no pedido em andamento, para retomar depois de uma conversa paralela. */
+    private function lembrete(Solicitacao $solicitacao): string
+    {
+        if ($solicitacao->estado === 'selecionando_empresa') {
+            return 'Seu pedido continua aberto: falta escolher a empresa.';
+        }
+        if ($solicitacao->estado === 'aguardando_confirmacao') {
+            return 'O resumo da nota'.(isset($solicitacao->resumo['tomador']) ? ' de '.$solicitacao->resumo['tomador'] : '')
+                .(isset($solicitacao->resumo['valor']) ? ', R$ '.self::moeda($solicitacao->resumo['valor']) : '')
+                .' continua aguardando: responda *SIM* para emitir ou *CANCELAR* para desistir.';
+        }
+        $falta = match ($solicitacao->dados['aguardando'] ?? null) {
+            'documento', 'nome' => 'o CPF/CNPJ ou o nome do cliente',
+            'valor' => 'o valor',
+            'tomador' => 'escolher o cliente na lista',
+            'servico' => 'escolher o serviço',
+            'complemento' => 'a descrição complementar',
+            'referencia' => 'o mês de referência',
+            'cep' => 'o CEP do cliente',
+            'numero_endereco' => 'o número do endereço do cliente',
+            default => null,
+        };
+
+        return 'Seu pedido de nota continua aberto'.($falta ? ': falta '.$falta : '').'. Para desistir, responda *CANCELAR*.';
+    }
+
+    /** Situação do pedido em andamento ou do último pedido do número (7 dias). */
+    private function situacao(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $ativa): string
+    {
+        if ($ativa) {
+            return $this->lembrete($ativa);
+        }
+        $s = Solicitacao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('remetente_numero', $ctx->numero)
+            ->where('simulacao', $ctx->simulacao)->whereIn('empresa_id', $vinculos->pluck('empresa_id'))
+            ->where('created_at', '>=', now()->subDays(7))->latest('id')->first();
+        if (! $s) {
+            return 'Não encontrei pedido de nota deste número nos últimos 7 dias. Para emitir, envie o CPF/CNPJ ou o nome do cliente e o valor.';
+        }
+        $nota = 'A nota'.(isset($s->resumo['tomador']) ? ' de '.$s->resumo['tomador'] : '').(isset($s->resumo['valor']) ? ', R$ '.self::moeda($s->resumo['valor']) : '');
+
+        return match ($s->estado) {
+            'confirmada', 'emitindo' => $nota.', está sendo emitida. Aviso aqui assim que sair.',
+            'emitida' => $nota.', foi emitida em '.$s->updated_at->format('d/m \à\s H:i').'. Para receber o PDF de novo, envie *PDF*.',
+            'rascunho_criado' => $nota.', foi encaminhada ao escritório para emissão.',
+            'pendente' => $nota.', está com o escritório para conferência. O escritório vai cuidar dela.',
+            'incerta' => $nota.', está em confirmação com o sistema da nota fiscal. Não envie o pedido de novo; aviso aqui o resultado.',
+            'rejeitada', 'falha' => $nota.', não foi emitida. O escritório foi avisado e vai verificar.',
+            'cancelada' => 'O último pedido foi cancelado antes da emissão. Para emitir, envie o CPF/CNPJ ou o nome do cliente e o valor.',
+            'expirada' => 'O último pedido expirou sem confirmação. Para emitir, envie o CPF/CNPJ ou o nome do cliente e o valor.',
+            default => 'Seu último pedido está em andamento.',
+        };
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
