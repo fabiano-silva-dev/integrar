@@ -18,6 +18,31 @@
             @if($gerenciaCanal)<a href="{{ route('configuracoes.emissor-virtual') }}" class="ie-list-action">Configurações do escritório</a>@endif
         </section>
 
+        @if($pedidosCancelamento->isNotEmpty())
+            <section class="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4" aria-labelledby="ev-cancelamentos">
+                <h2 id="ev-cancelamentos" class="font-bold text-lg">Pedidos de cancelamento ({{ $pedidosCancelamento->count() }})</h2>
+                <p class="text-sm text-gray-700 mt-1">Pedidos feitos pelo WhatsApp. A nota só é cancelada quando o escritório aprova.</p>
+                <div class="mt-3 overflow-x-auto">
+                    <table class="min-w-full text-sm bg-white rounded-md">
+                        <thead class="bg-gray-50 text-left"><tr><th class="p-3">Pedido em</th><th class="p-3">Empresa</th><th class="p-3">Nota</th><th class="p-3">Motivo</th><th class="p-3">Situação</th><th class="p-3"><span class="sr-only">Ações</span></th></tr></thead>
+                        <tbody>
+                            @foreach($pedidosCancelamento as $pc)
+                                @php($numeroPc = $pc->nota ? \App\Services\EmissorVirtual\ConsultaNotasEmissorVirtual::numero($pc->nota) : null)
+                                <tr wire:key="ev-canc-{{ $pc->id }}" class="border-t">
+                                    <td class="p-3 whitespace-nowrap">{{ $pc->created_at->format('d/m/Y H:i') }}</td>
+                                    <td class="p-3">{{ $pc->empresa?->razao_social ?: $pc->empresa?->nome }}</td>
+                                    <td class="p-3">{{ $numeroPc ? 'nº '.$numeroPc : 'sem número' }} · {{ $pc->nota ? \App\Services\EmissorVirtual\ConsultaNotasEmissorVirtual::tomador($pc->nota).' · R$ '.number_format((float) $pc->nota->valor, 2, ',', '.') : '' }}</td>
+                                    <td class="p-3">{{ $pc->motivo }}</td>
+                                    <td class="p-3">{{ $pc->rotuloEstado() }}</td>
+                                    <td class="p-3"><button type="button" wire:click="abrirCancelamento({{ $pc->id }})" class="ie-list-action ie-list-action-primary">Analisar</button></td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endif
+
         <section class="mt-5" aria-labelledby="ev-solicitacoes">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <h2 id="ev-solicitacoes" class="font-bold text-lg">Solicitações</h2>
@@ -80,6 +105,78 @@
             <div class="mt-3">{{ $solicitacoes->links() }}</div>
         </section>
     </div>
+
+    @if($pedidoCancelamento)
+        @php($notaPc = $pedidoCancelamento->nota)
+        @php($numeroNotaPc = $notaPc ? \App\Services\EmissorVirtual\ConsultaNotasEmissorVirtual::numero($notaPc) : null)
+        @php($descricaoPc = $notaPc ? \App\Services\EmissorVirtual\CancelamentoEmissorVirtual::descricaoNota($notaPc) : 'nota')
+        @php($aberto = in_array($pedidoCancelamento->estado, \App\Models\EmissorVirtual\PedidoCancelamento::ABERTOS, true))
+        @php($pelaApi = $notaPc && \App\Services\Nfse\CancelamentoApiNfse::podeCancelar($notaPc))
+        <x-nfse.modal-edicao titulo="Pedido de cancelamento" identificador="ev-cancelamento" fechar="fecharCancelamento" largura="max-w-2xl">
+            @if(session('ev_cancelamento'))<p role="status" class="rounded-md bg-green-50 p-3 text-green-800">{{ session('ev_cancelamento') }}</p>@endif
+            @error('cancelamento')<p role="alert" class="rounded-md bg-red-50 p-3 text-red-700">{{ $message }}</p>@enderror
+            <div wire:loading.flex wire:target="aprovarCancelamento,consultarCancelamento" role="status" class="items-center gap-2 rounded-md bg-blue-50 p-3 text-blue-900">
+                <svg aria-hidden="true" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" class="opacity-25"/><path fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" class="opacity-75"/></svg>
+                Comunicando com a SEFIN. Não feche esta janela.
+            </div>
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+                <div><dt class="text-gray-600">Situação</dt><dd class="font-semibold">{{ $pedidoCancelamento->rotuloEstado() }}</dd></div>
+                <div><dt class="text-gray-600">Empresa</dt><dd>{{ $pedidoCancelamento->empresa?->razao_social ?: $pedidoCancelamento->empresa?->nome }}</dd></div>
+                <div><dt class="text-gray-600">Nota</dt><dd>{{ $numeroNotaPc ? 'nº '.$numeroNotaPc : 'sem número' }}@if($notaPc) · {{ $notaPc->situacaoOperacional() }}@endif</dd></div>
+                <div><dt class="text-gray-600">Cliente e valor</dt><dd>{{ $notaPc ? \App\Services\EmissorVirtual\ConsultaNotasEmissorVirtual::tomador($notaPc).' · R$ '.number_format((float) $notaPc->valor, 2, ',', '.') : '—' }}</dd></div>
+                <div><dt class="text-gray-600">Solicitante</dt><dd>{{ $mascararNumero($pedidoCancelamento->remetente_numero) }}</dd></div>
+                <div><dt class="text-gray-600">Pedido em</dt><dd>{{ $pedidoCancelamento->created_at->format('d/m/Y H:i') }}</dd></div>
+                <div class="sm:col-span-2"><dt class="text-gray-600">Motivo informado</dt><dd>{{ $pedidoCancelamento->motivo ?: '—' }}</dd></div>
+                @if($pedidoCancelamento->resposta)<div class="sm:col-span-2"><dt class="text-gray-600">Último retorno</dt><dd>{{ $pedidoCancelamento->resposta }}</dd></div>@endif
+            </dl>
+            @if($notaPc)<a href="{{ route('nfse.notas.danfse', [$pedidoCancelamento->empresa_id, $notaPc->id]) }}" target="_blank" rel="noopener" class="ie-list-action inline-block">Ver DANFSe</a>@endif
+
+            @if($aberto && $configura)
+                @if($pedidoCancelamento->estado === 'aguardando_escritorio' && $pelaApi)
+                    <fieldset class="rounded-lg border p-3 space-y-2">
+                        <legend class="px-1 font-semibold text-sm">Cancelar na SEFIN (evento oficial)</legend>
+                        <label class="block text-sm">Motivo oficial
+                            <select wire:model="cancelamentoMotivo" class="mt-1 w-full rounded-md border-gray-300">
+                                @foreach($motivosCancelamento as $codigo => $rotulo)<option value="{{ $codigo }}">{{ $rotulo }}</option>@endforeach
+                            </select>
+                        </label>
+                        @error('cancelamentoMotivo')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
+                        <label class="block text-sm">Justificativa (15 a 255 caracteres)
+                            <textarea wire:model="cancelamentoJustificativa" rows="3" maxlength="255" class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                        </label>
+                        @error('cancelamentoJustificativa')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
+                    </fieldset>
+                @elseif($pedidoCancelamento->estado === 'aguardando_escritorio')
+                    <p class="rounded-md bg-amber-50 p-3 text-sm text-amber-900">Esta nota não foi emitida pela API nacional, ou já tem um cancelamento registrado. Cancele no Emissor Nacional e depois conclua o pedido aqui para avisar o solicitante.</p>
+                @endif
+                <label class="block text-sm">Resposta ao solicitante, se recusar (opcional)
+                    <textarea wire:model="cancelamentoResposta" rows="2" maxlength="500" placeholder="Ex.: a nota já foi paga pelo cliente; fale com o escritório." class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                </label>
+                @error('cancelamentoResposta')<p class="text-sm text-red-700">{{ $message }}</p>@enderror
+            @endif
+            <x-slot:rodape>
+                @if($aberto && $configura)
+                    <button type="button" wire:click="recusarCancelamento" wire:loading.attr="disabled"
+                            wire:confirm="Recusar o pedido de cancelamento da {{ $descricaoPc }}? A nota continua válida e o solicitante é avisado pelo WhatsApp." data-confirm-rotulo="Recusar pedido"
+                            class="ie-list-action">Recusar pedido</button>
+                    @if($pedidoCancelamento->estado === 'em_confirmacao')
+                        <button type="button" wire:click="consultarCancelamento" wire:loading.attr="disabled" class="ie-list-action ie-list-action-primary">Consultar na SEFIN</button>
+                    @elseif($pelaApi)
+                        <button type="button" wire:click="aprovarCancelamento" wire:loading.attr="disabled"
+                                wire:confirm="Cancelar na SEFIN a {{ $descricaoPc }}? O cancelamento é definitivo e o solicitante é avisado pelo WhatsApp." data-confirm-rotulo="Cancelar a NFS-e"
+                                class="ie-list-action ie-list-action-danger">Cancelar a NFS-e</button>
+                    @else
+                        <button type="button" wire:click="concluirCancelamentoNoPortal" wire:loading.attr="disabled"
+                                wire:confirm="Confirmar que a {{ $descricaoPc }} já foi cancelada no Emissor Nacional? O solicitante é avisado pelo WhatsApp." data-confirm-rotulo="Concluir pedido"
+                                class="ie-list-action ie-list-action-primary">Já cancelei no Emissor Nacional</button>
+                    @endif
+                @elseif($aberto)
+                    <p class="text-sm text-gray-600 mr-auto">Só administradores e gerentes decidem pedidos de cancelamento.</p>
+                @endif
+                <button type="button" wire:click="fecharCancelamento" class="ie-list-action">Fechar</button>
+            </x-slot:rodape>
+        </x-nfse.modal-edicao>
+    @endif
 
     @if($detalhe)
         <x-nfse.modal-edicao titulo="Solicitação pelo WhatsApp" identificador="ev-detalhe" fechar="fecharDetalhe" largura="max-w-3xl">

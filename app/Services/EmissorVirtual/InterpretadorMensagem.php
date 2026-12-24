@@ -46,6 +46,9 @@ class InterpretadorMensagem
         if (preg_match('/\b(notas?|nfs-?es?|emissoes|emitidas?)\b.*\bhoje\b|\bhoje\b.*\b(notas?|nfs-?es?|emitidas?)\b|^(resumo|relatorio) (do dia|de hoje)$/', $n)) {
             return 'notas_hoje';
         }
+        if ($this->pedidoCancelamento($texto) !== null) {
+            return 'cancelar_nota';
+        }
         if ($this->pedidoPdf($texto) !== null) {
             return 'pdf';
         }
@@ -91,6 +94,41 @@ class InterpretadorMensagem
             if (mb_strlen($nome) >= 3) {
                 return ['numero' => null, 'documento' => null, 'nome' => $nome];
             }
+        }
+
+        return null;
+    }
+
+    /**
+     * Pedido para cancelar uma nota já emitida: "cancelar a nota 15", "cancela a NFS-e nº 15 porque o valor está errado",
+     * "cancelar a nota da Maria". Sem número ou cliente ("cancela essa nota") não é pedido de cancelamento fiscal:
+     * vale o cancelamento do pedido em andamento.
+     *
+     * @return array{numero: ?string, documento: ?string, nome: ?string, motivo: ?string}|null
+     */
+    public function pedidoCancelamento(string $texto): ?array
+    {
+        $n = self::normalizar($texto);
+        if (! preg_match('/\b(cancel\w*|anula\w*|anule)\b\s+(?:a\s+|da\s+|essa\s+|esta\s+)?(nota|nfs-?e)\b/', $n)) {
+            return null;
+        }
+        $motivo = null;
+        $conectivo = '(?:porque|por que|pois|motivo:?|por causa d[aoe]s?)';
+        if (preg_match('/\b'.$conectivo.'\s+/', $n, $m, PREG_OFFSET_CAPTURE)) {
+            $n = trim(substr($n, 0, $m[0][1]));
+            if (preg_match('/(?:^|\s)'.$conectivo.'\s+(.+)$/iu', trim($texto), $mm)) {
+                $motivo = mb_substr(trim($mm[1]), 0, 255);
+            }
+        }
+        $e = $this->extrair($texto);
+        if (count($e['documentos']) === 1) {
+            return ['numero' => null, 'documento' => $e['documentos'][0], 'nome' => null, 'motivo' => $motivo];
+        }
+        if (preg_match('/\b(?:nota|nfs-?e)\s*(?:numero\s*|n[o.]?\s*)?(\d{1,13})\b/', $n, $m)) {
+            return ['numero' => $m[1], 'documento' => null, 'nome' => null, 'motivo' => $motivo];
+        }
+        if (preg_match('/\b(?:nota|nfs-?e)\s+(?:d[aoe]s?|para|pra|do cliente|da cliente)\s+(?!ultima\b|hoje\b)(.{3,})$/', $n, $m)) {
+            return ['numero' => null, 'documento' => null, 'nome' => trim($m[1]), 'motivo' => $motivo];
         }
 
         return null;

@@ -9,6 +9,8 @@ use App\Services\Nfse\PreparacaoNfse;
 use App\Jobs\EmissorVirtual\EntregarNotaEmissorVirtualJob;
 use App\Models\EmissorVirtual\Evento;
 use App\Models\EmissorVirtual\Mensagem;
+use App\Models\EmissorVirtual\PedidoCancelamento;
+use App\Services\EmissorVirtual\CancelamentoEmissorVirtual;
 use App\Models\EmissorVirtual\Solicitacao;
 use App\Services\EmissorVirtual\EventosEmissorVirtual;
 use App\Services\EmissorVirtual\IndicadoresEmissorVirtual;
@@ -42,6 +44,15 @@ class EmissorVirtual extends Component
 
     #[Locked]
     public ?int $detalheId = null;
+
+    #[Locked]
+    public ?int $cancelamentoId = null;
+
+    public string $cancelamentoMotivo = '1';
+
+    public string $cancelamentoJustificativa = '';
+
+    public string $cancelamentoResposta = '';
 
     /** Vale para a abertura e para cada ação: permissões retiradas com a tela aberta já bloqueiam. */
     public function boot(): void
@@ -97,6 +108,55 @@ class EmissorVirtual extends Component
         session()->flash('ev_detalhe', 'Solicitação marcada como tratada.');
     }
 
+    public function abrirCancelamento(int $id): void
+    {
+        $pedido = PedidoCancelamento::query()->findOrFail($id);
+        $this->resetErrorBag();
+        $this->cancelamentoId = $pedido->id;
+        $this->cancelamentoMotivo = '1';
+        // O leiaute da SEFIN pede de 15 a 255 caracteres, sem emojis nem aspas tipográficas.
+        $motivo = trim((string) preg_replace(['/[^\x{20}-\x{7E}\x{A0}-\x{FF}]+/u', '/\s+/u'], ['', ' '], (string) $pedido->motivo));
+        $this->cancelamentoJustificativa = mb_substr('Cancelamento solicitado pelo prestador'.($motivo !== '' ? ': '.$motivo : '.'), 0, 255);
+        $this->cancelamentoResposta = '';
+    }
+
+    public function fecharCancelamento(): void
+    {
+        $this->cancelamentoId = null;
+        $this->resetErrorBag();
+    }
+
+    public function aprovarCancelamento(): void
+    {
+        $this->decidirCancelamento(fn (CancelamentoEmissorVirtual $s) => $s->aprovar((int) $this->cancelamentoId, $this->cancelamentoMotivo, $this->cancelamentoJustificativa));
+    }
+
+    public function consultarCancelamento(): void
+    {
+        $this->decidirCancelamento(fn (CancelamentoEmissorVirtual $s) => $s->consultar((int) $this->cancelamentoId));
+    }
+
+    public function concluirCancelamentoNoPortal(): void
+    {
+        $this->decidirCancelamento(fn (CancelamentoEmissorVirtual $s) => $s->concluirNoPortal((int) $this->cancelamentoId));
+    }
+
+    public function recusarCancelamento(): void
+    {
+        $this->decidirCancelamento(fn (CancelamentoEmissorVirtual $s) => $s->recusar((int) $this->cancelamentoId, $this->cancelamentoResposta));
+    }
+
+    private function decidirCancelamento(\Closure $acao): void
+    {
+        abort_unless($this->cancelamentoId !== null, 422);
+        $this->resetErrorBag();
+        try {
+            session()->flash('ev_cancelamento', $acao(app(CancelamentoEmissorVirtual::class)));
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->setErrorBag($e->errors());
+        }
+    }
+
     private function consulta()
     {
         // Escopos do escritório e de acesso às empresas se aplicam (RegistroNfse).
@@ -138,6 +198,10 @@ class EmissorVirtual extends Component
         } elseif (array_key_exists($this->filtroEstado, Solicitacao::ROTULOS)) {
             $consulta->where('estado', $this->filtroEstado);
         }
+        $pedidosCancelamento = PedidoCancelamento::query()->whereIn('estado', PedidoCancelamento::ABERTOS)
+            ->when(ctype_digit($this->filtroEmpresa), fn ($q) => $q->where('empresa_id', (int) $this->filtroEmpresa))
+            ->with(['empresa:id,nome,razao_social', 'nota'])->oldest('id')->limit(50)->get();
+        $pedidoCancelamento = $this->cancelamentoId ? PedidoCancelamento::query()->with(['empresa:id,nome,razao_social', 'nota'])->find($this->cancelamentoId) : null;
         $detalhe = $this->detalheId ? $this->consulta()->with(['empresa:id,nome,razao_social', 'nota:id,status,valor'])->find($this->detalheId) : null;
 
         return view('livewire.nfse.emissor-virtual', [
@@ -150,6 +214,9 @@ class EmissorVirtual extends Component
             'empresas' => $this->consulta()->with('empresa:id,nome,razao_social')->select('empresa_id')->distinct()->get()
                 ->map(fn ($s) => $s->empresa)->filter()->sortBy('nome')->values(),
             'detalhe' => $detalhe,
+            'pedidosCancelamento' => $pedidosCancelamento,
+            'pedidoCancelamento' => $pedidoCancelamento,
+            'motivosCancelamento' => \App\Services\Nfse\CancelamentoApiNfse::MOTIVOS,
             'indicadores' => $this->mostrarIndicadores ? app(IndicadoresEmissorVirtual::class)
                 ->calcular($this->filtrada(), $this->desde(), ctype_digit($this->filtroEmpresa) ? (int) $this->filtroEmpresa : null) : null,
             'mensagens' => $detalhe ? Mensagem::query()->where('solicitacao_id', $detalhe->id)->orderBy('id')->limit(200)->get() : collect(),

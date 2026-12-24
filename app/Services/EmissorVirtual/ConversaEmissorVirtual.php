@@ -136,6 +136,18 @@ class ConversaEmissorVirtual
         }
         [$texto, $extras] = $conteudo;
         $intencao = $extras === [] ? $this->interpretador->intencao($texto) : null;
+        if ($extras === [] && ! in_array($intencao, ['cancelar_nota', 'notas_hoje', 'pdf'], true)
+            && ! $ctx->simulacao && ($pedido = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero))) {
+            $this->motivoCancelamento($ctx, $pedido, $texto, $intencao);
+
+            return $solicitacao;
+        }
+        if ($intencao === 'cancelar_nota') {
+            // Pedido de cancelamento fiscal: não mexe no pedido de nota em andamento.
+            $this->pedirCancelamento($ctx, $vinculos, $texto);
+
+            return $solicitacao;
+        }
 
         if (in_array($intencao, ['notas_hoje', 'pdf'], true)) {
             // Consultas não mexem no pedido em andamento.
@@ -795,7 +807,8 @@ class ConversaEmissorVirtual
             }
             foreach ($grupo->take(ConsultaNotasEmissorVirtual::LIMITE_LISTA) as $nota) {
                 $numero = ConsultaNotasEmissorVirtual::numero($nota);
-                $linhas[] = '• '.($numero ? 'nº '.$numero : 'sem número').' - '.ConsultaNotasEmissorVirtual::tomador($nota).' - R$ '.self::moeda($nota->valor);
+                $linhas[] = '• '.($numero ? 'nº '.$numero : 'sem número').' - '.ConsultaNotasEmissorVirtual::tomador($nota).' - R$ '.self::moeda($nota->valor)
+                    .(\App\Services\Nfse\CancelamentoApiNfse::estado($nota) === 'cancelada' ? ' (cancelada)' : '');
             }
             if ($grupo->count() > ConsultaNotasEmissorVirtual::LIMITE_LISTA) {
                 $linhas[] = '… e mais '.($grupo->count() - ConsultaNotasEmissorVirtual::LIMITE_LISTA).' nota(s).';
@@ -839,6 +852,84 @@ class ConversaEmissorVirtual
             .' - '.ConsultaNotasEmissorVirtual::tomador($n).' - R$ '.self::moeda($n->valor))->implode("\n");
         $exemplo = ConsultaNotasEmissorVirtual::numero($notas->first()) ?? '123';
         $this->responder($ctx, null, "Encontrei estas notas recentes:\n{$linhas}\n\nQual delas? Envie *PDF* e o número. Exemplo: PDF {$exemplo}.");
+    }
+
+    /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
+    private function pedirCancelamento(ContextoConversa $ctx, Collection $vinculos, string $texto): void
+    {
+        $pedido = $this->interpretador->pedidoCancelamento($texto);
+        $consulta = app(ConsultaNotasEmissorVirtual::class);
+        $empresas = $vinculos->pluck('empresa_id')->all();
+        if ($pedido['numero'] === null) {
+            $notas = $consulta->porCliente($ctx->operadoraId, $empresas, $pedido['documento'], $pedido['nome']);
+            if ($notas->isEmpty()) {
+                $this->responder($ctx, null, 'Não encontrei nota emitida para esse cliente nos últimos '.ConsultaNotasEmissorVirtual::DIAS_CLIENTE.' dias. Para cancelar, envie o número da nota. Exemplo: cancelar nota 123.');
+
+                return;
+            }
+            $linhas = $notas->map(fn ($n) => '• '.(($num = ConsultaNotasEmissorVirtual::numero($n)) ? 'nº '.$num : 'sem número').' - '.$n->updated_at->format('d/m/Y')
+                .' - '.ConsultaNotasEmissorVirtual::tomador($n).' - R$ '.self::moeda($n->valor))->implode("\n");
+            $exemplo = ConsultaNotasEmissorVirtual::numero($notas->first()) ?? '123';
+            $this->responder($ctx, null, "Qual nota você quer cancelar?\n{$linhas}\n\nEnvie *cancelar nota* e o número. Exemplo: cancelar nota {$exemplo}.");
+
+            return;
+        }
+        $nota = $consulta->porNumero($ctx->operadoraId, $empresas, $pedido['numero']);
+        if (! $nota) {
+            $this->responder($ctx, null, 'Não encontrei nota emitida com o número '.$pedido['numero'].'. Confira o número.');
+
+            return;
+        }
+        $cancelamentos = app(CancelamentoEmissorVirtual::class);
+        $descricao = CancelamentoEmissorVirtual::descricaoNota($nota);
+        if (\App\Services\Nfse\CancelamentoApiNfse::estado($nota) === 'cancelada') {
+            $this->responder($ctx, null, 'A '.$descricao.' já está cancelada.');
+
+            return;
+        }
+        if ($cancelamentos->emAberto($nota)) {
+            $this->responder($ctx, null, 'Já existe um pedido de cancelamento da '.$descricao.' com o escritório. Você será avisado aqui do resultado.');
+
+            return;
+        }
+        if ($ctx->simulacao) {
+            $this->responder($ctx, null, 'Simulação: o pedido de cancelamento da '.$descricao.' seria enviado ao escritório'.($pedido['motivo'] ? '.' : ', depois de perguntar o motivo.'));
+
+            return;
+        }
+        $remetenteId = $vinculos->firstWhere('empresa_id', (int) $nota->empresa_id)['remetente_id'] ?? null;
+        $novo = $cancelamentos->abrir($ctx->operadoraId, $nota, $ctx->canal?->id, $remetenteId ? (int) $remetenteId : null, $ctx->numero, $pedido['motivo']);
+        if ($novo->estado === 'aguardando_motivo') {
+            $this->responder($ctx, null, 'Para pedir o cancelamento da '.$descricao.', me diga o motivo em poucas palavras. Exemplo: valor errado. Para desistir, responda *NÃO*.');
+
+            return;
+        }
+        $this->responder($ctx, null, self::textoPedidoEnviado($descricao));
+    }
+
+    private static function textoPedidoEnviado(string $descricao): string
+    {
+        return 'Pedido de cancelamento da '.$descricao.' enviado ao escritório. A nota continua válida até o escritório cancelar; você será avisado aqui.';
+    }
+
+    private function motivoCancelamento(ContextoConversa $ctx, \App\Models\EmissorVirtual\PedidoCancelamento $pedido, string $texto, ?string $intencao): void
+    {
+        $cancelamentos = app(CancelamentoEmissorVirtual::class);
+        $nota = \App\Models\Nfse\Nota::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->find($pedido->nota_id);
+        $descricao = $nota ? CancelamentoEmissorVirtual::descricaoNota($nota) : 'nota';
+        if ($intencao === 'cancelar') {
+            $cancelamentos->desistir($pedido);
+            $this->responder($ctx, null, 'Tudo bem, não vou pedir o cancelamento. A '.$descricao.' continua válida.');
+
+            return;
+        }
+        if (mb_strlen(trim($texto)) < 4) {
+            $this->responder($ctx, null, 'Me diga o motivo do cancelamento em poucas palavras. Exemplo: valor errado. Para desistir, responda *NÃO*.');
+
+            return;
+        }
+        $cancelamentos->registrarMotivo($pedido, $texto);
+        $this->responder($ctx, null, self::textoPedidoEnviado($descricao));
     }
 
     private function despacharPdf(ContextoConversa $ctx, Collection $vinculos, \App\Models\Nfse\Nota $nota): void

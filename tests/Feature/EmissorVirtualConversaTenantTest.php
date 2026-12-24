@@ -816,4 +816,73 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('notas_hoje', $i->intencao('Quais notas foram emitidas hoje?'));
         $this->assertSame('notas_hoje', $i->intencao('resumo do dia'));
     }
+
+    public function test_cancelamento_pedido_pelo_whatsapp_e_decidido_pelo_escritorio(): void
+    {
+        $joao = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'João Pereira', 'ativo' => true]);
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', ['canal' => 'api']);
+        $this->notaEmitida($this->empresa, $joao, '120.00', '16', ['canal' => 'api']);
+        $this->notaEmitida($this->empresa, $this->maria, '80.00', '17');
+        $pedidos = fn () => \App\Models\EmissorVirtual\PedidoCancelamento::withoutGlobalScopes()->orderBy('id')->get();
+
+        $this->enviar('cancelar a nota 15');
+        $this->assertStringContainsString('Para pedir o cancelamento da nota nº 15 (Maria Oliveira, R$ 350,00), me diga o motivo', $this->ultimaResposta());
+        $this->assertSame('aguardando_motivo', $pedidos()->last()->estado);
+        $this->enviar('valor errado');
+        $this->assertStringContainsString('Pedido de cancelamento da nota nº 15 (Maria Oliveira, R$ 350,00) enviado ao escritório', $this->ultimaResposta());
+        $this->assertSame(['aguardando_escritorio', 'valor errado'], [$pedidos()->last()->estado, $pedidos()->last()->motivo]);
+        $this->enviar('cancelar nota 15 porque duplicou');
+        $this->assertStringContainsString('Já existe um pedido de cancelamento da nota nº 15', $this->ultimaResposta());
+        $this->enviar('cancela a nota nº 16 pois o cliente desistiu');
+        $this->assertStringContainsString('enviado ao escritório', $this->ultimaResposta());
+        $this->assertSame('o cliente desistiu', $pedidos()->last()->motivo);
+        $this->enviar('cancelar nota 99');
+        $this->assertStringContainsString('Não encontrei nota emitida com o número 99', $this->ultimaResposta());
+
+        // Pedido de nota em andamento segue intacto; "não" na pergunta do motivo é desistência.
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('cancelar a nota 17');
+        $this->enviar('não');
+        $this->assertStringContainsString('não vou pedir o cancelamento. A nota nº 17', $this->ultimaResposta());
+        $this->assertSame('desistiu', $pedidos()->last()->estado);
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+
+        // Escritório: a primeira tentativa a SEFIN rejeita; o pedido continua aberto. Depois cancela.
+        $tentativas = 0;
+        $api = \Mockery::mock(\App\Services\Nfse\CancelamentoApiNfse::class);
+        $api->shouldReceive('cancelar')->twice()->andReturnUsing(function ($empresaId, $notaId, $motivo, $justificativa) use (&$tentativas) {
+            $this->assertSame([$this->empresa->id, '2'], [$empresaId, $motivo]);
+            $nota = Nota::query()->findOrFail($notaId);
+            $nota->portal = [...$nota->portal, 'cancelamento' => ++$tentativas === 1
+                ? ['estado' => 'rejeitado', 'mensagem' => 'E1234 Prazo de cancelamento encerrado.'] : ['estado' => 'cancelada', 'mensagem' => 'Cancelada.']];
+            $nota->save();
+
+            return $nota;
+        });
+        $this->app->instance(\App\Services\Nfse\CancelamentoApiNfse::class, $api);
+        $enviadasAntes = count($this->whatsapp->enviadas);
+        $pedido15 = $pedidos()->first();
+        $tela = Livewire::test(PainelEmissorVirtual::class)->assertSee('Pedidos de cancelamento (2)')
+            ->call('abrirCancelamento', $pedido15->id)->assertSet('cancelamentoJustificativa', 'Cancelamento solicitado pelo prestador: valor errado')
+            ->set('cancelamentoMotivo', '2')->call('aprovarCancelamento')->assertHasErrors('cancelamento')->assertSee('Prazo de cancelamento encerrado');
+        $this->assertSame('aguardando_escritorio', $pedido15->refresh()->estado);
+        $this->assertCount($enviadasAntes, $this->whatsapp->enviadas, 'Rejeição da SEFIN não avisa o solicitante.');
+        $tela->call('aprovarCancelamento')->assertHasNoErrors()->assertSee('NFS-e cancelada na SEFIN');
+        $this->assertSame('cancelada', $pedido15->refresh()->estado);
+        $this->assertSame($this->admin->id, (int) $pedido15->decidido_por);
+        $this->assertSame('A nota nº 15 (Maria Oliveira, R$ 350,00) foi cancelada pelo escritório.', $this->ultimaResposta());
+        $tela->call('aprovarCancelamento')->assertHasErrors('cancelamento');
+
+        $pedido16 = $pedidos()->get(1);
+        $tela->call('abrirCancelamento', $pedido16->id)->set('cancelamentoResposta', 'A nota já foi paga; fale com o escritório.')->call('recusarCancelamento');
+        $this->assertSame('recusado', $pedido16->refresh()->estado);
+        $this->assertSame("O escritório não aprovou o cancelamento da nota nº 16 (João Pereira, R$ 120,00). A nota continua válida.\nA nota já foi paga; fale com o escritório.", $this->ultimaResposta());
+        Livewire::test(PainelEmissorVirtual::class)->assertDontSee('Pedidos de cancelamento (');
+
+        $this->enviar('notas de hoje');
+        $this->assertStringContainsString('• nº 15 - Maria Oliveira - R$ 350,00 (cancelada)', $this->ultimaResposta());
+        $this->enviar('cancelar nota 15');
+        $this->assertStringContainsString('A nota nº 15 (Maria Oliveira, R$ 350,00) já está cancelada.', $this->ultimaResposta());
+        $this->assertSame(3, Nota::query()->count(), 'Pedido de cancelamento nunca cria nota.');
+    }
 }
