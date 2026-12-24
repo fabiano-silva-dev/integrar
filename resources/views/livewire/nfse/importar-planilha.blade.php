@@ -243,6 +243,7 @@
                                     @endforeach
                                     <td class="p-2 align-top">
                                         <p class="{{ $linha['situacao_endereco'] === 'completo' ? 'text-green-700' : 'text-red-700' }}">{{ match($linha['situacao_endereco']) {'completo'=>'Completo', 'incompleto'=>'Incompleto', 'divergente'=>'Divergente', default=>'Sem cadastro'} }}</p>
+                                        @if(in_array($linha['situacao_endereco'], ['incompleto', 'sem_cadastro'], true) && $linha['aviso_endereco'] !== '')<p class="{{ $linha['endereco_exigido'] ? 'text-amber-800' : 'text-gray-600' }}">{{ $linha['aviso_endereco'] }}</p>@endif
                                         @if($linha['identidade_divergente'])<p class="text-red-700">Tomador da nota diverge da planilha.</p>
                                         @elseif($linha['existente'] && $linha['ativo'])
                                             <button type="button" wire:click="editarLinha({{ $numero }})" wire:loading.attr="disabled" @disabled($buscaNfseAtiva || count($enderecosProcessados)<count($enderecos)) class="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 py-2 text-xs font-medium transition focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed border-gray-300 bg-white text-blue-700 hover:border-blue-400 hover:bg-blue-50"><svg aria-hidden="true" class="w-4 h-4 shrink-0 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5 4 4M4 20l4-1 13-13-4-4L4 15Z"/></svg>Corrigir endereço</button>
@@ -270,15 +271,16 @@
                                 <td class="p-2 align-top">{{ $numero }}</td>
                                 <td class="p-2 align-top break-words"><strong>{{ $linha['nome'] ?: '—' }}</strong>@if($linha['existente'])<p class="text-gray-600 mt-1">{{ $linha['ativo'] ? 'Cadastro existente' : 'Cadastro inativo' }}</p>@endif @if(filled($linha['email'] ?? null))<p class="text-gray-600">{{ $linha['email'] }}</p>@endif @if(filled($linha['telefone'] ?? null))<p class="text-gray-600">{{ $linha['telefone'] }}</p>@endif</td>
                                 <td class="p-2 align-top break-all">{{ $linha['documento'] ?: '—' }}</td>
-                                <td class="p-2 align-top break-words {{ blank($linha['cep'] ?? null) ? 'text-red-700' : '' }}">{{ $linha['cep'] ?: '—' }}</td>
+                                <td class="p-2 align-top break-words {{ $linha['endereco_exigido'] && blank($linha['cep'] ?? null) ? 'text-red-700' : '' }}">{{ $linha['cep'] ?: '—' }}</td>
                                 <td class="p-2 align-top break-words">
                                     <p>{{ ($linha['municipio'] ?? '') ?: '—' }} @if(filled($linha['uf'] ?? null)) / {{ $linha['uf'] }}@endif</p>
-                                    <p class="{{ blank($linha['codigo_municipio_ibge'] ?? null) ? 'text-red-700' : 'text-gray-600' }}">{{ $linha['codigo_municipio_ibge'] ?: 'IBGE pendente' }}</p>
+                                    <p class="{{ $linha['endereco_exigido'] && blank($linha['codigo_municipio_ibge'] ?? null) ? 'text-red-700' : 'text-gray-600' }}">{{ $linha['codigo_municipio_ibge'] ?: 'IBGE pendente' }}</p>
+                                    @if($linha['aviso_endereco'] !== '')<p class="mt-1 {{ $linha['endereco_exigido'] ? 'text-amber-800' : 'text-gray-600' }}">{{ $linha['aviso_endereco'] }}</p>@endif
                                     @if(($e['origem'] ?? '') === 'NFS-e')<p class="text-blue-700 mt-1">Endereço via NFS-e</p>@endif
                                     @if(filled($e['aviso'] ?? null) && !$linha['existente'])<p class="text-red-700 mt-1">{{ $e['aviso'] }}</p>@endif
                                 </td>
                                 @foreach(['bairro','logradouro','numero','complemento'] as $campo)
-                                    <td class="p-2 align-top break-words {{ $campo !== 'complemento' && blank($linha[$campo] ?? null) ? 'text-red-700' : '' }}">{{ ($linha[$campo] ?? '') ?: '—' }}</td>
+                                    <td class="p-2 align-top break-words {{ $linha['endereco_exigido'] && $campo !== 'complemento' && blank($linha[$campo] ?? null) ? 'text-red-700' : '' }}">{{ ($linha[$campo] ?? '') ?: '—' }}</td>
                                 @endforeach
                                 <td class="p-2 align-top break-words"><strong>{{ $linha['servico'] ?: '—' }}</strong><p class="text-gray-600">{{ $linha['descricao'] }}</p></td>
                                 <td class="p-2 align-top text-right break-words">{{ $linha['valor_formatado'] ?? ($linha['valor'] ?: '—') }}</td>

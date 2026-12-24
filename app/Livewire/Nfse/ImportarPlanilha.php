@@ -7,6 +7,7 @@ use App\Models\Nfse\Importacao;
 use App\Models\Nfse\LayoutImportacao;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Servico;
+use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
 use App\Models\Nfse\Tomador;
 use App\Rules\CnpjOuCpfValido;
 use App\Services\Nfse\CompletarEnderecoTomadorNfse;
@@ -1113,6 +1114,11 @@ class ImportarPlanilha extends Component
             : collect();
         $servicos = $servicos->keyBy('codigo');
         $importacao = app(ImportacaoPlanilha::class);
+        // Endereço exigido ou não pela tributação do serviço na competência (uma avaliação por serviço).
+        $regraEndereco = app(ExigenciaEnderecoTomadorNfse::class);
+        $mes = substr($this->competencia, 0, 7);
+        $dataCompetencia = preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes) ? $mes.'-01' : now()->toDateString();
+        $exigencias = [];
         foreach ($this->amostra as $numero => $linha) {
             $tomador = $tomadores->get($ids[$numero]);
             $codigo = $valor($linha, 'coluna_servico') ?: ($this->config['servico_fixo'] ?? '');
@@ -1135,7 +1141,13 @@ class ImportarPlanilha extends Component
             $formato = isset($this->celulasNumericas[$numero][$colunaValor]) ? 'decimal' : ($this->config['formato_valor'] ?? 'br');
             $decimal = $importacao->normalizarValor($valorOriginal, $formato);
             $descricao = $valor($linha, 'coluna_descricao');
+            $exigencia = $servico
+                ? ($exigencias[$servico->id] ??= $regraEndereco->doServico($empresa, (int) $servico->id, $dataCompetencia))
+                : ['exigencia' => ExigenciaEnderecoTomadorNfse::INDETERMINADO, 'motivos' => ['servico_nao_identificado']];
+            $enderecoIncompleto = ExigenciaEnderecoTomadorNfse::faltantes($cadastro) !== [];
             $grade[$numero] = $cadastro + [
+                'endereco_exigido' => ExigenciaEnderecoTomadorNfse::exige($exigencia),
+                'aviso_endereco' => $enderecoIncompleto ? ExigenciaEnderecoTomadorNfse::avisoNota($exigencia) : '',
                 'documento' => $tomador?->documento ?? $valor($linha, 'coluna_tomador'),
                 'existente' => $tomador !== null, 'ativo' => $tomador?->ativo, 'tomador_id' => $tomador?->id,
                 'servico' => $servico?->nome ?? $codigo,

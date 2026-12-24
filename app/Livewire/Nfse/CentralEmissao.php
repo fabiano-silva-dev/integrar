@@ -1407,6 +1407,7 @@ class CentralEmissao extends Component
         $tomadores = collect();
         $servicos = collect();
         $configuracao = null;
+        $avisoEnderecoIncompleto = null;
         $opcoesNacional = $opcoesNbs = $opcoesMunicipais = $opcoesTomador = $opcoesServico = $codigosMunicipais = [];
         $descricaoNacional = $descricaoNbs = null;
         $catalogoErro = false;
@@ -1439,6 +1440,12 @@ class CentralEmissao extends Component
                     $q->where('nome', 'like', '%'.$this->busca.'%');
                     $q->orWhere($this->aba === 'tomadores' ? 'documento' : 'codigo', 'like', '%'.$this->busca.'%');
                 })->orderBy('nome')->paginate(20);
+                if ($this->aba === 'tomadores' && $registros->getCollection()->contains(fn ($t) => $t->enderecoIncompleto())) {
+                    // O endereço só impede a emissão nos serviços que o exigem (ExigenciaEnderecoTomadorNfse).
+                    $exigem = app(\App\Services\Nfse\ExigenciaEnderecoTomadorNfse::class)->servicosQueExigem($empresa, now()->toDateString());
+                    $avisoEnderecoIncompleto = ['texto' => \App\Services\Nfse\ExigenciaEnderecoTomadorNfse::avisoCadastro($exigem), 'impede' => $exigem !== [],
+                        'detalhe' => implode('; ', array_map(fn ($s) => $s['nome'].': '.\App\Services\Nfse\ExigenciaEnderecoTomadorNfse::descreverMotivos($s), $exigem))];
+                }
             }
         }
         if ($empresa && $this->formularioAberto && ($this->aba === 'servicos' || $this->cadastroNota === 'servicos')) {
@@ -1480,7 +1487,7 @@ class CentralEmissao extends Component
         }
 
         return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'resumoNotas', 'lotesNotas', 'lotesDaPagina', 'totalProntas', 'valorProntas', 'selecionadasListagem', 'notasConfirmacao', 'emissaoEmAndamento', 'tomadores', 'servicos', 'configuracao',
-            'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente'))
+            'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente', 'avisoEnderecoIncompleto'))
             ->layout($this->layout);
     }
 

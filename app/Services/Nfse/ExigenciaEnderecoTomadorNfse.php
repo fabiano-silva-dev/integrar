@@ -36,6 +36,7 @@ class ExigenciaEnderecoTomadorNfse
         'sem_perfil' => 'perfil tributário do serviço incompleto para a competência',
         'sem_codigo_tributacao' => 'serviço sem código de tributação nacional',
         'cindop_desconhecido' => 'indicador da operação (cIndOp) fora do catálogo',
+        'servico_nao_identificado' => 'serviço não identificado',
     ];
 
     /** Nota preparada: tributação e serviço gravados no snapshot. */
@@ -94,6 +95,44 @@ class ExigenciaEnderecoTomadorNfse
             $indeterminado !== [] => ['exigencia' => self::INDETERMINADO, 'motivos' => $indeterminado],
             default => ['exigencia' => self::DISPENSAVEL, 'motivos' => []],
         };
+    }
+
+    /**
+     * Serviços ativos da empresa cujas notas exigem endereço do tomador na data, com o motivo (avisos de cadastro).
+     *
+     * @return array<int, array{nome: string, exigencia: string, motivos: list<string>}>
+     */
+    public function servicosQueExigem(Empresa $empresa, string $data): array
+    {
+        $exigem = [];
+        foreach (Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']) as $servico) {
+            $avaliacao = $this->doServico($empresa, (int) $servico->id, $data);
+            if (self::exige($avaliacao)) {
+                $exigem[(int) $servico->id] = ['nome' => (string) $servico->nome] + $avaliacao;
+            }
+        }
+
+        return $exigem;
+    }
+
+    /** Aviso do tomador com endereço incompleto: quais serviços ficam impedidos de emitir para ele. */
+    public static function avisoCadastro(array $servicosQueExigem): string
+    {
+        if ($servicosQueExigem === []) {
+            return 'Endereço incompleto · não impede a emissão';
+        }
+        $nomes = array_column($servicosQueExigem, 'nome');
+        $resto = count($nomes) - 3;
+
+        return 'Endereço incompleto · impede notas de '.implode(', ', array_slice($nomes, 0, 3)).($resto > 0 ? ' e mais '.$resto : '');
+    }
+
+    /** Aviso de uma nota (ou linha de planilha) com endereço incompleto. */
+    public static function avisoNota(array $avaliacao): string
+    {
+        return self::exige($avaliacao)
+            ? 'Endereço exigido: '.self::descreverMotivos($avaliacao)
+            : 'Endereço não exigido para este serviço; a nota sai sem ele';
     }
 
     /** Obrigatório ou indeterminado: o endereço precisa estar completo (decisão E-2). */

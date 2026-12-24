@@ -154,4 +154,48 @@ class NfseExigenciaEnderecoTomadorTenantTest extends TestCase
         $this->assertSame(['municipio' => '4316907', 'cep' => '97010000', 'logradouro' => 'Rua A', 'numero' => '1', 'bairro' => 'Centro'],
             $fiscal->invoke(app(EmissaoApiNfse::class), $this->empresa, $nota->fresh())['endereco_tomador']);
     }
+
+    public function test_central_diz_se_o_endereco_incompleto_impede_a_emissao(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Cliente sem endereço', 'ativo' => true]);
+        $consulta = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'C1', 'nome' => 'Consulta', 'descricao' => 'Consulta', 'codigo_tributacao_nacional' => '040101', 'ativo' => true]);
+        $this->perfil($this->empresa, null, ['regime' => 'normal', 'regime_especial' => 'nao']);
+        $this->perfil($this->empresa, $consulta->id, ['regime' => 'normal', 'regime_especial' => 'nao', 'iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $tela = fn () => \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'tomadores');
+
+        $tela()->assertSee('Endereço incompleto · não impede a emissão');
+
+        // Serviço sem perfil tributário: não presume a dispensa (E-2).
+        $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'A1', 'nome' => 'Assessoria', 'descricao' => 'Assessoria', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        $tela()->assertSee('Endereço incompleto · impede notas de Assessoria')
+            ->assertSee('Assessoria: perfil tributário do serviço incompleto para a competência')
+            ->assertDontSee('impede notas de Assessoria, Consulta');
+        $this->assertSame('Endereço incompleto · impede notas de A, B, C e mais 1',
+            ExigenciaEnderecoTomadorNfse::avisoCadastro([['nome' => 'A'], ['nome' => 'B'], ['nome' => 'C'], ['nome' => 'D']]));
+    }
+
+    public function test_importacao_diz_se_o_endereco_incompleto_impede_a_emissao(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Cliente sem endereço', 'ativo' => true]);
+        $consulta = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'C1', 'nome' => 'Consulta', 'descricao' => 'Consulta', 'codigo_tributacao_nacional' => '040101', 'ativo' => true]);
+        $retido = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'R1', 'nome' => 'Assessoria retida', 'descricao' => 'Assessoria', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        $this->perfil($this->empresa, null, ['regime' => 'normal', 'regime_especial' => 'nao']);
+        $this->perfil($this->empresa, $consulta->id, ['regime' => 'normal', 'regime_especial' => 'nao', 'iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $this->perfil($this->empresa, $retido->id, ['regime' => 'normal', 'regime_especial' => 'nao', 'iss_retido' => 'tomador', 'ibscbs' => 'dispensado']);
+        $csv = "CPF;Valor;Serviço\n52998224725;100,00;C1\n52998224725;200,00;R1\n";
+
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-12')->set('arquivo', \Illuminate\Http\UploadedFile::fake()->createWithContent('clientes.csv', $csv))
+            ->set('config.coluna_tomador', 0)->set('config.coluna_valor', 1)->set('config.coluna_servico', 2);
+        $grade = (new \ReflectionMethod($tela->instance(), 'gradeFiscal'))->invoke($tela->instance(), $this->empresa, \App\Models\Nfse\Servico::daEmpresa($this->empresa)->get());
+
+        $this->assertSame([false, 'Endereço não exigido para este serviço; a nota sai sem ele'], [$grade[2]['endereco_exigido'], $grade[2]['aviso_endereco']]);
+        $this->assertSame([true, 'Endereço exigido: ISS retido pelo tomador'], [$grade[3]['endereco_exigido'], $grade[3]['aviso_endereco']]);
+        $tela->assertSee('Endereço não exigido para este serviço; a nota sai sem ele')->assertSee('Endereço exigido: ISS retido pelo tomador');
+    }
 }
