@@ -25,6 +25,10 @@ class EmissorVirtualEscritorio extends Component
 
     public string $nomeAtendimento = '';
 
+    public string $mensagemSaudacao = '';
+
+    public string $mensagemAbertura = '';
+
     #[Url(as: 'numero')]
     public string $buscaNumero = '';
 
@@ -39,7 +43,10 @@ class EmissorVirtualEscritorio extends Component
 
     public function mount(): void
     {
-        $this->nomeAtendimento = app(EscritorioEmissorVirtual::class)->preferencias()['nome_atendimento'];
+        $preferencias = app(EscritorioEmissorVirtual::class)->preferencias();
+        $this->nomeAtendimento = $preferencias['nome_atendimento'];
+        $this->mensagemSaudacao = $preferencias['mensagem_saudacao'];
+        $this->mensagemAbertura = $preferencias['mensagem_abertura'];
     }
 
     public function conectar(): void
@@ -84,6 +91,30 @@ class EmissorVirtualEscritorio extends Component
         }
     }
 
+    public function salvarMensagens(): void
+    {
+        $this->resetErrorBag();
+        try {
+            app(EscritorioEmissorVirtual::class)->salvarMensagens($this->mensagemSaudacao, $this->mensagemAbertura);
+            session()->flash('ev_escritorio', 'Mensagens do atendimento salvas.');
+        } catch (ValidationException $e) {
+            $this->setErrorBag($e->errors());
+        }
+    }
+
+    public function restaurarSaudacao(): void
+    {
+        $this->mensagemSaudacao = EscritorioEmissorVirtual::SAUDACAO_PADRAO;
+    }
+
+    /** Prévia com os dados do escritório e um nome de exemplo, sem salvar. */
+    private function previa(string $modelo): string
+    {
+        return trim((string) preg_replace('/[ \t]*,[ \t]*([!.?])/u', '$1', strtr($modelo, [
+            '{escritorio}' => EscritorioEmissorVirtual::nomeAtendimento((int) \App\Services\OperadoraContext::requireId()), '{nome}' => 'Ana',
+        ])));
+    }
+
     public function revogarEmTodas(int $remetenteId): void
     {
         $total = app(EscritorioEmissorVirtual::class)->revogarEmTodas($remetenteId);
@@ -123,6 +154,9 @@ class EmissorVirtualEscritorio extends Component
             'atencao' => Solicitacao::query()->where('simulacao', false)->whereIn('estado', EmissorVirtual::ATENCAO)
                 ->whereNull('dados->tratada')->count(),
             'formatarNumero' => fn ($n) => NumeroWhatsapp::formatar($n),
+            'previaSaudacao' => $this->previa(trim($this->mensagemSaudacao) !== '' ? $this->mensagemSaudacao : EscritorioEmissorVirtual::SAUDACAO_PADRAO),
+            'previaAbertura' => trim($this->mensagemAbertura) !== '' ? $this->previa($this->mensagemAbertura) : '',
+            'tamanhoMensagem' => EscritorioEmissorVirtual::TAMANHO_MENSAGEM,
         ])->layout($this->layout);
     }
 }

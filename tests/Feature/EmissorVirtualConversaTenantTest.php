@@ -577,4 +577,116 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame(0, Mensagem::query()->whereNotNull('texto')->count());
         $this->assertNull($s->refresh()->dados);
     }
+
+    /** Empresa que emite pela API nacional: o acesso salvo tem canal "api", como na tela Acesso para emissão. */
+    private function comCanalApi(): void
+    {
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'emissao_real', null, null);
+        $acesso = new \App\Models\Nfse\AcessoEmissao(['modo' => 'certificado_representante', 'canal' => 'api',
+            'documento_prestador' => preg_replace('/\D/', '', (string) $this->empresa->cnpj) ?: '12345678000195', 'usuario_id' => $this->admin->id]);
+        $acesso->empresa_id = $this->empresa->id;
+        $acesso->empresa_operadora_id = $this->operadora->id;
+        $acesso->save();
+    }
+
+    public function test_descricao_preenche_mes_e_ano_da_competencia(): void
+    {
+        $this->servico->forceFill(['descricao' => 'HONORÁRIOS CONTÁBEIS REFERENTE AO MÊS DE {mes}/{ano}'])->save();
+        $this->enviar('CPF 529.982.247-25, 350');
+        $resumo = $this->solicitacao()->resumo;
+        $this->assertSame('HONORÁRIOS CONTÁBEIS REFERENTE AO MÊS DE '.now()->format('m/Y'), $resumo['descricao']);
+        $this->assertStringNotContainsString('{mes}', $this->ultimaResposta());
+    }
+
+    public function test_empresa_com_api_nacional_emite_pelo_lote_e_avisa_ao_concluir(): void
+    {
+        $this->comCanalApi();
+        Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class, \App\Jobs\EmissorVirtual\AcompanharEmissaoApiEmissorVirtualJob::class,
+            \App\Jobs\EmissorVirtual\EntregarNotaEmissorVirtualJob::class]);
+        $portal = \Mockery::mock(NotaPortalNfse::class);
+        $portal->shouldNotReceive('executar');
+        $this->app->instance(NotaPortalNfse::class, $portal);
+        $iniciados = [];
+        $this->mock(\App\Services\Nfse\EmissaoLoteNfse::class, function ($m) use (&$iniciados) {
+            $m->shouldReceive('iniciar')->andReturnUsing(function ($empresaId, $loteId) use (&$iniciados) {
+                $this->assertSame($empresaId, (int) session('empresa_selecionada_id'));
+                $this->assertSame($this->admin->id, auth()->id());
+                $iniciados[] = $loteId;
+                $lote = \App\Models\Nfse\Lote::query()->findOrFail($loteId);
+                $notaId = (int) \App\Models\Nfse\Nota::query()->where('lote_id', $loteId)->value('id');
+                $lote->update(['status' => 'emitindo', 'emissao' => ['token' => 't', 'itens' => [$notaId => ['status' => 'pendente', 'versao' => 1]]]]);
+            });
+        });
+
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        app(EmissaoEmissorVirtual::class)->executar($s->id);
+        $s->refresh();
+        $this->assertSame('emitindo', $s->estado);
+        $this->assertCount(1, $iniciados);
+        $this->assertSame($iniciados[0], $s->dados['lote_id']);
+        Queue::assertPushed(\App\Jobs\EmissorVirtual\AcompanharEmissaoApiEmissorVirtualJob::class, fn ($job) => $job->solicitacaoId === $s->id);
+        $emissao = app(EmissaoEmissorVirtual::class);
+        $this->assertFalse($emissao->acompanharApi($s->id), 'Lote ainda transmitindo: segue acompanhando.');
+
+        Nota::query()->whereKey($s->nota_id)->update(['status' => 'emitida']);
+        $this->assertTrue($emissao->acompanharApi($s->id));
+        $this->assertSame('emitida', $s->refresh()->estado);
+        $this->assertStringContainsString('Nota emitida', $this->ultimaResposta());
+        Queue::assertPushed(\App\Jobs\EmissorVirtual\EntregarNotaEmissorVirtualJob::class, fn ($job) => $job->solicitacaoId === $s->id);
+        app(EmissaoEmissorVirtual::class)->executar($s->id);
+        $this->assertCount(1, $iniciados, 'Uma solicitação nunca gera segunda transmissão.');
+    }
+
+    public function test_api_nacional_com_erro_incerteza_ou_duplicidade_nao_repete(): void
+    {
+        $this->comCanalApi();
+        Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class, \App\Jobs\EmissorVirtual\AcompanharEmissaoApiEmissorVirtualJob::class]);
+        $resultado = ['status' => 'erro', 'mensagem' => 'E0310 - Rejeição da SEFIN.'];
+        $this->mock(\App\Services\Nfse\EmissaoLoteNfse::class, function ($m) use (&$resultado) {
+            $m->shouldReceive('iniciar')->andReturnUsing(function ($empresaId, $loteId) use (&$resultado) {
+                $notaId = (int) \App\Models\Nfse\Nota::query()->where('lote_id', $loteId)->value('id');
+                \App\Models\Nfse\Lote::query()->whereKey($loteId)->update(['status' => 'com_pendencias', 'emissao' => json_encode(['itens' => [$notaId => $resultado]])]);
+            });
+        });
+        $emissao = app(EmissaoEmissorVirtual::class);
+
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        $emissao->executar($s->id);
+        $this->assertTrue($emissao->acompanharApi($s->id));
+        $s->refresh();
+        $this->assertSame('rejeitada', $s->estado);
+        $this->assertSame('E0310 - Rejeição da SEFIN.', $s->erro);
+
+        $resultado = ['status' => 'incerta', 'mensagem' => 'Resultado não confirmado pela SEFIN.'];
+        $this->enviar('CPF 529.982.247-25, 120');
+        $this->enviar('sim');
+        $outra = $this->solicitacao();
+        $emissao->executar($outra->id);
+        Nota::query()->whereKey($outra->refresh()->nota_id)->update(['portal' => json_encode(['estado' => 'incerta', 'canal' => 'api', 'tentativa_emissao' => true])]);
+        $emissao->acompanharApi($outra->id);
+        $this->assertSame('incerta', $outra->refresh()->estado);
+
+        // Mesma nota (tomador, serviço, valor e descrição) já existente na competência: o escritório decide.
+        $this->enviar('CPF 529.982.247-25, 120');
+        $this->enviar('sim');
+        $terceira = $this->solicitacao();
+        $emissao->executar($terceira->id);
+        $terceira->refresh();
+        $this->assertSame('pendente', $terceira->estado);
+        $this->assertSame('possivel_duplicidade', $terceira->erro);
+        $this->assertNull(($terceira->dados ?? [])['lote_id'] ?? null);
+        $this->assertStringContainsString('Já existe uma nota igual', $this->ultimaResposta());
+    }
+
+    public function test_prontidao_confere_o_acesso_da_api_e_nao_o_emissor_web(): void
+    {
+        $this->comCanalApi();
+        $acesso = collect(app(ConfiguracaoEmissorVirtual::class)->prontidao($this->empresa))->firstWhere('chave', 'acesso');
+        $this->assertSame('Empresa e acesso para emissão', $acesso['rotulo']);
+        $this->assertStringNotContainsString('Emissor Web', (string) $acesso['detalhe']);
+    }
 }

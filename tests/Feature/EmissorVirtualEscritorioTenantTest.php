@@ -130,4 +130,39 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
         Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)
             ->set('mensagemSimulada', 'olá')->call('simular')->assertSee('atendimento de notas fiscais de Dal Ongaro Notas');
     }
+
+    public function test_mensagens_de_saudacao_e_abertura_editaveis_pelo_escritorio(): void
+    {
+        $this->salvarConfig($this->clinica);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarTomador($this->clinica->id, null, ['documento' => '52998224725', 'nome' => 'Maria Oliveira', 'ativo' => true,
+            'cep' => '97010000', 'logradouro' => 'Rua Exemplo', 'numero' => '123', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS']);
+        $this->admin->forceFill(['name' => 'Ana Souza'])->save();
+
+        $tela = Livewire::test(EmissorVirtualEscritorio::class)
+            ->assertSet('mensagemSaudacao', EscritorioEmissorVirtual::SAUDACAO_PADRAO)->assertSet('mensagemAbertura', '')
+            ->assertSee('Aqui é o atendimento de notas fiscais de Dal Ongaro Contabilidade');
+        $tela->set('mensagemSaudacao', str_repeat('a', 601))->call('salvarMensagens')->assertHasErrors('mensagemSaudacao');
+        $tela->set('mensagemSaudacao', "Olá, {nome}! Você está no {escritorio}.\nMande o CPF/CNPJ do cliente e o valor.")
+            ->set('mensagemAbertura', 'Oi, {nome}! Recebi seu pedido.')
+            ->assertSee('Olá, Ana! Você está no Dal Ongaro Contabilidade.')
+            ->call('salvarMensagens')->assertHasNoErrors()->assertSee('Mensagens do atendimento salvas.');
+
+        session(['empresa_selecionada_id' => $this->clinica->id]);
+        $sim = Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', 'bom dia')->call('simular');
+        $this->assertSame("Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.\nMande o CPF/CNPJ do cliente e o valor.", $sim->get('simulacao')[1]['texto']);
+        $sim->set('mensagemSimulada', 'CPF 529.982.247-25, 350')->call('simular');
+        $respostas = collect($sim->get('simulacao'))->where('de', 'emissor')->values();
+        $this->assertStringStartsWith("Oi, Ana Souza! Recebi seu pedido.\n\n", $respostas[1]['texto']);
+        $this->assertStringContainsString('350', $respostas[1]['texto']);
+        $sim->set('mensagemSimulada', 'valor 360')->call('simular');
+        $ultima = collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto'];
+        $this->assertStringNotContainsString('Recebi seu pedido', $ultima, 'A abertura vale só para a primeira resposta do pedido.');
+
+        // Voltar ao padrão não guarda texto próprio; sem nome conhecido, "Olá, {nome}!" vira "Olá!".
+        Livewire::test(EmissorVirtualEscritorio::class)->call('restaurarSaudacao')->set('mensagemAbertura', '')->call('salvarMensagens');
+        $this->assertNull(\App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->value('mensagem_saudacao'));
+        \App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->update(['mensagem_saudacao' => 'Olá, {nome}! Pode mandar.']);
+        $this->assertSame('Olá! Pode mandar.', EscritorioEmissorVirtual::mensagem($this->operadora->id, 'saudacao'));
+    }
 }

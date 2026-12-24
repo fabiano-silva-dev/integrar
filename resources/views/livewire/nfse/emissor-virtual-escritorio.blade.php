@@ -51,6 +51,29 @@
             </section>
         </div>
 
+        <section class="mt-6 border rounded-lg p-4" aria-labelledby="ev-mensagens">
+            <h2 id="ev-mensagens" class="font-bold text-lg">Mensagens do atendimento</h2>
+            <p class="text-sm text-gray-600 mt-1">Valem para todas as empresas clientes. Use <code>{escritorio}</code> para o nome do atendimento e <code>{nome}</code> para o nome cadastrado de quem escreveu.</p>
+            <form wire:submit="salvarMensagens" class="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium" for="ev-msg-saudacao">Resposta a um cumprimento</label>
+                    <p class="text-xs text-gray-500">Quando chega "oi", "bom dia" ou uma mensagem sem dados da nota.</p>
+                    <textarea id="ev-msg-saudacao" wire:model.live.debounce.500ms="mensagemSaudacao" rows="4" maxlength="{{ $tamanhoMensagem }}" class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                    <button type="button" wire:click="restaurarSaudacao" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
+                    <p class="mt-2 text-xs text-gray-500">Prévia (com o nome Ana):</p>
+                    <p class="rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="saudacao">{{ $previaSaudacao }}</p>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium" for="ev-msg-abertura">Abertura quando a mensagem já traz os dados da nota</label>
+                    <p class="text-xs text-gray-500">Aparece no início da primeira resposta do pedido (o resumo ou a primeira pergunta). Vazio: vai direto ao assunto.</p>
+                    <textarea id="ev-msg-abertura" wire:model.live.debounce.500ms="mensagemAbertura" rows="4" maxlength="{{ $tamanhoMensagem }}" placeholder="Ex.: Olá, {nome}! Recebi seu pedido. Confira os dados:" class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                    <p class="mt-2 text-xs text-gray-500">Prévia (com o nome Ana):</p>
+                    <p class="rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="abertura">{{ $previaAbertura !== '' ? $previaAbertura."\n\n[resumo da nota]" : '[resumo da nota]' }}</p>
+                </div>
+                <div class="lg:col-span-2"><button type="submit" wire:loading.attr="disabled" class="ie-list-action ie-list-action-primary">Salvar mensagens</button></div>
+            </form>
+        </section>
+
         <section class="mt-6" aria-labelledby="ev-empresas">
             <div class="flex flex-wrap items-end justify-between gap-3">
                 <h2 id="ev-empresas" class="font-bold text-lg">Empresas clientes no Emissor Virtual</h2>

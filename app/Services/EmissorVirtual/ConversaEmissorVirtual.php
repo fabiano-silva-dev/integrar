@@ -27,6 +27,9 @@ class ConversaEmissorVirtual
     /** @var list<string> respostas da simulação */
     private array $respostas = [];
 
+    /** Abertura definida pelo escritório, colocada no início da primeira resposta de um pedido novo. */
+    private ?string $abertura = null;
+
     public function __construct(
         private readonly AutorizacaoEmissorVirtual $autorizacao,
         private readonly InterpretadorMensagem $interpretador,
@@ -118,6 +121,7 @@ class ConversaEmissorVirtual
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
     private function conduzir(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
     {
+        $this->abertura = null;
         $this->expirar($ctx);
         $solicitacao = $this->ativa($ctx);
         if ($solicitacao && $solicitacao->empresa_id && ! $vinculos->contains('empresa_id', (int) $solicitacao->empresa_id)) {
@@ -140,12 +144,12 @@ class ConversaEmissorVirtual
                 return null;
             }
             if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
-                $this->responder($ctx, null, 'Olá! Aqui é o atendimento de notas fiscais de '.EscritorioEmissorVirtual::nomeAtendimento($ctx->operadoraId)
-                    .'. Para emitir uma nota, envie o CPF/CNPJ ou o nome do seu cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.');
+                $this->responder($ctx, null, EscritorioEmissorVirtual::mensagem($ctx->operadoraId, 'saudacao', $this->nomeSolicitante($ctx, $vinculos)));
 
                 return null;
             }
             $solicitacao = $this->criar($ctx, $vinculos);
+            $this->abertura = EscritorioEmissorVirtual::mensagem($ctx->operadoraId, 'abertura', $this->nomeSolicitante($ctx, $vinculos));
             if ($solicitacao->estado === 'selecionando_empresa') {
                 $solicitacao->update(['dados' => ['pendente' => ['texto' => $texto, 'extras' => $extras]]]);
                 $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
@@ -602,7 +606,10 @@ class ConversaEmissorVirtual
 
             return;
         }
-        $descricao = trim((string) ($config->descricao_padrao ?: ($servico->descricao ?: $servico->nome)));
+        // Como na Central e nas recorrências, {mes} e {ano} do modelo viram a competência da nota.
+        $competencia = now()->toDateString();
+        $descricao = \App\Services\Nfse\DescricaoNfse::renderizar(
+            trim((string) ($config->descricao_padrao ?: ($servico->descricao ?: $servico->nome))), $competencia);
         if (! empty($dados['complemento']) && $config->complemento_descricao !== 'nao') {
             $descricao .= ' - '.$dados['complemento'];
         }
@@ -616,7 +623,7 @@ class ConversaEmissorVirtual
             'servico' => $servico->nome,
             'servico_id' => (int) $servico->id,
             'descricao' => mb_substr($descricao, 0, 2000),
-            'competencia' => now()->toDateString(),
+            'competencia' => $competencia,
             'valor' => $dados['valor'],
             'email' => $config->enviar_email_tomador ? ($tomador?->email ?: ($dados['email'] ?? null)) : null,
             'versao_config' => (int) $config->versao,
@@ -953,8 +960,23 @@ class ConversaEmissorVirtual
             fn ($m) => self::mascararDocumento($m[0]), (string) $texto);
     }
 
+    /** Nome cadastrado do número autorizado (na simulação, o usuário que testa). */
+    private function nomeSolicitante(ContextoConversa $ctx, Collection $vinculos): string
+    {
+        if ($ctx->simulacao) {
+            return (string) auth()->user()?->name;
+        }
+        $id = $vinculos->pluck('remetente_id')->filter()->first();
+
+        return $id ? (string) Remetente::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->whereKey($id)->value('nome') : '';
+    }
+
     protected function responder(ContextoConversa $ctx, ?Solicitacao $solicitacao, string $texto): void
     {
+        if ($this->abertura !== null) {
+            $texto = $this->abertura !== '' ? $this->abertura."\n\n".$texto : $texto;
+            $this->abertura = null;
+        }
         if ($ctx->simulacao) {
             $this->respostas[] = $texto;
 

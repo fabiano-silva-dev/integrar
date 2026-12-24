@@ -3,7 +3,7 @@
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch principal:** `master`  
-**Versão documental:** 0.11 | 23/12/2026  
+**Versão documental:** 0.12 | 23/12/2026  
 **Situação:** núcleo, indicadores e revisão de segurança implementados na master (commits 803e7e6, 773f1ba, fbcce6b, 5b3e5a8, ed0404f, 90cb2ef, 001ba53 e o da liberação por escritório). Nada se configura pelo `.env`: em **Administração › Configurações da plataforma** o superadministrador libera cada escritório (desligado, somente rascunhos ou emissão real), define o limite diário de IA do escritório, cadastra as chaves de IA e gerencia o segredo e o endereço do webhook. Todo escritório começa desligado. Sem homologação com WhatsApp real nem com o portal. Decisões D-01 a D-22 fechadas em 21/12/2026 (seção 7). Roteiro de testes na seção 10.
 
 ## 1. Objetivo e escopo
@@ -614,6 +614,7 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 | 23/12/2026 | Liberação por escritório | Módulo, emissão real, limite de IA do escritório e endereço do webhook saem do `.env` para a tela da plataforma, por escritório; nenhuma variável `EMISSOR_VIRTUAL_*` resta | Commit da liberação; 40 testes do Emissor Virtual e da plataforma | Testes manuais (seção 10); piloto (D-11) |
 | 23/12/2026 | EV-02 assistido | Passo a passo com estados (não configurado, em configuração, pronto para simular, pendências, pronto para ativar, ativo, suspenso), sugestão por IA com dados minimizados (serviços e descrições sem números) e validação dos apelidos, cópia de preferências não fiscais com remapeamento de apelidos e registro da origem (tipo, empresa, versão, quem adotou), prévia do entendimento e mensagem de teste com limite de 1 por minuto | Commit do assistente; 13 testes da configuração | Testes manuais (seção 10); piloto (D-11) |
 | 23/12/2026 | Papéis e tela do escritório | Número de atendimento, nome nas mensagens (tabela `emissor_virtual_escritorios`, padrão = nome do escritório), liberação e uso de IA, lista de empresas clientes com o passo a passo e números autorizados de todas as empresas (agrupados por celular, com revogação em todas) passam para Configurações › Emissor Virtual; o acompanhamento só mostra a situação do número; textos e instruções da IA deixam claro que quem pede é a empresa emissora e o tomador é o cliente dela; correção do erro 500 ao salvar com campo inválido | Commit da tela do escritório; 50 testes do módulo | Testes manuais (seção 10, item 11) |
+| 23/12/2026 | Emissão pela API nacional e mensagens | Empresa com acesso pela API emite pelo lote da Central (mesmo caminho da emissão individual), acompanhado por job até a SEFIN responder (≈50 min; depois, incerta); possível duplicidade na competência vira pendência; Prontidão confere o acesso da API; `{mes}`/`{ano}` da descrição preenchidos pela competência; textos de saudação e abertura editáveis pelo escritório | Commit da emissão pela API; testes do módulo | Testes manuais (seção 10, itens 12 e 13) |
 
 ### Modelo de atualização por etapa
 
@@ -642,6 +643,8 @@ Testes manuais no ambiente de desenvolvimento, sem emissão real:
 9. Em **Emissor Virtual**, usar **Ver indicadores** e conferir os números com a lista (mesmos filtros de empresa, período e solicitante).
 10. Na configuração da empresa: acompanhar o **Passo a passo** (o estado muda conforme as evidências); usar **Sugerir texto e apelidos** (com chave de IA) ou **Sugerir apelidos pelo cadastro** e conferir que nada é salvo até **Salvar configuração**; em **Copiar de outra empresa**, conferir a prévia (só preferências de linguagem e atendimento, apelidos ligados aos serviços desta empresa) e que teto, responsável, serviços e números não vêm junto; em **Números autorizados**, usar **Enviar teste** e conferir a mensagem no celular.
 11. Na tela do escritório: conferir a liberação e o uso de IA do dia (só leitura), a lista de empresas com a situação e o próximo passo, e em **Números autorizados de todas as empresas** buscar um celular autorizado em duas empresas e usar **Revogar em todas**. No acompanhamento (**NFS-e › Emissor Virtual**) deve aparecer só a situação do número, sem QR Code.
+12. Empresa que emite pela **API nacional** (acesso com canal API), escritório em **Emissão real**: confirmar um pedido; a nota segue o mesmo lote da emissão individual da Central, o solicitante recebe "Nota emitida" e o PDF quando a SEFIN autoriza, ou o aviso de falha/incerteza sem nova tentativa; uma nota igual já existente na competência vira pendência para o escritório. Conferir também que a descrição troca `{mes}/{ano}` pela competência.
+13. Em **Mensagens do atendimento** (tela do escritório): editar a resposta a um cumprimento e a abertura do pedido com `{escritorio}` e `{nome}`, conferir a prévia e testar na simulação da empresa.
 
 Pendências: tabela de preços de IA e tempo de referência manual (custo e economia de trabalho, no piloto), homologação de áudio/imagem/PDF e piloto (EV-12, D-11). Salvar rascunho parcial sem serviços e responsável segue fora do MVP: o progresso é retomado pelo estado calculado.
 

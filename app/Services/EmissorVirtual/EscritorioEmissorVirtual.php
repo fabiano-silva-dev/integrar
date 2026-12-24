@@ -26,6 +26,31 @@ class EscritorioEmissorVirtual
         private readonly EventosEmissorVirtual $eventos,
     ) {}
 
+    /** Resposta a um cumprimento ("oi", "bom dia") ou a uma mensagem sem dados de nota. */
+    public const SAUDACAO_PADRAO = 'Olá! Aqui é o atendimento de notas fiscais de {escritorio}. Para emitir uma nota, envie o CPF/CNPJ ou o nome do seu cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.';
+
+    /** Abertura da primeira resposta quando a mensagem já traz dados da nota; vazio = sem abertura. */
+    public const ABERTURA_PADRAO = '';
+
+    public const TAMANHO_MENSAGEM = 600;
+
+    /** Texto do atendimento com {escritorio} e {nome} (quem escreveu) preenchidos. */
+    public static function mensagem(int $operadoraId, string $tipo, string $nome = ''): string
+    {
+        $coluna = $tipo === 'abertura' ? 'mensagem_abertura' : 'mensagem_saudacao';
+        $modelo = trim((string) Escritorio::query()->where('empresa_operadora_id', $operadoraId)->value($coluna));
+        if ($modelo === '') {
+            $modelo = $tipo === 'abertura' ? self::ABERTURA_PADRAO : self::SAUDACAO_PADRAO;
+        }
+        if ($modelo === '') {
+            return '';
+        }
+        $texto = strtr($modelo, ['{escritorio}' => self::nomeAtendimento($operadoraId), '{nome}' => trim($nome)]);
+
+        // Sem nome conhecido, "Olá, {nome}!" vira "Olá!".
+        return trim((string) preg_replace(['/[ \t]*,[ \t]*([!.?])/u', '/[ \t]{2,}/u'], ['$1', ' '], $texto));
+    }
+
     /** Nome que assina as mensagens do atendimento; sem preferência, o nome do escritório. */
     public static function nomeAtendimento(int $operadoraId): string
     {
@@ -42,7 +67,39 @@ class EscritorioEmissorVirtual
     {
         $operadora = OperadoraContext::requireId();
 
-        return ['nome_atendimento' => (string) Escritorio::query()->where('empresa_operadora_id', $operadora)->value('nome_atendimento')];
+        $preferencia = Escritorio::query()->where('empresa_operadora_id', $operadora)->first();
+
+        // Os textos vêm preenchidos com o que o atendimento usa hoje, para editar a partir dele.
+        return [
+            'nome_atendimento' => (string) $preferencia?->nome_atendimento,
+            'mensagem_saudacao' => (string) ($preferencia?->mensagem_saudacao ?: self::SAUDACAO_PADRAO),
+            'mensagem_abertura' => (string) ($preferencia?->mensagem_abertura ?: self::ABERTURA_PADRAO),
+        ];
+    }
+
+    public function salvarMensagens(?string $saudacao, ?string $abertura): void
+    {
+        abort_unless($this->canais->podeAdministrar(), 403);
+        $operadora = OperadoraContext::requireId();
+        $limpar = fn (?string $t) => trim(str_replace("\r\n", "\n", (string) $t));
+        $saudacao = $limpar($saudacao);
+        $abertura = $limpar($abertura);
+        $erros = [];
+        foreach (['mensagemSaudacao' => $saudacao, 'mensagemAbertura' => $abertura] as $campo => $texto) {
+            if (mb_strlen($texto) > self::TAMANHO_MENSAGEM) {
+                $erros[$campo] = 'Use até '.self::TAMANHO_MENSAGEM.' caracteres.';
+            }
+        }
+        if ($erros) {
+            throw ValidationException::withMessages($erros);
+        }
+        Escritorio::query()->updateOrCreate(['empresa_operadora_id' => $operadora], [
+            // Igual ao padrão ou vazio: guarda-se nada, e uma melhoria futura do texto padrão chega ao escritório.
+            'mensagem_saudacao' => $saudacao === '' || $saudacao === self::SAUDACAO_PADRAO ? null : $saudacao,
+            'mensagem_abertura' => $abertura === '' || $abertura === self::ABERTURA_PADRAO ? null : $abertura,
+            'atualizado_por' => auth()->id(),
+        ]);
+        $this->eventos->registrar($operadora, null, 'escritorio_atualizado', ['campo' => 'mensagens']);
     }
 
     public function salvarNome(?string $nome): void

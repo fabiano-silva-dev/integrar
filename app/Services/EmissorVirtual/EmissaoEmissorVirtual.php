@@ -6,9 +6,13 @@ use App\Models\Empresa;
 use App\Models\EmissorVirtual\Configuracao;
 use App\Models\EmissorVirtual\Remetente;
 use App\Models\EmissorVirtual\Solicitacao;
+use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Tomador;
 use App\Models\User;
+use App\Services\Nfse\ConferenciaNfse;
+use App\Services\Nfse\EmissaoApiNfse;
+use App\Services\Nfse\EmissaoLoteNfse;
 use App\Services\Nfse\NotaPortalNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\SessaoPortalNfse;
@@ -68,7 +72,73 @@ class EmissaoEmissorVirtual
 
             return;
         }
+        if (is_string($nota)) {
+            // Nota já existe como rascunho na Central; o escritório decide antes de qualquer transmissão.
+            $this->finalizar($solicitacao, 'pendente', $nota,
+                'Já existe uma nota igual para este cliente nesta competência. O escritório vai conferir antes de emitir.');
+
+            return;
+        }
+        if ($nota === null) {
+            // Pela API nacional a transmissão segue no lote, em segundo plano: o resultado é acompanhado à parte.
+            $this->eventos->registrar($operadoraId, (int) $empresa->id, 'enviada_api',
+                ['nota_id' => $solicitacao->nota_id, 'lote_id' => $solicitacao->refresh()->dados['lote_id'] ?? null], $solicitacao->id, (int) $solicitacao->responsavel_id);
+            \App\Jobs\EmissorVirtual\AcompanharEmissaoApiEmissorVirtualJob::dispatch((int) $solicitacao->id, 1)
+                ->delay(now()->addSeconds(\App\Jobs\EmissorVirtual\AcompanharEmissaoApiEmissorVirtualJob::intervalo(1)));
+
+            return;
+        }
         $this->concluir($solicitacao, $nota, $real);
+    }
+
+    /**
+     * Resultado de uma nota enviada pela API nacional: lido da nota e do item do lote, como a Central mostra.
+     * Devolve true quando a solicitação está encerrada e não precisa mais ser acompanhada.
+     */
+    public function acompanharApi(int $solicitacaoId): bool
+    {
+        $solicitacao = Solicitacao::withoutGlobalScopes()->find($solicitacaoId);
+        if (! $solicitacao || $solicitacao->estado !== 'emitindo') {
+            return true;
+        }
+        $nota = Nota::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+            ->where('empresa_id', $solicitacao->empresa_id)->find($solicitacao->nota_id);
+        $loteId = (int) (($solicitacao->dados ?? [])['lote_id'] ?? 0);
+        if (! $nota || $loteId === 0) {
+            $this->concluirFalha($solicitacao, 'Emissão não localizada.');
+
+            return true;
+        }
+        if ($nota->status === 'emitida') {
+            $this->concluir($solicitacao, $nota);
+
+            return true;
+        }
+        $lote = Lote::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
+            ->where('empresa_id', $solicitacao->empresa_id)->find($loteId);
+        $item = ($lote?->emissao['itens'] ?? [])[$nota->id] ?? [];
+        if (in_array($item['status'] ?? '', ['erro', 'incerta'], true)) {
+            $this->concluirFalha($solicitacao, mb_substr((string) ($item['mensagem'] ?? 'A emissão não foi concluída.'), 0, 500));
+
+            return true;
+        }
+        if (! $lote || $lote->status !== 'emitindo') {
+            $this->concluirFalha($solicitacao, 'A emissão foi interrompida antes de concluir.');
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /** O lote não respondeu no tempo de acompanhamento: o escritório confere antes de qualquer nova tentativa. */
+    public function acompanhamentoEsgotado(int $solicitacaoId): void
+    {
+        $solicitacao = Solicitacao::withoutGlobalScopes()->find($solicitacaoId);
+        if ($solicitacao?->estado === 'emitindo' && ! $this->acompanharApi($solicitacaoId)) {
+            $this->finalizar($solicitacao, 'incerta', 'Emissão pela API sem resultado no tempo de acompanhamento.',
+                'A emissão ainda não foi confirmada. O escritório vai conferir antes de qualquer nova tentativa.');
+        }
     }
 
     /** Job encerrado por tempo ou erro inesperado com a solicitação ainda em emissão. */
@@ -119,7 +189,8 @@ class EmissaoEmissorVirtual
         return null;
     }
 
-    private function processar(Solicitacao $solicitacao, Empresa $empresa, bool $real): Nota
+    /** @return Nota|string|null  a nota concluída; o motivo de pendência; ou null quando seguiu para o lote da API */
+    private function processar(Solicitacao $solicitacao, Empresa $empresa, bool $real): Nota|string|null
     {
         $resumo = (array) $solicitacao->resumo;
         $preparo = app(PreparacaoNfse::class);
@@ -136,6 +207,9 @@ class EmissaoEmissorVirtual
         if ($faltantes) {
             throw ValidationException::withMessages(['endereco' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']);
         }
+        if (EmissaoApiNfse::canalApi($empresa)) {
+            return $this->enviarParaApi($solicitacao, $empresa, $nota);
+        }
         $portal = app(NotaPortalNfse::class);
         $sessao = new SessaoPortalNfse(300);
         try {
@@ -148,6 +222,25 @@ class EmissaoEmissorVirtual
         }
 
         return $nota;
+    }
+
+    /**
+     * Mesmo caminho da emissão individual da Central: um lote só com a nota, transmitido pelo worker da API
+     * em nome do responsável. Possível duplicidade nunca é justificada automaticamente.
+     */
+    private function enviarParaApi(Solicitacao $solicitacao, Empresa $empresa, Nota $nota): ?string
+    {
+        $conferencia = app(ConferenciaNfse::class);
+        if ($conferencia->alertas($empresa, $nota) !== []) {
+            return 'possivel_duplicidade';
+        }
+        DB::transaction(function () use ($solicitacao, $empresa, $nota, $conferencia) {
+            $lote = $conferencia->prepararLote((int) $empresa->id, $nota->competencia->format('Y-m'), [$nota->id => (int) $nota->versao], '');
+            app(EmissaoLoteNfse::class)->iniciar((int) $empresa->id, (int) $lote->id);
+            $solicitacao->forceFill(['dados' => [...(array) $solicitacao->dados, 'lote_id' => (int) $lote->id]])->save();
+        });
+
+        return null;
     }
 
     /** Usa o tomador existente; cadastra ou completa o endereço só quando o resumo confirmado previu isso. */
