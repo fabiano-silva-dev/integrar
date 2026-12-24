@@ -160,7 +160,7 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
                 && $r['output_config']['format']['schema']['properties']['caminho']['enum'] === ClienteIaEmissorVirtual::CAMINHOS
                 && ($r['system'][0]['cache_control']['type'] ?? null) === 'ephemeral'
                 && $r->hasHeader('anthropic-beta', 'server-side-fallback-2026-07-01')
-                && str_contains($prompt, "Solicitante: oi\nAtendimento: [cumprimentou e mostrou o que o atendimento faz]")
+                && str_contains($prompt, "Solicitante: oi\nAtendimento: [cumprimentou e pediu os dados da nota]")
                 && str_contains($prompt, 'Nenhum pedido de nota em andamento.')
                 && str_contains($prompt, 'Serviços permitidos (use somente estes nomes): Consulta')
                 && str_contains($prompt, '<mensagem>bom dia! preciso de uma nota pra Maria Oliveira, foi trezentos e cinquenta da consulta</mensagem>');

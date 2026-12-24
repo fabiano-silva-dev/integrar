@@ -122,14 +122,16 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
         $this->salvarConfig($this->clinica);
         session(['empresa_selecionada_id' => $this->clinica->id]);
         Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->assertDontSee('Nome nas mensagens')
-            ->set('mensagemSimulada', 'oi')->call('simular')->assertSee('atendimento de notas fiscais de Dal Ongaro Contabilidade');
+            ->set('mensagemSimulada', 'oi')->call('simular')->assertSee('Aqui é o Emissor Virtual de Dal Ongaro Contabilidade');
 
         Livewire::test(EmissorVirtualEscritorio::class)->set('nomeAtendimento', 'Escritório 12.345.678/0001-90')->call('salvarNome')
             ->assertHasErrors('nomeAtendimento')
             ->set('nomeAtendimento', 'Dal Ongaro Notas')->call('salvarNome')->assertHasNoErrors()->assertSee('Nome do atendimento salvo.');
         $this->assertSame('Dal Ongaro Notas', EscritorioEmissorVirtual::nomeAtendimento($this->operadora->id));
+        // Simulação recomeçada: na mesma conversa, a apresentação não se repete.
+        app(ConversaEmissorVirtual::class)->encerrarSimulacoes($this->clinica, (int) $this->admin->id);
         Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)
-            ->set('mensagemSimulada', 'olá')->call('simular')->assertSee('atendimento de notas fiscais de Dal Ongaro Notas');
+            ->set('mensagemSimulada', 'olá')->call('simular')->assertSee('Aqui é o Emissor Virtual de Dal Ongaro Notas');
     }
 
     public function test_apresentacao_editavel_e_cumprimento_uma_vez_por_conversa(): void
@@ -142,17 +144,17 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
 
         $tela = Livewire::test(EmissorVirtualEscritorio::class)
             ->assertSet('mensagemSaudacao', EscritorioEmissorVirtual::APRESENTACAO_PADRAO)
-            ->assertSee('Aqui é o atendimento de notas fiscais de Dal Ongaro Contabilidade.')
-            ->assertSee('Posso ajudar com:')->assertDontSee('Abertura quando a mensagem');
+            ->assertSee('Aqui é o Emissor Virtual de Dal Ongaro Contabilidade.')
+            ->assertSee(EscritorioEmissorVirtual::CONVITE)->assertDontSee('Posso ajudar com:')->assertDontSee('Abertura quando a mensagem');
         $tela->set('mensagemSaudacao', str_repeat('a', 601))->call('salvarMensagens')->assertHasErrors('mensagemSaudacao');
         $tela->set('mensagemSaudacao', 'Olá, {nome}! Você está no {escritorio}.')
             ->assertSee('Olá, Ana! Você está no Dal Ongaro Contabilidade.')
             ->call('salvarMensagens')->assertHasNoErrors()->assertSee('Mensagens do atendimento salvas.');
 
-        // "Oi": apresentação e instruções automáticas.
+        // "Bom dia": apresentação e convite automático, sem lista de funções.
         session(['empresa_selecionada_id' => $this->clinica->id]);
         $sim = Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', 'bom dia')->call('simular');
-        $this->assertSame("Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.\n\n".\App\Services\EmissorVirtual\ConversaEmissorVirtual::textoAjuda(), $sim->get('simulacao')[1]['texto']);
+        $this->assertSame("Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.\n".EscritorioEmissorVirtual::CONVITE, $sim->get('simulacao')[1]['texto']);
         // Pedido logo depois do "oi": não cumprimenta de novo.
         $sim->set('mensagemSimulada', 'CPF 529.982.247-25, 350')->call('simular');
         $this->assertStringStartsWith('*Confira a nota:*', collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
@@ -192,7 +194,7 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
 
         session(['empresa_selecionada_id' => $this->clinica->id]);
         $sim = Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', 'qual a previsão do tempo?')->call('simular');
-        $this->assertStringStartsWith("Hum, não entendi. Chame a Dal Ongaro Contabilidade no (55) 3222-1234.\n\nPosso ajudar com:", collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
+        $this->assertStringStartsWith("Hum, não entendi. Chame a Dal Ongaro Contabilidade no (55) 3222-1234.\n\n".EscritorioEmissorVirtual::DICA_AJUDA, collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
         $sim->set('mensagemSimulada', 'quero falar com alguém')->call('simular');
         $this->assertStringStartsWith('Pronto, avisei a equipe de Dal Ongaro Contabilidade.', collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
     }

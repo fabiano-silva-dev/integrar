@@ -185,7 +185,8 @@ class EmissorVirtualEscritorio extends Component
             'previaNaoEntendi' => $this->previa(trim($this->mensagemNaoEntendi) !== '' ? $this->mensagemNaoEntendi : EscritorioEmissorVirtual::NAO_ENTENDI_PADRAO),
             'previaEncerramento' => $this->previa(trim($this->mensagemEncerramento) !== '' ? $this->mensagemEncerramento : EscritorioEmissorVirtual::ENCERRAMENTO_PADRAO),
             'horasPausa' => \App\Services\EmissorVirtual\AtendimentoHumanoEmissorVirtual::HORAS,
-            'instrucoes' => \App\Services\EmissorVirtual\ConversaEmissorVirtual::textoAjuda(),
+            'convite' => EscritorioEmissorVirtual::CONVITE,
+            'dicaAjuda' => EscritorioEmissorVirtual::DICA_AJUDA,
             'tamanhoMensagem' => EscritorioEmissorVirtual::TAMANHO_MENSAGEM,
         ])->layout($this->layout);
     }

@@ -195,8 +195,9 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('400.00', $this->solicitacao()->resumo['valor']);
         $this->enviar('cancelar');
         $this->assertSame('cancelada', $this->solicitacao()->estado);
+        // "Sim" sem pedido no meio da conversa: só o convite, sem apresentação nem lista de funções.
         $this->enviar('sim');
-        $this->assertStringContainsString('Posso ajudar com:', $this->ultimaResposta());
+        $this->assertSame(EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
     }
 
     public function test_numero_de_duas_empresas_escolhe_explicitamente(): void
@@ -966,10 +967,73 @@ class EmissorVirtualConversaTenantTest extends TestCase
         }
     }
 
+    public function test_saudacao_curta_com_convite_e_ajuda_so_quando_pedem(): void
+    {
+        $nome = EscritorioEmissorVirtual::nomeAtendimento($this->operadora->id);
+        $this->travelTo(now()->setTime(9, 0));
+        $this->enviar('oi');
+        $this->assertSame("Bom dia! Aqui é o Emissor Virtual de {$nome}.\n".EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
+
+        // Na mesma conversa, não se apresenta de novo.
+        $this->enviar('oi, tudo bem?');
+        $this->assertSame('Bom dia! '.EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
+
+        // A lista de funções só vai quando pedem ajuda; a mensagem não entendida leva só a dica.
+        $this->enviar('como funciona?');
+        $this->assertStringStartsWith('Posso ajudar com:', $this->ultimaResposta());
+        $this->enviar('qual a previsão do tempo?');
+        $this->assertStringEndsWith(EscritorioEmissorVirtual::DICA_AJUDA, $this->ultimaResposta());
+        $this->assertStringNotContainsString('Posso ajudar com:', $this->ultimaResposta());
+
+        // Pedido depois do cumprimento: vai direto ao resumo.
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertStringStartsWith('*Confira a nota:*', $this->ultimaResposta());
+        $this->assertSame(0, Solicitacao::query()->where('estado', 'coletando')->count());
+
+        // Cumprimento: o que a pessoa usou ou, sem isso, o do horário.
+        $hoje = now();
+        $this->assertSame(['Bom dia', 'Boa tarde', 'Boa noite', 'Boa noite', 'Bom dia'], array_map(
+            fn ($h) => EscritorioEmissorVirtual::cumprimento('', $hoje->copy()->setTime($h, 30)), [5, 12, 18, 3, 11]));
+        $this->assertSame('Boa noite', EscritorioEmissorVirtual::cumprimento('Boa noite, pessoal', $hoje->copy()->setTime(9, 0)));
+        $this->assertSame('Boa tarde, Ana!', EscritorioEmissorVirtual::preencher('{cumprimento}, {nome}!', 'X', 'Ana', '', 'Boa tarde'));
+    }
+
+    public function test_primeira_mensagem_com_pedido_ou_consulta_e_atendida_direto(): void
+    {
+        $nome = EscritorioEmissorVirtual::nomeAtendimento($this->operadora->id);
+        $this->travelTo(now()->setTime(14, 0));
+
+        // Dados já na primeira mensagem: cumprimenta e mostra o resumo, sem pedir os dados de novo.
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertStringStartsWith("Boa tarde! Aqui é o Emissor Virtual de {$nome}.\n\n*Confira a nota:*", $this->ultimaResposta());
+        $this->assertStringNotContainsString(EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
+        $this->enviar('cancelar');
+
+        // Consulta e PDF na primeira mensagem: respondem direto, sem apresentação.
+        foreach (['notas de hoje', 'PDF da Maria'] as $mensagem) {
+            $this->travel(3)->hours();
+            $this->enviar($mensagem);
+            $this->assertStringNotContainsString('Aqui é o Emissor Virtual', $this->ultimaResposta(), $mensagem);
+            $this->assertStringNotContainsString(EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta(), $mensagem);
+        }
+
+        // Pedido sem dados: a apresentação acompanha a pergunta do que falta.
+        $this->travel(3)->hours();
+        $this->enviar('preciso de uma nota');
+        $this->assertSame("Boa noite! Aqui é o Emissor Virtual de {$nome}.\n\nPara quem é a nota? Envie o CPF/CNPJ ou o nome do cliente.", $this->ultimaResposta());
+
+        // Texto próprio do escritório sem {cumprimento} continua igual.
+        \App\Models\EmissorVirtual\Escritorio::query()->updateOrCreate(['empresa_operadora_id' => $this->operadora->id], ['mensagem_saudacao' => 'Olá! Aqui é a equipe de notas.']);
+        $this->enviar('cancelar');
+        $this->travel(3)->hours();
+        $this->enviar('oi');
+        $this->assertSame("Olá! Aqui é a equipe de notas.\n".EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
+    }
+
     public function test_conversa_sem_pedido_de_nota_nao_abre_solicitacao(): void
     {
         $casos = [
-            'Bom dia, tudo bem?' => 'Posso ajudar com:',
+            'Bom dia, tudo bem?' => 'Bom dia! Aqui é o Emissor Virtual de',
             'Obrigado pela nota' => 'Por nada!',
             'valeu' => 'Por nada!',
             'Como funciona?' => 'Posso ajudar com:',
@@ -980,7 +1044,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
             'Quanto faturei este mês?' => 'Nenhuma nota emitida em ',
             'Quero cancelar aquela nota' => 'Para cancelar uma nota já emitida, envie *cancelar nota*',
             'A nota saiu?' => 'Não encontrei pedido de nota deste número',
-            'Sim' => 'Posso ajudar com:',
+            'Sim' => EscritorioEmissorVirtual::CONVITE,
         ];
         foreach ($casos as $mensagem => $esperado) {
             $this->enviar($mensagem);
@@ -1216,7 +1280,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertCount($enviadas, $this->whatsapp->enviadas);
         $this->travel(5)->hours();
         $this->enviar('oi');
-        $this->assertStringStartsWith('Olá!', $this->ultimaResposta());
+        $this->assertMatchesRegularExpression('/^(Bom dia|Boa tarde|Boa noite)! Aqui é o Emissor Virtual de /', $this->ultimaResposta());
 
         // Simulação não avisa ninguém nem pausa.
         $sim = app(ConversaEmissorVirtual::class);
@@ -1233,7 +1297,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
     public function test_atendimento_comeca_na_primeira_mensagem_e_termina_na_despedida(): void
     {
         $this->enviar('bom dia');
-        $this->assertStringStartsWith('Olá!', $this->ultimaResposta());
+        $this->assertStringStartsWith('Bom dia! Aqui é o Emissor Virtual de ', $this->ultimaResposta());
         $primeiro = $this->atendimentos()->sole();
         $this->assertSame([null, 1, $this->empresa->id], [$primeiro->fim, $primeiro->mensagens, (int) $primeiro->empresa_id]);
         $this->assertSame($primeiro->id, (int) Mensagem::query()->where('direcao', 'entrada')->latest('id')->value('atendimento_id'));
@@ -1254,7 +1318,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         // Volta meia hora depois: outro atendimento, sem repetir a apresentação.
         $this->travel(30)->minutes();
         $this->enviar('nota para Maria Oliveira');
-        $this->assertStringStartsNotWith('Olá!', $this->ultimaResposta());
+        $this->assertStringNotContainsString('Aqui é o Emissor Virtual', $this->ultimaResposta());
         $segundo = $this->atendimentos()->last();
         $this->assertNotSame($primeiro->id, $segundo->id);
         $this->assertNull($segundo->fim);
@@ -1277,7 +1341,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         // 2 horas sem mensagem: fecha na hora da última mensagem e o próximo contato recebe a apresentação.
         $this->travel(3)->hours();
         $this->enviar('oi');
-        $this->assertStringStartsWith('Olá!', $this->ultimaResposta());
+        $this->assertMatchesRegularExpression('/^(Bom dia|Boa tarde|Boa noite)! Aqui é o Emissor Virtual de /', $this->ultimaResposta());
         $this->assertSame(['inatividade', $ultima->toDateTimeString()], [$primeiro->refresh()->motivo_fim, $primeiro->fim->toDateTimeString()]);
         $segundo = $this->atendimentos()->last();
         $this->assertNull($segundo->fim);
@@ -1317,7 +1381,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('ok');
         // Resposta como rótulo da etapa; CPF mascarado (já foi lido por regra na mensagem em que chegou).
         $this->assertSame(implode("\n", [
-            'Solicitante: oi', 'Atendimento: [cumprimentou e mostrou o que o atendimento faz]',
+            'Solicitante: oi', 'Atendimento: [cumprimentou e pediu os dados da nota]',
             'Solicitante: nota para Maria Oliveira', 'Atendimento: [pediu: o valor]',
             'Solicitante: notas de hoje', 'Atendimento: [mostrou a consulta de notas]',
             'Solicitante: CPF [CPF informado], 350', 'Atendimento: [mostrou o resumo e pediu SIM]',

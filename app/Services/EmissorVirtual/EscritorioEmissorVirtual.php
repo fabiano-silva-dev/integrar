@@ -27,10 +27,16 @@ class EscritorioEmissorVirtual
     ) {}
 
     /**
-     * Apresentação do atendimento: a única mensagem que o escritório edita. Responde a "oi" (seguida das
-     * instruções de uso, sempre automáticas) e cumprimenta quando o pedido chega sem cumprimento.
+     * Apresentação do atendimento, editável pelo escritório. Responde a "oi" (seguida do convite, sempre
+     * automático) e cumprimenta quando o pedido chega direto, sem convite. {cumprimento} segue o horário.
      */
-    public const APRESENTACAO_PADRAO = 'Olá! Aqui é o atendimento de notas fiscais de {escritorio}.';
+    public const APRESENTACAO_PADRAO = '{cumprimento}! Aqui é o Emissor Virtual de {escritorio}.';
+
+    /** Acrescentado à apresentação só quando a mensagem não traz pedido: quem escreve já conhece o atendimento. */
+    public const CONVITE = 'Aguardo as informações do seu cliente para emitirmos a nota fiscal.';
+
+    /** Acrescentado à mensagem não entendida no lugar da lista de funções, que só aparece quando pedem ajuda. */
+    public const DICA_AJUDA = 'Para ver o que posso fazer, envie *ajuda*.';
 
     /** Resposta a "quero falar com alguém"; o sistema acrescenta até quando as respostas automáticas ficam pausadas. */
     public const HUMANO_PADRAO = 'Pronto, avisei a equipe de {escritorio}. Uma pessoa vai continuar a conversa por aqui. Se for urgente, ligue para {telefone}.';
@@ -47,18 +53,36 @@ class EscritorioEmissorVirtual
 
     private const PADROES = ['saudacao' => self::APRESENTACAO_PADRAO, 'humano' => self::HUMANO_PADRAO, 'nao_entendi' => self::NAO_ENTENDI_PADRAO, 'encerramento' => self::ENCERRAMENTO_PADRAO];
 
-    /** Apresentação com {escritorio} e {nome} (quem escreveu) preenchidos. */
-    public static function apresentacao(int $operadoraId, string $nome = ''): string
+    /** Apresentação com {cumprimento}, {escritorio} e {nome} (quem escreveu) preenchidos. */
+    public static function apresentacao(int $operadoraId, string $nome = '', ?string $cumprimento = null): string
     {
-        return self::texto($operadoraId, 'saudacao', $nome);
+        return self::texto($operadoraId, 'saudacao', $nome, $cumprimento);
     }
 
     /** Texto do escritório (saudacao, humano, nao_entendi ou encerramento) com as variáveis preenchidas; vazio usa o padrão. */
-    public static function texto(int $operadoraId, string $tipo, string $nome = ''): string
+    public static function texto(int $operadoraId, string $tipo, string $nome = '', ?string $cumprimento = null): string
     {
         $modelo = trim((string) Escritorio::query()->where('empresa_operadora_id', $operadoraId)->value(self::COLUNAS[$tipo]));
 
-        return self::preencher($modelo !== '' ? $modelo : self::PADROES[$tipo], self::nomeAtendimento($operadoraId), $nome, self::telefoneContato($operadoraId));
+        return self::preencher($modelo !== '' ? $modelo : self::PADROES[$tipo], self::nomeAtendimento($operadoraId), $nome, self::telefoneContato($operadoraId), $cumprimento);
+    }
+
+    /**
+     * "Bom dia", "Boa tarde" ou "Boa noite": o que a pessoa usou ao cumprimentar ou, sem isso, o do horário
+     * (das 5 h ao meio-dia, bom dia; até as 18 h, boa tarde; depois, boa noite).
+     */
+    public static function cumprimento(string $texto = '', ?\Carbon\CarbonInterface $agora = null): string
+    {
+        if (preg_match('/\b(bom dia|boa tarde|boa noite)\b/', InterpretadorMensagem::normalizar($texto), $m)) {
+            return ucfirst($m[1]);
+        }
+        $hora = (int) ($agora ?? now())->copy()->setTimezone(config('app.timezone'))->format('G');
+
+        return match (true) {
+            $hora >= 5 && $hora < 12 => 'Bom dia',
+            $hora >= 12 && $hora < 18 => 'Boa tarde',
+            default => 'Boa noite',
+        };
     }
 
     /** Telefone para o solicitante ligar; sem o do Emissor Virtual, o do cadastro do escritório. */
@@ -69,19 +93,20 @@ class EscritorioEmissorVirtual
         return $telefone !== '' ? $telefone : trim((string) EmpresasOperadora::query()->whereKey($operadoraId)->value('telefone'));
     }
 
-    /** Resposta a um cumprimento: a apresentação e o que o atendimento faz, que o escritório não precisa manter. */
-    public static function saudacao(int $operadoraId, string $nome = ''): string
+    /** Resposta a um cumprimento no início da conversa: a apresentação e o convite, sem lista de funções. */
+    public static function saudacao(int $operadoraId, string $nome = '', ?string $cumprimento = null): string
     {
-        return self::apresentacao($operadoraId, $nome)."\n\n".ConversaEmissorVirtual::textoAjuda();
+        return self::apresentacao($operadoraId, $nome, $cumprimento)."\n".self::CONVITE;
     }
 
-    public static function preencher(string $modelo, string $escritorio, string $nome, string $telefone = ''): string
+    public static function preencher(string $modelo, string $escritorio, string $nome, string $telefone = '', ?string $cumprimento = null): string
     {
         if (trim($telefone) === '') {
             // Sem telefone cadastrado, sai a frase que o cita, em vez de "ligue para ." no WhatsApp.
             $modelo = (string) preg_replace('/[^.!?\n]*\{telefone\}[^.!?\n]*[.!?]?/u', '', $modelo);
         }
-        $texto = strtr($modelo, ['{escritorio}' => $escritorio, '{nome}' => trim($nome), '{telefone}' => trim($telefone)]);
+        $texto = strtr($modelo, ['{escritorio}' => $escritorio, '{nome}' => trim($nome), '{telefone}' => trim($telefone),
+            '{cumprimento}' => $cumprimento ?? (str_contains($modelo, '{cumprimento}') ? self::cumprimento() : '')]);
 
         // Sem nome conhecido, "Olá, {nome}!" vira "Olá!".
         return trim((string) preg_replace(['/[ \t]*,[ \t]*([!.?])/u', '/[ \t]{2,}/u'], ['$1', ' '], $texto));

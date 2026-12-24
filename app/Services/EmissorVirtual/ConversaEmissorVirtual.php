@@ -243,7 +243,7 @@ class ConversaEmissorVirtual
         }
         if ($intencao === 'fora_do_assunto') {
             $this->rotulo = '[não entendeu a mensagem]';
-            $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".self::textoAjuda());
+            $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".EscritorioEmissorVirtual::DICA_AJUDA);
 
             return null;
         }
@@ -295,21 +295,29 @@ class ConversaEmissorVirtual
                 return null;
             }
             if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
-                $this->rotulo = '[cumprimentou e mostrou o que o atendimento faz]';
-                $this->responder($ctx, null, EscritorioEmissorVirtual::saudacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos)));
+                // Quem escreve já conhece o atendimento: apresentação só no início da conversa e nenhuma lista de funções.
+                if ($this->conversaEmAndamento) {
+                    $this->rotulo = '[pediu os dados da nota]';
+                    $this->responder($ctx, null, ($intencao === 'saudacao' ? EscritorioEmissorVirtual::cumprimento($texto).'! ' : '').EscritorioEmissorVirtual::CONVITE);
+                } else {
+                    $this->rotulo = '[cumprimentou e pediu os dados da nota]';
+                    $this->responder($ctx, null, EscritorioEmissorVirtual::saudacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos), EscritorioEmissorVirtual::cumprimento($texto)));
+                }
 
                 return null;
             }
             if ($extras === [] && $this->caminhoIa !== 'nova_nota' && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
                 // Sem intenção de emitir nem dado fiscal: não abre pedido.
                 $this->rotulo = '[não entendeu a mensagem]';
-                $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".self::textoAjuda());
+                $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".EscritorioEmissorVirtual::DICA_AJUDA);
 
                 return null;
             }
             $solicitacao = $this->criar($ctx, $vinculos);
-            // Pedido logo na primeira mensagem: cumprimenta com a apresentação; no meio da conversa, vai direto ao assunto.
-            $this->abertura = $this->conversaEmAndamento ? null : EscritorioEmissorVirtual::apresentacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos));
+            // Pedido logo na primeira mensagem: cumprimenta com a apresentação, sem convite, e já trata os dados;
+            // no meio da conversa, vai direto ao assunto.
+            $this->abertura = $this->conversaEmAndamento ? null
+                : EscritorioEmissorVirtual::apresentacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos), EscritorioEmissorVirtual::cumprimento($texto));
             if ($solicitacao->estado === 'selecionando_empresa') {
                 $solicitacao->update(['dados' => ['pendente' => ['texto' => $texto, 'extras' => $extras]]]);
                 $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);

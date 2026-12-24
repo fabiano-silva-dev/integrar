@@ -53,7 +53,7 @@
 
         <section class="mt-6 border rounded-lg p-4" aria-labelledby="ev-mensagens">
             <h2 id="ev-mensagens" class="font-bold text-lg">Mensagens do atendimento</h2>
-            <p class="text-sm text-gray-600 mt-1">Valem para todas as empresas clientes e já vêm com um texto pronto; edite só se quiser. Use <code>{escritorio}</code> para o nome do atendimento, <code>{nome}</code> para o nome cadastrado de quem escreveu e <code>{telefone}</code> para o telefone de contato. Sem telefone, a frase que o cita não é enviada.</p>
+            <p class="text-sm text-gray-600 mt-1">Valem para todas as empresas clientes e já vêm com um texto pronto; edite só se quiser. Use <code>{escritorio}</code> para o nome do atendimento, <code>{nome}</code> para o nome cadastrado de quem escreveu, <code>{telefone}</code> para o telefone de contato e <code>{cumprimento}</code> para "Bom dia", "Boa tarde" ou "Boa noite", conforme o cumprimento recebido ou o horário. Sem telefone, a frase que o cita não é enviada.</p>
             <form wire:submit="salvarMensagens" class="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div class="lg:col-span-2 max-w-md">
                     <label class="block text-sm font-medium" for="ev-telefone-contato">Telefone de contato</label>
@@ -64,14 +64,14 @@
                 <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">
                     <div>
                         <label class="block text-sm font-medium" for="ev-msg-saudacao">Apresentação</label>
-                        <p class="text-xs text-gray-500">Responde a "oi" e cumprimenta quem manda o pedido direto. Aparece uma vez por conversa.</p>
+                        <p class="text-xs text-gray-500">Responde a "oi" e cumprimenta quem manda o pedido direto. Aparece uma vez por conversa, sem lista de funções: ela só é enviada quando pedem ajuda.</p>
                         <textarea id="ev-msg-saudacao" wire:model.live.debounce.500ms="mensagemSaudacao" rows="3" maxlength="{{ $tamanhoMensagem }}" class="mt-1 w-full rounded-md border-gray-300"></textarea>
                         @error('mensagemSaudacao')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                         <button type="button" wire:click="restaurarSaudacao" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
                     </div>
                     <div>
-                        <p class="text-xs text-gray-500">Prévia da resposta a "oi" (com o nome Ana):</p>
-                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemSaudacao">{{ $previaSaudacao }}<span class="text-gray-500">{{ "\n\n".$instrucoes }}</span></p>
+                        <p class="text-xs text-gray-500">Prévia da resposta a "oi" (com o nome Ana; o convite é acrescentado pelo sistema e não vai quando a mensagem já traz o pedido):</p>
+                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemSaudacao">{{ $previaSaudacao }}<span class="text-gray-500">{{ "\n".$convite }}</span></p>
                     </div>
                 </div>
                 <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">
@@ -96,8 +96,8 @@
                         <button type="button" wire:click="restaurarNaoEntendi" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
                     </div>
                     <div>
-                        <p class="text-xs text-gray-500">Prévia (a lista do que o atendimento faz é acrescentada pelo sistema):</p>
-                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemNaoEntendi">{{ $previaNaoEntendi }}<span class="text-gray-500">{{ "\n\n".$instrucoes }}</span></p>
+                        <p class="text-xs text-gray-500">Prévia (a dica para pedir ajuda é acrescentada pelo sistema):</p>
+                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemNaoEntendi">{{ $previaNaoEntendi }}<span class="text-gray-500">{{ "\n\n".$dicaAjuda }}</span></p>
                     </div>
                 </div>
                 <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">

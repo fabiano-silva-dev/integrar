@@ -24,7 +24,7 @@ flowchart TD
     S -- sim --> H{Atendimento humano em andamento?}
     H -- sim --> Z[Silêncio: a equipe responde]
     H -- não --> A{Há atendimento aberto?}
-    A -- não --> I[Início do atendimento: apresentação + instruções]
+    A -- não --> I[Início do atendimento: apresentação + convite]
     A -- sim --> IA
     I --> IA[IA decide o caminho e extrai os dados]
     IA --> G[Sistema confere a decisão]
@@ -52,7 +52,7 @@ flowchart TD
 
 | Etapa | O que o sistema responde (texto fixo) | Quem pode levar a ela |
 |---|---|---|
-| Início | Apresentação do escritório + instruções de uso | Primeira mensagem sem atendimento aberto |
+| Início | Apresentação do escritório + convite para enviar os dados (sem lista de funções, desde a versão 0.14 do plano) | Primeira mensagem sem atendimento aberto |
 | Empresa | "Por qual empresa é esta nota?" com a lista | Sistema, quando o número atende mais de uma empresa |
 | Cliente, valor, serviço, complemento, mês | As perguntas de hoje (`avaliar()`) | IA (avançar ou voltar), regras |
 | Resumo | Resumo com validade de 10 min e "responda SIM" | Sistema, quando não falta nada |
@@ -136,7 +136,7 @@ Nova tabela `emissor_virtual_atendimentos`: escritório, número, empresa, iníc
 
 | Evento | O que acontece |
 |---|---|
-| **Início** | Primeira mensagem sem atendimento aberto. A apresentação + instruções saem só se não houve atendimento nas últimas 2 h (regra de hoje): quem se despediu e volta meia hora depois não recebe a apresentação de novo |
+| **Início** | Primeira mensagem sem atendimento aberto. A apresentação + convite saem só se não houve atendimento nas últimas 2 h (regra de hoje): quem se despediu e volta meia hora depois não recebe a apresentação de novo |
 | **Despedida** ("obrigado, seria isso") sem pedido aberto | Atalho, sem IA. Responde a mensagem de encerramento e fecha. Texto padrão, editável na tela do escritório: "Por nada! Quando precisar, é só mandar uma mensagem." A IA também pode levar ao encerramento quando a despedida vier com outras palavras |
 | **Despedida com pedido aberto** | Não fecha. Lembra o que falta e diz como desistir ("responda CANCELAR"). Nota já em emissão não impede o encerramento: o resultado chega do mesmo jeito |
 | **Inatividade** | 2 h sem mensagem fecham o atendimento em silêncio |
