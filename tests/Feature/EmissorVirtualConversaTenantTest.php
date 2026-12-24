@@ -974,7 +974,6 @@ class EmissorVirtualConversaTenantTest extends TestCase
             'Como funciona?' => 'Posso ajudar com:',
             'O que você consegue fazer?' => 'Posso ajudar com:',
             'ajuda' => 'Posso ajudar com:',
-            'Quero falar com alguém do escritório' => 'Para falar com uma pessoa, procure o',
             'Qual a previsão do tempo amanhã?' => 'Não entendi o pedido.',
             'Quais notas emiti ontem?' => 'Nenhuma nota emitida ontem',
             'Quanto faturei este mês?' => 'Nenhuma nota emitida em ',
@@ -987,7 +986,6 @@ class EmissorVirtualConversaTenantTest extends TestCase
             $this->assertStringContainsString($esperado, $this->ultimaResposta(), $mensagem);
         }
         $this->assertSame(0, Solicitacao::query()->count(), 'Nenhuma conversa acima é pedido de nota.');
-        $this->assertSame(1, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'atendimento_humano_pedido')->count());
 
         // Pedidos de nota continuam abrindo: termo de emissão, dado fiscal, cliente cadastrado ou serviço citado.
         foreach (['Preciso emitir uma nota', 'CPF 529.982.247-25', '350', 'Maria Oliveira', 'consulta'] as $pedido) {
@@ -1171,5 +1169,55 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('Me manda a última nota da Maria');
         $this->assertSame('PDF:NFS-e 15.pdf', $this->ultimaResposta(), 'A9: a mais recente dela, sem perguntar qual.');
         $this->assertSame(0, Solicitacao::query()->count(), 'Consultas não abrem pedido de nota.');
+    }
+
+    public function test_pedido_de_atendimento_humano_avisa_pausa_e_volta_ao_automatico(): void
+    {
+        Mail::fake();
+        $this->enviar('nota para Maria Oliveira');
+        $s = $this->solicitacao();
+        $this->enviar('Quero falar com alguém do escritório sobre essa nota');
+        $this->assertStringStartsWith('Pronto, avisei a equipe de ', $this->ultimaResposta());
+        $conversa = \App\Models\EmissorVirtual\Conversa::query()->firstOrFail();
+        $this->assertTrue($conversa->emAtendimentoHumano());
+        $this->assertSame([$this->empresa->id, 'Quero falar com alguém do escritório sobre essa nota'], [(int) $conversa->humano_empresa_id, $conversa->humano_mensagem]);
+        Mail::assertQueued(\App\Mail\AtendimentoHumanoEmissorVirtual::class, fn ($m) => $m->hasTo($this->admin->email) && $m->mensagem === 'Quero falar com alguém do escritório sobre essa nota');
+        $this->assertSame(1, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'atendimento_humano_pedido')->count());
+
+        // Pausado: nenhuma resposta automática e o pedido não muda.
+        $enviadas = count($this->whatsapp->enviadas);
+        $this->enviar('350');
+        $this->enviar('sim');
+        $this->assertCount($enviadas, $this->whatsapp->enviadas);
+        $this->assertSame(['coletando', null], [$s->refresh()->estado, $s->dados['valor'] ?? null]);
+
+        // Resposta pelo WhatsApp do escritório prorroga a pausa.
+        $this->travel(3)->hours();
+        $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['conversation' => 'Oi, aqui é a Ana do escritório'], self::NUMERO.'@s.whatsapp.net', true),
+            ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook($this->canal->nome_instancia)]);
+        $this->assertTrue($conversa->refresh()->humano_ate->greaterThan(now()->addHours(3)));
+
+        // O escritório devolve pelo painel.
+        Livewire::test(PainelEmissorVirtual::class)->assertSee('Pediram atendimento (1)')->assertSee('sobre essa nota')
+            ->call('devolverAtendimento', $conversa->id)->assertSee('O número voltou ao atendimento automático.')->assertDontSee('Pediram atendimento');
+        $this->assertNull($conversa->refresh()->humano_ate);
+        $this->assertSame(1, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'atendimento_humano_devolvido')->count());
+        $this->enviar('obrigado');
+        $this->assertStringStartsWith('Por nada!', $this->ultimaResposta());
+
+        // Sem devolução, volta sozinho depois de 4 horas.
+        $this->enviar('quero um atendente');
+        $enviadas = count($this->whatsapp->enviadas);
+        $this->enviar('oi');
+        $this->assertCount($enviadas, $this->whatsapp->enviadas);
+        $this->travel(5)->hours();
+        $this->enviar('oi');
+        $this->assertStringStartsWith('Olá!', $this->ultimaResposta());
+
+        // Simulação não avisa ninguém nem pausa.
+        $sim = app(ConversaEmissorVirtual::class);
+        $this->assertStringStartsWith('Simulação: a equipe de', $sim->simular($this->empresa, (int) $this->admin->id, 'quero falar com alguém')['respostas'][0]);
+        $this->assertNotEmpty($sim->simular($this->empresa, (int) $this->admin->id, 'oi')['respostas']);
+        Mail::assertQueuedCount(2);
     }
 }

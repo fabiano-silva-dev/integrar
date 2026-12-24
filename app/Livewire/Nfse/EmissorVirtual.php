@@ -108,6 +108,12 @@ class EmissorVirtual extends Component
         session()->flash('ev_detalhe', 'Solicitação marcada como tratada.');
     }
 
+    public function devolverAtendimento(int $id): void
+    {
+        app(\App\Services\EmissorVirtual\AtendimentoHumanoEmissorVirtual::class)->devolver($id);
+        session()->flash('ev_atendimento', 'O número voltou ao atendimento automático.');
+    }
+
     public function abrirCancelamento(int $id): void
     {
         $pedido = PedidoCancelamento::query()->findOrFail($id);
@@ -201,6 +207,11 @@ class EmissorVirtual extends Component
         $pedidosCancelamento = PedidoCancelamento::query()->whereIn('estado', PedidoCancelamento::ABERTOS)
             ->when(ctype_digit($this->filtroEmpresa), fn ($q) => $q->where('empresa_id', (int) $this->filtroEmpresa))
             ->with(['empresa:id,nome,razao_social', 'nota'])->oldest('id')->limit(50)->get();
+        $atendimentos = app(\App\Services\EmissorVirtual\AtendimentoHumanoEmissorVirtual::class)
+            ->pendentes(ctype_digit($this->filtroEmpresa) ? (int) $this->filtroEmpresa : null);
+        $nomesRemetentes = \App\Models\EmissorVirtual\Remetente::query()
+            ->whereIn('numero', $atendimentos->flatMap(fn ($c) => NumeroWhatsapp::variantes($c->remetente_numero))->unique()->values())
+            ->pluck('nome', 'numero');
         $pedidoCancelamento = $this->cancelamentoId ? PedidoCancelamento::query()->with(['empresa:id,nome,razao_social', 'nota'])->find($this->cancelamentoId) : null;
         $detalhe = $this->detalheId ? $this->consulta()->with(['empresa:id,nome,razao_social', 'nota:id,status,valor'])->find($this->detalheId) : null;
 
@@ -215,6 +226,8 @@ class EmissorVirtual extends Component
                 ->map(fn ($s) => $s->empresa)->filter()->sortBy('nome')->values(),
             'detalhe' => $detalhe,
             'pedidosCancelamento' => $pedidosCancelamento,
+            'atendimentos' => $atendimentos,
+            'nomeRemetente' => fn ($numero) => collect(NumeroWhatsapp::variantes($numero))->map(fn ($v) => $nomesRemetentes[$v] ?? null)->filter()->first(),
             'pedidoCancelamento' => $pedidoCancelamento,
             'motivosCancelamento' => \App\Services\Nfse\CancelamentoApiNfse::MOTIVOS,
             'indicadores' => $this->mostrarIndicadores ? app(IndicadoresEmissorVirtual::class)

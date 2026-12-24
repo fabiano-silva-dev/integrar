@@ -56,6 +56,10 @@ class ReceptorEmissorVirtual
         $chave = is_array($item['key'] ?? null) ? $item['key'] : [];
         $id = is_string($chave['id'] ?? null) ? $chave['id'] : null;
         $jid = is_string($chave['remoteJid'] ?? null) ? $chave['remoteJid'] : '';
+        if ($id !== null && ! empty($chave['fromMe']) && $this->privado($jid) && ($destino = $this->remetente($chave, $item)) !== null) {
+            // Resposta enviada pelo WhatsApp do escritório: se uma pessoa está atendendo esse número, a pausa continua.
+            app(AtendimentoHumanoEmissorVirtual::class)->prorrogar((int) $canal->empresa_operadora_id, $destino);
+        }
         if ($id === null || ! empty($chave['fromMe']) || ! $this->privado($jid)) {
             return false;
         }

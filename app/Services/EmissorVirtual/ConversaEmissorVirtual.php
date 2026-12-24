@@ -141,6 +141,10 @@ class ConversaEmissorVirtual
         $this->conversa = Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
             ->where('remetente_numero', $ctx->numero)->where('simulacao', $ctx->simulacao)->first()
             ?? (new Conversa)->forceFill(['empresa_operadora_id' => $ctx->operadoraId, 'remetente_numero' => $ctx->numero, 'simulacao' => $ctx->simulacao]);
+        if (! $ctx->simulacao && $this->conversa->emAtendimentoHumano()) {
+            // Uma pessoa do escritório está atendendo este número (D-23): nenhuma resposta automática.
+            return $this->ativa($ctx);
+        }
         $this->conversaEmAndamento = $this->conversa->exists && $this->conversa->vigente();
         if (! $this->conversaEmAndamento) {
             // "Aquela nota" só vale dentro da mesma conversa.
@@ -207,7 +211,7 @@ class ConversaEmissorVirtual
 
         if (in_array($intencao, ['agradecimento', 'ajuda', 'humano', 'situacao', 'cancelar_ambiguo', 'consulta_periodo'], true)) {
             // Conversa, não pedido: responde e mantém o pedido em andamento como está.
-            $this->responderConversa($ctx, $vinculos, $solicitacao, $intencao);
+            $this->responderConversa($ctx, $vinculos, $solicitacao, $intencao, $texto);
 
             return $solicitacao;
         }
@@ -936,18 +940,17 @@ class ConversaEmissorVirtual
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
-    private function responderConversa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $intencao): void
+    private function responderConversa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $intencao, string $recebido = ''): void
     {
         $lembrete = $solicitacao ? "\n\n".$this->lembrete($solicitacao) : '';
         if ($intencao === 'humano') {
-            $this->eventos->registrar($ctx->operadoraId, $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? (int) $vinculos->first()['empresa_id'] : null),
-                'atendimento_humano_pedido', [], $solicitacao?->id, null);
+            $this->pedirAtendimentoHumano($ctx, $vinculos, $solicitacao, $recebido);
+
+            return;
         }
         $texto = match ($intencao) {
             'agradecimento' => 'Por nada! Quando precisar, é só mandar mensagem.',
             'ajuda' => self::textoAjuda(),
-            'humano' => 'Para falar com uma pessoa, procure o '.EscritorioEmissorVirtual::nomeAtendimento($ctx->operadoraId)
-                .' pelos contatos de costume. Por aqui eu cuido das notas fiscais: emissão, notas de hoje e PDF.',
             'situacao' => $this->situacao($ctx, $vinculos, $solicitacao),
             'consulta_periodo' => 'Não entendi o período. Exemplos: *notas de ontem*, *notas da semana*, *quanto faturei em novembro*, *notas de 01/12 a 15/12*. Consigo consultar até '.InterpretadorMensagem::MESES_CONSULTA.' meses.',
             'cancelar_ambiguo' => $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao),
@@ -956,6 +959,22 @@ class ConversaEmissorVirtual
             $lembrete = '';
         }
         $this->responder($ctx, null, $texto.$lembrete);
+    }
+
+    /** "Quero falar com alguém" (D-23): avisa o escritório e pausa as respostas automáticas deste número. */
+    private function pedirAtendimentoHumano(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $recebido): void
+    {
+        $escritorio = EscritorioEmissorVirtual::nomeAtendimento($ctx->operadoraId);
+        if ($ctx->simulacao) {
+            $this->responder($ctx, null, 'Simulação: a equipe de '.$escritorio.' seria avisada e as respostas automáticas deste número ficariam pausadas por até '
+                .AtendimentoHumanoEmissorVirtual::HORAS.' horas.');
+
+            return;
+        }
+        $empresaId = $solicitacao?->empresa_id ? (int) $solicitacao->empresa_id : ($vinculos->count() === 1 ? (int) $vinculos->first()['empresa_id'] : null);
+        app(AtendimentoHumanoEmissorVirtual::class)->pedir($this->conversa, $vinculos, $empresaId, $recebido, $solicitacao?->id);
+        $this->responder($ctx, null, 'Pronto, avisei a equipe de '.$escritorio.'. Uma pessoa vai continuar a conversa por aqui. '
+            .'Até lá, não respondo automaticamente neste número (no máximo até '.$this->conversa->humano_ate->format('d/m \à\s H:i').').');
     }
 
     /**

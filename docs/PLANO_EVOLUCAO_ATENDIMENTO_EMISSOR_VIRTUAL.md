@@ -2,10 +2,10 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.6 | 24/12/2026  
+**Versão documental:** 0.7 | 24/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** auditoria concluída; etapas 0, 1 e 2 e o ajuste da apresentação publicados (commits `9e014e7`, `782f1b7`, `7032097` e `96a03ac`); **etapa 3 implementada** (consultas), sem commit. Demais etapas pendentes; alterações de código dependem de autorização.
+**Situação:** auditoria concluída; etapas 0 a 3 e o ajuste da apresentação publicados (commits `9e014e7`, `782f1b7`, `7032097`, `96a03ac` e `d96fd86`); **etapa 4 implementada** (atendimento humano), sem commit. Etapas 5 a 7 pendentes; alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -54,13 +54,13 @@ Este documento trata só da camada de conversa: como o Emissor Virtual entende a
 | Mensagens fragmentadas | Cada mensagem soma ao pedido e responde | Sem agrupamento; ver decisão D-25 |
 | Simulador | Conversa, respostas e origem dos dados | Intenção reconhecida, estado, pendências, uso de IA |
 | Intenção vinda da IA | O contrato da IA já devolve `intencao` e `ambiguidades` | O motor **ignora** os dois campos |
-| Atendimento humano | Pendências técnicas viram "pendente no escritório" (D-17); desde a etapa 1, "quero falar com alguém" é reconhecido, recebe a orientação de procurar o escritório e gera o evento `atendimento_humano_pedido` | Encaminhamento, aviso ao responsável e pausa das respostas (D-23, etapa 4) |
+| Atendimento humano | Pendências técnicas viram "pendente no escritório" (D-17); desde a etapa 1, "quero falar com alguém" é reconhecido, recebe a orientação de procurar o escritório e gera o evento `atendimento_humano_pedido` | Feito na etapa 4 (D-23) |
 | Reenvio por e-mail | E-mail ao tomador na emissão | Pedido de reenvio por e-mail |
 | Retomada | Pedido ativo continua por 2 h | Referência explícita ("aquela nota", "o pedido da Maria") |
 
 ### 2.3 Não implementadas
 
-Encaminhamento para atendimento humano, mensagem de encerramento. (Agradecimento, ajuda, fora do escopo, situação do pedido e cancelamento ambíguo foram feitos na etapa 1; troca de empresa e retomada do pedido, na etapa 2; consultas por período, totais e última nota, na etapa 3; consultas por período são reconhecidas e respondidas com o que existe hoje.)
+Mensagem de encerramento. (Agradecimento, ajuda, fora do escopo, situação do pedido e cancelamento ambíguo foram feitos na etapa 1; troca de empresa e retomada do pedido, na etapa 2; consultas por período, totais e última nota, na etapa 3; atendimento humano, na etapa 4; consultas por período são reconhecidas e respondidas com o que existe hoje.)
 
 ## 3. Problemas confirmados no motor de conversa
 
@@ -255,18 +255,18 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 | **1. Intenção antes do pedido** (implementada) | `ClassificadorIntencao` determinístico; agradecimento, ajuda, fora do escopo, cancelamento ambíguo, situação; nenhum pedido sem intenção de emissão ou dado fiscal; saudação com variações | `InterpretadorMensagem` (ou classe nova extraída dele), `conduzir()` | A1–A3, A10, A12, A13, A16 |
 | **2. Contexto de conversa** (implementada) | Tabela `emissor_virtual_conversas`; "aquela nota"; retomada com lembrete do que falta; troca de empresa | migration, model, `conduzir()` | A8, troca de empresa |
 | **3. Consultas** (implementada) | Ontem, semana, mês, período (até 12 meses), total, última nota, última do cliente | `ConsultaNotasEmissorVirtual`, `InterpretadorMensagem` | A9, A14, A15 |
-| **4. Atendimento humano** | Conforme D-23: pendência no painel, aviso ao responsável, pausa das respostas automáticas e retorno | painel, `EscritorioEmissorVirtual`, conversa | A11 |
+| **4. Atendimento humano** (implementada) | Conforme D-23: pendência no painel, aviso ao responsável, pausa das respostas automáticas e retorno | painel, `EscritorioEmissorVirtual`, conversa | A11 |
 | **5. Simulador e diagnóstico** | Intenção, estado, pendências e uso de IA por mensagem, num painel recolhível para quem configura; evento `intencao_reconhecida` | `EmissorVirtualConfiguracao`, `EventosEmissorVirtual` | A18 |
 | **6. IA como classificador** | Usar `intencao` da IA (6.4) quando a regra devolver `indefinida`; valor por extenso determinístico | `ClienteIaEmissorVirtual`, `complementarComIa()` | A16, A17, medição de custo |
 | **7. Homologação** | EV-12 do plano do MVP: WhatsApp real, simulação completa, piloto | — | Roteiro da seção 10 do plano do MVP |
 
-**Próxima etapa proposta:** a Etapa 4 (atendimento humano), que depende da decisão D-23.
+**Próxima etapa proposta:** a Etapa 5 (simulador e diagnóstico).
 
 ## 9. Decisões pendentes
 
 | # | Tema | Proposta | Situação |
 |---|---|---|---|
-| D-23 | Atendimento humano | Registrar como pendência "pediu atendimento" no painel, avisar o responsável da empresa por e-mail, pausar as respostas automáticas daquele número por até 4 h (ou até o escritório devolver ao atendimento automático) e informar ao solicitante o horário configurado | Pendente |
+| D-23 | Atendimento humano | Registrar como pendência "pediu atendimento" no painel, avisar o responsável da empresa por e-mail, pausar as respostas automáticas daquele número por até 4 h (ou até o escritório devolver ao atendimento automático) e informar ao solicitante o horário configurado | **Aprovada** (24/12/2026, ao autorizar a etapa 4), sem o horário de atendimento: não há horário configurado no sistema |
 | D-24 | IA como classificador de intenção | Ligada só para mensagens sem regra aplicável e sem dado fiscal, dentro dos limites atuais; medir custo no piloto | Pendente |
 | D-25 | Agrupar mensagens consecutivas | Não implementar agora; reavaliar com dados do piloto | Proposta: adiar |
 | D-26 | IA para redigir respostas | Não usar; textos fixos com variações e campos editáveis | Proposta: não fazer |
@@ -288,6 +288,7 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 
 | Data | Versão | Evento |
 |---|---|---|
+| 24/12/2026 | 0.7 | Etapa 4 (D-23 aprovada): "quero falar com alguém" grava na conversa do número `humano_desde`, `humano_ate` (agora + 4 h), a empresa (do pedido em andamento ou a única do número) e a mensagem; registra `atendimento_humano_pedido` e envia e-mail em fila ao responsável da empresa (ou das empresas do número). Durante a pausa, nenhuma resposta automática e o pedido em andamento não muda; mensagens enviadas pelo próprio WhatsApp do escritório para o número (`fromMe`) prorrogam a pausa por mais 4 h. O painel mostra "Pediram atendimento" com solicitante (nome cadastrado e final do número), empresa, mensagem e prazo, e o botão "Devolver ao automático" (confirmação do sistema, evento `atendimento_humano_devolvido`). Sem devolução, o automático volta sozinho no fim do prazo. Simulação não avisa nem pausa. Não há horário de atendimento configurável; a resposta informa só o prazo da pausa. Testes: A11, prorrogação, devolução, retorno automático, simulação; suíte 857 aprovados |
 | 24/12/2026 | 0.6 | Etapa 3 (D-27 aprovada: até 12 meses): `InterpretadorMensagem::consultaNotas()` lê hoje, ontem, anteontem, esta semana e a passada (segunda a domingo), este mês e o passado, mês pelo nome ou mm/aaaa (sem ano: o mais recente que não está no futuro), este ano, últimos N dias, um dia (dd/mm) e intervalo (de dd/mm a dd/mm); sem período, "quantas notas emiti?" e "quanto faturei?" valem para o mês corrente. "Quanto/total/faturei" responde só o total; sem isso, lista as 15 mais recentes por empresa. Canceladas aparecem marcadas e ficam fora do total. Antes de 12 meses, orienta procurar o escritório. "Qual foi a última nota?" e "última nota da Maria" respondem a nota e a deixam citada para "PDF"; "me manda a última nota da Maria" envia o PDF da mais recente dela (A9). Pedidos de emissão, PDF e cancelamento nunca são lidos como consulta. A data de referência é a da emissão registrada na nota (`updated_at`, como em "notas de hoje"): o cancelamento de uma nota antiga a move para o dia do cancelamento, marcada como cancelada. Testes: A9, A14, A15, total, canceladas, limite; suíte 856 aprovados |
 | 24/12/2026 | 0.5 | Apresentação do atendimento (fora das etapas, pedido do piloto): o "oi" seguido de pedido repetia o cumprimento, porque a saudação e a abertura eram configuradas à parte e a conversa não sabia que já tinha cumprimentado. A abertura saiu da tela; o escritório edita só a apresentação; as instruções de uso vão sempre na resposta a "oi"; o cumprimento antes do pedido só sai quando o número não conversou nas últimas 2 horas (contexto da etapa 2) |
 | 24/12/2026 | 0.4 | Etapa 2: tabela `emissor_virtual_conversas` (model `Conversa`), uma linha por escritório + número + simulação, com `ultima_intencao`, `ultima_solicitacao_id`, `ultima_nota_id` e `expira_em` (2 h, renovada a cada mensagem). Nota citada = PDF enviado, cancelamento pedido pelo número ou lista de hoje com uma só nota; o SIM de um novo pedido limpa a citação. "Manda o PDF dela" usa a nota citada antes da última emitida; "cancelar aquela nota" aponta a nota citada (ou a última emitida para o número) e pede *cancelar nota N*, sem cancelar nada. Intenções novas: `continuar` ("vamos continuar", "onde paramos?": repete a pergunta pendente ou o resumo) e `trocar_empresa` (pedido volta à escolha da empresa com valor, cliente, e-mail, complemento, referência e endereço; resumo anulado; evento `empresa_trocada`; com uma empresa só, explica que o escritório precisa autorizar o número na outra). Consultas, PDF e cancelamento no meio do pedido terminam com o lembrete do que falta. A mensagem de abertura do escritório passa a acompanhar também o resumo enviado direto na primeira mensagem (antes se perdia). Limpeza: contexto de simulação em 1 dia, demais em 90 dias. Testes: A8, A10 com contexto, troca de empresa, retenção; suíte 855 aprovados |

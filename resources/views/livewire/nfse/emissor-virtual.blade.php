@@ -18,6 +18,37 @@
             @if($gerenciaCanal)<a href="{{ route('configuracoes.emissor-virtual') }}" class="ie-list-action">Configurações do escritório</a>@endif
         </section>
 
+        @if(session('ev_atendimento'))
+            <p class="mt-5 rounded-md bg-green-50 p-3 text-sm text-green-800" role="status">{{ session('ev_atendimento') }}</p>
+        @endif
+        @if($atendimentos->isNotEmpty())
+            <section class="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4" aria-labelledby="ev-atendimentos">
+                <h2 id="ev-atendimentos" class="font-bold text-lg">Pediram atendimento ({{ $atendimentos->count() }})</h2>
+                <p class="text-sm text-gray-700 mt-1">Responda pelo WhatsApp do escritório, na conversa com o número. Enquanto isso, as respostas automáticas ficam pausadas nele; cada resposta do escritório prorroga a pausa por {{ \App\Services\EmissorVirtual\AtendimentoHumanoEmissorVirtual::HORAS }} horas.</p>
+                <div class="mt-3 overflow-x-auto">
+                    <table class="min-w-full text-sm bg-white rounded-md">
+                        <thead class="bg-gray-50 text-left"><tr><th class="p-3">Pedido em</th><th class="p-3">Solicitante</th><th class="p-3">Empresa</th><th class="p-3">Mensagem</th><th class="p-3">Pausa até</th><th class="p-3"><span class="sr-only">Ações</span></th></tr></thead>
+                        <tbody>
+                            @foreach($atendimentos as $at)
+                                @php($nomeAt = $nomeRemetente($at->remetente_numero))
+                                <tr wire:key="ev-atend-{{ $at->id }}" class="border-t">
+                                    <td class="p-3 whitespace-nowrap">{{ $at->humano_desde?->format('d/m/Y H:i') }}</td>
+                                    <td class="p-3 whitespace-nowrap">{{ $nomeAt ? $nomeAt.' · ' : '' }}{{ $mascararNumero($at->remetente_numero) }}</td>
+                                    <td class="p-3">{{ $at->empresaHumano ? ($at->empresaHumano->razao_social ?: $at->empresaHumano->nome) : 'Mais de uma empresa' }}</td>
+                                    <td class="p-3">{{ $at->humano_mensagem }}</td>
+                                    <td class="p-3 whitespace-nowrap">{{ $at->humano_ate?->format('d/m H:i') }}</td>
+                                    <td class="p-3">
+                                        <button type="button" wire:click="devolverAtendimento({{ $at->id }})"
+                                            wire:confirm="O atendimento automático volta a responder {{ $nomeAt ?: 'o número' }} ({{ $mascararNumero($at->remetente_numero) }}) a partir da próxima mensagem. Use quando a conversa com o escritório terminar."
+                                            data-confirm-rotulo="Devolver ao automático" class="ie-list-action ie-list-action-primary">Devolver ao automático</button>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endif
         @if($pedidosCancelamento->isNotEmpty())
             <section class="mt-5 rounded-lg border border-amber-300 bg-amber-50 p-4" aria-labelledby="ev-cancelamentos">
                 <h2 id="ev-cancelamentos" class="font-bold text-lg">Pedidos de cancelamento ({{ $pedidosCancelamento->count() }})</h2>
