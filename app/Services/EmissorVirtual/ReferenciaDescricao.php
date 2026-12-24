@@ -12,6 +12,11 @@ final class ReferenciaDescricao
 {
     private const MESES = [1 => 'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
+    public static function nomeMes(int $mes): string
+    {
+        return self::MESES[$mes];
+    }
+
     public static function usaReferencia(string $modelo): bool
     {
         return str_contains($modelo, '{mes}') || str_contains($modelo, '{ano}');

@@ -46,14 +46,14 @@ class InterpretadorMensagem
         if (in_array($n, self::CONFIRMACAO_INFORMAL, true)) {
             return 'confirmacao_informal';
         }
-        if (preg_match('/\b(notas?|nfs-?es?|emissoes|emitidas?)\b.*\bhoje\b|\bhoje\b.*\b(notas?|nfs-?es?|emitidas?)\b|^(resumo|relatorio) (do dia|de hoje)$/', $n)) {
-            return 'notas_hoje';
-        }
         if ($this->pedidoCancelamento($texto) !== null) {
             return 'cancelar_nota';
         }
         if ($this->pedidoPdf($texto) !== null) {
             return 'pdf';
+        }
+        if ($this->consultaNotas($texto) !== null) {
+            return 'consulta_notas';
         }
         if (preg_match('/\b(reenvi\w*|segunda via|pdf|(manda|envia|mande|envie)\w* (de novo |novamente )?(a (ultima )?|aquela |essa |esta |dessa )nota( de novo| novamente)?)\b/', $n)) {
             return 'reenviar';
@@ -84,10 +84,10 @@ class InterpretadorMensagem
         if (preg_match('/\b(cancel\w*|anul\w*)\b/', $n) && preg_match('/\b(nota|notas|nfs-?e)\b/', $n)) {
             return 'cancelar_ambiguo';
         }
-        // Consultas por período ainda não existem (etapa 3 do plano de evolução): não viram pedido de nota.
-        if (preg_match('/\b(ontem|semana|mes|periodo|ano|total|quanto (eu )?(faturei|emiti|vendi)|faturamento|quantas notas|ultima nota|ultimas notas)\b/', $n)
-            && preg_match('/\b(notas?|nfs-?es?|emiti\w*|emitid\w*|faturei|faturamento|vendi|total|quantas)\b/', $n)
-            && ! preg_match('/\b(emit[ae]|emitir|faz|faca|fazer|gera|gerar)\b|\d/', $n)) {
+        // Pergunta sobre notas que a consulta não entendeu (período sem data clara): não vira pedido de nota.
+        if (preg_match('/\b(ontem|semana|mes|periodo|ano|total|quanto (eu )?(faturei|emiti|vendi)|faturamento|quantas notas|ultimas notas)\b/', $n)
+            && preg_match('/\b(notas|nfs-?es|emiti|emitid\w*|faturei|faturamento|vendi|total|quantas)\b/', $n)
+            && ! preg_match('/\b(emit[ae]|emitir|faz|faca|fazer|gera|gerar)\b/', $n)) {
             return 'consulta_periodo';
         }
         if (preg_match('/^(?:(?:ok|certo|show|beleza|blz|perfeito|otimo|top|massa|combinado|entendi|ta|ta bom)[\s,!.]+)?(?:muito |mt |mto )?(obrigad[oa]s?|obg|obgd[oa]?|brigad[oa]|valeu|vlw|agradec\w*|grat[oa])\b/', $n)
@@ -105,6 +105,120 @@ class InterpretadorMensagem
         return null;
     }
 
+    public const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+    /** Consultas alcançam até 12 meses para trás (D-27). */
+    public const MESES_CONSULTA = 12;
+
+    /**
+     * Consulta de notas emitidas: período (hoje, ontem, semana, mês, mês pelo nome, últimos N dias, datas),
+     * total ("quanto faturei") ou última nota. Pedido de emissão nunca é lido como consulta.
+     *
+     * @return array{tipo: string, inicio: ?\Illuminate\Support\Carbon, fim: ?\Illuminate\Support\Carbon, rotulo: string, um_dia: bool, total: bool, fora_limite: bool, cliente: ?string}|null
+     */
+    public function consultaNotas(string $texto, ?\Illuminate\Support\Carbon $agora = null): ?array
+    {
+        $n = self::normalizar($texto);
+        $agora ??= now();
+        // Envio (PDF, reenvio) e cancelamento têm leitura própria.
+        if ($n === '' || preg_match('/\b(emit[ae]|emitir|emita|faz|faca|fazer|gera|gerar|cancel\w*|anul\w*|reenvi\w*|manda\w*|mande|envia\w*|envie|pdf|segunda via|2a via)\b|\b(preciso|quero|queria) (de )?(uma|a) nota\b/', $n)) {
+            return null;
+        }
+        $base = ['inicio' => null, 'fim' => null, 'rotulo' => '', 'um_dia' => false, 'total' => false, 'fora_limite' => false, 'cliente' => null];
+        if (preg_match('/\bultima (?:nota|nfs-?e)\b/', $n) && ! preg_match('/\bnotas\b/', $n)) {
+            $cliente = null;
+            if (preg_match('/\bultima (?:nota|nfs-?e)\s+(?:emitida\s+)?(?:d[aoe]s?|para|pra|do cliente|da cliente)\s+(.{3,})$/', $n, $m)) {
+                $cliente = trim($m[1]);
+            }
+
+            return ['tipo' => 'ultima', 'cliente' => $cliente] + $base;
+        }
+        $sobreNotas = preg_match('/\b(notas|nfs-?es|emiti|emitidas|faturei|faturamento|faturou|vendi|quantas|quanto|total|resumo|relatorio|lista|listar)\b/', $n);
+        $periodo = $this->periodo($n, $agora);
+        if (! $sobreNotas) {
+            return null;
+        }
+        // Sem período: a pergunta precisa ser claramente uma consulta, e vale o mês corrente.
+        if ($periodo === null) {
+            if (! preg_match('/\b(quais|quantas|quanto|faturei|faturamento|faturou|emiti|resumo|relatorio|listar|lista|minhas notas)\b/', $n)) {
+                return null;
+            }
+            $periodo = $this->periodo('este mes', $agora);
+        }
+        // O que sobra depois do período não pode ter número: "notas 350" não é consulta.
+        $resto = preg_replace('/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}\/\d{4}\b|\b(?:de |em |\/)?20\d{2}\b|\bultimos \d{1,3} dias\b/', ' ', $n) ?? $n;
+        if (preg_match('/\d/', $resto)) {
+            return null;
+        }
+        [$inicio, $fim, $rotulo, $umDia] = $periodo;
+        $limite = $agora->copy()->subMonthsNoOverflow(self::MESES_CONSULTA)->startOfMonth();
+        $fim = $fim->greaterThan($agora) ? $agora->copy() : $fim;
+
+        return array_merge($base, [
+            'tipo' => 'periodo', 'inicio' => $inicio, 'fim' => $fim, 'rotulo' => $rotulo, 'um_dia' => $umDia,
+            'total' => (bool) preg_match('/\b(quanto|total|quantas|faturei|faturamento|faturou|soma|somou|vendi)\b/', $n),
+            'fora_limite' => $inicio->lessThan($limite) || $inicio->greaterThan($agora),
+        ]);
+    }
+
+    /** @return array{0: \Illuminate\Support\Carbon, 1: \Illuminate\Support\Carbon, 2: string, 3: bool}|null */
+    private function periodo(string $n, \Illuminate\Support\Carbon $agora): ?array
+    {
+        $dia = fn ($d, string $nome) => [$d->copy()->startOfDay(), $d->copy()->endOfDay(), $nome.' ('.$d->format('d/m').')', true];
+        $intervalo = fn ($i, $f, string $nome) => [$i->copy()->startOfDay(), $f->copy()->endOfDay(), $nome, false];
+        $nomeMes = fn ($d) => ReferenciaDescricao::nomeMes($d->month).'/'.$d->year;
+        $mes = fn ($d) => $intervalo($d->copy()->startOfMonth(), $d->copy()->endOfMonth(), 'em '.$nomeMes($d));
+        $seg = \Carbon\CarbonInterface::MONDAY;
+        $dom = \Carbon\CarbonInterface::SUNDAY;
+        $de = '(?:este|esse|neste|nesse|deste|desse|do|no|nesta|nessa|desta|dessa|da|na|esta|essa)';
+        if (preg_match('/\bde (\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))? (?:a|ate) (\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/', $n, $m)) {
+            $i = $this->data((int) $m[1], (int) $m[2], $m[3] ?? '', $agora);
+            $f = $this->data((int) $m[4], (int) $m[5], $m[6] ?? '', $agora);
+
+            return $i && $f && $i->lessThanOrEqualTo($f) ? $intervalo($i, $f, 'de '.$i->format('d/m/Y').' a '.$f->format('d/m/Y')) : null;
+        }
+
+        return match (true) {
+            (bool) preg_match('/\bhoje\b|^(resumo|relatorio) do dia$/', $n) => $dia($agora, 'hoje'),
+            (bool) preg_match('/\banteontem\b/', $n) => $dia($agora->copy()->subDays(2), 'anteontem'),
+            (bool) preg_match('/\bontem\b/', $n) => $dia($agora->copy()->subDay(), 'ontem'),
+            (bool) preg_match('/\bsemana passada\b|\bultima semana\b/', $n) => $intervalo($agora->copy()->subWeek()->startOfWeek($seg), $agora->copy()->subWeek()->endOfWeek($dom),
+                'na semana passada ('.$agora->copy()->subWeek()->startOfWeek($seg)->format('d/m').' a '.$agora->copy()->subWeek()->endOfWeek($dom)->format('d/m').')'),
+            (bool) preg_match('/\b'.$de.' semana\b|\bsemana atual\b/', $n) => $intervalo($agora->copy()->startOfWeek($seg), $agora,
+                'nesta semana ('.$agora->copy()->startOfWeek($seg)->format('d/m').' a '.$agora->format('d/m').')'),
+            (bool) preg_match('/\bultimos (\d{1,3}) dias\b/', $n, $m) => $intervalo($agora->copy()->subDays(max(1, (int) $m[1]) - 1), $agora, 'nos últimos '.(int) $m[1].' dias'),
+            (bool) preg_match('/\bmes passado\b|\bultimo mes\b|\bmes anterior\b/', $n) => $mes($agora->copy()->startOfMonth()->subMonth()),
+            (bool) preg_match('/\b'.$de.' mes\b|\bmes atual\b/', $n) => $intervalo($agora->copy()->startOfMonth(), $agora, 'em '.$nomeMes($agora)),
+            (bool) preg_match('/\bano passado\b/', $n) => $intervalo($agora->copy()->subYear()->startOfYear(), $agora->copy()->subYear()->endOfYear(), 'em '.($agora->year - 1)),
+            (bool) preg_match('/\b'.$de.' ano\b|\bano atual\b/', $n) => $intervalo($agora->copy()->startOfYear(), $agora, 'em '.$agora->year),
+            (bool) preg_match('/\b('.implode('|', self::MESES).')\b(?:\s*(?:de|\/)?\s*(20\d{2}))?/', $n, $m) => $mes($this->mesDoAno(array_search($m[1], self::MESES, true) + 1, $m[2] ?? '', $agora)),
+            (bool) preg_match('/(?<![\d\/])(\d{1,2})\/(20\d{2})\b/', $n, $m) && (int) $m[1] >= 1 && (int) $m[1] <= 12 => $mes($this->mesDoAno((int) $m[1], $m[2], $agora)),
+            (bool) preg_match('/(?<![\d\/])(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?![\d\/])/', $n, $m) && ($d = $this->data((int) $m[1], (int) $m[2], $m[3] ?? '', $agora)) !== null
+                => [$d->copy()->startOfDay(), $d->copy()->endOfDay(), 'em '.$d->format('d/m/Y'), true],
+            default => null,
+        };
+    }
+
+    /** Mês sem ano: o mais recente que não está no futuro. */
+    private function mesDoAno(int $mes, string $ano, \Illuminate\Support\Carbon $agora): \Illuminate\Support\Carbon
+    {
+        $a = $ano !== '' ? (int) $ano : ($mes > $agora->month ? $agora->year - 1 : $agora->year);
+
+        return $agora->copy()->setDate($a, $mes, 1)->startOfDay();
+    }
+
+    /** Data sem ano: a mais recente que não está no futuro. */
+    private function data(int $dia, int $mes, string $ano, \Illuminate\Support\Carbon $agora): ?\Illuminate\Support\Carbon
+    {
+        $a = $ano === '' ? $agora->year : ((int) $ano < 100 ? 2000 + (int) $ano : (int) $ano);
+        if (! checkdate($mes, $dia, $a)) {
+            return null;
+        }
+        $d = $agora->copy()->setDate($a, $mes, $dia)->startOfDay();
+
+        return $ano === '' && $d->greaterThan($agora) ? $d->subYear() : $d;
+    }
+
     /** A mensagem tem algo de pedido de nota: dado fiscal reconhecido ou termo de emissão. */
     public function pareceEmissao(string $texto): bool
     {
@@ -120,7 +234,7 @@ class InterpretadorMensagem
      * PDF de uma nota pelo número ("pdf da nota 123", "segunda via nº 123") ou pelo cliente
      * ("pdf da Maria", "pdf CPF 529.982.247-25"). Sem alvo, vale o reenvio da última nota.
      *
-     * @return array{numero: ?string, documento: ?string, nome: ?string}|null
+     * @return array{numero: ?string, documento: ?string, nome: ?string, ultima: bool}|null
      */
     public function pedidoPdf(string $texto): ?array
     {
@@ -130,9 +244,11 @@ class InterpretadorMensagem
         if (! $pdf && ! $envio) {
             return null;
         }
+        // "Me manda a última nota da Maria": a mais recente dela, sem perguntar qual.
+        $ultima = (bool) preg_match('/\bultima\b/', $n);
         $e = $this->extrair($texto);
         if (count($e['documentos']) === 1) {
-            return ['numero' => null, 'documento' => $e['documentos'][0], 'nome' => null];
+            return ['numero' => null, 'documento' => $e['documentos'][0], 'nome' => null, 'ultima' => $ultima];
         }
         // "manda a nota do João 350": parece pedido de emissão, não de PDF.
         if (! $pdf && $e['valores'] !== [] && ! preg_match('/\b(numero|n[o.])\s*\d/', $n)) {
@@ -140,13 +256,13 @@ class InterpretadorMensagem
         }
         if (preg_match('/\b(?:nota|nfs-?e|numero|n[o.]?)\s*(?:numero\s*|n[o.]?\s*)?(\d{1,13})\b/', $n, $m)
             || preg_match('/\b(?:pdf|via|danfse)\s+(?:da\s+|do\s+)?(?:nota\s*)?(\d{1,13})$/', $n, $m)) {
-            return ['numero' => $m[1], 'documento' => null, 'nome' => null];
+            return ['numero' => $m[1], 'documento' => null, 'nome' => null, 'ultima' => false];
         }
         if (preg_match('/\b(?:cliente|tomador|tomadora)\s+(.{3,})$/', $n, $m)
             || preg_match('/\b(?:nota|pdf|via|danfse)\s+(?:d[aoe]s?|para|pra)\s+(?!ultima\b|nota\b|novo\b|hoje\b)(.{3,})$/', $n, $m)) {
             $nome = trim(preg_replace('/\b(de novo|novamente|por favor|pf|pfv)\b/', '', $m[1]) ?? '');
             if (mb_strlen($nome) >= 3) {
-                return ['numero' => null, 'documento' => null, 'nome' => $nome];
+                return ['numero' => null, 'documento' => null, 'nome' => $nome, 'ultima' => $ultima];
             }
         }
 

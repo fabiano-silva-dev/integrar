@@ -176,7 +176,7 @@ class ConversaEmissorVirtual
         [$texto, $extras] = $conteudo;
         $intencao = $extras === [] ? $this->interpretador->intencao($texto) : null;
         $this->intencaoAtual = $intencao ?? 'emissao';
-        if ($extras === [] && ! in_array($intencao, ['cancelar_nota', 'notas_hoje', 'pdf'], true)
+        if ($extras === [] && ! in_array($intencao, ['cancelar_nota', 'consulta_notas', 'pdf'], true)
             && ! $ctx->simulacao && ($pedido = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero))) {
             $this->motivoCancelamento($ctx, $pedido, $texto, $intencao);
 
@@ -211,10 +211,10 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
-        if (in_array($intencao, ['notas_hoje', 'pdf'], true)) {
+        if (in_array($intencao, ['consulta_notas', 'pdf'], true)) {
             // Consultas não mexem no pedido em andamento; a resposta lembra o que falta nele.
             $this->lembrarPedido = $solicitacao;
-            $intencao === 'notas_hoje' ? $this->notasDeHoje($ctx, $vinculos) : $this->enviarPdf($ctx, $vinculos, $texto);
+            $intencao === 'consulta_notas' ? $this->consultarNotas($ctx, $vinculos, $texto) : $this->enviarPdf($ctx, $vinculos, $texto);
             $this->lembrarPedido = null;
 
             return $solicitacao;
@@ -904,7 +904,7 @@ class ConversaEmissorVirtual
     {
         return "Posso ajudar com:\n"
             ."• *Emitir nota*: envie o CPF/CNPJ ou o nome do cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00\n"
-            ."• *Notas de hoje*: envie notas de hoje\n"
+            ."• *Consultar notas*: notas de hoje, notas de ontem, notas da semana, quanto faturei este mês, última nota da Maria\n"
             ."• *PDF de uma nota*: PDF 123 ou PDF da Maria\n"
             ."• *Situação do pedido*: a nota saiu?\n"
             ."• *Cancelar uma nota emitida*: cancelar nota 123 (o escritório aprova)";
@@ -949,7 +949,7 @@ class ConversaEmissorVirtual
             'humano' => 'Para falar com uma pessoa, procure o '.EscritorioEmissorVirtual::nomeAtendimento($ctx->operadoraId)
                 .' pelos contatos de costume. Por aqui eu cuido das notas fiscais: emissão, notas de hoje e PDF.',
             'situacao' => $this->situacao($ctx, $vinculos, $solicitacao),
-            'consulta_periodo' => 'Por enquanto, consigo listar as notas emitidas hoje (envie *notas de hoje*) e enviar o PDF de uma nota (exemplo: PDF da Maria). Para outros períodos, fale com o escritório.',
+            'consulta_periodo' => 'Não entendi o período. Exemplos: *notas de ontem*, *notas da semana*, *quanto faturei em novembro*, *notas de 01/12 a 15/12*. Consigo consultar até '.InterpretadorMensagem::MESES_CONSULTA.' meses.',
             'cancelar_ambiguo' => $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao),
         };
         if ($intencao === 'situacao' || $intencao === 'cancelar_ambiguo') {
@@ -1089,38 +1089,81 @@ class ConversaEmissorVirtual
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
-    private function notasDeHoje(ContextoConversa $ctx, Collection $vinculos): void
+    /** Notas emitidas no período, total ou última nota (D-27: até 12 meses), só das empresas do número. */
+    private function consultarNotas(ContextoConversa $ctx, Collection $vinculos, string $texto): void
     {
-        $notas = app(ConsultaNotasEmissorVirtual::class)->deHoje($ctx->operadoraId, $vinculos->pluck('empresa_id')->all());
-        if ($notas->isEmpty()) {
-            $this->responder($ctx, null, 'Nenhuma nota emitida hoje até agora.');
+        $pedido = $this->interpretador->consultaNotas($texto);
+        $consulta = app(ConsultaNotasEmissorVirtual::class);
+        $empresas = $vinculos->pluck('empresa_id')->all();
+        $nomes = $vinculos->count() > 1
+            ? Empresa::withoutGlobalScopes()->whereIn('id', $empresas)->get(['id', 'nome', 'razao_social'])->mapWithKeys(fn ($e) => [$e->id => $e->razao_social ?: $e->nome]) : collect();
+        $linha = fn ($n, bool $comData) => '• '.(($num = ConsultaNotasEmissorVirtual::numero($n)) ? 'nº '.$num : 'sem número')
+            .($comData ? ' - '.$n->updated_at->format('d/m') : '').' - '.ConsultaNotasEmissorVirtual::tomador($n).' - R$ '.self::moeda($n->valor)
+            .(\App\Services\Nfse\CancelamentoApiNfse::estado($n) === 'cancelada' ? ' (cancelada)' : '');
+
+        if ($pedido['tipo'] === 'ultima') {
+            $nota = $pedido['cliente'] !== null
+                ? $consulta->porCliente($ctx->operadoraId, $empresas, null, $pedido['cliente'])->first()
+                : $consulta->ultima($ctx->operadoraId, $empresas);
+            if (! $nota) {
+                $this->responder($ctx, null, $pedido['cliente'] !== null
+                    ? 'Não encontrei nota emitida para esse cliente nos últimos '.ConsultaNotasEmissorVirtual::DIAS_CLIENTE.' dias. Confira o nome ou envie o CPF/CNPJ.'
+                    : 'Não encontrei nota emitida nos últimos '.InterpretadorMensagem::MESES_CONSULTA.' meses.');
+
+                return;
+            }
+            $this->citarNota($nota);
+            $numero = ConsultaNotasEmissorVirtual::numero($nota);
+            $this->responder($ctx, null, 'A última nota'.($pedido['cliente'] !== null ? ' de '.ConsultaNotasEmissorVirtual::tomador($nota) : '')
+                .' foi '.($numero ? 'a nº '.$numero : 'emitida').' em '.$nota->updated_at->format('d/m/Y')
+                .($nomes->isNotEmpty() ? ', pela '.$nomes[$nota->empresa_id] : '').': '.ConsultaNotasEmissorVirtual::tomador($nota).', R$ '.self::moeda($nota->valor)
+                .(\App\Services\Nfse\CancelamentoApiNfse::estado($nota) === 'cancelada' ? ' (cancelada)' : '')
+                .".\n\nPara receber o PDF, responda *PDF*.");
 
             return;
         }
-        $empresas = $vinculos->count() > 1
-            ? Empresa::withoutGlobalScopes()->whereIn('id', $notas->pluck('empresa_id')->unique())->get(['id', 'nome', 'razao_social'])->keyBy('id') : collect();
+        if ($pedido['fora_limite']) {
+            $this->responder($ctx, null, 'Por aqui consigo consultar as notas dos últimos '.InterpretadorMensagem::MESES_CONSULTA.' meses. Para períodos anteriores, fale com o escritório.');
+
+            return;
+        }
+        $r = $consulta->periodo($ctx->operadoraId, $empresas, $pedido['inicio'], $pedido['fim']);
+        if ($r['resumo'] === []) {
+            $this->responder($ctx, null, str_starts_with($pedido['rotulo'], 'hoje') ? 'Nenhuma nota emitida hoje até agora.' : 'Nenhuma nota emitida '.$pedido['rotulo'].'.');
+
+            return;
+        }
+        $quantidade = array_sum(array_column($r['resumo'], 'quantidade'));
+        $canceladas = array_sum(array_column($r['resumo'], 'canceladas'));
+        $plural = fn (int $q, string $um, string $varios) => $q.' '.($q === 1 ? $um : $varios);
+        $cabecalho = 'Notas emitidas '.$pedido['rotulo'].': '.$plural($quantidade, 'nota', 'notas')
+            .', total R$ '.self::moeda(array_sum(array_column($r['resumo'], 'total')))
+            .($canceladas ? ' ('.$plural($canceladas, 'cancelada', 'canceladas').', fora do total)' : '');
         $linhas = [];
-        foreach ($notas->groupBy('empresa_id') as $empresaId => $grupo) {
-            if ($empresas->isNotEmpty()) {
-                $e = $empresas[$empresaId] ?? null;
-                $linhas[] = ($linhas ? "\n" : '').'*'.($e?->razao_social ?: $e?->nome ?: 'Empresa').'*';
+        foreach ($r['resumo'] as $empresaId => $resumo) {
+            $grupo = $r['notas']->where('empresa_id', $empresaId);
+            if ($nomes->isNotEmpty()) {
+                $linhas[] = ($linhas ? "\n" : '').'*'.($nomes[$empresaId] ?? 'Empresa').'*'
+                    .($pedido['total'] ? ': '.$plural($resumo['quantidade'], 'nota', 'notas').', R$ '.self::moeda($resumo['total']) : '');
             }
-            foreach ($grupo->take(ConsultaNotasEmissorVirtual::LIMITE_LISTA) as $nota) {
-                $numero = ConsultaNotasEmissorVirtual::numero($nota);
-                $linhas[] = '• '.($numero ? 'nº '.$numero : 'sem número').' - '.ConsultaNotasEmissorVirtual::tomador($nota).' - R$ '.self::moeda($nota->valor)
-                    .(\App\Services\Nfse\CancelamentoApiNfse::estado($nota) === 'cancelada' ? ' (cancelada)' : '');
+            if ($pedido['total']) {
+                continue;
             }
-            if ($grupo->count() > ConsultaNotasEmissorVirtual::LIMITE_LISTA) {
-                $linhas[] = '… e mais '.($grupo->count() - ConsultaNotasEmissorVirtual::LIMITE_LISTA).' nota(s).';
+            // Um dia: em ordem de emissão; períodos maiores: as mais recentes primeiro.
+            foreach ($pedido['um_dia'] ? $grupo->sortBy([['updated_at', 'asc'], ['id', 'asc']]) : $grupo as $nota) {
+                $linhas[] = $linha($nota, ! $pedido['um_dia']);
+            }
+            $faltam = $resumo['quantidade'] + $resumo['canceladas'] - $grupo->count();
+            if ($faltam > 0) {
+                $linhas[] = '… e mais '.$plural($faltam, 'nota', 'notas').'. A lista completa está com o escritório.';
             }
         }
-        $quantidade = $notas->count();
-        if ($quantidade === 1) {
-            $this->citarNota($notas->first());
+        if (! $pedido['total'] && $r['notas']->count() === 1) {
+            $this->citarNota($r['notas']->first());
         }
-        $this->responder($ctx, null, 'Notas emitidas hoje ('.now()->format('d/m').'): '.$quantidade.' '.($quantidade === 1 ? 'nota' : 'notas')
-            .', total R$ '.self::moeda($notas->sum(fn ($n) => (float) $n->valor))."\n".implode("\n", $linhas)
-            ."\n\nPara receber o PDF, envie *PDF* e o número. Exemplo: PDF ".(ConsultaNotasEmissorVirtual::numero($notas->last()) ?? '123').'.');
+        $exemplo = $r['notas']->map(fn ($n) => ConsultaNotasEmissorVirtual::numero($n))->filter()->first() ?? '123';
+        $this->responder($ctx, null, $cabecalho.($linhas ? "\n".implode("\n", $linhas) : '')
+            .($pedido['total'] ? '' : "\n\nPara receber o PDF, envie *PDF* e o número. Exemplo: PDF ".$exemplo.'.'));
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
@@ -1146,7 +1189,7 @@ class ConversaEmissorVirtual
 
             return;
         }
-        if ($notas->count() === 1) {
+        if ($notas->count() === 1 || $pedido['ultima']) {
             $this->despacharPdf($ctx, $vinculos, $notas->first());
 
             return;

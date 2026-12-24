@@ -810,11 +810,12 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('reenviar', $i->intencao('pdf'));
         $this->assertNull($i->intencao('manda nota 350 pra Maria'));
         $this->assertSame('pdf', $i->intencao('pdf da nota nº 123'));
-        $this->assertSame(['numero' => '123', 'documento' => null, 'nome' => null], $i->pedidoPdf('PDF da nota nº 123'));
-        $this->assertSame(['numero' => '45', 'documento' => null, 'nome' => null], $i->pedidoPdf('me manda a nota número 45'));
-        $this->assertSame(['numero' => null, 'documento' => null, 'nome' => 'maria oliveira'], $i->pedidoPdf('PDF da Maria Oliveira'));
-        $this->assertSame('notas_hoje', $i->intencao('Quais notas foram emitidas hoje?'));
-        $this->assertSame('notas_hoje', $i->intencao('resumo do dia'));
+        $this->assertSame(['numero' => '123', 'documento' => null, 'nome' => null, 'ultima' => false], $i->pedidoPdf('PDF da nota nº 123'));
+        $this->assertSame(['numero' => '45', 'documento' => null, 'nome' => null, 'ultima' => false], $i->pedidoPdf('me manda a nota número 45'));
+        $this->assertSame(['numero' => null, 'documento' => null, 'nome' => 'maria oliveira', 'ultima' => false], $i->pedidoPdf('PDF da Maria Oliveira'));
+        $this->assertSame(['numero' => null, 'documento' => null, 'nome' => 'maria', 'ultima' => true], $i->pedidoPdf('Me manda a última nota da Maria'));
+        $this->assertSame('consulta_notas', $i->intencao('Quais notas foram emitidas hoje?'));
+        $this->assertSame('consulta_notas', $i->intencao('resumo do dia'));
     }
 
     public function test_cancelamento_pedido_pelo_whatsapp_e_decidido_pelo_escritorio(): void
@@ -975,8 +976,8 @@ class EmissorVirtualConversaTenantTest extends TestCase
             'ajuda' => 'Posso ajudar com:',
             'Quero falar com alguém do escritório' => 'Para falar com uma pessoa, procure o',
             'Qual a previsão do tempo amanhã?' => 'Não entendi o pedido.',
-            'Quais notas emiti ontem?' => 'Por enquanto, consigo listar as notas emitidas hoje',
-            'Quanto faturei este mês?' => 'Por enquanto, consigo listar as notas emitidas hoje',
+            'Quais notas emiti ontem?' => 'Nenhuma nota emitida ontem',
+            'Quanto faturei este mês?' => 'Nenhuma nota emitida em ',
             'Quero cancelar aquela nota' => 'Para cancelar uma nota já emitida, envie *cancelar nota*',
             'A nota saiu?' => 'Não encontrei pedido de nota deste número',
             'Sim' => 'Posso ajudar com:',
@@ -1034,7 +1035,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
             'preciso falar com o contador' => 'humano', 'quero um atendente' => 'humano',
             'já foi emitida?' => 'situacao', 'cadê a nota?' => 'situacao', 'status do pedido' => 'situacao',
             'cancela essa nota' => 'cancelar_ambiguo', 'cancelar nota 15' => 'cancelar_nota', 'cancelar' => 'cancelar',
-            'bom dia, nota de 350 para a Maria' => null, 'notas da semana' => 'consulta_periodo',
+            'bom dia, nota de 350 para a Maria' => null, 'notas da semana' => 'consulta_notas', 'notas do período' => 'consulta_periodo',
             'emite a nota do mês da Maria' => null, 'preciso emitir a nota de dezembro' => null,
             'vamos continuar' => 'continuar', 'onde paramos?' => 'continuar', 'continua 350' => null,
             'trocar de empresa' => 'trocar_empresa', 'não é dessa empresa' => 'trocar_empresa', 'manda aquela nota' => 'reenviar',
@@ -1120,5 +1121,55 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $s->refresh();
         $this->assertSame([$outra->id, 'aguardando_confirmacao', '350.00'], [(int) $s->empresa_id, $s->estado, $s->resumo['valor']]);
         $this->assertSame(1, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'empresa_trocada')->count());
+    }
+
+    public function test_consultas_por_periodo_total_e_ultima_nota(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-24 15:00'));
+        $danfse = \Mockery::mock(DanfseNotaNfse::class);
+        $danfse->shouldReceive('gerar')->andReturn('%PDF-1.4 teste');
+        $this->app->instance(DanfseNotaNfse::class, $danfse);
+        $joao = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'João Pereira', 'ativo' => true]);
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', [], '2026-12-24 09:00:00');
+        $this->notaEmitida($this->empresa, $joao, '120.00', '16', ['numero_nfse' => '16'], '2026-12-23 10:00:00');
+        $this->notaEmitida($this->empresa, $joao, '200.00', '8', ['cancelamento' => ['estado' => 'cancelada']], '2026-12-05 10:00:00');
+        $this->notaEmitida($this->empresa, $this->maria, '90.00', '9', [], '2026-11-10 10:00:00');
+        $this->notaEmitida($this->empresa, $this->maria, '70.00', '5', [], '2025-10-10 10:00:00');
+        $outra = $this->empresaEmissora('Outra Empresa');
+        [, $tomadorOutra] = $this->cadastros($outra);
+        $this->notaEmitida($outra, $tomadorOutra, '999.00', '77', [], '2026-12-23 11:00:00');
+
+        $this->enviar('notas de ontem');
+        $this->assertSame("Notas emitidas ontem (23/12): 1 nota, total R$ 120,00\n• nº 16 - João Pereira - R$ 120,00\n\nPara receber o PDF, envie *PDF* e o número. Exemplo: PDF 16.", $this->ultimaResposta());
+        $this->enviar('Quanto faturei este mês?');
+        $this->assertSame('Notas emitidas em dezembro/2026: 2 notas, total R$ 470,00 (1 cancelada, fora do total)', $this->ultimaResposta());
+        $this->enviar('notas de dezembro');
+        $lista = explode("\n", $this->ultimaResposta());
+        $this->assertSame(['• nº 15 - 24/12 - Maria Oliveira - R$ 350,00', '• nº 16 - 23/12 - João Pereira - R$ 120,00', '• nº 8 - 05/12 - João Pereira - R$ 200,00 (cancelada)'], array_slice($lista, 1, 3));
+        $this->enviar('notas da semana');
+        $this->assertStringStartsWith('Notas emitidas nesta semana (21/12 a 24/12): 2 notas, total R$ 470,00', $this->ultimaResposta());
+        $this->enviar('notas de 01/12 a 15/12');
+        $this->assertStringContainsString('1 cancelada', $this->ultimaResposta());
+        $this->assertStringNotContainsString('nº 15', $this->ultimaResposta());
+        $this->enviar('quanto faturei em novembro?');
+        $this->assertSame('Notas emitidas em novembro/2026: 1 nota, total R$ 90,00', $this->ultimaResposta());
+        $this->enviar('notas de outubro de 2025');
+        $this->assertStringStartsWith('Por aqui consigo consultar as notas dos últimos 12 meses.', $this->ultimaResposta());
+        $this->enviar('notas do dia 20/12');
+        $this->assertSame('Nenhuma nota emitida em 20/12/2026.', $this->ultimaResposta());
+        foreach (['notas de ontem', 'notas de dezembro', 'notas da semana'] as $consulta) {
+            $this->enviar($consulta);
+            $this->assertStringNotContainsString('999', $this->ultimaResposta(), 'Notas de outra empresa nunca aparecem (A15).');
+        }
+
+        $this->enviar('qual foi a última nota?');
+        $this->assertSame("A última nota foi a nº 15 em 24/12/2026: Maria Oliveira, R$ 350,00.\n\nPara receber o PDF, responda *PDF*.", $this->ultimaResposta());
+        $this->enviar('PDF');
+        $this->assertSame('PDF:NFS-e 15.pdf', $this->ultimaResposta());
+        $this->enviar('última nota do João');
+        $this->assertStringStartsWith('A última nota de João Pereira foi a nº 16 em 23/12/2026', $this->ultimaResposta());
+        $this->enviar('Me manda a última nota da Maria');
+        $this->assertSame('PDF:NFS-e 15.pdf', $this->ultimaResposta(), 'A9: a mais recente dela, sem perguntar qual.');
+        $this->assertSame(0, Solicitacao::query()->count(), 'Consultas não abrem pedido de nota.');
     }
 }

@@ -66,6 +66,40 @@ class ConsultaNotasEmissorVirtual
             ->orderBy('updated_at')->orderBy('id')->get();
     }
 
+    private const CANCELADA = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT(portal, '$.cancelamento.estado')), '') = 'cancelada'";
+
+    /**
+     * Notas que chegaram a "emitida" no período: totais por empresa (canceladas fora do total) e as mais recentes de cada uma.
+     *
+     * @param  list<int>  $empresas
+     * @return array{resumo: array<int, array{quantidade: int, total: float, canceladas: int}>, notas: Collection<int, Nota>}
+     */
+    public function periodo(int $operadoraId, array $empresas, \Illuminate\Support\Carbon $inicio, \Illuminate\Support\Carbon $fim): array
+    {
+        $resumo = [];
+        $linhas = $this->emitidas($operadoraId, $empresas)->whereBetween('updated_at', [$inicio, $fim])
+            ->selectRaw('empresa_id, COUNT(*) AS quantidade, SUM(CASE WHEN '.self::CANCELADA.' THEN 0 ELSE valor END) AS total, SUM(CASE WHEN '.self::CANCELADA.' THEN 1 ELSE 0 END) AS canceladas')
+            ->groupBy('empresa_id')->get();
+        foreach ($linhas as $l) {
+            $resumo[(int) $l->empresa_id] = ['quantidade' => (int) $l->quantidade - (int) $l->canceladas, 'total' => (float) $l->total, 'canceladas' => (int) $l->canceladas];
+        }
+        $notas = collect();
+        foreach (array_keys($resumo) as $empresaId) {
+            $notas = $notas->concat($this->emitidas($operadoraId, [$empresaId])->whereBetween('updated_at', [$inicio, $fim])
+                ->latest('updated_at')->latest('id')->limit(self::LIMITE_LISTA)->get());
+        }
+
+        return ['resumo' => $resumo, 'notas' => $notas];
+    }
+
+    /** Nota emitida mais recente das empresas, dentro do limite de consulta (D-27). @param list<int> $empresas */
+    public function ultima(int $operadoraId, array $empresas): ?Nota
+    {
+        return $this->emitidas($operadoraId, $empresas)
+            ->where('updated_at', '>=', now()->subMonthsNoOverflow(InterpretadorMensagem::MESES_CONSULTA)->startOfMonth())
+            ->latest('updated_at')->latest('id')->first();
+    }
+
     /** @param list<int> $empresas */
     public function emitida(int $operadoraId, array $empresas, int $id): ?Nota
     {
