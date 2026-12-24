@@ -29,7 +29,10 @@ class Acessos extends Component
     public $certificadoId = null;
     public string $procuracaoAte = '';
     public string $ultimoNumeroApi = '';
-    public bool $confirmouNumeracaoApi = false;
+    /** Resultado da consulta à SEFIN: empresa, série e último número usado. */
+    #[Locked]
+    public ?array $numeracaoSefin = null;
+    public bool $numeracaoManual = false;
     // Credenciais são recebidas apenas no método de gravação, não em propriedades Livewire.
 
     public function hydrate(): void
@@ -109,13 +112,48 @@ class Acessos extends Component
         }
     }
 
+    public function consultarNumeracaoApi(): void
+    {
+        $empresa = $this->empresaAtual();
+        set_time_limit(120);
+        $this->reset('numeracaoSefin', 'numeracaoManual');
+        $ultimo = app(\App\Services\Nfse\EmissaoApiNfse::class)->descobrirUltimoNumero($empresa->id);
+        if ($ultimo === null) {
+            $this->numeracaoManual = true;
+            session()->flash('nfse_acesso_mensagem', 'A SEFIN não permitiu descobrir a numeração. Informe o último número de DPS usado.');
+
+            return;
+        }
+        $this->numeracaoSefin = ['empresa' => $empresa->id, 'serie' => $this->serieDps($empresa), 'ultimo' => $ultimo];
+    }
+
+    public function informarNumeracaoManual(): void
+    {
+        $this->reset('numeracaoSefin');
+        $this->numeracaoManual = true;
+    }
+
     public function inicializarNumeracaoApi(): void
     {
         $empresa = $this->empresaAtual();
-        $this->validate(['confirmouNumeracaoApi' => 'accepted'], ['accepted' => 'Confirme que o número informado é o último usado nesta série pela API.']);
-        app(\App\Services\Nfse\EmissaoApiNfse::class)->inicializarNumeracao($empresa->id, trim($this->ultimoNumeroApi));
-        $this->reset('ultimoNumeroApi', 'confirmouNumeracaoApi');
-        session()->flash('nfse_acesso_mensagem', 'Emissão pela API ativada para esta empresa.');
+        if ($this->numeracaoManual) {
+            $ultimo = trim($this->ultimoNumeroApi);
+        } elseif (($this->numeracaoSefin['empresa'] ?? null) === $empresa->id && ($this->numeracaoSefin['serie'] ?? null) === $this->serieDps($empresa)) {
+            $ultimo = (string) $this->numeracaoSefin['ultimo'];
+        } else {
+            $this->reset('numeracaoSefin');
+            $this->addError('ultimoNumeroApi', 'A série ou a empresa mudou. Consulte a numeração na SEFIN novamente.');
+
+            return;
+        }
+        app(\App\Services\Nfse\EmissaoApiNfse::class)->inicializarNumeracao($empresa->id, $ultimo);
+        $this->reset('ultimoNumeroApi', 'numeracaoSefin', 'numeracaoManual');
+        session()->flash('nfse_acesso_mensagem', 'Emissão pela API ativada. A próxima nota usará o número '.((int) $ultimo + 1).' da DPS.');
+    }
+
+    private function serieDps(\App\Models\Empresa $empresa): string
+    {
+        return ltrim((string) \App\Models\Nfse\Configuracao::daEmpresa($empresa)->value('serie_dps'), '0');
     }
 
     public function testarPortal(): void
@@ -188,7 +226,7 @@ class Acessos extends Component
         $emissaoApi = $empresa && $status?->canal === 'api' ? [
             'pendencias' => app(\App\Services\Nfse\EmissaoApiNfse::class)->pendencias($empresa),
             'numeracao' => app(\App\Services\Nfse\EmissaoApiNfse::class)->numeracao($empresa),
-            'serie' => ltrim((string) \App\Models\Nfse\Configuracao::daEmpresa($empresa)->value('serie_dps'), '0'),
+            'serie' => $this->serieDps($empresa),
         ] : null;
         return view('livewire.nfse.acessos', compact('empresa', 'certificados', 'status', 'diagnosticos', 'validacoesPortal', 'credenciaisSalvas', 'loginMascarado', 'certificadoDisponivel', 'alterado', 'acessoPronto', 'emissaoApi'))->layout($this->layout);
     }

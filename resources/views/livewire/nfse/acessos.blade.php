@@ -81,13 +81,37 @@
                     @elseif($emissaoApi['numeracao'])
                         <p class="mt-3 text-sm"><strong>Numeração da DPS:</strong> série {{ $emissaoApi['numeracao']->serie }} · último número usado {{ $emissaoApi['numeracao']->ultimo_numero }}</p>
                     @elseif($emissaoApi['serie'] !== '' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
-                        <form wire:submit="inicializarNumeracaoApi" wire:confirm="Ativar a emissão real pela API para esta empresa? As próximas notas emitidas na Central serão transmitidas diretamente à SEFIN." class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
-                            <p class="text-sm md:col-span-2"><strong>Ativação:</strong> a emissão real pela API começa depois que a numeração é inicializada. Somente administradores e gerentes podem ativar.</p>
-                            <label class="block text-sm">Último número de DPS usado na série {{ $emissaoApi['serie'] }} pela API<input type="text" wire:model="ultimoNumeroApi" inputmode="numeric" required class="w-full rounded-md border-gray-300"></label>
-                            <p class="text-sm text-gray-600 md:self-end">Informe 0 somente se esta série nunca foi usada por outro sistema emissor. O Emissor Web usa outra série e não conta aqui. A numeração não pode ser reiniciada depois.</p>
-                            <label class="flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" wire:model="confirmouNumeracaoApi" class="rounded border-gray-300">Confirmo o último número usado nesta série.</label>
-                            <div><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button></div>
-                        </form>
+                        <div class="mt-3 space-y-3">
+                            <p class="text-sm"><strong>Ativação:</strong> o sistema consulta na SEFIN o último número de DPS usado na série {{ $emissaoApi['serie'] }} por este CNPJ, inclusive por outros sistemas, e continua a partir dele. Somente administradores e gerentes podem ativar.</p>
+                            @if($numeracaoSefin)
+                                <div class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm" role="status">
+                                    @if($numeracaoSefin['ultimo'] === 0)
+                                        <p>A SEFIN não registra nenhuma DPS na série {{ $numeracaoSefin['serie'] }} deste CNPJ. A primeira nota usará o número 1.</p>
+                                    @else
+                                        <p>A SEFIN registra a última DPS da série {{ $numeracaoSefin['serie'] }} com o número <strong>{{ $numeracaoSefin['ultimo'] }}</strong>. A próxima nota usará o número {{ $numeracaoSefin['ultimo'] + 1 }}.</p>
+                                    @endif
+                                </div>
+                                <div class="flex flex-wrap items-center gap-3">
+                                    <button type="button" wire:click="inicializarNumeracaoApi" wire:loading.attr="disabled"
+                                        wire:confirm="Ativar a emissão real pela API para esta empresa, começando pelo número {{ $numeracaoSefin['ultimo'] + 1 }} da DPS na série {{ $numeracaoSefin['serie'] }}? As próximas notas emitidas na Central serão transmitidas diretamente à SEFIN. A numeração não pode ser reiniciada depois. Nenhuma nota é emitida agora."
+                                        data-confirm-titulo="Ativar emissão pela API" data-confirm-rotulo="Ativar emissão pela API"
+                                        class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button>
+                                    <button type="button" wire:click="informarNumeracaoManual" class="text-blue-700 font-medium">Informar outro número</button>
+                                </div>
+                            @elseif($numeracaoManual)
+                                <form x-data="{}" x-on:submit.prevent="const n=String($wire.ultimoNumeroApi).trim(); if(await window.confirmarAcao({ titulo: 'Ativar emissão pela API', mensagem: 'Ativar a emissão real pela API para esta empresa com o último número de DPS usado ' + n + ' na série {{ $emissaoApi['serie'] }}? As próximas notas da Central serão transmitidas diretamente à SEFIN. A numeração não pode ser reiniciada depois.', rotulo: 'Ativar emissão pela API' })) $wire.inicializarNumeracaoApi()" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    <label class="block text-sm">Último número de DPS usado na série {{ $emissaoApi['serie'] }} pela API<input type="text" wire:model="ultimoNumeroApi" inputmode="numeric" required class="w-full rounded-md border-gray-300"></label>
+                                    <p class="text-sm text-gray-600 md:self-end">Informe 0 somente se esta série nunca foi usada por outro sistema emissor. O Emissor Web usa outra série e não conta aqui.</p>
+                                    <div class="flex flex-wrap items-center gap-3 md:col-span-2">
+                                        <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button>
+                                        <button type="button" wire:click="consultarNumeracaoApi" wire:loading.attr="disabled" class="text-blue-700 font-medium">Consultar na SEFIN novamente</button>
+                                    </div>
+                                </form>
+                            @else
+                                <button type="button" wire:click="consultarNumeracaoApi" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button>
+                            @endif
+                            <p wire:loading wire:target="consultarNumeracaoApi" class="text-sm text-gray-700" role="status">Consultando a numeração na SEFIN. Pode levar alguns segundos.</p>
+                        </div>
                     @endif
                 </div>
             @endif

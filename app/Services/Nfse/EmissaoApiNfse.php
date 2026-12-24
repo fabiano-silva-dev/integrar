@@ -141,6 +141,76 @@ class EmissaoApiNfse
         });
     }
 
+    /**
+     * Procura na SEFIN o último número de DPS desta série usado pelo CNPJ, por qualquer sistema emissor.
+     * Dobra o número até não encontrar, estreita a busca e confere os números seguintes, porque uma DPS
+     * rejeitada não fica registrada e deixa lacuna. Retorna null quando a SEFIN não permite concluir.
+     */
+    public function descobrirUltimoNumero(int $empresaId): ?int
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
+        $empresa = $this->acessos->empresaIndividual($empresaId);
+        [$acesso, $cert] = $this->resolverAcesso($empresa);
+        $documento = $acesso->documento_prestador;
+        $serie = ltrim((string) Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->value('serie_dps'), '0');
+        $municipio = (string) $empresa->codigo_municipio_ibge;
+        if (! preg_match('/^[1-9]\d{0,4}$/D', $serie)) {
+            $this->falhar('Informe a série da DPS nas configurações da empresa.');
+        }
+        if (! preg_match('/^[1-9]\d{6}$/D', $municipio)) {
+            $this->falhar('Informe o município (código IBGE) no cadastro da empresa.');
+        }
+        if ($this->sequencias($empresa, $documento, $serie)->exists()) {
+            $this->falhar('A numeração desta série já foi inicializada. Não é permitido reiniciar.');
+        }
+
+        $consultas = 0;
+        $limite = microtime(true) + 60;
+        $existe = function (int $numero) use (&$consultas, $limite, $municipio, $documento, $serie, $cert): bool {
+            if (++$consultas > 80 || microtime(true) > $limite) {
+                throw new RuntimeException('Limite de consultas atingido.');
+            }
+            $res = $this->transporte->consultarDps(GeradorDps::id($municipio, $documento, $serie, (string) $numero), $cert, self::AMBIENTE);
+            if ($res['http'] === 404) {
+                return false;
+            }
+            $chave = RetornoSefinRestrita::json($res)['chaveAcesso'] ?? null;
+            if ($res['http'] === 200 && is_string($chave) && RetornoSefinRestrita::chaveValida($chave)) {
+                return true;
+            }
+            throw new RuntimeException('Resposta da SEFIN não permite concluir.');
+        };
+
+        try {
+            $usado = 0;
+            do {
+                $passo = 1;
+                while ($usado + $passo < self::MAXIMO && $existe($usado + $passo)) {
+                    $usado += $passo;
+                    $passo *= 2;
+                }
+                $livre = min($usado + $passo, self::MAXIMO);
+                while ($livre - $usado > 1) {
+                    $meio = intdiv($usado + $livre, 2);
+                    if ($existe($meio)) {
+                        $usado = $meio;
+                    } else {
+                        $livre = $meio;
+                    }
+                }
+                $adiante = null;
+                for ($n = $usado + 2; $n <= min($usado + 5, self::MAXIMO - 1) && $adiante === null; $n++) {
+                    $adiante = $existe($n) ? $n : null;
+                }
+                $usado = $adiante ?? $usado;
+            } while ($adiante !== null);
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $usado;
+    }
+
     /** Executada pelo worker do lote, já no contexto do usuário que solicitou a emissão. */
     public function emitir(int $empresaId, int $notaId, int $versao, int $loteId, string $token): Nota
     {

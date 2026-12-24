@@ -478,12 +478,51 @@ class NfseEmissaoApiTenantTest extends TestCase
         }
         $this->assertNull(app(EmissaoApiNfse::class)->numeracao($this->empresa));
 
+        $this->actingAs($operador);
+        try {
+            app(EmissaoApiNfse::class)->descobrirUltimoNumero($this->empresa->id);
+            $this->fail('Operador consultou a numeração para ativar.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            $this->assertSame(403, $e->getStatusCode());
+        }
+
+        // Sem permissão para consultar DPS na SEFIN: o administrador informa o número.
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->once())->method('consultarDps')->willReturn(['http' => 403, 'body' => '']);
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
         $this->actingAs($admin);
         \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->assertSee('Ativar emissão pela API')
-            ->set('ultimoNumeroApi', '0')->call('inicializarNumeracaoApi')->assertHasErrors('confirmouNumeracaoApi')
-            ->set('confirmouNumeracaoApi', true)->call('inicializarNumeracaoApi')->assertHasNoErrors()
+            ->call('consultarNumeracaoApi')->assertSet('numeracaoManual', true)->assertSee('Último número de DPS usado na série 1')
+            ->set('ultimoNumeroApi', '0')->call('inicializarNumeracaoApi')->assertHasNoErrors()
             ->assertSee('Configuração pronta para emitir pela API.')->assertSee('último número usado 0');
         $this->assertSame([], app(EmissaoApiNfse::class)->pendencias($this->empresa));
+    }
+
+    public function test_ativacao_descobre_na_sefin_o_ultimo_numero_mesmo_com_dps_rejeitadas(): void
+    {
+        // DPS 20, 38 e 39 foram rejeitadas e não ficaram registradas na SEFIN.
+        $usados = array_diff([...range(1, 37), 40], [20]);
+        $consultados = [];
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->never())->method('enviar');
+        $mock->method('consultarDps')->willReturnCallback(function (string $id, $c, int $ambiente) use ($usados, &$consultados) {
+            $this->assertSame(1, $ambiente);
+            $this->assertSame(GeradorDps::id('4308003', self::DOCUMENTO, '1', (string) (int) substr($id, -15)), $id);
+            $consultados[] = $numero = (int) substr($id, -15);
+
+            return in_array($numero, $usados, true) ? ['http' => 200, 'body' => json_encode(['idDps' => $id, 'chaveAcesso' => self::CHAVE])]
+                : ['http' => 404, 'body' => ''];
+        });
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+
+        $this->assertSame(40, app(EmissaoApiNfse::class)->descobrirUltimoNumero($this->empresa->id));
+        $this->assertLessThan(30, count($consultados));
+        $this->assertNull(app(EmissaoApiNfse::class)->numeracao($this->empresa), 'A consulta não ativa a emissão.');
+
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->call('consultarNumeracaoApi')
+            ->assertSee('A SEFIN registra a última DPS da série 1 com o número')->assertSee('A próxima nota usará o número 41.')
+            ->call('inicializarNumeracaoApi')->assertHasNoErrors()->assertSee('último número usado 40');
+        $this->assertSame(40, app(EmissaoApiNfse::class)->numeracao($this->empresa)->ultimo_numero);
     }
 
     public function test_retencao_nao_suportada_nao_transmite_e_outro_escritorio_nao_consulta(): void
