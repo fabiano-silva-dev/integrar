@@ -27,18 +27,27 @@ final class NfseXmlAssinatura
         $canonical = $methods[$get($base.'/s:CanonicalizationMethod/@Algorithm')] ?? null;
         $transforms = $xp->query($base.'/s:Reference/s:Transforms/s:Transform');
         $digestCanonical = $transforms->length === 2 ? ($methods[$transforms->item(1)->getAttribute('Algorithm')] ?? null) : null;
-        if (! $canonical || ! $digestCanonical || $xp->query($base.'/s:Reference')->length !== 1
+        // A Sefin Nacional assina com RSA-SHA256. Sistemas próprios de prefeituras (ambGer 1)
+        // ainda compartilham NFS-e assinadas com RSA-SHA1; o par SHA-1 vale só para elas.
+        $algoritmos = [
+            'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256' => ['http://www.w3.org/2001/04/xmlenc#sha256', 'sha256', OPENSSL_ALGO_SHA256],
+        ];
+        if (trim($get('/n:NFSe/n:infNFSe/n:ambGer')) === '1') {
+            $algoritmos['http://www.w3.org/2000/09/xmldsig#rsa-sha1'] = ['http://www.w3.org/2000/09/xmldsig#sha1', 'sha1', OPENSSL_ALGO_SHA1];
+        }
+        $algoritmo = $algoritmos[$get($base.'/s:SignatureMethod/@Algorithm')] ?? null;
+        if (! $canonical || ! $digestCanonical || ! $algoritmo || $xp->query($base.'/s:Reference')->length !== 1
             || $get($base.'/s:Reference/@URI') !== '#NFS'.$chave
             || $transforms->item(0)->getAttribute('Algorithm') !== 'http://www.w3.org/2000/09/xmldsig#enveloped-signature'
-            || $get($base.'/s:SignatureMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmldsig-more#rsa-sha256'
-            || $get($base.'/s:Reference/s:DigestMethod/@Algorithm') !== 'http://www.w3.org/2001/04/xmlenc#sha256') {
+            || $get($base.'/s:Reference/s:DigestMethod/@Algorithm') !== $algoritmo[0]) {
             throw new NfseConsultaXmlException('XML_ASSINATURA_NAO_SUPORTADA', 'Assinatura do XML autorizado ausente ou não suportada.');
         }
-        $digest = base64_encode(hash('sha256', $inf->item(0)->C14N(...$digestCanonical), true));
+        [, $hash, $openssl] = $algoritmo;
+        $digest = base64_encode(hash($hash, $inf->item(0)->C14N(...$digestCanonical), true));
         $cert = "-----BEGIN CERTIFICATE-----\n".chunk_split(preg_replace('/\s/', '', $get('/n:NFSe/s:Signature/s:KeyInfo/s:X509Data/s:X509Certificate')), 64, "\n")."-----END CERTIFICATE-----\n";
         $signature = base64_decode($get('/n:NFSe/s:Signature/s:SignatureValue'), true);
         if (! hash_equals($digest, $get($base.'/s:Reference/s:DigestValue')) || ! is_string($signature)
-            || @openssl_verify($xp->query($base)->item(0)->C14N(...$canonical), $signature, $cert, OPENSSL_ALGO_SHA256) !== 1) {
+            || @openssl_verify($xp->query($base)->item(0)->C14N(...$canonical), $signature, $cert, $openssl) !== 1) {
             throw new NfseConsultaXmlException('XML_INTEGRIDADE_INVALIDA', 'A assinatura ou a integridade do XML autorizado é inválida.');
         }
     }
