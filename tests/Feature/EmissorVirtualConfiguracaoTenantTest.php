@@ -263,4 +263,13 @@ class EmissorVirtualConfiguracaoTenantTest extends TestCase
         $this->assertSame('5555991112222', $fake->enviadas[0][0]);
         $this->assertStringContainsString('está autorizado', $fake->enviadas[0][1]);
     }
+
+    public function test_erros_de_validacao_aparecem_na_tela_sem_erro_de_servidor(): void
+    {
+        $this->telaConfiguracao()->set('form.servicos_permitidos', [(string) $this->servico->id])->call('salvar')
+            ->assertHasErrors('form.responsavel_id')->assertSee('Selecione o responsável interno.');
+        $this->telaConfiguracao()->call('abrirRemetente')->set('remetente.nome', '')->call('salvarRemetente')
+            ->assertHasErrors('remetente.numero')->assertSet('modalRemetente', true);
+        $this->assertNull(Configuracao::query()->where('empresa_id', $this->empresa->id)->first());
+    }
 }

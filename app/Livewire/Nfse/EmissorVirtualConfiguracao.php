@@ -240,7 +240,7 @@ class EmissorVirtualConfiguracao extends Component
         try {
             app(ConfiguracaoEmissorVirtual::class)->salvar($this->empresaId, $dados, $this->versao, $this->origemAdotada);
         } catch (\Illuminate\Validation\ValidationException $e) {
-            $this->setErrorBag(collect($e->errors())->mapWithKeys(fn ($m, $k) => ['form.'.$k => $m]));
+            $this->setErrorBag(collect($e->errors())->mapWithKeys(fn ($m, $k) => ['form.'.$k => $m])->all());
 
             return;
         }
@@ -280,7 +280,7 @@ class EmissorVirtualConfiguracao extends Component
             app(ConfiguracaoEmissorVirtual::class)->adicionarRemetente($this->empresaId, (string) $this->remetente['numero'],
                 (string) $this->remetente['nome'], (int) $this->remetente['responsavel_id']);
         } catch (\Illuminate\Validation\ValidationException $e) {
-            $this->setErrorBag(collect($e->errors())->mapWithKeys(fn ($m, $k) => ['remetente.'.$k => $m]));
+            $this->setErrorBag(collect($e->errors())->mapWithKeys(fn ($m, $k) => ['remetente.'.$k => $m])->all());
 
             return;
         }
