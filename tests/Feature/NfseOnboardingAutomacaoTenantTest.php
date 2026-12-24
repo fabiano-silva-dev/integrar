@@ -273,13 +273,25 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
 
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
             ->assertSee('Preparação da empresa')
-            ->assertDontSee($andamento['titulo'])
+            ->assertSee('Busca das notas dos últimos seis meses')
+            ->assertSee($andamento['titulo'])
+            ->assertSee('0 de 7 períodos completos')
             ->assertDontSee('Diagnóstico das automações')
             ->call('continuarProcessamento')->assertForbidden();
+
+        $this->janelas()->orderByDesc('periodo_fim')->limit(2)->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+        $this->janelas()->where('status', 'pendente')->orderByDesc('periodo_fim')->limit(1)->update(['status' => 'sucesso_parcial', 'finalizada_em' => now()]);
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('2 de 7 períodos completos')
+            ->assertSee('Incompleto')
+            ->assertSee('Solicite ao suporte a retomada da busca')
+            ->assertDontSee('Tentar recuperar XMLs pendentes');
         $this->administradorPlataforma();
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
             ->assertSee('Preparação da empresa')
-            ->assertSee($andamento['titulo']);
+            ->assertSee('Consulta histórica incompleta')
+            ->assertSee('Diagnóstico das automações')
+            ->assertDontSee('Busca das notas dos últimos seis meses');
     }
 
     public function test_notificacao_onboarding_so_apos_cobertura_e_leitura_idempotente(): void

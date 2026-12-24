@@ -274,11 +274,11 @@ export type NfsePaginationInfo = {
 
 /**
  * Lê paginação do Emissor Nacional:
- * - "Total de 16 registros"
+ * - "Total de 16 registros" (ou "Total de 1 registro")
  * - links `?pg=2` / `Página 2`
  */
 export function parseNfsePaginationInfo(html: string, paginaAtual = 1): NfsePaginationInfo {
-  const totalMatch = html.match(/Total\s+de\s+(\d+)\s+registros/i);
+  const totalMatch = html.match(/Total\s+de\s+(\d+)\s+registros?\b/i);
   const totalRegistros = totalMatch ? Number.parseInt(totalMatch[1] ?? '', 10) : null;
 
   let ultimaPagina = paginaAtual;

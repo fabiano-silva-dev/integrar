@@ -167,6 +167,12 @@ describe('parseNfseListHtml', () => {
     assert.equal(info.ultimaPagina, 2);
   });
 
+  it('lê o total no singular quando o período tem uma única nota', () => {
+    const info = parseNfsePaginationInfo('<span>Total de 1 registro</span><tr data-chave="x"></tr>', 1);
+    assert.equal(info.totalRegistros, 1);
+    assert.equal(info.ultimaPagina, 1);
+  });
+
   it('mescla páginas sem duplicar chave', () => {
     const merged = mergeNfseListItems(
       [{ chave: 'a' }, { chave: 'b' }],

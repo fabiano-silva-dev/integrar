@@ -235,9 +235,12 @@ class AcervoHistorico extends Component
 
         $cadastros = app(CadastrosAcervoNfse::class);
         $tecnico = auth()->user()?->isSuperAdmin();
-        $janelas = $grupos = $origens = collect();
+        $grupos = $origens = collect();
+        // A busca dos seis meses é acompanhada por todos que consultam o acervo.
+        $janelas = $this->periodos($empresa)->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim']);
+        $andamento = app(PreparacaoNfse::class)->podeEmitir()
+            ? app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa) : null;
         if ($tecnico) {
-            $janelas = $this->periodos($empresa)->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim']);
             $grupos = $cadastros->grupos($empresa)->paginate(10, ['*'], 'grupos');
             $origens = $cadastros->emitidas($empresa)->whereIn('id', $grupos->pluck('origem'))->get()->keyBy('id');
         }
@@ -252,7 +255,7 @@ class AcervoHistorico extends Component
         return view('livewire.nfse.acervo-historico', compact('janelas', 'grupos', 'origens', 'revisar', 'vinculos', 'contagens') + [
             'notas' => $notas,
             'resumo' => $acervo->resumo($empresa),
-            'andamento' => $tecnico ? app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa) : null,
+            'andamento' => $andamento,
             'situacaoAutomacao' => app(\App\Services\Nfse\OnboardingAutomacaoNfse::class)->situacao($empresa),
             'centrais' => $centrais,
             'detalhe' => $detalhe,

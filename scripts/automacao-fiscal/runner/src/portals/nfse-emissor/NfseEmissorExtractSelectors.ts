@@ -43,7 +43,7 @@ export const NfseEmissorExtractSelectors = {
   chaveLinks: (page: Page) =>
     page.locator('a[href*="chave"], a[href*="Chave"], [data-chave], [data-chave-acesso]'),
 
-  totalRegistros: (page: Page) => page.getByText(/Total\s+de\s+\d+\s+registros/i).first(),
+  totalRegistros: (page: Page) => page.getByText(/Total\s+de\s+\d+\s+registros?\b/i).first(),
 
   /** Links de página (`?pg=2`). */
   paginationLinks: (page: Page) => page.locator('.pagination a[href*="pg="]'),
