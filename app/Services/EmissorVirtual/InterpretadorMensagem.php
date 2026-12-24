@@ -21,6 +21,15 @@ class InterpretadorMensagem
     private const SAUDACAO = '/^(?:oi+|ola|opa|hey|alo|e ai|eai|bom dia|boa tarde|boa noite)(?:[\s,!.?]+(?:oi|ola|bom dia|boa tarde|boa noite|tudo (?:bem|bom|certo|joia|tranquilo|ok)|td (?:bem|bom)|como vai|como (?:vc|voce) (?:esta|ta)|pessoal|gente|equipe|amig[oa]|tudo bem com (?:vc|voce|voces)|e voce))*[\s,!.?]*$/';
 
     // Pedidos de nota costumam citar um destes termos; sem eles e sem dado fiscal, a mensagem não abre pedido.
+    /**
+     * Despedida (etapa 6a): a mensagem inteira é feita de agradecimentos, "seria isso", "tchau" e cumprimentos.
+     * "Bom dia", "boa tarde" e "boa noite" sozinhos continuam sendo cumprimento (SAUDACAO vem antes).
+     */
+    private const DESPEDIDA = '/^(?:(?:ok|certo|show|beleza|blz|perfeito|otimo|top|combinado|entendi|ta bom|ta|muito|mt|mto|obrigad[oa]s?|obg|obgd[oa]?|brigad[oa]|valeu|vlw|grat[oa]|(?:era|e|seria|sera|foi) (?:so )?isso|so isso|por (?:hoje|enquanto|ora)(?: e (?:so|isso))?|(?:e|era|seria) (?:so|tudo)|tchau|ate (?:mais|logo|breve|amanha|a proxima)|falou|flw|abracos?|abs|bom dia|boa tarde|boa noite|tenha (?:um bom dia|uma boa (?:tarde|noite))|pessoal|equipe|gente)[\s,!.]*)+$/';
+
+    /** Ao menos uma palavra que fecha a conversa: "ok" ou "certo" sozinhos não encerram. */
+    private const FECHO = '/\b(obrigad\w*|obg\w*|brigad\w*|valeu|vlw|grat[oa]|isso|so|tudo|tchau|ate|falou|flw|abracos?|abs|por hoje|por enquanto|por ora)\b/';
+
     private const TERMOS_EMISSAO = '/\b(emit\w*|emita|emite|nota|notinha|notas|nfs-?e|nfe|nf|fatur\w*|cobr\w*|recibo)\b/';
 
     public static function normalizar(string $texto): string
@@ -66,7 +75,7 @@ class InterpretadorMensagem
     }
 
     /**
-     * Mensagens que não são pedido de nota: agradecimento, ajuda, atendimento humano, situação do pedido e
+     * Mensagens que não são pedido de nota: despedida (agradecimento, "seria isso"), ajuda, atendimento humano, situação do pedido e
      * cancelamento sem dizer qual nota. Nenhuma delas cria ou altera solicitação.
      */
     private function intencaoDeConversa(string $n): ?string
@@ -92,7 +101,10 @@ class InterpretadorMensagem
         }
         if (preg_match('/^(?:(?:ok|certo|show|beleza|blz|perfeito|otimo|top|massa|combinado|entendi|ta|ta bom)[\s,!.]+)?(?:muito |mt |mto )?(obrigad[oa]s?|obg|obgd[oa]?|brigad[oa]|valeu|vlw|agradec\w*|grat[oa])\b/', $n)
             && ! preg_match('/\d|\bemit/', $n) && strlen($n) <= 80) {
-            return 'agradecimento';
+            return 'despedida';
+        }
+        if (preg_match(self::DESPEDIDA, $n) && preg_match(self::FECHO, $n)) {
+            return 'despedida';
         }
         if (! preg_match('/\d/', $n) && preg_match('/\b(saiu|ja saiu|cade|status|situacao|andamento|ja (?:foi )?emitid\w*|foi emitid\w*|ja emitiu|emitiu|deu certo)\b/', $n)
             && (preg_match('/\b(nota|pedido|nfs-?e|ela|isso)\b/', $n) || preg_match('/^(e ai[, ]+)?(ja )?(saiu|deu certo|foi emitid\w*|emitiu)\b/', $n))) {

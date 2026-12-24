@@ -2,10 +2,10 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.9 | 24/12/2026  
+**Versão documental:** 0.11 | 24/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** auditoria concluída; etapas 0 a 4 e as mensagens configuráveis publicadas (último commit `7cb3175`). Etapa 6 a redesenhar (seção 8.1); etapas 5 e 7 pendentes. Alterações de código dependem de autorização.
+**Situação:** etapas 0 a 4 e as mensagens configuráveis publicadas. Etapa 6 redesenhada e aprovada (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`); parte 6a implementada. Etapas 5 e 7 pendentes. Alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -186,7 +186,7 @@ Nomes desta tabela são os do desenho; a correspondência com os nomes usados em
 | Intenção | Exemplo | Cria/altera solicitação? | Resposta |
 |---|---|---|---|
 | `saudacao` | "bom dia, tudo bem?" | Não | Saudação do escritório; se houver pedido ativo, lembra onde parou |
-| `agradecimento` | "obrigado pela nota" | Não | Resposta curta de cortesia |
+| `agradecimento` | "obrigado pela nota", "seria isso" | Não | No código, `despedida` (etapa 6a): encerra o atendimento com o texto do escritório; com pedido aberto, lembra o que falta |
 | `ajuda` | "como funciona?" | Não | O que o atendimento faz, com exemplos |
 | `nova_emissao` | "faz uma nota de 350 para a Maria" | Cria | Coleta |
 | `complementar` | "500 reais" (com pedido ativo) | Altera | Próxima pergunta ou resumo |
@@ -266,10 +266,10 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 | **3. Consultas** (implementada) | Ontem, semana, mês, período (até 12 meses), total, última nota, última do cliente | `ConsultaNotasEmissorVirtual`, `InterpretadorMensagem` | A9, A14, A15 |
 | **4. Atendimento humano** (implementada) | Conforme D-23: pendência no painel, aviso ao responsável, pausa das respostas automáticas e retorno | painel, `EscritorioEmissorVirtual`, conversa | A11 |
 | **5. Simulador e diagnóstico** | Intenção, estado, pendências e uso de IA por mensagem, num painel recolhível para quem configura; evento `intencao_reconhecida` | `EmissorVirtualConfiguracao`, `EventosEmissorVirtual` | A18 |
-| **6. IA como classificador** | Usar `intencao` da IA (6.4) quando a regra devolver `indefinida`; valor por extenso determinístico | `ClienteIaEmissorVirtual`, `complementarComIa()` | A16, A17, medição de custo |
+| **6. IA decide o caminho num fluxo fixo** (redesenhada; 6a implementada) | Conforme `PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`: atendimento com início e fim (6a), histórico (6b), decisão pela IA com atalhos e travas (6c), imagem e PDF (6d), modo sombra (6e), teste (6f) | `AtendimentosEmissorVirtual`, `ClienteIaEmissorVirtual`, `conduzir()` | A16, A17, medição de custo |
 | **7. Homologação** | EV-12 do plano do MVP: WhatsApp real, simulação completa, piloto | — | Roteiro da seção 10 do plano do MVP |
 
-**Próxima etapa proposta:** a Etapa 5 (simulador e diagnóstico). A Etapa 6 será redesenhada antes (seção 8.1).
+**Próxima etapa proposta:** parte 6b (histórico do atendimento). A etapa 5 (simulador e diagnóstico) vem antes de ligar o modo sombra (6e).
 
 ### 8.1 Pedido de 24/12/2026 para a etapa 6 (a propor antes de implementar)
 
@@ -281,7 +281,7 @@ O usuário pediu que **toda mensagem passe pela IA**, com o histórico curto do 
 - Histórico enviado: só as mensagens do atendimento atual, curto; o custo por mensagem é baixo, mas o limite diário por escritório continua valendo.
 - Atendimento como unidade: começa na primeira mensagem depois de um período sem conversa ou de um encerramento; termina por inatividade, por encerramento explícito ("obrigado, era só isso") ou pela devolução do atendimento humano. A tabela `emissor_virtual_conversas` é a base.
 
-A proposta (estrutura do atendimento, prompt, lista de intenções, limite de uso e custo estimado) será apresentada para aprovação antes do código.
+A proposta (estrutura do atendimento, prompt, lista de intenções, limite de uso e custo estimado) está em `PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`, aguardando aprovação. Nenhum código da etapa 6 foi escrito.
 
 ## 9. Decisões pendentes
 
@@ -309,6 +309,8 @@ A proposta (estrutura do atendimento, prompt, lista de intenções, limite de us
 
 | Data | Versão | Evento |
 |---|---|---|
+| 24/12/2026 | 0.11 | Proposta da etapa 6 aprovada; parte 6a implementada: atendimentos com início e fim, despedida por atalho e texto de encerramento do escritório |
+| 24/12/2026 | 0.10 | Proposta da etapa 6 em documento próprio (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`), com as decisões D-29 a D-33; D-29 decidida: Claude Sonnet 5.5, Haiku 5.5 avaliado depois; crédito de US$ 40 registrado; atalhos sem IA para frases padrão (D-34) e despedidas como encerramento (D-31) |
 | 24/12/2026 | 0.9 | Conferência da documentação com o código em `7cb3175`: matriz de funcionalidades (seção 2) atualizada com as etapas 0 a 4, nomes das intenções no código (6.1), situação dos testes de cada cenário (7); levantamento técnico v1.5 (seção 15: conversas, escritório, intenções e eventos) e especificação geral (seção 15) atualizados |
 | 24/12/2026 | 0.8 | Mensagens configuráveis (pedido do usuário): na tela do escritório, além da apresentação, "Pedido para falar com uma pessoa" e "Mensagem não entendida", já preenchidas com texto pronto, e o telefone de contato (`{telefone}`; sem telefone, a frase que o cita não é enviada; vazio usa o telefone do cadastro do escritório). O prazo da pausa e a lista do que o atendimento faz continuam acrescentados pelo sistema. Registrado o pedido de redesenho da etapa 6 (seção 8.1) |
 | 24/12/2026 | 0.7 | Etapa 4 (D-23 aprovada): "quero falar com alguém" grava na conversa do número `humano_desde`, `humano_ate` (agora + 4 h), a empresa (do pedido em andamento ou a única do número) e a mensagem; registra `atendimento_humano_pedido` e envia e-mail em fila ao responsável da empresa (ou das empresas do número). Durante a pausa, nenhuma resposta automática e o pedido em andamento não muda; mensagens enviadas pelo próprio WhatsApp do escritório para o número (`fromMe`) prorrogam a pausa por mais 4 h. O painel mostra "Pediram atendimento" com solicitante (nome cadastrado e final do número), empresa, mensagem e prazo, e o botão "Devolver ao automático" (confirmação do sistema, evento `atendimento_humano_devolvido`). Sem devolução, o automático volta sozinho no fim do prazo. Simulação não avisa nem pausa. Não há horário de atendimento configurável; a resposta informa só o prazo da pausa. Testes: A11, prorrogação, devolução, retorno automático, simulação; suíte 857 aprovados |

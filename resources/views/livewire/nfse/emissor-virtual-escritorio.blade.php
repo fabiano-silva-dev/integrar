@@ -100,6 +100,19 @@
                         <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemNaoEntendi">{{ $previaNaoEntendi }}<span class="text-gray-500">{{ "\n\n".$instrucoes }}</span></p>
                     </div>
                 </div>
+                <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">
+                    <div>
+                        <label class="block text-sm font-medium" for="ev-msg-encerramento">Encerramento do atendimento</label>
+                        <p class="text-xs text-gray-500">Quando se despedem ("obrigado", "seria isso"). Com pedido de nota em aberto, o atendimento não encerra: o sistema lembra o que falta.</p>
+                        <textarea id="ev-msg-encerramento" wire:model.live.debounce.500ms="mensagemEncerramento" rows="3" maxlength="{{ $tamanhoMensagem }}" class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                        @error('mensagemEncerramento')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                        <button type="button" wire:click="restaurarEncerramento" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
+                    </div>
+                    <div>
+                        <p class="text-xs text-gray-500">Prévia:</p>
+                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemEncerramento">{{ $previaEncerramento }}</p>
+                    </div>
+                </div>
                 <div class="lg:col-span-2"><button type="submit" wire:loading.attr="disabled" class="ie-list-action ie-list-action-primary">Salvar mensagens</button></div>
         </section>
 

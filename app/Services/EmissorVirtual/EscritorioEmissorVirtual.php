@@ -38,11 +38,14 @@ class EscritorioEmissorVirtual
     /** Resposta a uma mensagem fora do assunto; o sistema acrescenta a lista do que o atendimento faz. */
     public const NAO_ENTENDI_PADRAO = 'Não entendi a mensagem. Se precisar de ajuda, ligue para {telefone} e fale com a equipe de {escritorio}.';
 
+    /** Resposta à despedida ("obrigado, seria isso"), que encerra o atendimento. */
+    public const ENCERRAMENTO_PADRAO = 'Por nada! Quando precisar, é só mandar uma mensagem.';
+
     public const TAMANHO_MENSAGEM = 600;
 
-    private const COLUNAS = ['saudacao' => 'mensagem_saudacao', 'humano' => 'mensagem_humano', 'nao_entendi' => 'mensagem_nao_entendi'];
+    private const COLUNAS = ['saudacao' => 'mensagem_saudacao', 'humano' => 'mensagem_humano', 'nao_entendi' => 'mensagem_nao_entendi', 'encerramento' => 'mensagem_encerramento'];
 
-    private const PADROES = ['saudacao' => self::APRESENTACAO_PADRAO, 'humano' => self::HUMANO_PADRAO, 'nao_entendi' => self::NAO_ENTENDI_PADRAO];
+    private const PADROES = ['saudacao' => self::APRESENTACAO_PADRAO, 'humano' => self::HUMANO_PADRAO, 'nao_entendi' => self::NAO_ENTENDI_PADRAO, 'encerramento' => self::ENCERRAMENTO_PADRAO];
 
     /** Apresentação com {escritorio} e {nome} (quem escreveu) preenchidos. */
     public static function apresentacao(int $operadoraId, string $nome = ''): string
@@ -50,7 +53,7 @@ class EscritorioEmissorVirtual
         return self::texto($operadoraId, 'saudacao', $nome);
     }
 
-    /** Texto do escritório (saudacao, humano ou nao_entendi) com as variáveis preenchidas; vazio usa o padrão. */
+    /** Texto do escritório (saudacao, humano, nao_entendi ou encerramento) com as variáveis preenchidas; vazio usa o padrão. */
     public static function texto(int $operadoraId, string $tipo, string $nome = ''): string
     {
         $modelo = trim((string) Escritorio::query()->where('empresa_operadora_id', $operadoraId)->value(self::COLUNAS[$tipo]));
@@ -108,16 +111,17 @@ class EscritorioEmissorVirtual
             'mensagem_saudacao' => (string) ($preferencia?->mensagem_saudacao ?: self::APRESENTACAO_PADRAO),
             'mensagem_humano' => (string) ($preferencia?->mensagem_humano ?: self::HUMANO_PADRAO),
             'mensagem_nao_entendi' => (string) ($preferencia?->mensagem_nao_entendi ?: self::NAO_ENTENDI_PADRAO),
+            'mensagem_encerramento' => (string) ($preferencia?->mensagem_encerramento ?: self::ENCERRAMENTO_PADRAO),
             'telefone_contato' => (string) ($preferencia?->telefone_contato ?: EmpresasOperadora::query()->whereKey($operadora)->value('telefone')),
         ];
     }
 
-    /** @param array{saudacao?: ?string, humano?: ?string, nao_entendi?: ?string} $textos */
+    /** @param array{saudacao?: ?string, humano?: ?string, nao_entendi?: ?string, encerramento?: ?string} $textos */
     public function salvarMensagens(array $textos, ?string $telefone = null): void
     {
         abort_unless($this->canais->podeAdministrar(), 403);
         $operadora = OperadoraContext::requireId();
-        $campos = ['saudacao' => 'mensagemSaudacao', 'humano' => 'mensagemHumano', 'nao_entendi' => 'mensagemNaoEntendi'];
+        $campos = ['saudacao' => 'mensagemSaudacao', 'humano' => 'mensagemHumano', 'nao_entendi' => 'mensagemNaoEntendi', 'encerramento' => 'mensagemEncerramento'];
         $valores = [];
         $erros = [];
         foreach (self::COLUNAS as $tipo => $coluna) {

@@ -12,7 +12,7 @@ class Mensagem extends Model
     protected $table = 'emissor_virtual_mensagens';
 
     protected $fillable = [
-        'empresa_operadora_id', 'canal_id', 'empresa_id', 'solicitacao_id', 'direcao', 'provedor_id', 'remetente_numero',
+        'empresa_operadora_id', 'canal_id', 'empresa_id', 'solicitacao_id', 'atendimento_id', 'direcao', 'provedor_id', 'remetente_numero',
         'tipo', 'status', 'texto', 'midia', 'erro', 'processada_em',
     ];
 

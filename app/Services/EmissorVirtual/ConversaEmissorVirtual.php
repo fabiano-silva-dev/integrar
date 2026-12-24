@@ -5,6 +5,7 @@ namespace App\Services\EmissorVirtual;
 use App\Models\Empresa;
 use App\Models\EmissorVirtual\Canal;
 use App\Models\EmissorVirtual\Configuracao;
+use App\Models\EmissorVirtual\Atendimento;
 use App\Models\EmissorVirtual\Conversa;
 use App\Models\EmissorVirtual\Mensagem;
 use App\Models\EmissorVirtual\Remetente;
@@ -35,6 +36,9 @@ class ConversaEmissorVirtual
     private ?Conversa $conversa = null;
 
     private ?string $intencaoAtual = null;
+
+    /** Atendimento em curso (etapa 6a); novo quando a mensagem chega sem atendimento aberto. */
+    private ?Atendimento $atendimento = null;
 
     /** O número já conversou nas últimas 2 horas: não se cumprimenta de novo. */
     private bool $conversaEmAndamento = false;
@@ -107,7 +111,7 @@ class ConversaEmissorVirtual
         }
         $mensagem->update([
             'status' => 'processada', 'processada_em' => now(),
-            'solicitacao_id' => $solicitacao?->id, 'empresa_id' => $solicitacao?->empresa_id,
+            'solicitacao_id' => $solicitacao?->id, 'empresa_id' => $solicitacao?->empresa_id, 'atendimento_id' => $this->atendimento?->id,
         ]);
     }
 
@@ -133,6 +137,8 @@ class ConversaEmissorVirtual
             ->whereIn('estado', Solicitacao::ATIVOS)->update(['estado' => 'cancelada']);
         Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
             ->where('remetente_numero', 'sim-'.$usuarioId)->where('simulacao', true)->delete();
+        Atendimento::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('remetente_numero', 'sim-'.$usuarioId)->where('simulacao', true)->delete();
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
@@ -141,18 +147,29 @@ class ConversaEmissorVirtual
         $this->conversa = Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
             ->where('remetente_numero', $ctx->numero)->where('simulacao', $ctx->simulacao)->first()
             ?? (new Conversa)->forceFill(['empresa_operadora_id' => $ctx->operadoraId, 'remetente_numero' => $ctx->numero, 'simulacao' => $ctx->simulacao]);
+        $atendimentos = app(AtendimentosEmissorVirtual::class);
         if (! $ctx->simulacao && $this->conversa->emAtendimentoHumano()) {
             // Uma pessoa do escritório está atendendo este número (D-23): nenhuma resposta automática.
+            // A mensagem fica no atendimento aberto, que não expira enquanto a equipe atende.
+            $this->atendimento = $atendimentos->aberto($ctx->operadoraId, $ctx->numero, false, false);
+            $this->atendimento?->forceFill(['mensagens' => $this->atendimento->mensagens + 1, 'ultima_mensagem_em' => now()])->save();
+
             return $this->ativa($ctx);
         }
+        $this->atendimento = $atendimentos->aberto($ctx->operadoraId, $ctx->numero, $ctx->simulacao)
+            ?? $atendimentos->abrir($ctx->operadoraId, $ctx->numero, $ctx->simulacao);
         $this->conversaEmAndamento = $this->conversa->exists && $this->conversa->vigente();
-        if (! $this->conversaEmAndamento) {
-            // "Aquela nota" só vale dentro da mesma conversa.
+        if (! $this->conversaEmAndamento || ! $this->atendimento->exists) {
+            // "Aquela nota" só vale dentro do mesmo atendimento.
             $this->conversa->ultima_nota_id = null;
         }
         $this->intencaoAtual = null;
         $this->lembrarPedido = null;
         $solicitacao = $this->conduzirMensagem($ctx, $vinculos);
+        $this->atendimento->forceFill([
+            'mensagens' => $this->atendimento->mensagens + 1, 'ultima_mensagem_em' => now(),
+            'empresa_id' => $solicitacao?->empresa_id ?? $this->atendimento->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null),
+        ])->save();
         $this->conversa->forceFill([
             'ultima_intencao' => $this->intencaoAtual,
             'ultima_solicitacao_id' => $solicitacao?->id ?? $this->conversa->ultima_solicitacao_id,
@@ -209,7 +226,7 @@ class ConversaEmissorVirtual
             return $this->trocarEmpresa($ctx, $vinculos, $solicitacao);
         }
 
-        if (in_array($intencao, ['agradecimento', 'ajuda', 'humano', 'situacao', 'cancelar_ambiguo', 'consulta_periodo'], true)) {
+        if (in_array($intencao, ['despedida', 'ajuda', 'humano', 'situacao', 'cancelar_ambiguo', 'consulta_periodo'], true)) {
             // Conversa, não pedido: responde e mantém o pedido em andamento como está.
             $this->responderConversa($ctx, $vinculos, $solicitacao, $intencao, $texto);
 
@@ -948,8 +965,12 @@ class ConversaEmissorVirtual
 
             return;
         }
+        if ($intencao === 'despedida') {
+            $this->despedir($ctx, $vinculos, $solicitacao);
+
+            return;
+        }
         $texto = match ($intencao) {
-            'agradecimento' => 'Por nada! Quando precisar, é só mandar mensagem.',
             'ajuda' => self::textoAjuda(),
             'situacao' => $this->situacao($ctx, $vinculos, $solicitacao),
             'consulta_periodo' => 'Não entendi o período. Exemplos: *notas de ontem*, *notas da semana*, *quanto faturei em novembro*, *notas de 01/12 a 15/12*. Consigo consultar até '.InterpretadorMensagem::MESES_CONSULTA.' meses.',
@@ -959,6 +980,22 @@ class ConversaEmissorVirtual
             $lembrete = '';
         }
         $this->responder($ctx, null, $texto.$lembrete);
+    }
+
+    /**
+     * "Obrigado, seria isso" (etapa 6a): encerra o atendimento com o texto do escritório. Com pedido de nota
+     * aberto, não encerra: lembra o que falta e como desistir. Nota já em emissão não impede: o resultado chega igual.
+     */
+    private function despedir(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao): void
+    {
+        if ($solicitacao) {
+            $this->responder($ctx, null, 'Ainda não encerrei o atendimento. '.$this->lembrete($solicitacao));
+
+            return;
+        }
+        $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'encerramento', $this->nomeSolicitante($ctx, $vinculos)));
+        app(AtendimentosEmissorVirtual::class)->encerrar($this->atendimento, 'despedida');
+        $this->conversa->ultima_nota_id = null;
     }
 
     /** "Quero falar com alguém" (D-23): avisa o escritório e pausa as respostas automáticas deste número. */

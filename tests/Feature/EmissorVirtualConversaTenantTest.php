@@ -17,6 +17,7 @@ use App\Services\EmissorVirtual\ConfiguracaoEmissorVirtual;
 use App\Services\EmissorVirtual\ConversaEmissorVirtual;
 use App\Livewire\Nfse\EmissorVirtual as PainelEmissorVirtual;
 use App\Mail\NotaEmitidaEmissorVirtual;
+use App\Services\EmissorVirtual\EscritorioEmissorVirtual;
 use App\Services\EmissorVirtual\LimpezaEmissorVirtual;
 use App\Services\Nfse\DanfseNotaNfse;
 use Illuminate\Support\Facades\Mail;
@@ -1003,7 +1004,8 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('valor', $s->dados['aguardando']);
 
         $this->enviar('obrigado');
-        $this->assertSame("Por nada! Quando precisar, é só mandar mensagem.\n\nSeu pedido de nota continua aberto: falta o valor. Para desistir, responda *CANCELAR*.", $this->ultimaResposta());
+        // A despedida com pedido aberto não encerra o atendimento (etapa 6a).
+        $this->assertSame('Ainda não encerrei o atendimento. Seu pedido de nota continua aberto: falta o valor. Para desistir, responda *CANCELAR*.', $this->ultimaResposta());
         $this->enviar('a nota saiu?');
         $this->assertStringContainsString('falta o valor', $this->ultimaResposta());
         $this->enviar('cancela a nota');
@@ -1028,7 +1030,9 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $i = app(\App\Services\EmissorVirtual\InterpretadorMensagem::class);
         $esperado = [
             'oi' => 'saudacao', 'Boa tarde pessoal!' => 'saudacao', 'olá, tudo bem com você?' => 'saudacao',
-            'ok, obrigada!' => 'agradecimento', 'muito obrigado pela ajuda' => 'agradecimento', 'obrigado, emite outra de 200' => null,
+            'ok, obrigada!' => 'despedida', 'muito obrigado pela ajuda' => 'despedida', 'obrigado, emite outra de 200' => null,
+            'obrigado, seria isso' => 'despedida', 'era só isso' => 'despedida', 'tchau, boa tarde' => 'despedida', 'por hoje é só' => 'despedida',
+            'boa tarde' => 'saudacao', 'boa noite!' => 'saudacao', 'ok' => 'confirmacao_informal', 'isso' => 'confirmacao_informal', 'era isso, 350 pra Maria' => null,
             'me ajuda' => 'ajuda', 'como eu emito uma nota?' => 'ajuda',
             'preciso falar com o contador' => 'humano', 'quero um atendente' => 'humano',
             'já foi emitida?' => 'situacao', 'cadê a nota?' => 'situacao', 'status do pedido' => 'situacao',
@@ -1219,5 +1223,87 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertStringEndsWith('(Simulação: ninguém foi avisado e as respostas automáticas não foram pausadas.)', $sim->simular($this->empresa, (int) $this->admin->id, 'quero falar com alguém')['respostas'][0]);
         $this->assertNotEmpty($sim->simular($this->empresa, (int) $this->admin->id, 'oi')['respostas']);
         Mail::assertQueuedCount(2);
+    }
+
+    private function atendimentos(): \Illuminate\Support\Collection
+    {
+        return \App\Models\EmissorVirtual\Atendimento::query()->where('simulacao', false)->orderBy('id')->get();
+    }
+
+    public function test_atendimento_comeca_na_primeira_mensagem_e_termina_na_despedida(): void
+    {
+        $this->enviar('bom dia');
+        $this->assertStringStartsWith('Olá!', $this->ultimaResposta());
+        $primeiro = $this->atendimentos()->sole();
+        $this->assertSame([null, 1, $this->empresa->id], [$primeiro->fim, $primeiro->mensagens, (int) $primeiro->empresa_id]);
+        $this->assertSame($primeiro->id, (int) Mensagem::query()->where('direcao', 'entrada')->latest('id')->value('atendimento_id'));
+
+        // Com pedido de nota aberto, a despedida não encerra: lembra o que falta.
+        $this->enviar('nota para Maria Oliveira');
+        $this->enviar('obrigado, seria isso');
+        $this->assertSame('Ainda não encerrei o atendimento. Seu pedido de nota continua aberto: falta o valor. Para desistir, responda *CANCELAR*.', $this->ultimaResposta());
+        $this->assertNull($primeiro->refresh()->fim);
+        $this->assertSame('coletando', $this->solicitacao()->estado);
+
+        $this->enviar('cancelar');
+        $this->enviar('obrigado, seria isso');
+        $this->assertSame(EscritorioEmissorVirtual::ENCERRAMENTO_PADRAO, $this->ultimaResposta());
+        $this->assertSame(['despedida', 5], [$primeiro->refresh()->motivo_fim, $primeiro->mensagens]);
+        $this->assertNotNull($primeiro->fim);
+
+        // Volta meia hora depois: outro atendimento, sem repetir a apresentação.
+        $this->travel(30)->minutes();
+        $this->enviar('nota para Maria Oliveira');
+        $this->assertStringStartsNotWith('Olá!', $this->ultimaResposta());
+        $segundo = $this->atendimentos()->last();
+        $this->assertNotSame($primeiro->id, $segundo->id);
+        $this->assertNull($segundo->fim);
+
+        // Texto de encerramento do escritório.
+        \App\Models\EmissorVirtual\Escritorio::query()->updateOrCreate(['empresa_operadora_id' => $this->operadora->id], ['mensagem_encerramento' => 'Até a próxima! Equipe {escritorio}.']);
+        $this->enviar('cancelar');
+        $this->enviar('valeu, era isso');
+        $this->assertStringStartsWith('Até a próxima! Equipe ', $this->ultimaResposta());
+        $this->assertSame('despedida', $segundo->refresh()->motivo_fim);
+    }
+
+    public function test_atendimento_termina_por_inatividade_e_na_devolucao_do_humano(): void
+    {
+        Mail::fake();
+        $this->enviar('nota para Maria Oliveira');
+        $primeiro = $this->atendimentos()->sole();
+        $ultima = $primeiro->ultima_mensagem_em;
+
+        // 2 horas sem mensagem: fecha na hora da última mensagem e o próximo contato recebe a apresentação.
+        $this->travel(3)->hours();
+        $this->enviar('oi');
+        $this->assertStringStartsWith('Olá!', $this->ultimaResposta());
+        $this->assertSame(['inatividade', $ultima->toDateTimeString()], [$primeiro->refresh()->motivo_fim, $primeiro->fim->toDateTimeString()]);
+        $segundo = $this->atendimentos()->last();
+        $this->assertNull($segundo->fim);
+
+        // Durante o atendimento humano, o atendimento não expira e conta as mensagens; a devolução o encerra.
+        $this->enviar('quero falar com alguém');
+        $this->travel(3)->hours();
+        $this->enviar('alguém aí?');
+        $this->assertNull($segundo->refresh()->fim);
+        $this->assertSame(3, $segundo->mensagens);
+        $conversa = \App\Models\EmissorVirtual\Conversa::query()->firstOrFail();
+        Livewire::test(PainelEmissorVirtual::class)->call('devolverAtendimento', $conversa->id);
+        $this->assertSame('humano_devolvido', $segundo->refresh()->motivo_fim);
+        $this->enviar('oi');
+        $this->assertCount(3, $this->atendimentos());
+
+        // Simulação: atendimento próprio, encerrado pela despedida e apagado ao recomeçar a simulação.
+        $sim = app(ConversaEmissorVirtual::class);
+        $this->assertSame([EscritorioEmissorVirtual::ENCERRAMENTO_PADRAO], $sim->simular($this->empresa, (int) $this->admin->id, 'obrigado')['respostas']);
+        $simulado = \App\Models\EmissorVirtual\Atendimento::query()->where('simulacao', true)->sole();
+        $this->assertSame('despedida', $simulado->motivo_fim);
+        $sim->encerrarSimulacoes($this->empresa, (int) $this->admin->id);
+        $this->assertSame(0, \App\Models\EmissorVirtual\Atendimento::query()->where('simulacao', true)->count());
+
+        // Retenção de 90 dias.
+        $this->travel(91)->days();
+        $this->assertSame(3, app(LimpezaEmissorVirtual::class)->executar()['atendimentos']);
     }
 }

@@ -31,6 +31,8 @@ class EmissorVirtualEscritorio extends Component
 
     public string $mensagemNaoEntendi = '';
 
+    public string $mensagemEncerramento = '';
+
     public string $telefoneContato = '';
 
 
@@ -53,6 +55,7 @@ class EmissorVirtualEscritorio extends Component
         $this->mensagemSaudacao = $preferencias['mensagem_saudacao'];
         $this->mensagemHumano = $preferencias['mensagem_humano'];
         $this->mensagemNaoEntendi = $preferencias['mensagem_nao_entendi'];
+        $this->mensagemEncerramento = $preferencias['mensagem_encerramento'];
         $this->telefoneContato = $preferencias['telefone_contato'];
     }
 
@@ -104,6 +107,7 @@ class EmissorVirtualEscritorio extends Component
         try {
             app(EscritorioEmissorVirtual::class)->salvarMensagens([
                 'saudacao' => $this->mensagemSaudacao, 'humano' => $this->mensagemHumano, 'nao_entendi' => $this->mensagemNaoEntendi,
+                'encerramento' => $this->mensagemEncerramento,
             ], $this->telefoneContato);
             session()->flash('ev_escritorio', 'Mensagens do atendimento salvas.');
         } catch (ValidationException $e) {
@@ -124,6 +128,11 @@ class EmissorVirtualEscritorio extends Component
     public function restaurarNaoEntendi(): void
     {
         $this->mensagemNaoEntendi = EscritorioEmissorVirtual::NAO_ENTENDI_PADRAO;
+    }
+
+    public function restaurarEncerramento(): void
+    {
+        $this->mensagemEncerramento = EscritorioEmissorVirtual::ENCERRAMENTO_PADRAO;
     }
 
     /** Prévia com os dados do escritório e um nome de exemplo, sem salvar. */
@@ -174,6 +183,7 @@ class EmissorVirtualEscritorio extends Component
             'previaSaudacao' => $this->previa(trim($this->mensagemSaudacao) !== '' ? $this->mensagemSaudacao : EscritorioEmissorVirtual::APRESENTACAO_PADRAO),
             'previaHumano' => $this->previa(trim($this->mensagemHumano) !== '' ? $this->mensagemHumano : EscritorioEmissorVirtual::HUMANO_PADRAO),
             'previaNaoEntendi' => $this->previa(trim($this->mensagemNaoEntendi) !== '' ? $this->mensagemNaoEntendi : EscritorioEmissorVirtual::NAO_ENTENDI_PADRAO),
+            'previaEncerramento' => $this->previa(trim($this->mensagemEncerramento) !== '' ? $this->mensagemEncerramento : EscritorioEmissorVirtual::ENCERRAMENTO_PADRAO),
             'horasPausa' => \App\Services\EmissorVirtual\AtendimentoHumanoEmissorVirtual::HORAS,
             'instrucoes' => \App\Services\EmissorVirtual\ConversaEmissorVirtual::textoAjuda(),
             'tamanhoMensagem' => EscritorioEmissorVirtual::TAMANHO_MENSAGEM,

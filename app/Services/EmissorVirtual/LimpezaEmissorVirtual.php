@@ -2,12 +2,13 @@
 
 namespace App\Services\EmissorVirtual;
 
+use App\Models\EmissorVirtual\Atendimento;
 use App\Models\EmissorVirtual\Conversa;
 use App\Models\EmissorVirtual\Mensagem;
 use App\Models\EmissorVirtual\Solicitacao;
 
 /**
- * Retenção (D-09): metadados de mídia por 7 dias, texto das conversas e contexto do número por 90 dias.
+ * Retenção (D-09): metadados de mídia por 7 dias, texto das conversas, contexto do número e atendimentos por 90 dias.
  * Resumo e eventos de solicitações com nota são mantidos para auditoria.
  * Rotina global do agendador: percorre todos os escritórios sem depender de sessão.
  */
@@ -27,6 +28,9 @@ class LimpezaEmissorVirtual
                 ->where('created_at', '<', $agora->copy()->subDay())->delete(),
             // Contexto de conversa (D-28): simulações em 1 dia, demais junto com o texto das mensagens.
             'conversas' => Conversa::withoutGlobalScopes()->where(fn ($q) => $q
+                ->where(fn ($s) => $s->where('simulacao', true)->where('updated_at', '<', $agora->copy()->subDay()))
+                ->orWhere('updated_at', '<', $texto))->delete(),
+            'atendimentos' => Atendimento::withoutGlobalScopes()->where(fn ($q) => $q
                 ->where(fn ($s) => $s->where('simulacao', true)->where('updated_at', '<', $agora->copy()->subDay()))
                 ->orWhere('updated_at', '<', $texto))->delete(),
             'midias' => Mensagem::withoutGlobalScopes()->whereNotNull('midia')->where('created_at', '<', $midia)

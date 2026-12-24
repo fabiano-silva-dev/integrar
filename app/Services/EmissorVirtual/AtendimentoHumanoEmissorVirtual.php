@@ -82,6 +82,8 @@ class AtendimentoHumanoEmissorVirtual
         $conversa = $this->pendentes()->firstWhere('id', $conversaId);
         abort_unless($conversa !== null, 404);
         $conversa->forceFill(['humano_ate' => null])->save();
+        // Volta ao automático: a próxima mensagem do número começa outro atendimento.
+        app(AtendimentosEmissorVirtual::class)->encerrarDoNumero((int) $conversa->empresa_operadora_id, (string) $conversa->remetente_numero, 'humano_devolvido');
         $this->eventos->registrar((int) $conversa->empresa_operadora_id, $conversa->humano_empresa_id, 'atendimento_humano_devolvido', [], null, (int) auth()->id());
     }
 }

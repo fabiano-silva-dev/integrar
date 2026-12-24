@@ -196,4 +196,23 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
         $sim->set('mensagemSimulada', 'quero falar com alguém')->call('simular');
         $this->assertStringStartsWith('Pronto, avisei a equipe de Dal Ongaro Contabilidade.', collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
     }
+
+    public function test_mensagem_de_encerramento_editavel(): void
+    {
+        $this->salvarConfig($this->clinica);
+        $tela = Livewire::test(EmissorVirtualEscritorio::class)
+            ->assertSet('mensagemEncerramento', EscritorioEmissorVirtual::ENCERRAMENTO_PADRAO)
+            ->assertSee('Encerramento do atendimento')
+            ->set('mensagemEncerramento', str_repeat('a', EscritorioEmissorVirtual::TAMANHO_MENSAGEM + 1))->call('salvarMensagens')->assertHasErrors('mensagemEncerramento')
+            ->set('mensagemEncerramento', 'Valeu, {nome}! A {escritorio} agradece.')->assertSee('Valeu, Ana! A Dal Ongaro Contabilidade agradece.')
+            ->call('salvarMensagens')->assertHasNoErrors();
+        $this->assertSame('Valeu! A Dal Ongaro Contabilidade agradece.', EscritorioEmissorVirtual::texto($this->operadora->id, 'encerramento'));
+
+        session(['empresa_selecionada_id' => $this->clinica->id]);
+        $sim = Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', 'obrigado, seria isso')->call('simular');
+        $this->assertStringStartsWith('Valeu, ', collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
+
+        $tela->call('restaurarEncerramento')->assertSet('mensagemEncerramento', EscritorioEmissorVirtual::ENCERRAMENTO_PADRAO)->call('salvarMensagens');
+        $this->assertNull(\App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->value('mensagem_encerramento'));
+    }
 }
