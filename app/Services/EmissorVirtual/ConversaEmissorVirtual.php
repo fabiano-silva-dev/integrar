@@ -40,6 +40,12 @@ class ConversaEmissorVirtual
     /** Atendimento em curso (etapa 6a); novo quando a mensagem chega sem atendimento aberto. */
     private ?Atendimento $atendimento = null;
 
+    /** Mensagem como entra no histórico do atendimento (etapa 6b); null quando não houve resposta automática. */
+    private ?string $recebido = null;
+
+    /** Rótulo da resposta no histórico, quando o estado do pedido não basta para descrevê-la. */
+    private ?string $rotulo = null;
+
     /** O número já conversou nas últimas 2 horas: não se cumprimenta de novo. */
     private bool $conversaEmAndamento = false;
 
@@ -165,7 +171,12 @@ class ConversaEmissorVirtual
         }
         $this->intencaoAtual = null;
         $this->lembrarPedido = null;
+        $this->recebido = null;
+        $this->rotulo = null;
         $solicitacao = $this->conduzirMensagem($ctx, $vinculos);
+        if ($this->recebido !== null && $this->atendimento->fim === null) {
+            HistoricoAtendimento::registrar($this->atendimento, $this->recebido, $this->rotuloResposta($solicitacao));
+        }
         $this->atendimento->forceFill([
             'mensagens' => $this->atendimento->mensagens + 1, 'ultima_mensagem_em' => now(),
             'empresa_id' => $solicitacao?->empresa_id ?? $this->atendimento->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null),
@@ -191,14 +202,24 @@ class ConversaEmissorVirtual
         }
         $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
         $conteudo = $this->conteudo($ctx, $solicitacao, $empresaId ? (int) $empresaId : null);
+        $tipo = $ctx->simulacao ? 'texto' : (string) $ctx->mensagem?->tipo;
         if ($conteudo === null) {
+            $this->recebido = match ($tipo) { 'audio' => '[áudio não lido]', 'imagem' => '[imagem não lida]', 'pdf' => '[PDF não lido]', default => '[mensagem não lida]' };
+            $this->rotulo = '[pediu os dados por texto]';
+
             return $solicitacao;
         }
         [$texto, $extras] = $conteudo;
+        $this->recebido = match ($tipo) {
+            'audio' => '[áudio] '.$texto,
+            'imagem', 'pdf' => trim('[documento enviado] '.$texto),
+            default => $texto,
+        };
         $intencao = $extras === [] ? $this->interpretador->intencao($texto) : null;
         $this->intencaoAtual = $intencao ?? 'emissao';
         if ($extras === [] && ! in_array($intencao, ['cancelar_nota', 'consulta_notas', 'pdf'], true)
             && ! $ctx->simulacao && ($pedido = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero))) {
+            $this->rotulo = '[tratou o motivo do cancelamento de nota]';
             $this->motivoCancelamento($ctx, $pedido, $texto, $intencao);
 
             return $solicitacao;
@@ -213,6 +234,7 @@ class ConversaEmissorVirtual
         }
         if ($intencao === 'continuar') {
             if (! $solicitacao) {
+                $this->rotulo = '[avisou que não há pedido em andamento]';
                 $this->responder($ctx, null, 'Não há pedido de nota em andamento. Para emitir, envie o CPF/CNPJ ou o nome do cliente e o valor.');
 
                 return null;
@@ -247,12 +269,14 @@ class ConversaEmissorVirtual
                 return null;
             }
             if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
+                $this->rotulo = '[cumprimentou e mostrou o que o atendimento faz]';
                 $this->responder($ctx, null, EscritorioEmissorVirtual::saudacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos)));
 
                 return null;
             }
             if ($extras === [] && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
                 // Sem intenção de emitir nem dado fiscal: não abre pedido.
+                $this->rotulo = '[não entendeu a mensagem]';
                 $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".self::textoAjuda());
 
                 return null;
@@ -296,6 +320,7 @@ class ConversaEmissorVirtual
         } elseif ($extras === [] && $intencao === 'confirmar' && $solicitacao->estado === 'aguardando_confirmacao') {
             return $this->confirmar($ctx, $solicitacao);
         } elseif ($extras === [] && $intencao === 'confirmacao_informal' && $solicitacao->estado === 'aguardando_confirmacao') {
+            $this->rotulo = '[pediu SIM para emitir]';
             $this->responder($ctx, $solicitacao, 'Para emitir a nota, responda *SIM*. Para corrigir, envie o dado certo; para desistir, *CANCELAR*.');
 
             return $solicitacao;
@@ -989,6 +1014,7 @@ class ConversaEmissorVirtual
     private function despedir(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao): void
     {
         if ($solicitacao) {
+            $this->rotulo = '[lembrou o pedido aberto e como desistir]';
             $this->responder($ctx, null, 'Ainda não encerrei o atendimento. '.$this->lembrete($solicitacao));
 
             return;
@@ -1101,7 +1127,14 @@ class ConversaEmissorVirtual
                 .(isset($solicitacao->resumo['valor']) ? ', R$ '.self::moeda($solicitacao->resumo['valor']) : '')
                 .' continua aguardando: responda *SIM* para emitir ou *CANCELAR* para desistir.';
         }
-        $falta = match ($solicitacao->dados['aguardando'] ?? null) {
+        $falta = self::falta($solicitacao->dados['aguardando'] ?? null);
+
+        return 'Seu pedido de nota continua aberto'.($falta ? ': falta '.$falta : '').'. Para desistir, responda *CANCELAR*.';
+    }
+
+    private static function falta(?string $aguardando): ?string
+    {
+        return match ($aguardando) {
             'documento', 'nome' => 'o CPF/CNPJ ou o nome do cliente',
             'valor' => 'o valor',
             'tomador' => 'escolher o cliente na lista',
@@ -1112,8 +1145,50 @@ class ConversaEmissorVirtual
             'numero_endereco' => 'o número do endereço do cliente',
             default => null,
         };
+    }
 
-        return 'Seu pedido de nota continua aberto'.($falta ? ': falta '.$falta : '').'. Para desistir, responda *CANCELAR*.';
+    /**
+     * Rótulo da resposta no histórico (etapa 6b): a IA vê em que etapa o atendimento parou, sem o texto
+     * inteiro da resposta (que repetiria listas de clientes e gastaria mais).
+     */
+    private function rotuloResposta(?Solicitacao $solicitacao): string
+    {
+        if ($this->rotulo !== null) {
+            return $this->rotulo;
+        }
+        // Consultas e conversa não mexem no pedido: o rótulo vem do que foi pedido.
+        $porIntencao = match ($this->intencaoAtual) {
+            'ajuda' => '[mostrou o que o atendimento faz]',
+            'humano' => '[avisou a equipe do escritório]',
+            'situacao' => '[informou a situação do pedido]',
+            'cancelar_ambiguo' => '[perguntou se desiste do pedido ou qual nota cancelar]',
+            'consulta_periodo' => '[não entendeu o período da consulta]',
+            'consulta_notas' => '[mostrou a consulta de notas]',
+            'pdf' => '[respondeu o pedido de PDF]',
+            'reenviar' => '[reenviou a última nota]',
+            'cancelar_nota' => '[registrou o pedido de cancelamento de nota]',
+            'trocar_empresa' => $solicitacao ? null : '[avisou que não há pedido em andamento]',
+            default => null,
+        };
+        if ($porIntencao !== null) {
+            return $porIntencao;
+        }
+        if (! $solicitacao) {
+            return '[respondeu]';
+        }
+        $atual = $solicitacao->fresh() ?? $solicitacao;
+        $falta = self::falta($atual->dados['aguardando'] ?? null);
+
+        return match ($atual->estado) {
+            'selecionando_empresa' => '[pediu: escolher a empresa]',
+            'coletando' => '[pediu: '.($falta ?? 'o que falta').']',
+            'aguardando_confirmacao' => '[mostrou o resumo e pediu SIM]',
+            'confirmada', 'emitindo', 'rascunho_criado' => '[pedido confirmado; nota em emissão]',
+            'emitida' => '[nota emitida]',
+            'cancelada' => '[pedido cancelado]',
+            'pendente' => '[pedido encaminhado ao escritório]',
+            default => '[pedido encerrado]',
+        };
     }
 
     /** Situação do pedido em andamento ou do último pedido do número (7 dias). */

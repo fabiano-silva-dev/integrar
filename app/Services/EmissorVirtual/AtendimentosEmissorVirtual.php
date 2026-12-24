@@ -39,7 +39,8 @@ class AtendimentosEmissorVirtual
         if ($atendimento->fim !== null) {
             return;
         }
-        $atendimento->forceFill(['fim' => $quando ?? now(), 'motivo_fim' => $motivo])->save();
+        // O histórico só serve ao atendimento aberto: termina junto com ele.
+        $atendimento->forceFill(['fim' => $quando ?? now(), 'motivo_fim' => $motivo, 'historico' => null])->save();
     }
 
     /** A equipe devolveu o número ao automático: a próxima mensagem começa outro atendimento. */

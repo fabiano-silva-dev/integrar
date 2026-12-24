@@ -17,7 +17,7 @@ class Atendimento extends Model
 
     protected $table = 'emissor_virtual_atendimentos';
 
-    protected $fillable = ['remetente_numero', 'simulacao', 'empresa_id', 'inicio', 'ultima_mensagem_em', 'fim', 'motivo_fim', 'mensagens', 'chamadas_ia'];
+    protected $fillable = ['remetente_numero', 'simulacao', 'empresa_id', 'inicio', 'ultima_mensagem_em', 'fim', 'motivo_fim', 'mensagens', 'chamadas_ia', 'historico'];
 
-    protected $casts = ['simulacao' => 'boolean', 'inicio' => 'datetime', 'ultima_mensagem_em' => 'datetime', 'fim' => 'datetime'];
+    protected $casts = ['simulacao' => 'boolean', 'inicio' => 'datetime', 'ultima_mensagem_em' => 'datetime', 'fim' => 'datetime', 'historico' => 'array'];
 }

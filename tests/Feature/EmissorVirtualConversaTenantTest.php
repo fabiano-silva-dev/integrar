@@ -1306,4 +1306,59 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->travel(91)->days();
         $this->assertSame(3, app(LimpezaEmissorVirtual::class)->executar()['atendimentos']);
     }
+
+    public function test_historico_do_atendimento_para_a_ia(): void
+    {
+        $historico = fn () => \App\Services\EmissorVirtual\HistoricoAtendimento::paraIa($this->atendimentos()->last());
+        $this->enviar('oi');
+        $this->enviar('nota para Maria Oliveira');
+        $this->enviar('notas de hoje');
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('ok');
+        // Resposta como rótulo da etapa; CPF mascarado (já foi lido por regra na mensagem em que chegou).
+        $this->assertSame(implode("\n", [
+            'Solicitante: oi', 'Atendimento: [cumprimentou e mostrou o que o atendimento faz]',
+            'Solicitante: nota para Maria Oliveira', 'Atendimento: [pediu: o valor]',
+            'Solicitante: notas de hoje', 'Atendimento: [mostrou a consulta de notas]',
+            'Solicitante: CPF [CPF informado], 350', 'Atendimento: [mostrou o resumo e pediu SIM]',
+            'Solicitante: ok', 'Atendimento: [pediu SIM para emitir]',
+        ]), $historico());
+        $this->assertStringNotContainsString('529', (string) json_encode($this->atendimentos()->last()->historico));
+
+        // Só as 8 últimas trocas.
+        foreach (range(1, 5) as $n) {
+            $this->enviar('como funciona?');
+        }
+        $trocas = $this->atendimentos()->last()->historico;
+        $this->assertCount(\App\Services\EmissorVirtual\HistoricoAtendimento::LIMITE, $trocas);
+        $this->assertSame(['notas de hoje', '[mostrou o que o atendimento faz]'], [$trocas[0]['solicitante'], $trocas[7]['atendimento']]);
+
+        // O histórico termina com o atendimento; o seguinte começa vazio.
+        $this->enviar('cancelar');
+        $this->enviar('obrigado, seria isso');
+        $this->assertNull($this->atendimentos()->last()->historico);
+        $this->enviar('notas de hoje');
+        $this->assertSame("Solicitante: notas de hoje\nAtendimento: [mostrou a consulta de notas]", $historico());
+
+        // Durante o atendimento humano nada é respondido nem entra no histórico.
+        $this->enviar('quero falar com alguém');
+        $this->enviar('alguém aí?');
+        $this->assertCount(2, $this->atendimentos()->last()->historico);
+
+        // Simulação: histórico próprio.
+        $sim = app(ConversaEmissorVirtual::class);
+        $sim->simular($this->empresa, (int) $this->admin->id, 'qual a previsão do tempo?');
+        $simulado = \App\Models\EmissorVirtual\Atendimento::query()->where('simulacao', true)->sole();
+        $this->assertEquals([['solicitante' => 'qual a previsão do tempo?', 'atendimento' => '[não entendeu a mensagem]']], $simulado->historico);
+    }
+
+    public function test_texto_do_historico_mascara_documentos_e_limita_o_tamanho(): void
+    {
+        $h = \App\Services\EmissorVirtual\HistoricoAtendimento::class;
+        $this->assertSame('cliente [CNPJ informado] e [CPF informado], tel 5599999', $h::textoSolicitante("cliente 12.345.678/0001-95\n e 52998224725, tel 5599999"));
+        $longo = $h::textoSolicitante(str_repeat('a ', 400));
+        $this->assertSame($h::TAMANHO, mb_strlen($longo));
+        $this->assertStringEndsWith('…', $longo);
+        $this->assertSame('', $h::paraIa(null));
+    }
 }

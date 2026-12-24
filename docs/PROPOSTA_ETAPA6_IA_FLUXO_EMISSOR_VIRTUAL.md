@@ -1,7 +1,7 @@
 # Emissor Virtual: proposta da etapa 6 (IA decide o caminho num fluxo fixo)
 
-**Versão:** 0.6 | 24/12/2026
-**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Parte 6a implementada; 6b a 6f pendentes.
+**Versão:** 0.7 | 24/12/2026
+**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a e 6b implementadas; 6c a 6f pendentes.
 **Base:** `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`, seção 8.1 (pedido do usuário), e código no commit `3b0455b`.
 
 ## 1. Resumo
@@ -236,7 +236,7 @@ Texto em português, enviado como instrução de sistema. A parte fixa vem antes
 | Parte | Escopo | Testes automatizados |
 |---|---|---|
 | 6a (implementada) | Atendimento com início e fim; despedidas como atalho de encerramento; texto de encerramento na tela do escritório | Início; "boa tarde" como cumprimento; "obrigado, seria isso" com e sem pedido aberto; volta antes e depois de 2 h; inatividade; devolução do humano |
-| 6b | Montagem do histórico (rótulos, máscara de CPF/CNPJ, limite de 8) | Conteúdo exato enviado à IA |
+| 6b (implementada) | Montagem do histórico (rótulos, máscara de CPF/CNPJ, limite de 8) | Conteúdo exato enviado à IA |
 | 6c | Atalhos sem IA (3.4); chamada de decisão com esquema, travas (3.2), regra de divergência (3.3), limites e queda para as regras | Cada atalho sem chamada à IA; mensagem mista com chamada; IA simulada: caminho inválido, `parece_confirmacao`, CPF que não está no texto, limite, demora |
 | 6d | Imagem e PDF na chamada de decisão | Print de pedido, documento de cadastro, arquivo ilegível |
 | 6e | Modo sombra, evento `caminho_divergente` e opção na liberação | Sombra não muda a resposta; divergência registrada |
@@ -252,6 +252,13 @@ A **etapa 5** (simulador com diagnóstico) deve vir antes ou junto da 6e: é nel
 - Com pedido de nota aberto, a despedida responde "Ainda não encerrei o atendimento." e o lembrete do que falta.
 - Texto de encerramento na tela do escritório (padrão "Por nada! Quando precisar, é só mandar uma mensagem."), com prévia e "Voltar ao texto padrão".
 - "Aquela nota" deixa de valer no atendimento seguinte. A apresentação continua saindo só depois de 2 h sem conversa.
+
+### 10.2 Parte 6b: o que foi feito
+
+- O histórico fica no próprio atendimento (`emissor_virtual_atendimentos.historico`), e não nas mensagens: assim a simulação, que não grava mensagens, tem histórico igual ao do WhatsApp. É apagado quando o atendimento termina.
+- Cada troca guarda o que o solicitante escreveu (CPF e CNPJ trocados por "[CPF informado]" e "[CNPJ informado]", espaços simples, até 300 caracteres; áudio como "[áudio] " + transcrição; imagem e PDF como "[documento enviado]" + legenda) e o rótulo da resposta, como "[pediu: o valor]", "[mostrou o resumo e pediu SIM]", "[mostrou a consulta de notas]" ou "[não entendeu a mensagem]".
+- Ficam só as 8 últimas trocas. Mensagens recebidas durante o atendimento humano não entram, porque não têm resposta automática.
+- `HistoricoAtendimento::paraIa()` monta o texto que a parte 6c enviará, alternando "Solicitante:" e "Atendimento:".
 
 ## 11. Decisões (aprovadas em 24/12/2026)
 
