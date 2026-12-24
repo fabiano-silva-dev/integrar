@@ -77,6 +77,7 @@ class NfseExigenciaEnderecoTomadorTenantTest extends TestCase
 
         // Sem base segura não presume a dispensa (E-2); uma causa obrigatória prevalece.
         $this->assertSame(['indeterminado', ['sem_perfil']], array_values($avaliar([])));
+        $this->assertSame(['indeterminado', ['sem_perfil']], array_values($avaliar(['iss_retido' => '', 'ibscbs' => ''])), 'Campo vazio do formulário não é retenção.');
         $this->assertSame(['sem_codigo_tributacao'], $avaliar($semIbs, '')['motivos']);
         $this->assertSame(['cindop_desconhecido'], $avaliar(['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '999999'])['motivos']);
         $this->assertSame(['cindop_desconhecido'], $avaliar(['iss_retido' => '0', 'ibscbs' => '1'])['motivos']);
@@ -197,5 +198,35 @@ class NfseExigenciaEnderecoTomadorTenantTest extends TestCase
         $this->assertSame([false, 'Endereço não exigido para este serviço; a nota sai sem ele'], [$grade[2]['endereco_exigido'], $grade[2]['aviso_endereco']]);
         $this->assertSame([true, 'Endereço exigido: ISS retido pelo tomador'], [$grade[3]['endereco_exigido'], $grade[3]['aviso_endereco']]);
         $tela->assertSee('Endereço não exigido para este serviço; a nota sai sem ele')->assertSee('Endereço exigido: ISS retido pelo tomador');
+    }
+
+    public function test_nota_da_central_avisa_se_o_endereco_impede_a_emissao(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $preparo = app(PreparacaoNfse::class);
+        $semEndereco = $preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Cliente sem endereço', 'ativo' => true]);
+        $comEndereco = $preparo->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'Cliente com endereço', 'ativo' => true,
+            'cep' => '97010000', 'logradouro' => 'Rua A', 'numero' => '1', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS']);
+        $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'A1', 'nome' => 'Assessoria', 'descricao' => 'Assessoria', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        $nota = fn (int $tomadorId, string $retido) => $preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), [
+            'tomador_id' => $tomadorId, 'servico_id' => $servico->id, 'competencia' => '2026-12-20', 'descricao' => 'Assessoria', 'valor' => '10.00',
+            'tributacao' => ['municipio_prestacao' => '4308003', 'ibscbs' => '0', 'iss_retido' => $retido, 'regime_especial' => '0',
+                'percentual_federal' => '1.00', 'percentual_estadual' => '0.00', 'percentual_municipal' => '2.00']]);
+        $resumo = fn (int $id) => \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'notas')->call('abrirNota', $id);
+
+        // Resumo: vale o snapshot da nota, o mesmo que o lote confere.
+        $resumo($nota($semEndereco->id, '2')->id)->assertSee('Endereço exigido: ISS retido pelo tomador. Complete o endereço do tomador antes de emitir.');
+        $resumo($nota($semEndereco->id, '0')->id)->assertSee('Endereço não exigido para este serviço; a nota sai sem ele.')->assertDontSee('Endereço exigido');
+        $resumo($nota($comEndereco->id, '2')->id)->assertDontSee('Endereço exigido')->assertDontSee('Endereço não exigido');
+
+        // Formulário: reavalia com o serviço e a tributação em edição.
+        $this->perfil($this->empresa, null, ['regime' => 'normal', 'regime_especial' => 'nao']);
+        $this->perfil($this->empresa, $servico->id, ['regime' => 'normal', 'regime_especial' => 'nao', 'iss' => 'tributado', 'iss_retido' => 'nao',
+            'ibscbs' => 'dispensado', 'municipio_prestacao' => '4308003']);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'notas')->call('novaNota')
+            ->call('escolherTomadorNota', (string) $semEndereco->id)->assertSee('Escolha o serviço para saber se ele impede a emissão.')
+            ->call('escolherServicoNota', (string) $servico->id)->assertSee('Endereço não exigido para este serviço; a nota sai sem ele.')
+            ->set('nota.tributacao.iss_retido', '2')->assertSee('Endereço exigido: ISS retido pelo tomador.')
+            ->call('escolherTomadorNota', (string) $comEndereco->id)->assertDontSee('Endereço exigido')->assertDontSee('Endereço não exigido');
     }
 }

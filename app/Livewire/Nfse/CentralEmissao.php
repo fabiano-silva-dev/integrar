@@ -7,6 +7,7 @@ use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
+use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
 use App\Rules\CnpjOuCpfValido;
 use App\Services\Nfse\CatalogoMunicipalNfse;
 use App\Services\Nfse\CatalogoServicosNfse;
@@ -1413,6 +1414,7 @@ class CentralEmissao extends Component
         $catalogoErro = false;
         $notaSalva = $empresa && $this->notaId ? Nota::daEmpresa($empresa)->findOrFail($this->notaId) : null;
         $classificacoesNota = $indicadoresNota = collect();
+        $avisoEnderecoNota = $empresa && $this->aba === 'notas' && $this->formularioAberto ? $this->avisoEnderecoNota($empresa, $notaSalva) : null;
         if ($empresa) {
             $configuracao = Configuracao::daEmpresa($empresa)->first();
             if ($this->aba === 'notas') {
@@ -1442,9 +1444,9 @@ class CentralEmissao extends Component
                 })->orderBy('nome')->paginate(20);
                 if ($this->aba === 'tomadores' && $registros->getCollection()->contains(fn ($t) => $t->enderecoIncompleto())) {
                     // O endereço só impede a emissão nos serviços que o exigem (ExigenciaEnderecoTomadorNfse).
-                    $exigem = app(\App\Services\Nfse\ExigenciaEnderecoTomadorNfse::class)->servicosQueExigem($empresa, now()->toDateString());
-                    $avisoEnderecoIncompleto = ['texto' => \App\Services\Nfse\ExigenciaEnderecoTomadorNfse::avisoCadastro($exigem), 'impede' => $exigem !== [],
-                        'detalhe' => implode('; ', array_map(fn ($s) => $s['nome'].': '.\App\Services\Nfse\ExigenciaEnderecoTomadorNfse::descreverMotivos($s), $exigem))];
+                    $exigem = app(ExigenciaEnderecoTomadorNfse::class)->servicosQueExigem($empresa, now()->toDateString());
+                    $avisoEnderecoIncompleto = ['texto' => ExigenciaEnderecoTomadorNfse::avisoCadastro($exigem), 'impede' => $exigem !== [],
+                        'detalhe' => implode('; ', array_map(fn ($s) => $s['nome'].': '.ExigenciaEnderecoTomadorNfse::descreverMotivos($s), $exigem))];
                 }
             }
         }
@@ -1487,8 +1489,41 @@ class CentralEmissao extends Component
         }
 
         return view('livewire.nfse.central-emissao', compact('empresa', 'registros', 'resumoNotas', 'lotesNotas', 'lotesDaPagina', 'totalProntas', 'valorProntas', 'selecionadasListagem', 'notasConfirmacao', 'emissaoEmAndamento', 'tomadores', 'servicos', 'configuracao',
-            'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente', 'avisoEnderecoIncompleto'))
+            'notaSalva', 'classificacoesNota', 'indicadoresNota', 'opcoesNacional', 'opcoesNbs', 'opcoesMunicipais', 'opcoesTomador', 'opcoesServico', 'codigosMunicipais', 'descricaoNacional', 'descricaoNbs', 'catalogoErro', 'localEmitente', 'paisEmitente', 'avisoEnderecoIncompleto', 'avisoEnderecoNota'))
             ->layout($this->layout);
+    }
+
+    /**
+     * Aviso de endereço do tomador incompleto na nota: se impede a emissão e por quê (ExigenciaEnderecoTomadorNfse).
+     * No resumo vale o snapshot, o mesmo que o lote confere; no formulário, a tributação em edição.
+     *
+     * @return array{texto: string, impede: bool}|null
+     */
+    private function avisoEnderecoNota($empresa, ?Nota $notaSalva): ?array
+    {
+        $regra = app(ExigenciaEnderecoTomadorNfse::class);
+        if ($this->resumoNota) {
+            if (! $notaSalva || in_array($notaSalva->status, ['emitida', 'cancelada'], true)
+                || ExigenciaEnderecoTomadorNfse::faltantes((array) data_get($notaSalva->snapshot, 'tomador', [])) === []) {
+                return null;
+            }
+            $avaliacao = $regra->daNota($notaSalva);
+        } else {
+            $tomador = filled($this->nota['tomador_id'] ?? null) ? Tomador::daEmpresa($empresa)->find((int) $this->nota['tomador_id']) : null;
+            if (! $tomador || ! $tomador->enderecoIncompleto()) {
+                return null;
+            }
+            $servico = filled($this->nota['servico_id'] ?? null) ? Servico::daEmpresa($empresa)->find((int) $this->nota['servico_id']) : null;
+            if (! $servico) {
+                return ['texto' => 'Endereço do tomador incompleto. Escolha o serviço para saber se ele impede a emissão.', 'impede' => false];
+            }
+            $competencia = (string) ($this->nota['competencia'] ?? '');
+            $avaliacao = $regra->avaliar((array) ($this->nota['tributacao'] ?? []), (string) $servico->codigo_tributacao_nacional,
+                preg_match('/^\d{4}-\d{2}-\d{2}$/D', $competencia) ? $competencia : now()->toDateString());
+        }
+        $impede = ExigenciaEnderecoTomadorNfse::exige($avaliacao);
+
+        return ['texto' => ExigenciaEnderecoTomadorNfse::avisoNota($avaliacao).($impede ? '. Complete o endereço do tomador antes de emitir.' : '.'), 'impede' => $impede];
     }
 
     private function aplicarCadastroDocumento(array $cadastro): void

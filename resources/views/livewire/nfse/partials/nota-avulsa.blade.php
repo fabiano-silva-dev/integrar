@@ -104,6 +104,7 @@
                 <p class="text-sm text-gray-600">{{ \App\Rules\CnpjOuCpfValido::format(data_get($notaSalva->snapshot, 'tomador.documento')) }}</p>
                 <p class="text-sm text-gray-600">{{ collect(data_get($notaSalva->snapshot, 'tomador'))->only(['logradouro', 'numero', 'complemento', 'bairro', 'cep', 'uf'])->filter()->implode(' · ') }}</p>
                 <p class="text-sm text-gray-600">{{ data_get($notaSalva->snapshot, 'tomador.email') }} {{ data_get($notaSalva->snapshot, 'tomador.telefone') }}</p>
+                @if($avisoEnderecoNota)<p class="mt-2 text-sm rounded-md border p-2 {{ $avisoEnderecoNota['impede'] ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-gray-50 text-gray-700' }}">{{ $avisoEnderecoNota['texto'] }}</p>@endif
             </div>
             <div class="border border-gray-200 rounded-xl p-5">
                 <div class="flex items-center justify-between gap-3"><h3 class="font-semibold text-gray-900">Serviço</h3>@if($editavel)<button type="button" wire:click="editarSecaoNota('servico')" class="text-blue-700 text-sm font-medium hover:underline ie-list-action">Editar serviço</button>@endif</div>
@@ -158,6 +159,7 @@
                     @php $tomadorNota = $tomadores->firstWhere('id', (int) ($nota['tomador_id'] ?? 0)); @endphp
                     <x-nfse.combobox :selecionado="filled($nota['tomador_id'] ?? null)" :rotulo="$tomadorNota ? $tomadorNota->nome.' — '.$tomadorNota->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomadorNota" limpar-method="limparTomadorNota" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($nota['tomador_id'] ?? null) && $opcoesTomador === []" />
                     @if($tomadorNota)<button type="button" wire:click="editarCadastroDaNota('tomadores')" class="mt-2 text-blue-600 ie-list-action">Editar dados do tomador</button>@endif
+                    @if($avisoEnderecoNota)<p class="mt-2 text-sm rounded-md border p-2 {{ $avisoEnderecoNota['impede'] ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-gray-50 text-gray-700' }}">{{ $avisoEnderecoNota['texto'] }}</p>@endif
                 </div>
             @endif
             @if(in_array($secaoNota, ['todas', 'servico'], true))

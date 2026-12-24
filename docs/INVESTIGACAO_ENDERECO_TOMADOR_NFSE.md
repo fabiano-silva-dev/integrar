@@ -1,6 +1,6 @@
 # Endereço do tomador na NFS-e Nacional: quando é obrigatório
 
-**Versão:** 0.3 | 24/12/2026
+**Versão:** 0.4 | 24/12/2026
 **Situação:** decisões E-1 a E-5 aprovadas pelo escritório conforme as sugestões (24/12/2026); regra implementada (seção 6). Não equivale a parecer fiscal.
 **Pedido:** melhorias do Emissor Virtual, item 2 (24/12/2026). Ver `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`.
 **Base de código:** commit `11b53b1`.
@@ -219,9 +219,10 @@ Os demais pontos (cadastro, filtros e indicadores) só informam. A API e o porta
 | Emissor Virtual (`avaliar`) | O endereço é decidido depois do serviço e reavaliado a cada mensagem (troca de serviço ou de empresa). Dispensável: não pergunta CEP nem número; cliente novo é cadastrado sem endereço; cadastro existente incompleto não vai para o escritório. Obrigatório ou indeterminado: usa o cadastro e pergunta só o que falta, ou manda para o escritório quando não pode completar cadastro. Indeterminado registra o evento `endereco_exigencia_indeterminada` com os motivos (E-2). O resumo só mostra a linha de endereço quando há endereço |
 | Portal | Sem mudança: já omite o endereço incompleto |
 | Central (aba Tomadores) | Tomador com endereço incompleto mostra "não impede a emissão" quando nenhum serviço ativo exige endereço, ou "impede notas de …" com os serviços (até três nomes) e o motivo de cada um, avaliados na data de hoje (`servicosQueExigem`, `avisoCadastro`) |
+| Central (nota) | Com endereço do tomador incompleto, o resumo da nota (não emitida) avisa "Endereço exigido: motivo. Complete o endereço do tomador antes de emitir." ou "Endereço não exigido para este serviço; a nota sai sem ele.", pelo snapshot que o lote confere. No formulário, o aviso acompanha o serviço e a tributação em edição; sem serviço escolhido, pede que se escolha o serviço. Campo de tributação vazio conta como não informado (indeterminado), nunca como retenção |
 | Importação de planilha | Cada linha é avaliada pelo serviço na competência. Com endereço incompleto, a prévia e a revisão de endereços dizem "Endereço exigido: motivo" ou "Endereço não exigido para este serviço; a nota sai sem ele"; campo vazio só fica em vermelho quando o endereço é exigido. Serviço não identificado conta como exigido |
 
-**Testes:** `NfseExigenciaEnderecoTomadorTenantTest` (tabela de decisão, versões do catálogo, perfil sem misturar empresas, lote, DPS sem endereço parcial) os avisos da central e da importação, e quatro cenários em `EmissorVirtualConversaTenantTest` (dispensável, obrigatório pedindo só o que falta, troca de serviço com perfil ausente, troca de empresa). A DPS sem `end` já é validada contra o XSD oficial em `NfseRecursosOficiaisTest`.
+**Testes:** `NfseExigenciaEnderecoTomadorTenantTest` (tabela de decisão, versões do catálogo, perfil sem misturar empresas, lote, DPS sem endereço parcial) os avisos da central (tomadores e nota) e da importação, e quatro cenários em `EmissorVirtualConversaTenantTest` (dispensável, obrigatório pedindo só o que falta, troca de serviço com perfil ausente, troca de empresa). A DPS sem `end` já é validada contra o XSD oficial em `NfseRecursosOficiaisTest`.
 
 ## 7. Decisões do escritório (aprovadas em 24/12/2026, conforme a sugestão)
 

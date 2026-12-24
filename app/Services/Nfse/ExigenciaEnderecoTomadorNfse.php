@@ -64,8 +64,9 @@ class ExigenciaEnderecoTomadorNfse
     public function avaliar(array $tributacao, string $codigoTributacao, string $competencia): array
     {
         $codigo = (string) preg_replace('/\D/', '', $codigoTributacao);
-        $retencao = isset($tributacao['iss_retido']) ? (string) $tributacao['iss_retido'] : null;
-        $ibscbs = isset($tributacao['ibscbs']) ? (string) $tributacao['ibscbs'] : null;
+        // Campo vazio (formulário sem escolha) conta como não informado, nunca como retenção.
+        $retencao = filled($tributacao['iss_retido'] ?? null) ? (string) $tributacao['iss_retido'] : null;
+        $ibscbs = filled($tributacao['ibscbs'] ?? null) ? (string) $tributacao['ibscbs'] : null;
         $obrigatorio = [];
         if ($retencao !== null && $retencao !== '0') {
             $obrigatorio[] = 'iss_retido';

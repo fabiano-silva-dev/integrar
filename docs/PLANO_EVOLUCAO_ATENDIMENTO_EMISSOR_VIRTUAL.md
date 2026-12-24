@@ -2,7 +2,7 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.17 | 24/12/2026  
+**Versão documental:** 0.18 | 24/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
 **Situação:** etapas 0 a 4 e as mensagens configuráveis publicadas. Etapa 6 redesenhada e aprovada (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`); partes 6a, 6b e 6c implementadas (a IA no caminho começa desligada em todos os escritórios). Saudação simplificada (versão 0.14). Endereço condicional do tomador: decisões E-1 a E-5 aprovadas e regra central implementada (versão 0.16, `INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md`). Etapas 5 e 7 pendentes. Alterações de código dependem de autorização.
@@ -309,6 +309,7 @@ A proposta (estrutura do atendimento, prompt, lista de intenções, limite de us
 
 | Data | Versão | Evento |
 |---|---|---|
+| 24/12/2026 | 0.18 | Aviso de endereço na nota da central: o resumo e o formulário dizem se o endereço incompleto do tomador impede a emissão e por quê; no formulário, o aviso acompanha o serviço e a retenção escolhidos. Campo de tributação vazio deixa de contar como retenção na regra. Teste novo: 1; suíte 902 aprovados. Sem conferência no navegador |
 | 24/12/2026 | 0.17 | Avisos de endereço incompleto na central (aba Tomadores) e na importação passam a dizer se impedem a emissão e por quê, pela regra `ExigenciaEnderecoTomadorNfse`. Testes novos: 2; suíte 901 aprovados. Sem conferência no navegador |
 | 24/12/2026 | 0.16 | Endereço do tomador condicional (decisões E-1 a E-5 aprovadas conforme a sugestão). Regra central `ExigenciaEnderecoTomadorNfse`: obrigatório com ISS retido, 17.05.01 ou IBS/CBS no endereço do tomador ou destinatário; indeterminado sem perfil, sem código ou com cIndOp fora do catálogo; dispensável no resto. A emissão em lote e a do Emissor Virtual só bloqueiam endereço incompleto quando obrigatório ou indeterminado; a API nunca envia endereço parcial. No Emissor Virtual o endereço passa a ser decidido depois do serviço e reavaliado a cada mensagem; dispensável, não pergunta CEP e cadastra cliente novo sem endereço; indeterminado registra o evento `endereco_exigencia_indeterminada`. Testes novos: 5 da regra e 4 da conversa; suíte 894 aprovados. Sem teste no navegador, no WhatsApp real ou com transmissão |
 | 24/12/2026 | 0.15 | Investigação do endereço do tomador (pedido de 24/12/2026, item 2). O endereço só é obrigatório com ISS retido, subitem 17.05.01 ou IBS/CBS com local no endereço do tomador ou do destinatário (E0237, E0241, E0239, E0243). Serviços presenciais sobre a pessoa (cIndOp 030101) e sobre bem móvel (050101), sem retenção, dispensam o endereço. Hoje o bloqueio está em `EmissaoLoteNfse` e no Emissor Virtual. Proposta de regra central e decisões E-1 a E-5 para o escritório |
