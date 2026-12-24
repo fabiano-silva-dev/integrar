@@ -147,7 +147,7 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
         $tela->set('mensagemSaudacao', str_repeat('a', 601))->call('salvarMensagens')->assertHasErrors('mensagemSaudacao');
         $tela->set('mensagemSaudacao', 'Olá, {nome}! Você está no {escritorio}.')
             ->assertSee('Olá, Ana! Você está no Dal Ongaro Contabilidade.')
-            ->call('salvarMensagens')->assertHasNoErrors()->assertSee('Apresentação do atendimento salva.');
+            ->call('salvarMensagens')->assertHasNoErrors()->assertSee('Mensagens do atendimento salvas.');
 
         // "Oi": apresentação e instruções automáticas.
         session(['empresa_selecionada_id' => $this->clinica->id]);
@@ -169,5 +169,31 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
         $this->assertNull(\App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->value('mensagem_saudacao'));
         \App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->update(['mensagem_saudacao' => 'Olá, {nome}! Pode mandar.']);
         $this->assertSame('Olá! Pode mandar.', EscritorioEmissorVirtual::apresentacao($this->operadora->id));
+    }
+
+    public function test_mensagens_de_atendimento_humano_e_nao_entendida_com_telefone(): void
+    {
+        $this->salvarConfig($this->clinica);
+        $tela = Livewire::test(EmissorVirtualEscritorio::class)
+            ->assertSet('mensagemHumano', EscritorioEmissorVirtual::HUMANO_PADRAO)->assertSet('mensagemNaoEntendi', EscritorioEmissorVirtual::NAO_ENTENDI_PADRAO)
+            ->assertSet('telefoneContato', '')
+            // Sem telefone, a prévia não mostra a frase que o cita.
+            ->assertSee('Pronto, avisei a equipe de Dal Ongaro Contabilidade. Uma pessoa vai continuar a conversa por aqui.')
+            ->assertDontSee('Se for urgente, ligue para');
+        $tela->set('telefoneContato', 'abc')->call('salvarMensagens')->assertHasErrors('telefoneContato');
+        $tela->set('telefoneContato', '(55) 3222-1234')->assertSee('Se for urgente, ligue para (55) 3222-1234.')
+            ->set('mensagemNaoEntendi', 'Hum, não entendi. Chame a {escritorio} no {telefone}.')
+            ->call('salvarMensagens')->assertHasNoErrors();
+        $this->assertSame('Hum, não entendi. Chame a Dal Ongaro Contabilidade no (55) 3222-1234.', EscritorioEmissorVirtual::texto($this->operadora->id, 'nao_entendi'));
+        $this->assertSame('Pronto, avisei a equipe de Dal Ongaro Contabilidade. Uma pessoa vai continuar a conversa por aqui. Se for urgente, ligue para (55) 3222-1234.',
+            EscritorioEmissorVirtual::texto($this->operadora->id, 'humano'));
+        $registro = \App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->firstOrFail();
+        $this->assertSame([null, '(55) 3222-1234'], [$registro->mensagem_humano, $registro->telefone_contato], 'Texto igual ao padrão não é guardado.');
+
+        session(['empresa_selecionada_id' => $this->clinica->id]);
+        $sim = Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', 'qual a previsão do tempo?')->call('simular');
+        $this->assertStringStartsWith("Hum, não entendi. Chame a Dal Ongaro Contabilidade no (55) 3222-1234.\n\nPosso ajudar com:", collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
+        $sim->set('mensagemSimulada', 'quero falar com alguém')->call('simular');
+        $this->assertStringStartsWith('Pronto, avisei a equipe de Dal Ongaro Contabilidade.', collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
     }
 }

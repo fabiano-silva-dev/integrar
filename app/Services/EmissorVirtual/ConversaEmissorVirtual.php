@@ -236,7 +236,7 @@ class ConversaEmissorVirtual
             }
             if ($extras === [] && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
                 // Sem intenção de emitir nem dado fiscal: não abre pedido.
-                $this->responder($ctx, null, "Não entendi o pedido. Por aqui eu cuido das notas fiscais de serviço.\n\n".self::textoAjuda());
+                $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".self::textoAjuda());
 
                 return null;
             }
@@ -964,17 +964,16 @@ class ConversaEmissorVirtual
     /** "Quero falar com alguém" (D-23): avisa o escritório e pausa as respostas automáticas deste número. */
     private function pedirAtendimentoHumano(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $recebido): void
     {
-        $escritorio = EscritorioEmissorVirtual::nomeAtendimento($ctx->operadoraId);
+        // O texto é do escritório; o prazo da pausa é sempre acrescentado pelo sistema.
+        $texto = EscritorioEmissorVirtual::texto($ctx->operadoraId, 'humano', $this->nomeSolicitante($ctx, $vinculos));
         if ($ctx->simulacao) {
-            $this->responder($ctx, null, 'Simulação: a equipe de '.$escritorio.' seria avisada e as respostas automáticas deste número ficariam pausadas por até '
-                .AtendimentoHumanoEmissorVirtual::HORAS.' horas.');
+            $this->responder($ctx, null, $texto."\n\n(Simulação: ninguém foi avisado e as respostas automáticas não foram pausadas.)");
 
             return;
         }
         $empresaId = $solicitacao?->empresa_id ? (int) $solicitacao->empresa_id : ($vinculos->count() === 1 ? (int) $vinculos->first()['empresa_id'] : null);
         app(AtendimentoHumanoEmissorVirtual::class)->pedir($this->conversa, $vinculos, $empresaId, $recebido, $solicitacao?->id);
-        $this->responder($ctx, null, 'Pronto, avisei a equipe de '.$escritorio.'. Uma pessoa vai continuar a conversa por aqui. '
-            .'Até lá, não respondo automaticamente neste número (no máximo até '.$this->conversa->humano_ate->format('d/m \à\s H:i').').');
+        $this->responder($ctx, null, $texto."\n\nAté lá, não respondo automaticamente neste número (no máximo até ".$this->conversa->humano_ate->format('d/m \à\s H:i').').');
     }
 
     /**

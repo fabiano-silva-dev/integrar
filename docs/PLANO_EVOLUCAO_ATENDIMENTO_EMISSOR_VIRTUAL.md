@@ -2,10 +2,10 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.7 | 24/12/2026  
+**Versão documental:** 0.8 | 24/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** auditoria concluída; etapas 0 a 3 e o ajuste da apresentação publicados (commits `9e014e7`, `782f1b7`, `7032097`, `96a03ac` e `d96fd86`); **etapa 4 implementada** (atendimento humano), sem commit. Etapas 5 a 7 pendentes; alterações de código dependem de autorização.
+**Situação:** auditoria concluída; etapas 0 a 4 e o ajuste da apresentação publicados (último commit `94a3295`); **mensagens configuráveis de atendimento humano e de mensagem não entendida implementadas**, sem commit. Etapa 6 a redesenhar (seção 8.1); alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -260,7 +260,19 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 | **6. IA como classificador** | Usar `intencao` da IA (6.4) quando a regra devolver `indefinida`; valor por extenso determinístico | `ClienteIaEmissorVirtual`, `complementarComIa()` | A16, A17, medição de custo |
 | **7. Homologação** | EV-12 do plano do MVP: WhatsApp real, simulação completa, piloto | — | Roteiro da seção 10 do plano do MVP |
 
-**Próxima etapa proposta:** a Etapa 5 (simulador e diagnóstico).
+**Próxima etapa proposta:** a Etapa 5 (simulador e diagnóstico). A Etapa 6 será redesenhada antes (seção 8.1).
+
+### 8.1 Pedido de 24/12/2026 para a etapa 6 (a propor antes de implementar)
+
+O usuário pediu que **toda mensagem passe pela IA**, com o histórico curto do atendimento atual, e que exista um **marco de início e fim de atendimento** ("terminou o atendimento, a partir daqui é um novo"). Diretrizes já acordadas:
+
+- A IA classifica a intenção numa lista fechada e extrai os dados; não redige resposta livre. As respostas continuam sendo os textos fixos do sistema e os textos do escritório, bem limitados ao assunto; mensagem fora do contexto recebe a mensagem "não entendida".
+- **O fluxo é fixo** (o fluxograma do atendimento): cada etapa tem a sua resposta definida. A IA só decide em qual etapa e caminho a mensagem se encaixa (avançar, voltar a uma etapa anterior, desviar para consulta ou atendimento humano) e extrai os dados (cliente, valor, período), inclusive de áudio, imagem e PDF; não cria etapa, não muda o fluxo e não escreve resposta própria.
+- A IA continua sem autoridade para confirmar, cancelar nota ou escolher empresa (seção 6.4).
+- Histórico enviado: só as mensagens do atendimento atual, curto; o custo por mensagem é baixo, mas o limite diário por escritório continua valendo.
+- Atendimento como unidade: começa na primeira mensagem depois de um período sem conversa ou de um encerramento; termina por inatividade, por encerramento explícito ("obrigado, era só isso") ou pela devolução do atendimento humano. A tabela `emissor_virtual_conversas` é a base.
+
+A proposta (estrutura do atendimento, prompt, lista de intenções, limite de uso e custo estimado) será apresentada para aprovação antes do código.
 
 ## 9. Decisões pendentes
 
@@ -288,6 +300,7 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 
 | Data | Versão | Evento |
 |---|---|---|
+| 24/12/2026 | 0.8 | Mensagens configuráveis (pedido do usuário): na tela do escritório, além da apresentação, "Pedido para falar com uma pessoa" e "Mensagem não entendida", já preenchidas com texto pronto, e o telefone de contato (`{telefone}`; sem telefone, a frase que o cita não é enviada; vazio usa o telefone do cadastro do escritório). O prazo da pausa e a lista do que o atendimento faz continuam acrescentados pelo sistema. Registrado o pedido de redesenho da etapa 6 (seção 8.1) |
 | 24/12/2026 | 0.7 | Etapa 4 (D-23 aprovada): "quero falar com alguém" grava na conversa do número `humano_desde`, `humano_ate` (agora + 4 h), a empresa (do pedido em andamento ou a única do número) e a mensagem; registra `atendimento_humano_pedido` e envia e-mail em fila ao responsável da empresa (ou das empresas do número). Durante a pausa, nenhuma resposta automática e o pedido em andamento não muda; mensagens enviadas pelo próprio WhatsApp do escritório para o número (`fromMe`) prorrogam a pausa por mais 4 h. O painel mostra "Pediram atendimento" com solicitante (nome cadastrado e final do número), empresa, mensagem e prazo, e o botão "Devolver ao automático" (confirmação do sistema, evento `atendimento_humano_devolvido`). Sem devolução, o automático volta sozinho no fim do prazo. Simulação não avisa nem pausa. Não há horário de atendimento configurável; a resposta informa só o prazo da pausa. Testes: A11, prorrogação, devolução, retorno automático, simulação; suíte 857 aprovados |
 | 24/12/2026 | 0.6 | Etapa 3 (D-27 aprovada: até 12 meses): `InterpretadorMensagem::consultaNotas()` lê hoje, ontem, anteontem, esta semana e a passada (segunda a domingo), este mês e o passado, mês pelo nome ou mm/aaaa (sem ano: o mais recente que não está no futuro), este ano, últimos N dias, um dia (dd/mm) e intervalo (de dd/mm a dd/mm); sem período, "quantas notas emiti?" e "quanto faturei?" valem para o mês corrente. "Quanto/total/faturei" responde só o total; sem isso, lista as 15 mais recentes por empresa. Canceladas aparecem marcadas e ficam fora do total. Antes de 12 meses, orienta procurar o escritório. "Qual foi a última nota?" e "última nota da Maria" respondem a nota e a deixam citada para "PDF"; "me manda a última nota da Maria" envia o PDF da mais recente dela (A9). Pedidos de emissão, PDF e cancelamento nunca são lidos como consulta. A data de referência é a da emissão registrada na nota (`updated_at`, como em "notas de hoje"): o cancelamento de uma nota antiga a move para o dia do cancelamento, marcada como cancelada. Testes: A9, A14, A15, total, canceladas, limite; suíte 856 aprovados |
 | 24/12/2026 | 0.5 | Apresentação do atendimento (fora das etapas, pedido do piloto): o "oi" seguido de pedido repetia o cumprimento, porque a saudação e a abertura eram configuradas à parte e a conversa não sabia que já tinha cumprimentado. A abertura saiu da tela; o escritório edita só a apresentação; as instruções de uso vão sempre na resposta a "oi"; o cumprimento antes do pedido só sai quando o número não conversou nas últimas 2 horas (contexto da etapa 2) |

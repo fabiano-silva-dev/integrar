@@ -974,7 +974,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
             'Como funciona?' => 'Posso ajudar com:',
             'O que você consegue fazer?' => 'Posso ajudar com:',
             'ajuda' => 'Posso ajudar com:',
-            'Qual a previsão do tempo amanhã?' => 'Não entendi o pedido.',
+            'Qual a previsão do tempo amanhã?' => 'Não entendi a mensagem.',
             'Quais notas emiti ontem?' => 'Nenhuma nota emitida ontem',
             'Quanto faturei este mês?' => 'Nenhuma nota emitida em ',
             'Quero cancelar aquela nota' => 'Para cancelar uma nota já emitida, envie *cancelar nota*',
@@ -1216,7 +1216,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
 
         // Simulação não avisa ninguém nem pausa.
         $sim = app(ConversaEmissorVirtual::class);
-        $this->assertStringStartsWith('Simulação: a equipe de', $sim->simular($this->empresa, (int) $this->admin->id, 'quero falar com alguém')['respostas'][0]);
+        $this->assertStringEndsWith('(Simulação: ninguém foi avisado e as respostas automáticas não foram pausadas.)', $sim->simular($this->empresa, (int) $this->admin->id, 'quero falar com alguém')['respostas'][0]);
         $this->assertNotEmpty($sim->simular($this->empresa, (int) $this->admin->id, 'oi')['respostas']);
         Mail::assertQueuedCount(2);
     }

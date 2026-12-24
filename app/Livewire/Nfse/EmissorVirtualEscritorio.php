@@ -27,6 +27,12 @@ class EmissorVirtualEscritorio extends Component
 
     public string $mensagemSaudacao = '';
 
+    public string $mensagemHumano = '';
+
+    public string $mensagemNaoEntendi = '';
+
+    public string $telefoneContato = '';
+
 
     #[Url(as: 'numero')]
     public string $buscaNumero = '';
@@ -45,6 +51,9 @@ class EmissorVirtualEscritorio extends Component
         $preferencias = app(EscritorioEmissorVirtual::class)->preferencias();
         $this->nomeAtendimento = $preferencias['nome_atendimento'];
         $this->mensagemSaudacao = $preferencias['mensagem_saudacao'];
+        $this->mensagemHumano = $preferencias['mensagem_humano'];
+        $this->mensagemNaoEntendi = $preferencias['mensagem_nao_entendi'];
+        $this->telefoneContato = $preferencias['telefone_contato'];
     }
 
     public function conectar(): void
@@ -93,8 +102,10 @@ class EmissorVirtualEscritorio extends Component
     {
         $this->resetErrorBag();
         try {
-            app(EscritorioEmissorVirtual::class)->salvarMensagens($this->mensagemSaudacao);
-            session()->flash('ev_escritorio', 'Apresentação do atendimento salva.');
+            app(EscritorioEmissorVirtual::class)->salvarMensagens([
+                'saudacao' => $this->mensagemSaudacao, 'humano' => $this->mensagemHumano, 'nao_entendi' => $this->mensagemNaoEntendi,
+            ], $this->telefoneContato);
+            session()->flash('ev_escritorio', 'Mensagens do atendimento salvas.');
         } catch (ValidationException $e) {
             $this->setErrorBag($e->errors());
         }
@@ -105,10 +116,20 @@ class EmissorVirtualEscritorio extends Component
         $this->mensagemSaudacao = EscritorioEmissorVirtual::APRESENTACAO_PADRAO;
     }
 
+    public function restaurarHumano(): void
+    {
+        $this->mensagemHumano = EscritorioEmissorVirtual::HUMANO_PADRAO;
+    }
+
+    public function restaurarNaoEntendi(): void
+    {
+        $this->mensagemNaoEntendi = EscritorioEmissorVirtual::NAO_ENTENDI_PADRAO;
+    }
+
     /** Prévia com os dados do escritório e um nome de exemplo, sem salvar. */
     private function previa(string $modelo): string
     {
-        return EscritorioEmissorVirtual::preencher($modelo, EscritorioEmissorVirtual::nomeAtendimento((int) \App\Services\OperadoraContext::requireId()), 'Ana');
+        return EscritorioEmissorVirtual::preencher($modelo, EscritorioEmissorVirtual::nomeAtendimento((int) \App\Services\OperadoraContext::requireId()), 'Ana', $this->telefoneContato);
     }
 
     public function revogarEmTodas(int $remetenteId): void
@@ -151,6 +172,9 @@ class EmissorVirtualEscritorio extends Component
                 ->whereNull('dados->tratada')->count(),
             'formatarNumero' => fn ($n) => NumeroWhatsapp::formatar($n),
             'previaSaudacao' => $this->previa(trim($this->mensagemSaudacao) !== '' ? $this->mensagemSaudacao : EscritorioEmissorVirtual::APRESENTACAO_PADRAO),
+            'previaHumano' => $this->previa(trim($this->mensagemHumano) !== '' ? $this->mensagemHumano : EscritorioEmissorVirtual::HUMANO_PADRAO),
+            'previaNaoEntendi' => $this->previa(trim($this->mensagemNaoEntendi) !== '' ? $this->mensagemNaoEntendi : EscritorioEmissorVirtual::NAO_ENTENDI_PADRAO),
+            'horasPausa' => \App\Services\EmissorVirtual\AtendimentoHumanoEmissorVirtual::HORAS,
             'instrucoes' => \App\Services\EmissorVirtual\ConversaEmissorVirtual::textoAjuda(),
             'tamanhoMensagem' => EscritorioEmissorVirtual::TAMANHO_MENSAGEM,
         ])->layout($this->layout);

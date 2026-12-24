@@ -52,22 +52,55 @@
         </div>
 
         <section class="mt-6 border rounded-lg p-4" aria-labelledby="ev-mensagens">
-            <h2 id="ev-mensagens" class="font-bold text-lg">Apresentação do atendimento</h2>
-            <p class="text-sm text-gray-600 mt-1">Vale para todas as empresas clientes. Opcional: sem texto próprio, o atendimento usa o padrão com o nome acima. Use <code>{escritorio}</code> para o nome do atendimento e <code>{nome}</code> para o nome cadastrado de quem escreveu.</p>
+            <h2 id="ev-mensagens" class="font-bold text-lg">Mensagens do atendimento</h2>
+            <p class="text-sm text-gray-600 mt-1">Valem para todas as empresas clientes e já vêm com um texto pronto; edite só se quiser. Use <code>{escritorio}</code> para o nome do atendimento, <code>{nome}</code> para o nome cadastrado de quem escreveu e <code>{telefone}</code> para o telefone de contato. Sem telefone, a frase que o cita não é enviada.</p>
             <form wire:submit="salvarMensagens" class="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div>
-                    <label class="block text-sm font-medium" for="ev-msg-saudacao">Frase de apresentação</label>
-                    <p class="text-xs text-gray-500">Responde a "oi" e cumprimenta quem manda o pedido direto. Aparece uma vez por conversa; as instruções de uso são acrescentadas pelo sistema.</p>
-                    <textarea id="ev-msg-saudacao" wire:model.live.debounce.500ms="mensagemSaudacao" rows="3" maxlength="{{ $tamanhoMensagem }}" class="mt-1 w-full rounded-md border-gray-300"></textarea>
-                    @error('mensagemSaudacao')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
-                    <button type="button" wire:click="restaurarSaudacao" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
+                <div class="lg:col-span-2 max-w-md">
+                    <label class="block text-sm font-medium" for="ev-telefone-contato">Telefone de contato</label>
+                    <p class="text-xs text-gray-500">Para quem precisa falar com uma pessoa ou não foi entendido.</p>
+                    <input id="ev-telefone-contato" wire:model.live.debounce.500ms="telefoneContato" maxlength="30" inputmode="tel" placeholder="(55) 3222-1234" class="mt-1 w-full rounded-md border-gray-300">
+                    @error('telefoneContato')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
                 </div>
-                <div>
-                    <p class="text-xs text-gray-500">Prévia da resposta a "oi" (com o nome Ana):</p>
-                    <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="saudacao">{{ $previaSaudacao }}<span class="text-gray-500">{{ "\n\n".$instrucoes }}</span></p>
+                <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">
+                    <div>
+                        <label class="block text-sm font-medium" for="ev-msg-saudacao">Apresentação</label>
+                        <p class="text-xs text-gray-500">Responde a "oi" e cumprimenta quem manda o pedido direto. Aparece uma vez por conversa.</p>
+                        <textarea id="ev-msg-saudacao" wire:model.live.debounce.500ms="mensagemSaudacao" rows="3" maxlength="{{ $tamanhoMensagem }}" class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                        @error('mensagemSaudacao')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                        <button type="button" wire:click="restaurarSaudacao" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
+                    </div>
+                    <div>
+                        <p class="text-xs text-gray-500">Prévia da resposta a "oi" (com o nome Ana):</p>
+                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemSaudacao">{{ $previaSaudacao }}<span class="text-gray-500">{{ "\n\n".$instrucoes }}</span></p>
+                    </div>
                 </div>
-                <div class="lg:col-span-2"><button type="submit" wire:loading.attr="disabled" class="ie-list-action ie-list-action-primary">Salvar apresentação</button></div>
-            </form>
+                <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">
+                    <div>
+                        <label class="block text-sm font-medium" for="ev-msg-humano">Pedido para falar com uma pessoa</label>
+                        <p class="text-xs text-gray-500">Quando escrevem "quero falar com alguém". O responsável da empresa recebe e-mail e as respostas automáticas do número ficam pausadas.</p>
+                        <textarea id="ev-msg-humano" wire:model.live.debounce.500ms="mensagemHumano" rows="3" maxlength="{{ $tamanhoMensagem }}" class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                        @error('mensagemHumano')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                        <button type="button" wire:click="restaurarHumano" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
+                    </div>
+                    <div>
+                        <p class="text-xs text-gray-500">Prévia (o prazo da pausa é acrescentado pelo sistema):</p>
+                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemHumano">{{ $previaHumano }}<span class="text-gray-500">{{ "\n\nAté lá, não respondo automaticamente neste número (no máximo até ".now()->addHours($horasPausa)->format('d/m \\à\\s H:i').")." }}</span></p>
+                    </div>
+                </div>
+                <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">
+                    <div>
+                        <label class="block text-sm font-medium" for="ev-msg-nao-entendi">Mensagem não entendida</label>
+                        <p class="text-xs text-gray-500">Quando a mensagem não é pedido de nota nem algo que o atendimento reconheça.</p>
+                        <textarea id="ev-msg-nao-entendi" wire:model.live.debounce.500ms="mensagemNaoEntendi" rows="3" maxlength="{{ $tamanhoMensagem }}" class="mt-1 w-full rounded-md border-gray-300"></textarea>
+                        @error('mensagemNaoEntendi')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                        <button type="button" wire:click="restaurarNaoEntendi" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
+                    </div>
+                    <div>
+                        <p class="text-xs text-gray-500">Prévia (a lista do que o atendimento faz é acrescentada pelo sistema):</p>
+                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemNaoEntendi">{{ $previaNaoEntendi }}<span class="text-gray-500">{{ "\n\n".$instrucoes }}</span></p>
+                    </div>
+                </div>
+                <div class="lg:col-span-2"><button type="submit" wire:loading.attr="disabled" class="ie-list-action ie-list-action-primary">Salvar mensagens</button></div>
         </section>
 
         <section class="mt-6" aria-labelledby="ev-empresas">
