@@ -43,11 +43,54 @@ class InterpretadorMensagem
         if (in_array($n, self::CONFIRMACAO_INFORMAL, true)) {
             return 'confirmacao_informal';
         }
-        if (preg_match('/\b(reenvi\w*|segunda via|(manda|envia|mande|envie)\w* (de novo |novamente )?a (ultima )?nota( de novo| novamente)?)\b/', $n)) {
+        if (preg_match('/\b(notas?|nfs-?es?|emissoes|emitidas?)\b.*\bhoje\b|\bhoje\b.*\b(notas?|nfs-?es?|emitidas?)\b|^(resumo|relatorio) (do dia|de hoje)$/', $n)) {
+            return 'notas_hoje';
+        }
+        if ($this->pedidoPdf($texto) !== null) {
+            return 'pdf';
+        }
+        if (preg_match('/\b(reenvi\w*|segunda via|pdf|(manda|envia|mande|envie)\w* (de novo |novamente )?a (ultima )?nota( de novo| novamente)?)\b/', $n)) {
             return 'reenviar';
         }
         if (in_array($n, self::SAUDACOES, true)) {
             return 'saudacao';
+        }
+
+        return null;
+    }
+
+    /**
+     * PDF de uma nota pelo número ("pdf da nota 123", "segunda via nº 123") ou pelo cliente
+     * ("pdf da Maria", "pdf CPF 529.982.247-25"). Sem alvo, vale o reenvio da última nota.
+     *
+     * @return array{numero: ?string, documento: ?string, nome: ?string}|null
+     */
+    public function pedidoPdf(string $texto): ?array
+    {
+        $n = self::normalizar($texto);
+        $pdf = (bool) preg_match('/\b(pdf|segunda via|2a via|danfse)\b/', $n);
+        $envio = (bool) preg_match('/\b(reenvi\w*|manda\w*|mande|envia\w*|envie)\b.*\bnota\b/', $n);
+        if (! $pdf && ! $envio) {
+            return null;
+        }
+        $e = $this->extrair($texto);
+        if (count($e['documentos']) === 1) {
+            return ['numero' => null, 'documento' => $e['documentos'][0], 'nome' => null];
+        }
+        // "manda a nota do João 350": parece pedido de emissão, não de PDF.
+        if (! $pdf && $e['valores'] !== [] && ! preg_match('/\b(numero|n[o.])\s*\d/', $n)) {
+            return null;
+        }
+        if (preg_match('/\b(?:nota|nfs-?e|numero|n[o.]?)\s*(?:numero\s*|n[o.]?\s*)?(\d{1,13})\b/', $n, $m)
+            || preg_match('/\b(?:pdf|via|danfse)\s+(?:da\s+|do\s+)?(?:nota\s*)?(\d{1,13})$/', $n, $m)) {
+            return ['numero' => $m[1], 'documento' => null, 'nome' => null];
+        }
+        if (preg_match('/\b(?:cliente|tomador|tomadora)\s+(.{3,})$/', $n, $m)
+            || preg_match('/\b(?:nota|pdf|via|danfse)\s+(?:d[aoe]s?|para|pra)\s+(?!ultima\b|nota\b|novo\b|hoje\b)(.{3,})$/', $n, $m)) {
+            $nome = trim(preg_replace('/\b(de novo|novamente|por favor|pf|pfv)\b/', '', $m[1]) ?? '');
+            if (mb_strlen($nome) >= 3) {
+                return ['numero' => null, 'documento' => null, 'nome' => $nome];
+            }
         }
 
         return null;

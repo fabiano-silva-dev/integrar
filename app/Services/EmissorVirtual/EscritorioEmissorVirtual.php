@@ -27,7 +27,7 @@ class EscritorioEmissorVirtual
     ) {}
 
     /** Resposta a um cumprimento ("oi", "bom dia") ou a uma mensagem sem dados de nota. */
-    public const SAUDACAO_PADRAO = 'Olá! Aqui é o atendimento de notas fiscais de {escritorio}. Para emitir uma nota, envie o CPF/CNPJ ou o nome do seu cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.';
+    public const SAUDACAO_PADRAO = 'Olá! Aqui é o atendimento de notas fiscais de {escritorio}. Para emitir uma nota, envie o CPF/CNPJ ou o nome do seu cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.'."\n".'Também posso listar as *notas de hoje* ou enviar o *PDF* de uma nota pelo número ou pelo cliente (ex.: PDF 123 ou PDF da Maria).';
 
     /** Abertura da primeira resposta quando a mensagem já traz dados da nota; vazio = sem abertura. */
     public const ABERTURA_PADRAO = '';

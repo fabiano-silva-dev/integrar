@@ -731,4 +731,89 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('Empresa e acesso para emissão', $acesso['rotulo']);
         $this->assertStringNotContainsString('Emissor Web', (string) $acesso['detalhe']);
     }
+
+    private function notaEmitida(Empresa $empresa, Tomador $tomador, string $valor, string $numero, array $portal = [], ?string $quando = null): Nota
+    {
+        $chave = '4316907'.'1'.'2'.'12345678000195'.str_pad($numero, 13, '0', STR_PAD_LEFT).'2612'.'123456789'.'0';
+        $nota = new Nota;
+        $nota->forceFill([
+            'empresa_operadora_id' => $this->operadora->id, 'empresa_id' => $empresa->id, 'tomador_id' => $tomador->id,
+            'servico_id' => Servico::withoutGlobalScopes()->where('empresa_id', $empresa->id)->value('id'), 'usuario_id' => $this->admin->id,
+            'intencao' => (string) \Illuminate\Support\Str::uuid(), 'competencia' => now()->toDateString(), 'descricao' => 'Consulta médica',
+            'valor' => $valor, 'status' => 'emitida', 'snapshot' => ['tomador' => ['nome' => $tomador->nome]],
+            'portal' => $portal + ['estado' => 'emitida', 'chave' => $chave],
+        ])->save();
+        if ($quando) {
+            \Illuminate\Support\Facades\DB::table('nfse_notas')->where('id', $nota->id)->update(['updated_at' => $quando]);
+        }
+
+        return $nota;
+    }
+
+    public function test_lista_as_notas_de_hoje_e_envia_pdf_pelo_numero_ou_pelo_cliente(): void
+    {
+        $danfse = \Mockery::mock(DanfseNotaNfse::class);
+        $danfse->shouldReceive('gerar')->andReturn('%PDF-1.4 teste');
+        $this->app->instance(DanfseNotaNfse::class, $danfse);
+
+        $this->enviar('notas de hoje');
+        $this->assertSame('Nenhuma nota emitida hoje até agora.', $this->ultimaResposta());
+
+        $joao = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'João Pereira', 'ativo' => true]);
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15');
+        $this->notaEmitida($this->empresa, $joao, '120.00', '16', ['numero_nfse' => '16']);
+        $this->notaEmitida($this->empresa, $this->maria, '90.00', '9', [], now()->subDay()->toDateTimeString());
+        $outra = $this->empresaEmissora('Outra Empresa');
+        [, $tomadorOutra] = $this->cadastros($outra);
+        $this->notaEmitida($outra, $tomadorOutra, '999.00', '77');
+
+        $this->enviar('quais as notas emitidas hoje?');
+        $lista = $this->ultimaResposta();
+        $this->assertStringContainsString('2 notas, total R$ 470,00', $lista);
+        $this->assertStringContainsString('• nº 15 - Maria Oliveira - R$ 350,00', $lista);
+        $this->assertStringContainsString('• nº 16 - João Pereira - R$ 120,00', $lista);
+        $this->assertStringNotContainsString('90,00', $lista, 'Nota de ontem fica fora.');
+        $this->assertStringNotContainsString('999', $lista, 'Notas de outra empresa nunca aparecem.');
+
+        $this->enviar('pdf da nota 15');
+        $this->assertSame('PDF:NFS-e 15.pdf', $this->ultimaResposta());
+        $this->assertStringContainsString('Vou enviar o PDF da nota nº 15 (Maria Oliveira, R$ 350,00).', $this->whatsapp->enviadas[count($this->whatsapp->enviadas) - 2][1]);
+        $this->assertSame(1, Mensagem::query()->where('tipo', 'pdf')->where('empresa_id', $this->empresa->id)->count());
+
+        $this->enviar('pdf 77');
+        $this->assertStringContainsString('Não encontrei nota emitida com o número 77', $this->ultimaResposta());
+
+        $this->enviar('pdf da maria');
+        $this->assertStringContainsString('Encontrei estas notas recentes:', $this->ultimaResposta());
+        $this->assertStringContainsString('nº 9 -', $this->ultimaResposta());
+        $this->enviar('segunda via do cliente joao');
+        $this->assertSame('PDF:NFS-e 16.pdf', $this->ultimaResposta());
+        $this->enviar('pdf CPF 111.444.777-35');
+        $this->assertSame('PDF:NFS-e 16.pdf', $this->ultimaResposta());
+        $this->enviar('pdf do Carlos');
+        $this->assertStringContainsString('Não encontrei nota emitida para esse cliente', $this->ultimaResposta());
+        $this->assertSame(0, Solicitacao::query()->count(), 'Consultas não abrem pedido de nota.');
+
+        // Pedido em andamento continua de onde parou.
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('notas de hoje');
+        $this->assertStringContainsString('2 notas', $this->ultimaResposta());
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertSame(4, Nota::query()->count(), 'Consultas nunca emitem.');
+    }
+
+    public function test_pedidos_de_pdf_nao_se_confundem_com_pedido_de_nota(): void
+    {
+        $i = app(\App\Services\EmissorVirtual\InterpretadorMensagem::class);
+        $this->assertSame('reenviar', $i->intencao('manda a nota de novo'));
+        $this->assertSame('reenviar', $i->intencao('reenvia a última nota'));
+        $this->assertSame('reenviar', $i->intencao('pdf'));
+        $this->assertNull($i->intencao('manda nota 350 pra Maria'));
+        $this->assertSame('pdf', $i->intencao('pdf da nota nº 123'));
+        $this->assertSame(['numero' => '123', 'documento' => null, 'nome' => null], $i->pedidoPdf('PDF da nota nº 123'));
+        $this->assertSame(['numero' => '45', 'documento' => null, 'nome' => null], $i->pedidoPdf('me manda a nota número 45'));
+        $this->assertSame(['numero' => null, 'documento' => null, 'nome' => 'maria oliveira'], $i->pedidoPdf('PDF da Maria Oliveira'));
+        $this->assertSame('notas_hoje', $i->intencao('Quais notas foram emitidas hoje?'));
+        $this->assertSame('notas_hoje', $i->intencao('resumo do dia'));
+    }
 }

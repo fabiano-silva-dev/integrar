@@ -24,10 +24,10 @@ class MensageiroEmissorVirtual
             fn () => $this->transporte->enviarTexto($canal, $numero, $texto));
     }
 
-    public function documento(Canal $canal, string $numero, Solicitacao $solicitacao, string $binario, string $nomeArquivo, string $legenda): bool
+    public function documento(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $binario, string $nomeArquivo, string $legenda, ?int $empresaId = null): bool
     {
         return $this->registrar($canal, $numero, $solicitacao, 'pdf', $legenda, ['arquivo' => $nomeArquivo, 'bytes' => strlen($binario)],
-            fn () => $this->transporte->enviarDocumento($canal, $numero, base64_encode($binario), $nomeArquivo, $legenda))->status === 'enviada';
+            fn () => $this->transporte->enviarDocumento($canal, $numero, base64_encode($binario), $nomeArquivo, $legenda), $empresaId)->status === 'enviada';
     }
 
     /** Aviso relativo a uma solicitação já encerrada na conversa (emissão, entrega). */
@@ -47,7 +47,7 @@ class MensageiroEmissorVirtual
         return Canal::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)->find($solicitacao->canal_id);
     }
 
-    private function registrar(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $tipo, string $texto, ?array $midia, callable $enviar): Mensagem
+    private function registrar(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $tipo, string $texto, ?array $midia, callable $enviar, ?int $empresaId = null): Mensagem
     {
         $status = 'enviada';
         $provedorId = null;
@@ -60,7 +60,7 @@ class MensageiroEmissorVirtual
             $erro = mb_substr($e::class, 0, 500);
         }
         return Mensagem::withoutGlobalScopes()->create([
-            'empresa_operadora_id' => $canal->empresa_operadora_id, 'canal_id' => $canal->id, 'empresa_id' => $solicitacao?->empresa_id,
+            'empresa_operadora_id' => $canal->empresa_operadora_id, 'canal_id' => $canal->id, 'empresa_id' => $solicitacao?->empresa_id ?? $empresaId,
             'solicitacao_id' => $solicitacao?->id, 'direcao' => 'saida', 'provedor_id' => $provedorId ?: 'saida-'.Str::uuid(),
             'remetente_numero' => $numero, 'tipo' => $tipo, 'status' => $status, 'texto' => mb_substr($texto, 0, 4000),
             'midia' => $midia, 'erro' => $erro, 'processada_em' => now(),
