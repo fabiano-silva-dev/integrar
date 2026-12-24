@@ -1,7 +1,7 @@
 # Emissor Virtual: proposta da etapa 6 (IA decide o caminho num fluxo fixo)
 
-**Versão:** 0.7 | 24/12/2026
-**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a e 6b implementadas; 6c a 6f pendentes.
+**Versão:** 0.8 | 24/12/2026
+**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a, 6b e 6c implementadas; 6d a 6f pendentes. A IA no caminho começa desligada em todos os escritórios.
 **Base:** `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`, seção 8.1 (pedido do usuário), e código no commit `3b0455b`.
 
 ## 1. Resumo
@@ -237,7 +237,7 @@ Texto em português, enviado como instrução de sistema. A parte fixa vem antes
 |---|---|---|
 | 6a (implementada) | Atendimento com início e fim; despedidas como atalho de encerramento; texto de encerramento na tela do escritório | Início; "boa tarde" como cumprimento; "obrigado, seria isso" com e sem pedido aberto; volta antes e depois de 2 h; inatividade; devolução do humano |
 | 6b (implementada) | Montagem do histórico (rótulos, máscara de CPF/CNPJ, limite de 8) | Conteúdo exato enviado à IA |
-| 6c | Atalhos sem IA (3.4); chamada de decisão com esquema, travas (3.2), regra de divergência (3.3), limites e queda para as regras | Cada atalho sem chamada à IA; mensagem mista com chamada; IA simulada: caminho inválido, `parece_confirmacao`, CPF que não está no texto, limite, demora |
+| 6c (implementada) | Atalhos sem IA (3.4); chamada de decisão com esquema, travas (3.2), regra de divergência (3.3), limites e queda para as regras | Cada atalho sem chamada à IA; mensagem mista com chamada; IA simulada: caminho inválido, `parece_confirmacao`, CPF que não está no texto, limite, demora |
 | 6d | Imagem e PDF na chamada de decisão | Print de pedido, documento de cadastro, arquivo ilegível |
 | 6e | Modo sombra, evento `caminho_divergente` e opção na liberação | Sombra não muda a resposta; divergência registrada |
 | 6f | Conjunto de teste e rodada real com o Sonnet 5.5 (seção 9); mais adiante, a mesma rodada com o Haiku 5.5 para comparar | Relatório de acertos e custo medido |
@@ -259,6 +259,18 @@ A **etapa 5** (simulador com diagnóstico) deve vir antes ou junto da 6e: é nel
 - Cada troca guarda o que o solicitante escreveu (CPF e CNPJ trocados por "[CPF informado]" e "[CNPJ informado]", espaços simples, até 300 caracteres; áudio como "[áudio] " + transcrição; imagem e PDF como "[documento enviado]" + legenda) e o rótulo da resposta, como "[pediu: o valor]", "[mostrou o resumo e pediu SIM]", "[mostrou a consulta de notas]" ou "[não entendeu a mensagem]".
 - Ficam só as 8 últimas trocas. Mensagens recebidas durante o atendimento humano não entram, porque não têm resposta automática.
 - `HistoricoAtendimento::paraIa()` monta o texto que a parte 6c enviará, alternando "Solicitante:" e "Atendimento:".
+
+### 10.3 Parte 6c: o que foi feito
+
+- **Chave por escritório:** coluna `emissor_virtual_liberacoes.ia_caminho` (`desligada`, `sombra`, `ligada`), padrão `desligada`, lida por `LiberacaoEmissorVirtual::iaCaminho()`. Só `ligada` chama a IA. A opção na tela da plataforma e o modo sombra ficam para a parte 6e; até lá, nenhum escritório tem a IA no caminho, e o atendimento segue como hoje.
+- **Atalhos** (`InterpretadorMensagem::atalho()`): confirmação e desistência exatas, cumprimento, resposta exata ao que está pendente (valor, CPF/CNPJ, CEP, número do endereço, opção da lista), pedido de nota sem dados ("preciso de uma nota", "oi, preciso de uma nota fiscal"), mensagem só com CPF/CNPJ, valor e CEP ("CPF 529.982.247-25, 350") e intenções das regras (conversa, consultas, PDF, cancelamento) até 8 palavras. Também não passam pela IA: arquivos (parte 6d), a escolha da empresa, a resposta ao motivo de cancelamento e mensagens acima de 1.500 caracteres.
+- **Chamada** (`ClienteIaEmissorVirtual::decidir()`): Claude Sonnet 5.5 (`claude_modelo_decisao`) com saída estruturada no esquema fechado da seção 3.1, raciocínio curto (`effort: low`), instrução fixa em cache e o modelo alternativo da própria API se o modelo recusar. Gemini e Groq ficam como alternativas, com o mesmo esquema conferido no código. Envia a data de hoje, o contexto da empresa, os serviços permitidos, o estado do pedido (etapa, última pergunta e dados já informados, com CPF/CNPJ só como marcação), o histórico da parte 6b e a mensagem atual. O consumo fica registrado com o tipo `decisao`.
+- **Limites (D-32):** 8 s no total da decisão (sem tentar outro provedor depois disso), 40 decisões por atendimento (`chamadas_ia`), 300 chamadas por empresa por dia (valor padrão; a configuração da empresa pode reduzir) e o limite do escritório. Passou de qualquer um, falhou, demorou ou veio fora do esquema: as regras respondem como antes.
+- **Divergência (3.3):** confiança alta, vale a IA; média, vale a IA só quando a regra não reconhece a mensagem; baixa, valem as regras. O evento `caminho_divergente` fica para a parte 6e.
+- **Caminhos no fluxo fixo:** `continuar`, `corrigir` e `nova_nota` levam os dados ao pedido; `voltar` (ou `corrigir` sem dado novo) limpa o dado indicado e pergunta de novo; `consultar_notas` usa o período da IA (datas conferidas, até 12 meses), senão o das regras, senão o mês corrente; `pdf` e `cancelar_nota` usam número da nota, CPF/CNPJ ou nome; `pdf` sem alvo reenvia a última nota; `encerrar` e `agradecimento` vão para a despedida; `desistir` cancela o pedido aberto; com pedido aberto, `cumprimento` e `fora_do_assunto` repetem a pergunta pendente sem mexer nos dados.
+- **Travas (3.2):** nenhum caminho emite nota; "parece confirmação" com o resumo na tela repete o pedido de SIM. CPF/CNPJ, e-mail, número da nota e CEP só valem se estiverem escritos na mensagem; o valor, se os algarismos estiverem nela ou se ela trouxer valor por extenso; o serviço, se for um dos permitidos. Com cliente já definido, só `corrigir` ou `nova_nota` trocam o cliente, e não quando o nome citado é o do cliente atual ("corrige o valor da Maria").
+- Com a IA ligada, a leitura antiga por IA (`interpretar()`, chamada quando faltava valor ou cliente) deixa de ser usada para texto; continua só para a legenda de arquivo até a parte 6d.
+- **Testes** (`EmissorVirtualDecisaoIaTenantTest`, IA simulada): atalhos sem chamada; mensagem mista com uma chamada e o conteúdo enviado; IA desligada; caminho fora da lista e resposta quebrada; `parece_confirmacao`; CPF e valor que não estão no texto; confiança média com e sem caminho da regra; limite do atendimento e diário; demora; voltar; correção pelo nome do mesmo cliente; período da IA. Nenhuma chamada à IA real foi feita.
 
 ## 11. Decisões (aprovadas em 24/12/2026)
 

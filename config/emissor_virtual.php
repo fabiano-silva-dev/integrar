@@ -30,9 +30,15 @@ return [
         'gemini_modelo' => 'gemini-2.5-flash',
         'groq_modelo' => 'llama-3.3-70b-versatile',
         'groq_modelo_transcricao' => 'whisper-large-v3-turbo',
-        // Limite diário padrão por empresa (a configuração da empresa pode reduzir); o do escritório fica na liberação.
-        'limite_diario_empresa' => 100,
+        // Etapa 6 (D-29): modelo que decide o caminho da mensagem; separado do de extração para ser avaliado à parte.
+        'claude_modelo_decisao' => 'claude-sonnet-5-5',
+        // Limite diário padrão por empresa (a configuração da empresa pode reduzir); o do escritório fica na liberação (D-32).
+        'limite_diario_empresa' => 300,
         'timeout' => 30,
+        // D-32: a decisão espera no máximo 8 s; passou disso, ou de 40 chamadas no atendimento, as regras respondem.
+        'timeout_decisao' => 8,
+        'decisoes_por_atendimento' => 40,
+        'tamanho_mensagem_decisao' => 1500,
     ],
 
     // D-22: modelos de linguagem por segmento, sem parâmetros fiscais.

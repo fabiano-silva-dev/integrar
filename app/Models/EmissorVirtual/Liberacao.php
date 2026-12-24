@@ -12,7 +12,7 @@ class Liberacao extends Model
 {
     protected $table = 'emissor_virtual_liberacoes';
 
-    protected $fillable = ['empresa_operadora_id', 'modo', 'limite_ia_diario', 'atualizado_por'];
+    protected $fillable = ['empresa_operadora_id', 'modo', 'limite_ia_diario', 'ia_caminho', 'atualizado_por'];
 
     protected $casts = ['limite_ia_diario' => 'integer'];
 

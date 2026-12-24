@@ -37,7 +37,7 @@
             <h3 class="text-sm font-semibold">Uso de IA</h3>
             <p class="mt-2 text-sm" data-indicador="ia_chamadas">{{ $num($i['ia']['chamadas']) }} leituras · {{ $num($i['ia']['concluidas']) }} com sucesso · {{ $num($i['ia']['falhas']) }} sem sucesso</p>
             @if($i['ia']['chamadas'])
-                <p class="mt-1 text-xs text-gray-600">Por tipo: @foreach($i['ia']['por_modalidade'] as $m => $q){{ ['texto' => 'texto', 'audio' => 'áudio', 'imagem' => 'imagem', 'pdf' => 'PDF'][$m] ?? $m }} {{ $num($q) }}@if(! $loop->last) · @endif @endforeach</p>
+                <p class="mt-1 text-xs text-gray-600">Por tipo: @foreach($i['ia']['por_modalidade'] as $m => $q){{ ['texto' => 'texto', 'audio' => 'áudio', 'imagem' => 'imagem', 'pdf' => 'PDF', 'decisao' => 'decisão do caminho', 'onboarding' => 'configuração'][$m] ?? $m }} {{ $num($q) }}@if(! $loop->last) · @endif @endforeach</p>
                 <p class="mt-1 text-xs text-gray-600">Por provedor: @foreach($i['ia']['por_provedor'] as $p => $q){{ ucfirst($p) }} {{ $num($q) }}@if(! $loop->last) · @endif @endforeach</p>
                 <p class="mt-1 text-xs text-gray-600">Volume: {{ $num($i['ia']['unidades_entrada']) }} unidades enviadas e {{ $num($i['ia']['unidades_saida']) }} recebidas.</p>
             @endif

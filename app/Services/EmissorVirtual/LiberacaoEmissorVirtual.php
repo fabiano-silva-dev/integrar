@@ -19,6 +19,32 @@ class LiberacaoEmissorVirtual
 
     public const LIMITE_IA_PADRAO = 500;
 
+    /**
+     * IA decide o caminho da mensagem no fluxo fixo (etapa 6, D-30): desligada (só as regras), sombra (a IA decide
+     * e registra, mas quem responde são as regras) ou ligada.
+     */
+    public const IA_CAMINHO = [
+        'desligada' => 'Desligada',
+        'sombra' => 'Sombra (só registra)',
+        'ligada' => 'Ligada',
+    ];
+
+    public static function iaCaminho(?int $operadoraId): string
+    {
+        $valor = $operadoraId ? (string) Liberacao::query()->where('empresa_operadora_id', $operadoraId)->value('ia_caminho') : '';
+
+        return array_key_exists($valor, self::IA_CAMINHO) ? $valor : 'desligada';
+    }
+
+    public static function definirIaCaminho(int $operadoraId, string $valor, ?int $usuarioId): void
+    {
+        if (! array_key_exists($valor, self::IA_CAMINHO)) {
+            throw new \InvalidArgumentException('Opção inválida.');
+        }
+        Liberacao::query()->updateOrCreate(['empresa_operadora_id' => $operadoraId], ['ia_caminho' => $valor, 'atualizado_por' => $usuarioId]);
+        Log::info('Emissor Virtual: IA no caminho do atendimento alterada.', ['operadora_id' => $operadoraId, 'ia_caminho' => $valor, 'usuario_id' => $usuarioId]);
+    }
+
     public static function modo(?int $operadoraId): string
     {
         if (! $operadoraId) {

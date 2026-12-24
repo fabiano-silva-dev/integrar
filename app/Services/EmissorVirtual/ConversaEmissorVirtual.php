@@ -46,6 +46,15 @@ class ConversaEmissorVirtual
     /** Rótulo da resposta no histórico, quando o estado do pedido não basta para descrevê-la. */
     private ?string $rotulo = null;
 
+    /** Caminho escolhido pela IA para a mensagem (etapa 6c); null quando as regras decidiram sozinhas. */
+    private ?string $caminhoIa = null;
+
+    /** Dados extraídos pela IA na decisão, aplicados com as travas em incorporar(). */
+    private ?array $dadosIa = null;
+
+    /** Texto que a IA leu: CPF/CNPJ, e-mail, número de nota e valor sugeridos por ela precisam estar nele. */
+    private string $textoIa = '';
+
     /** O número já conversou nas últimas 2 horas: não se cumprimenta de novo. */
     private bool $conversaEmAndamento = false;
 
@@ -193,6 +202,8 @@ class ConversaEmissorVirtual
     private function conduzirMensagem(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
     {
         $this->abertura = null;
+        $this->caminhoIa = null;
+        $this->dadosIa = null;
         $this->expirar($ctx);
         $solicitacao = $this->ativa($ctx);
         if ($solicitacao && $solicitacao->empresa_id && ! $vinculos->contains('empresa_id', (int) $solicitacao->empresa_id)) {
@@ -224,10 +235,25 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
+        $pedidoIa = null;
+        $decisao = $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao);
+        if ($decisao !== null) {
+            [$intencao, $texto, $pedidoIa] = $this->rotaDaDecisao($decisao, $solicitacao, $texto);
+            $this->intencaoAtual = $intencao ?? 'emissao';
+        }
+        if ($intencao === 'fora_do_assunto') {
+            $this->rotulo = '[não entendeu a mensagem]';
+            $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".self::textoAjuda());
+
+            return null;
+        }
+        if ($intencao === 'voltar') {
+            return $this->voltarEtapa($ctx, $solicitacao, (string) $decisao['voltar_para']);
+        }
         if ($intencao === 'cancelar_nota') {
             // Pedido de cancelamento fiscal: não mexe no pedido de nota em andamento.
             $this->lembrarPedido = $solicitacao;
-            $this->pedirCancelamento($ctx, $vinculos, $texto);
+            $this->pedirCancelamento($ctx, $vinculos, $texto, $pedidoIa);
             $this->lembrarPedido = null;
 
             return $solicitacao;
@@ -257,7 +283,7 @@ class ConversaEmissorVirtual
         if (in_array($intencao, ['consulta_notas', 'pdf'], true)) {
             // Consultas não mexem no pedido em andamento; a resposta lembra o que falta nele.
             $this->lembrarPedido = $solicitacao;
-            $intencao === 'consulta_notas' ? $this->consultarNotas($ctx, $vinculos, $texto) : $this->enviarPdf($ctx, $vinculos, $texto);
+            $intencao === 'consulta_notas' ? $this->consultarNotas($ctx, $vinculos, $texto, $pedidoIa) : $this->enviarPdf($ctx, $vinculos, $texto, $pedidoIa);
             $this->lembrarPedido = null;
 
             return $solicitacao;
@@ -274,7 +300,7 @@ class ConversaEmissorVirtual
 
                 return null;
             }
-            if ($extras === [] && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
+            if ($extras === [] && $this->caminhoIa !== 'nova_nota' && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
                 // Sem intenção de emitir nem dado fiscal: não abre pedido.
                 $this->rotulo = '[não entendeu a mensagem]';
                 $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".self::textoAjuda());
@@ -540,6 +566,9 @@ class ConversaEmissorVirtual
             $dados['servico_id'] = $citados[0];
             $this->origem($dados, 'servico_id', 'mensagem');
         }
+        if ($this->dadosIa !== null) {
+            $this->aplicarDadosIa($dados, $config, $servicos, $escolhida !== null, count($e['documentos']) === 1, $citados !== []);
+        }
         foreach ($extras as $campo => $valor) {
             if ($campo === 'endereco') {
                 $dados['endereco'] = array_merge($valor, array_filter((array) ($dados['endereco'] ?? [])));
@@ -554,7 +583,9 @@ class ConversaEmissorVirtual
 
         $faltaTomador = empty($dados['documento']) && empty($dados['tomador_id']) && empty($dados['nome_busca']) && empty($dados['nome']);
         if ((empty($dados['valor']) || $faltaTomador) && ! in_array('valores', $dados['alertas'] ?? [], true)
-            && $this->interpretador->temTextoLivre($texto) && $this->ia->disponivel()) {
+            && $this->caminhoIa === null && $this->interpretador->temTextoLivre($texto) && $this->ia->disponivel()
+            // Com a IA decidindo o caminho (6c), a leitura antiga só vale para a legenda de arquivo (até a parte 6d).
+            && ($extras !== [] || LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) !== 'ligada')) {
             try {
                 $this->complementarComIa($ctx, $solicitacao, $config, $servicos, $texto, $dados);
             } catch (LimiteIaAtingido) {
@@ -586,6 +617,244 @@ class ConversaEmissorVirtual
             ->where('empresa_id', $solicitacao->empresa_id)->whereIn('id', $ids)->pluck('nome', 'id');
 
         return array_map(fn ($id) => (string) ($nomes[$id] ?? ''), array_values($ids));
+    }
+
+    /**
+     * Etapa 6c: a IA escolhe o caminho quando os atalhos (D-34) não resolvem a mensagem. Volta null, e as regras
+     * respondem como antes, sem IA ligada para o escritório, com arquivo (parte 6d), na escolha da empresa (trava),
+     * acima do tamanho ou do limite do atendimento, em falha, demora ou limite diário, e na divergência (3.3):
+     * com confiança baixa, ou média quando a regra também tem um caminho, vale a regra.
+     *
+     * @param  array<string, mixed>  $extras
+     */
+    private function decidirComIa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao): ?array
+    {
+        if ($extras !== [] || trim($texto) === '' || $solicitacao?->estado === 'selecionando_empresa' || $this->atendimento === null
+            || LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) !== 'ligada' || ! $this->ia->disponivel()) {
+            return null;
+        }
+        $aguardando = $solicitacao?->dados['aguardando'] ?? null;
+        $rotulos = in_array($aguardando, ['tomador', 'servico'], true)
+            ? $this->rotulosOpcoes($solicitacao, $aguardando, (array) ($solicitacao->dados['opcoes'] ?? [])) : [];
+        if ($this->interpretador->atalho($texto, $intencao, $aguardando, $rotulos)
+            || mb_strlen($texto) > (int) config('emissor_virtual.ia.tamanho_mensagem_decisao')
+            || (int) $this->atendimento->chamadas_ia >= (int) config('emissor_virtual.ia.decisoes_por_atendimento')) {
+            return null;
+        }
+        $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
+        $config = $empresaId ? Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('empresa_id', $empresaId)->first() : null;
+        $servicos = $config ? $this->servicosDaEmpresa($ctx->operadoraId, (int) $empresaId, $config)->pluck('nome')->all() : [];
+        $this->atendimento->chamadas_ia = (int) $this->atendimento->chamadas_ia + 1;
+        try {
+            $decisao = $this->ia->decidir(new Escopo($ctx->operadoraId, $empresaId ? (int) $empresaId : null, $solicitacao?->id, $ctx->mensagem?->id), $texto, [
+                'hoje' => now()->format('Y-m-d').' ('.now()->locale('pt_BR')->dayName.')',
+                'contexto' => (string) ($config?->contexto ?? ''),
+                'servicos' => $servicos,
+                'estado' => $this->estadoParaIa($solicitacao, $vinculos),
+                'historico' => HistoricoAtendimento::paraIa($this->atendimento),
+            ]);
+        } catch (LimiteIaAtingido) {
+            return null;
+        }
+        if ($decisao === null || $decisao['confianca'] === 'baixa' || ($decisao['confianca'] === 'media' && $intencao !== null)) {
+            return null;
+        }
+        $this->caminhoIa = $decisao['caminho'];
+        $this->textoIa = $texto;
+
+        return $decisao;
+    }
+
+    /**
+     * Leva o caminho da IA aos tratamentos que já existem (fluxo fixo). Nenhum caminho emite nota:
+     * "parece confirmação" só repete o pedido de SIM, e a escolha da empresa continua por regra.
+     *
+     * @return array{0: ?string, 1: string, 2: ?array}
+     */
+    private function rotaDaDecisao(array $d, ?Solicitacao $solicitacao, string $texto): array
+    {
+        $dados = $d['dados'];
+        $semDados = array_filter([$dados['documento'], $dados['nome_cliente'], $dados['valor'], $dados['servico'], $dados['complemento'], $dados['email']]) === [];
+        $noTexto = fn (?string $valor) => $valor !== null && ($digitos = preg_replace('/\D/', '', $valor)) !== ''
+            && str_contains((string) preg_replace('/\D/', '', $texto), $digitos) ? $digitos : null;
+        $documento = ($doc = $noTexto($dados['documento'])) !== null && $this->documentoValido($doc) ? $doc : null;
+        $caminho = $d['caminho'];
+        if ($caminho === 'corrigir' && $semDados && $d['voltar_para'] !== null) {
+            $caminho = 'voltar';
+        }
+        if (in_array($caminho, ['continuar', 'corrigir'], true) && $d['parece_confirmacao'] && $semDados) {
+            // "Pode mandar", "fechado": nunca emite. Com o resumo na tela, repete o pedido de SIM; sem ele, segue o pedido.
+            return match (true) {
+                $solicitacao?->estado === 'aguardando_confirmacao' => ['confirmacao_informal', $texto, null],
+                $solicitacao !== null => [null, '', null],
+                default => ['continuar', $texto, null],
+            };
+        }
+        $this->dadosIa = in_array($caminho, ['continuar', 'corrigir', 'nova_nota'], true) ? $dados : null;
+
+        return match ($caminho) {
+            'continuar', 'corrigir', 'nova_nota' => [null, $texto, null],
+            'voltar' => $solicitacao && in_array($solicitacao->estado, ['coletando', 'aguardando_confirmacao'], true) && $d['voltar_para'] !== null
+                ? ['voltar', $texto, null] : [null, $texto, null],
+            'consultar_notas' => ['consulta_notas', $texto, $this->interpretador->consultaPorPeriodo($dados['periodo']['inicio'], $dados['periodo']['fim'], $texto)
+                ?? $this->interpretador->consultaNotas($texto)
+                ?? $this->interpretador->consultaPorPeriodo(now()->startOfMonth()->format('Y-m-d'), now()->format('Y-m-d'), $texto)],
+            'pdf' => ($numero = $noTexto($dados['numero_nota'])) !== null || $documento !== null || $dados['nome_cliente'] !== null
+                ? ['pdf', $texto, ['numero' => $numero, 'documento' => $numero === null ? $documento : null,
+                    'nome' => $numero === null && $documento === null ? $dados['nome_cliente'] : null, 'ultima' => (bool) preg_match('/\bultima\b/', InterpretadorMensagem::normalizar($texto))]]
+                : ['reenviar', $texto, null],
+            'cancelar_nota' => ['cancelar_nota', $texto, ['numero' => $numero = $noTexto($dados['numero_nota']), 'documento' => $numero === null ? $documento : null,
+                'nome' => $numero === null && $documento === null ? $dados['nome_cliente'] : null,
+                'motivo' => $this->interpretador->pedidoCancelamento($texto)['motivo'] ?? null]],
+            'situacao', 'ajuda', 'humano', 'trocar_empresa' => [$caminho, $texto, null],
+            'encerrar', 'agradecimento' => ['despedida', $texto, null],
+            // Sem pedido aberto, "desistir" avisa que não há pedido em andamento.
+            'desistir' => [$solicitacao ? 'cancelar' : 'continuar', $texto, null],
+            // Com pedido aberto, cumprimento e assunto alheio repetem a pergunta pendente, sem mexer nos dados.
+            'cumprimento' => $solicitacao ? [null, '', null] : ['saudacao', $texto, null],
+            default => $solicitacao ? [null, '', null] : ['fora_do_assunto', $texto, null],
+        };
+    }
+
+    /** Dados que a IA trouxe na decisão, com as mesmas travas da leitura por IA de antes (3.2). */
+    private function aplicarDadosIa(array &$dados, Configuracao $config, Collection $servicos, bool $escolheuOpcao, bool $documentoNaMensagem, bool $servicoNaMensagem): void
+    {
+        $ia = (array) $this->dadosIa;
+        $texto = $this->textoIa;
+        $digitos = (string) preg_replace('/\D/', '', $texto);
+        $documento = (string) preg_replace('/\D/', '', (string) $ia['documento']);
+        if (! $documentoNaMensagem && $documento !== '' && $this->documentoValido($documento) && str_contains($digitos, $documento)) {
+            // Documento só vale se os dígitos estiverem de fato na mensagem.
+            if (($dados['documento'] ?? null) !== $documento) {
+                unset($dados['tomador_id']);
+            }
+            $dados['documento'] = $documento;
+            $documentoNaMensagem = true;
+            $this->origem($dados, 'documento', 'ia');
+            $dados['alertas'] = array_values(array_diff((array) ($dados['alertas'] ?? []), ['documentos', 'documento_invalido']));
+        }
+        $nome = $ia['nome_cliente'] !== null ? mb_substr(trim($ia['nome_cliente']), 0, 80) : '';
+        if (! $documentoNaMensagem && ! $escolheuOpcao && mb_strlen($nome) >= 2) {
+            $semCliente = empty($dados['documento']) && empty($dados['tomador_id']);
+            // Com cliente já definido, só a correção ou um pedido novo trocam o cliente, e só se o nome for outro.
+            if ($semCliente || (in_array($this->caminhoIa, ['corrigir', 'nova_nota'], true) && ! $this->mesmoCliente($dados, $nome))) {
+                unset($dados['documento'], $dados['tomador_id'], $dados['nome'], $dados['nome_ia'], $dados['email'], $dados['endereco']);
+                $dados['nome_busca'] = $nome;
+                $this->origem($dados, 'nome_busca', 'ia');
+            }
+        }
+        $valor = $ia['valor'] !== null ? $this->interpretador->canonico((string) $ia['valor']) : null;
+        // O valor também precisa vir da mensagem: em algarismos que aparecem nela ou por extenso.
+        if ($valor !== null && (str_contains($digitos, (string) (int) $valor)
+            || preg_match('/\b(cem|cento|duzent\w*|trezent\w*|quatrocent\w*|quinhent\w*|seiscent\w*|setecent\w*|oitocent\w*|novecent\w*|mil|dez|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)\b/', InterpretadorMensagem::normalizar($texto)))) {
+            $dados['valor'] = $valor;
+            $this->origem($dados, 'valor', 'ia');
+            $dados['alertas'] = array_values(array_diff((array) ($dados['alertas'] ?? []), ['valores']));
+            unset($dados['valores_encontrados']);
+        }
+        if (! $servicoNaMensagem && $ia['servico'] !== null) {
+            $alvo = InterpretadorMensagem::normalizar($ia['servico']);
+            $servico = $servicos->first(fn ($s) => InterpretadorMensagem::normalizar($s->nome) === $alvo);
+            if ($servico) {
+                $dados['servico_id'] = (int) $servico->id;
+                $this->origem($dados, 'servico_id', 'ia');
+            }
+        }
+        if ($config->complemento_descricao !== 'nao' && $ia['complemento'] !== null && (empty($dados['complemento']) || $this->caminhoIa === 'corrigir')) {
+            $dados['complemento'] = mb_substr($ia['complemento'], 0, 300);
+            $this->origem($dados, 'complemento', 'ia');
+        }
+        // Como o CPF/CNPJ, o e-mail só vale se estiver escrito na mensagem.
+        if (is_string($ia['email']) && filter_var($ia['email'], FILTER_VALIDATE_EMAIL) && str_contains(Str::lower($texto), Str::lower($ia['email']))) {
+            $dados['email'] = Str::lower($ia['email']);
+        }
+        $endereco = $this->endereco((array) ($ia['endereco'] ?? []));
+        if (isset($endereco['cep']) && ! str_contains($digitos, (string) $endereco['cep'])) {
+            unset($endereco['cep']);
+        }
+        if ($endereco) {
+            $dados['endereco'] = array_merge(array_filter((array) ($dados['endereco'] ?? [])), $endereco);
+        }
+        if (($dados['alertas'] ?? null) === []) {
+            unset($dados['alertas']);
+        }
+    }
+
+    /** O nome citado é o do cliente já escolhido ("corrige o valor da Maria"): não troca o cliente. */
+    private function mesmoCliente(array $dados, string $nome): bool
+    {
+        $atual = (string) ($dados['nome'] ?? $dados['nome_busca'] ?? '');
+        if (! empty($dados['tomador_id'])) {
+            $atual = (string) Tomador::withoutGlobalScopes()->whereKey((int) $dados['tomador_id'])->value('nome');
+        }
+        $a = InterpretadorMensagem::normalizar($atual);
+        $b = InterpretadorMensagem::normalizar($nome);
+
+        return $a !== '' && $b !== '' && (str_contains($a, $b) || str_contains($b, $a));
+    }
+
+    /** "Quero trocar o serviço": limpa o dado e pergunta de novo, sem desfazer o resto do pedido. */
+    private function voltarEtapa(ContextoConversa $ctx, Solicitacao $solicitacao, string $campo): Solicitacao
+    {
+        $dados = (array) ($solicitacao->dados ?? []);
+        $remover = match ($campo) {
+            'cliente' => ['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'email', 'endereco'],
+            'valor' => ['valor', 'valores_encontrados'],
+            'servico' => ['servico_id'],
+            'complemento' => ['complemento'],
+            default => ['referencia'],
+        };
+        foreach ($remover as $chave) {
+            unset($dados[$chave], $dados['origens'][$chave]);
+        }
+        unset($dados['aguardando'], $dados['alertas'], $dados['opcoes']);
+        $solicitacao->forceFill([
+            'dados' => $dados, 'estado' => 'coletando', 'versao' => (int) $solicitacao->versao + 1,
+            'resumo_hash' => null, 'resumo_expira_em' => null,
+        ])->save();
+        $this->avaliar($ctx, $solicitacao);
+
+        return $solicitacao;
+    }
+
+    /** Estado do pedido para a IA: etapa, a última pergunta e os dados já informados (CPF/CNPJ só como marcação). */
+    private function estadoParaIa(?Solicitacao $solicitacao, Collection $vinculos): string
+    {
+        $linhas = $vinculos->count() > 1 ? ['O solicitante pede notas por '.$vinculos->count().' empresas.'] : [];
+        if (! $solicitacao) {
+            $linhas[] = 'Nenhum pedido de nota em andamento.';
+
+            return implode("\n", $linhas);
+        }
+        $dados = (array) ($solicitacao->dados ?? []);
+        $linhas[] = 'Pedido de nota em andamento: '.match ($solicitacao->estado) {
+            'selecionando_empresa' => 'escolhendo a empresa',
+            'aguardando_confirmacao' => 'resumo mostrado, aguardando SIM para emitir',
+            default => 'coletando os dados',
+        }.'.';
+        if ($solicitacao->estado === 'coletando' && ($falta = self::falta($dados['aguardando'] ?? null)) !== null) {
+            $linhas[] = 'Última pergunta do atendimento: '.$falta.'.';
+        }
+        $conhecidos = [];
+        if (! empty($dados['tomador_id'])) {
+            $conhecidos[] = 'cliente: '.Tomador::withoutGlobalScopes()->whereKey((int) $dados['tomador_id'])->value('nome');
+        } elseif (! empty($dados['documento'])) {
+            $conhecidos[] = 'cliente: '.(strlen((string) $dados['documento']) === 14 ? '[CNPJ informado]' : '[CPF informado]');
+        } elseif (! empty($dados['nome']) || ! empty($dados['nome_busca'])) {
+            $conhecidos[] = 'cliente: '.($dados['nome'] ?? $dados['nome_busca']);
+        }
+        if (! empty($dados['valor'])) {
+            $conhecidos[] = 'valor: R$ '.self::moeda($dados['valor']);
+        }
+        if (! empty($dados['servico_id'])) {
+            $conhecidos[] = 'serviço: '.Servico::withoutGlobalScopes()->whereKey((int) $dados['servico_id'])->value('nome');
+        }
+        if (! empty($dados['complemento'])) {
+            $conhecidos[] = 'complemento: '.mb_substr((string) $dados['complemento'], 0, 100);
+        }
+        $linhas[] = 'Dados já informados: '.($conhecidos !== [] ? implode('; ', $conhecidos) : 'nenhum').'.';
+
+        return implode("\n", $linhas);
     }
 
     private function complementarComIa(ContextoConversa $ctx, Solicitacao $solicitacao, Configuracao $config, Collection $servicos, string $texto, array &$dados): void
@@ -1220,9 +1489,9 @@ class ConversaEmissorVirtual
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
     /** Notas emitidas no período, total ou última nota (D-27: até 12 meses), só das empresas do número. */
-    private function consultarNotas(ContextoConversa $ctx, Collection $vinculos, string $texto): void
+    private function consultarNotas(ContextoConversa $ctx, Collection $vinculos, string $texto, ?array $pedido = null): void
     {
-        $pedido = $this->interpretador->consultaNotas($texto);
+        $pedido ??= $this->interpretador->consultaNotas($texto);
         $consulta = app(ConsultaNotasEmissorVirtual::class);
         $empresas = $vinculos->pluck('empresa_id')->all();
         $nomes = $vinculos->count() > 1
@@ -1297,9 +1566,9 @@ class ConversaEmissorVirtual
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
-    private function enviarPdf(ContextoConversa $ctx, Collection $vinculos, string $texto): void
+    private function enviarPdf(ContextoConversa $ctx, Collection $vinculos, string $texto, ?array $pedido = null): void
     {
-        $pedido = $this->interpretador->pedidoPdf($texto);
+        $pedido ??= $this->interpretador->pedidoPdf($texto);
         $consulta = app(ConsultaNotasEmissorVirtual::class);
         $empresas = $vinculos->pluck('empresa_id')->all();
         if ($pedido['numero'] !== null) {
@@ -1331,9 +1600,9 @@ class ConversaEmissorVirtual
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
-    private function pedirCancelamento(ContextoConversa $ctx, Collection $vinculos, string $texto): void
+    private function pedirCancelamento(ContextoConversa $ctx, Collection $vinculos, string $texto, ?array $pedido = null): void
     {
-        $pedido = $this->interpretador->pedidoCancelamento($texto);
+        $pedido ??= $this->interpretador->pedidoCancelamento($texto);
         $consulta = app(ConsultaNotasEmissorVirtual::class);
         $empresas = $vinculos->pluck('empresa_id')->all();
         if ($pedido['numero'] === null) {
@@ -1515,8 +1784,13 @@ class ConversaEmissorVirtual
     /** @return Collection<int, Servico> */
     private function servicosPermitidos(Solicitacao $solicitacao, Configuracao $config): Collection
     {
-        return Servico::withoutGlobalScopes()->where('empresa_operadora_id', $solicitacao->empresa_operadora_id)
-            ->where('empresa_id', $solicitacao->empresa_id)->where('ativo', true)
+        return $this->servicosDaEmpresa((int) $solicitacao->empresa_operadora_id, (int) $solicitacao->empresa_id, $config);
+    }
+
+    private function servicosDaEmpresa(int $operadoraId, int $empresaId, Configuracao $config): Collection
+    {
+        return Servico::withoutGlobalScopes()->where('empresa_operadora_id', $operadoraId)
+            ->where('empresa_id', $empresaId)->where('ativo', true)
             ->whereIn('id', $config->idsServicosPermitidos())->orderBy('nome')->get();
     }
 

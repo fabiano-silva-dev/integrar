@@ -30,6 +30,9 @@ class InterpretadorMensagem
     /** Ao menos uma palavra que fecha a conversa: "ok" ou "certo" sozinhos não encerram. */
     private const FECHO = '/\b(obrigad\w*|obg\w*|brigad\w*|valeu|vlw|grat[oa]|isso|so|tudo|tchau|ate|falou|flw|abracos?|abs|por hoje|por enquanto|por ora)\b/';
 
+    /** "Preciso de uma nota", "quero emitir uma nota", "nova nota": pedido de nota sem nenhum dado (atalho da etapa 6c). */
+    private const PEDIDO_SEM_DADOS = '/^(?:(?:oi|ola|bom dia|boa tarde|boa noite)[\s,]+)?(?:eu )?(?:(?:preciso|quero|queria|gostaria|vou precisar)(?: de)?(?: (?:emitir|fazer|gerar|tirar))?|(?:pode|poderia|consegue|da pra) (?:emitir|fazer|gerar|tirar)|emitir|emite|emita|fazer|faz|gerar|gera|tirar)? ?(?:uma|a|mais uma|outra|nova|1)? ?(?:nota|nf|nfs-?e|nfse)(?: fiscal)?(?: (?:pra mim|para mim|por favor|pf|pfv))?[\s,]*$/';
+
     private const TERMOS_EMISSAO = '/\b(emit\w*|emita|emite|nota|notinha|notas|nfs-?e|nfe|nf|fatur\w*|cobr\w*|recibo)\b/';
 
     public static function normalizar(string $texto): string
@@ -173,6 +176,38 @@ class InterpretadorMensagem
         ]);
     }
 
+    /**
+     * Consulta de notas com o período lido pela IA (etapa 6c): datas AAAA-MM-DD, início até o fim. Fora do formato
+     * ou invertido, devolve null e vale a leitura das regras. Fora dos 12 meses (D-27), marca fora_limite.
+     */
+    public function consultaPorPeriodo(?string $inicio, ?string $fim, string $texto, ?\Illuminate\Support\Carbon $agora = null): ?array
+    {
+        $agora ??= now();
+        $data = fn (?string $d) => is_string($d) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) && checkdate((int) substr($d, 5, 2), (int) substr($d, 8, 2), (int) substr($d, 0, 4))
+            ? \Illuminate\Support\Carbon::createFromFormat('!Y-m-d', $d, $agora->getTimezone()) : null;
+        $i = $data($inicio);
+        $f = $data($fim ?? $inicio);
+        if (! $i || ! $f || $i->greaterThan($f)) {
+            return null;
+        }
+        $i = $i->startOfDay();
+        $f = $f->endOfDay();
+        $umDia = $i->isSameDay($f);
+        $mesInteiro = $i->day === 1 && $i->isSameMonth($f) && ($f->isSameDay($f->copy()->endOfMonth()) || $f->isSameDay($agora));
+        $rotulo = match (true) {
+            $umDia => 'em '.$i->format('d/m/Y'),
+            $mesInteiro => 'em '.ReferenciaDescricao::nomeMes($i->month).'/'.$i->year,
+            default => 'de '.$i->format('d/m/Y').' a '.$f->format('d/m/Y'),
+        };
+        $limite = $agora->copy()->subMonthsNoOverflow(self::MESES_CONSULTA)->startOfMonth();
+
+        return [
+            'tipo' => 'periodo', 'inicio' => $i, 'fim' => $f->greaterThan($agora) ? $agora->copy() : $f, 'rotulo' => $rotulo, 'um_dia' => $umDia,
+            'total' => (bool) preg_match('/\b(quanto|total|quantas|faturei|faturamento|faturou|soma|somou|vendi)\b/', self::normalizar($texto)),
+            'fora_limite' => $i->lessThan($limite) || $i->greaterThan($agora), 'cliente' => null,
+        ];
+    }
+
     /** @return array{0: \Illuminate\Support\Carbon, 1: \Illuminate\Support\Carbon, 2: string, 3: bool}|null */
     private function periodo(string $n, \Illuminate\Support\Carbon $agora): ?array
     {
@@ -232,6 +267,37 @@ class InterpretadorMensagem
     }
 
     /** A mensagem tem algo de pedido de nota: dado fiscal reconhecido ou termo de emissão. */
+    /**
+     * Atalho (etapa 6c, D-34): a regra reconhece a mensagem inteira e a IA não é chamada. Frases do dicionário,
+     * respostas exatas ao que está pendente, pedido de nota sem nenhum dado e mensagem só com CPF/CNPJ, valor e CEP. Comandos, consultas e conversa,
+     * que não casam a mensagem inteira, só valem até 8 palavras: além disso, pode haver mais de um pedido.
+     *
+     * @param  list<string>  $rotulosOpcoes
+     */
+    public function atalho(string $texto, ?string $intencao, ?string $aguardando, array $rotulosOpcoes = []): bool
+    {
+        $n = self::normalizar($texto);
+        if ($n === '' || in_array($intencao, ['confirmar', 'cancelar', 'confirmacao_informal', 'saudacao'], true)) {
+            return true;
+        }
+        if ($intencao !== null) {
+            return count(explode(' ', $n)) <= 8;
+        }
+        $bruto = trim($texto);
+        $exata = match ($aguardando) {
+            'valor' => $this->canonico(trim(str_ireplace(['r$', 'reais'], '', $bruto))) !== null,
+            'documento' => (bool) preg_match('/^[\d.\/\-\s]+$/', $bruto) && in_array(strlen((string) preg_replace('/\D/', '', $bruto)), [11, 14], true),
+            'cep' => (bool) preg_match('/^\d{5}-?\d{3}$/', $bruto),
+            'numero_endereco' => (bool) preg_match('/^(\d{1,6}[a-z]?|s\/?n)$/', $n),
+            'tomador', 'servico' => (bool) preg_match('/^\d{1,2}$/', $n) || ($rotulosOpcoes !== [] && ($this->escolhaOpcao($texto, $rotulosOpcoes)['resto'] ?? null) === ''),
+            'referencia' => (bool) preg_match('/^\d{1,2}$/', $n),
+            default => false,
+        };
+
+        // Só dados que as regras leem por inteiro ("CPF 529.982.247-25, 350"): nada sobra para a IA interpretar.
+        return $exata || (bool) preg_match(self::PEDIDO_SEM_DADOS, $n) || ! $this->temTextoLivre($texto);
+    }
+
     public function pareceEmissao(string $texto): bool
     {
         $e = $this->extrair($texto);
