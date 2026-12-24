@@ -36,6 +36,9 @@ class ConversaEmissorVirtual
 
     private ?string $intencaoAtual = null;
 
+    /** O número já conversou nas últimas 2 horas: não se cumprimenta de novo. */
+    private bool $conversaEmAndamento = false;
+
     /** Pedido em andamento a lembrar na próxima resposta de uma consulta. */
     private ?Solicitacao $lembrarPedido = null;
 
@@ -138,7 +141,8 @@ class ConversaEmissorVirtual
         $this->conversa = Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
             ->where('remetente_numero', $ctx->numero)->where('simulacao', $ctx->simulacao)->first()
             ?? (new Conversa)->forceFill(['empresa_operadora_id' => $ctx->operadoraId, 'remetente_numero' => $ctx->numero, 'simulacao' => $ctx->simulacao]);
-        if (! $this->conversa->vigente()) {
+        $this->conversaEmAndamento = $this->conversa->exists && $this->conversa->vigente();
+        if (! $this->conversaEmAndamento) {
             // "Aquela nota" só vale dentro da mesma conversa.
             $this->conversa->ultima_nota_id = null;
         }
@@ -222,7 +226,7 @@ class ConversaEmissorVirtual
                 return null;
             }
             if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
-                $this->responder($ctx, null, EscritorioEmissorVirtual::mensagem($ctx->operadoraId, 'saudacao', $this->nomeSolicitante($ctx, $vinculos)));
+                $this->responder($ctx, null, EscritorioEmissorVirtual::saudacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos)));
 
                 return null;
             }
@@ -233,7 +237,8 @@ class ConversaEmissorVirtual
                 return null;
             }
             $solicitacao = $this->criar($ctx, $vinculos);
-            $this->abertura = EscritorioEmissorVirtual::mensagem($ctx->operadoraId, 'abertura', $this->nomeSolicitante($ctx, $vinculos));
+            // Pedido logo na primeira mensagem: cumprimenta com a apresentação; no meio da conversa, vai direto ao assunto.
+            $this->abertura = $this->conversaEmAndamento ? null : EscritorioEmissorVirtual::apresentacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos));
             if ($solicitacao->estado === 'selecionando_empresa') {
                 $solicitacao->update(['dados' => ['pendente' => ['texto' => $texto, 'extras' => $extras]]]);
                 $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);

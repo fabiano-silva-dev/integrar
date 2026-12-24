@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Livewire\Nfse\EmissorVirtualEscritorio;
+use App\Services\EmissorVirtual\ConversaEmissorVirtual;
 use App\Models\Empresa;
 use App\Models\EmissorVirtual\Canal;
 use App\Models\EmissorVirtual\Remetente;
@@ -131,7 +132,7 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
             ->set('mensagemSimulada', 'olá')->call('simular')->assertSee('atendimento de notas fiscais de Dal Ongaro Notas');
     }
 
-    public function test_mensagens_de_saudacao_e_abertura_editaveis_pelo_escritorio(): void
+    public function test_apresentacao_editavel_e_cumprimento_uma_vez_por_conversa(): void
     {
         $this->salvarConfig($this->clinica);
         $preparo = app(PreparacaoNfse::class);
@@ -140,29 +141,33 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
         $this->admin->forceFill(['name' => 'Ana Souza'])->save();
 
         $tela = Livewire::test(EmissorVirtualEscritorio::class)
-            ->assertSet('mensagemSaudacao', EscritorioEmissorVirtual::SAUDACAO_PADRAO)->assertSet('mensagemAbertura', '')
-            ->assertSee('Aqui é o atendimento de notas fiscais de Dal Ongaro Contabilidade');
+            ->assertSet('mensagemSaudacao', EscritorioEmissorVirtual::APRESENTACAO_PADRAO)
+            ->assertSee('Aqui é o atendimento de notas fiscais de Dal Ongaro Contabilidade.')
+            ->assertSee('Posso ajudar com:')->assertDontSee('Abertura quando a mensagem');
         $tela->set('mensagemSaudacao', str_repeat('a', 601))->call('salvarMensagens')->assertHasErrors('mensagemSaudacao');
-        $tela->set('mensagemSaudacao', "Olá, {nome}! Você está no {escritorio}.\nMande o CPF/CNPJ do cliente e o valor.")
-            ->set('mensagemAbertura', 'Oi, {nome}! Recebi seu pedido.')
+        $tela->set('mensagemSaudacao', 'Olá, {nome}! Você está no {escritorio}.')
             ->assertSee('Olá, Ana! Você está no Dal Ongaro Contabilidade.')
-            ->call('salvarMensagens')->assertHasNoErrors()->assertSee('Mensagens do atendimento salvas.');
+            ->call('salvarMensagens')->assertHasNoErrors()->assertSee('Apresentação do atendimento salva.');
 
+        // "Oi": apresentação e instruções automáticas.
         session(['empresa_selecionada_id' => $this->clinica->id]);
         $sim = Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', 'bom dia')->call('simular');
-        $this->assertSame("Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.\nMande o CPF/CNPJ do cliente e o valor.", $sim->get('simulacao')[1]['texto']);
+        $this->assertSame("Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.\n\n".\App\Services\EmissorVirtual\ConversaEmissorVirtual::textoAjuda(), $sim->get('simulacao')[1]['texto']);
+        // Pedido logo depois do "oi": não cumprimenta de novo.
         $sim->set('mensagemSimulada', 'CPF 529.982.247-25, 350')->call('simular');
-        $respostas = collect($sim->get('simulacao'))->where('de', 'emissor')->values();
-        $this->assertStringStartsWith("Oi, Ana Souza! Recebi seu pedido.\n\n", $respostas[1]['texto']);
-        $this->assertStringContainsString('350', $respostas[1]['texto']);
-        $sim->set('mensagemSimulada', 'valor 360')->call('simular');
-        $ultima = collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto'];
-        $this->assertStringNotContainsString('Recebi seu pedido', $ultima, 'A abertura vale só para a primeira resposta do pedido.');
+        $this->assertStringStartsWith('*Confira a nota:*', collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);
+
+        // Pedido como primeira mensagem da conversa: a apresentação vem antes, uma vez só.
+        app(ConversaEmissorVirtual::class)->encerrarSimulacoes($this->clinica, (int) $this->admin->id);
+        $r = app(ConversaEmissorVirtual::class)->simular($this->clinica, (int) $this->admin->id, 'CPF 529.982.247-25, 350')['respostas'];
+        $this->assertStringStartsWith("Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.\n\n*Confira a nota:*", $r[0]);
+        $r = app(ConversaEmissorVirtual::class)->simular($this->clinica, (int) $this->admin->id, 'valor 360')['respostas'];
+        $this->assertStringNotContainsString('Você está no', $r[0]);
 
         // Voltar ao padrão não guarda texto próprio; sem nome conhecido, "Olá, {nome}!" vira "Olá!".
-        Livewire::test(EmissorVirtualEscritorio::class)->call('restaurarSaudacao')->set('mensagemAbertura', '')->call('salvarMensagens');
+        Livewire::test(EmissorVirtualEscritorio::class)->call('restaurarSaudacao')->call('salvarMensagens');
         $this->assertNull(\App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->value('mensagem_saudacao'));
         \App\Models\EmissorVirtual\Escritorio::query()->where('empresa_operadora_id', $this->operadora->id)->update(['mensagem_saudacao' => 'Olá, {nome}! Pode mandar.']);
-        $this->assertSame('Olá! Pode mandar.', EscritorioEmissorVirtual::mensagem($this->operadora->id, 'saudacao'));
+        $this->assertSame('Olá! Pode mandar.', EscritorioEmissorVirtual::apresentacao($this->operadora->id));
     }
 }

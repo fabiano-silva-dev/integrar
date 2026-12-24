@@ -195,7 +195,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('cancelar');
         $this->assertSame('cancelada', $this->solicitacao()->estado);
         $this->enviar('sim');
-        $this->assertStringContainsString('Para emitir uma nota', $this->ultimaResposta());
+        $this->assertStringContainsString('Posso ajudar com:', $this->ultimaResposta());
     }
 
     public function test_numero_de_duas_empresas_escolhe_explicitamente(): void
@@ -967,7 +967,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
     public function test_conversa_sem_pedido_de_nota_nao_abre_solicitacao(): void
     {
         $casos = [
-            'Bom dia, tudo bem?' => 'Para emitir uma nota',
+            'Bom dia, tudo bem?' => 'Posso ajudar com:',
             'Obrigado pela nota' => 'Por nada!',
             'valeu' => 'Por nada!',
             'Como funciona?' => 'Posso ajudar com:',
@@ -979,7 +979,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
             'Quanto faturei este mês?' => 'Por enquanto, consigo listar as notas emitidas hoje',
             'Quero cancelar aquela nota' => 'Para cancelar uma nota já emitida, envie *cancelar nota*',
             'A nota saiu?' => 'Não encontrei pedido de nota deste número',
-            'Sim' => 'Para emitir uma nota',
+            'Sim' => 'Posso ajudar com:',
         ];
         foreach ($casos as $mensagem => $esperado) {
             $this->enviar($mensagem);

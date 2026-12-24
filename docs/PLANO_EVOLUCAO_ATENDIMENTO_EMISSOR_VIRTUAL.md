@@ -2,10 +2,10 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.4 | 24/12/2026  
+**Versão documental:** 0.5 | 24/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** auditoria concluída; etapas 0 e 1 publicadas (commits `9e014e7` e `782f1b7`); **etapa 2 implementada** (contexto de conversa), sem commit. Demais etapas pendentes; alterações de código dependem de autorização.
+**Situação:** auditoria concluída; etapas 0, 1 e 2 publicadas (commits `9e014e7`, `782f1b7` e `7032097`); ajuste da apresentação do atendimento implementado, sem commit. Demais etapas pendentes; alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -25,7 +25,7 @@ Este documento trata só da camada de conversa: como o Emissor Virtual entende a
 | Funcionalidade | Onde está |
 |---|---|
 | Liberação por escritório (desligado, rascunhos, emissão real) e limite de IA do escritório | `LiberacaoEmissorVirtual`, tela da plataforma |
-| Número de WhatsApp do escritório, nome no atendimento, saudação e abertura editáveis | `EscritorioEmissorVirtual`, `EmissorVirtualEscritorio` |
+| Número de WhatsApp do escritório, nome no atendimento e frase de apresentação editável (instruções de uso automáticas; cumprimento uma vez por conversa) | `EscritorioEmissorVirtual`, `EmissorVirtualEscritorio` |
 | Configuração por empresa: serviços, padrão, apelidos, descrição, complemento, cadastro de tomador, áudio/imagem/PDF, entrega, teto de valor, limite de IA, contexto | `ConfiguracaoEmissorVirtual`, `Configuracao` |
 | Remetentes autorizados, número compartilhado entre empresas com escolha explícita | `AutorizacaoEmissorVirtual`, `perguntarEmpresa()` |
 | Recebimento, deduplicação, ordem por número (lock) e eventos | `ReceptorEmissorVirtual`, `ConversaEmissorVirtual::processar()` |
@@ -143,7 +143,7 @@ Com um resumo aguardando SIM, "Quero cancelar aquela nota" reapresenta o resumo.
 | IA para redigir as respostas | Não recomendado. As respostas críticas já são fixas; IA aqui custa por mensagem (D-20, pago pela plataforma) e pode alterar dados validados. Melhor: textos fixos com variações e os campos editáveis do escritório |
 | Agrupar mensagens consecutivas (esperar alguns segundos) | Adiar (D-25). O processamento em ordem já consolida os dados; esperar atrasa toda resposta e complica a regra de "SIM só depois do resumo entregue". Reavaliar com dados do piloto |
 | Tom de comunicação e instruções complementares por escritório | Sem efeito enquanto as respostas forem fixas. O contexto por empresa já orienta a IA na extração |
-| "Nome do assistente", saudação, abertura, limites de emissão, contexto por empresa | Já existem. Atenção: `emissor_virtual_configuracoes.nome_atendimento` ainda é carregado e validado na configuração da empresa, mas não aparece mais nas mensagens desde que o nome passou para o escritório; remover numa limpeza |
+| "Nome do assistente", saudação, limites de emissão, contexto por empresa | Já existem. Atenção: `emissor_virtual_configuracoes.nome_atendimento` ainda é carregado e validado na configuração da empresa, mas não aparece mais nas mensagens desde que o nome passou para o escritório; remover numa limpeza |
 | Política de expiração por escritório | Baixa prioridade. Hoje é fixa em `config/emissor_virtual.php` (D-05), o que não fere a regra de não usar `.env` |
 | Cancelamento fiscal "não deve executar automaticamente" | Já atendido: o pedido fica com o escritório, que aprova (commit `12af103`) |
 | Lista de arquivos do pedido | Desatualizada: faltam `CancelamentoEmissorVirtual`, `PedidoCancelamento`, `LiberacaoEmissorVirtual`, `LimiteIaAtingido` e `EnviarPdfNotaEmissorVirtualJob` |
@@ -288,6 +288,7 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 
 | Data | Versão | Evento |
 |---|---|---|
+| 24/12/2026 | 0.5 | Apresentação do atendimento (fora das etapas, pedido do piloto): o "oi" seguido de pedido repetia o cumprimento, porque a saudação e a abertura eram configuradas à parte e a conversa não sabia que já tinha cumprimentado. A abertura saiu da tela; o escritório edita só a apresentação; as instruções de uso vão sempre na resposta a "oi"; o cumprimento antes do pedido só sai quando o número não conversou nas últimas 2 horas (contexto da etapa 2) |
 | 24/12/2026 | 0.4 | Etapa 2: tabela `emissor_virtual_conversas` (model `Conversa`), uma linha por escritório + número + simulação, com `ultima_intencao`, `ultima_solicitacao_id`, `ultima_nota_id` e `expira_em` (2 h, renovada a cada mensagem). Nota citada = PDF enviado, cancelamento pedido pelo número ou lista de hoje com uma só nota; o SIM de um novo pedido limpa a citação. "Manda o PDF dela" usa a nota citada antes da última emitida; "cancelar aquela nota" aponta a nota citada (ou a última emitida para o número) e pede *cancelar nota N*, sem cancelar nada. Intenções novas: `continuar` ("vamos continuar", "onde paramos?": repete a pergunta pendente ou o resumo) e `trocar_empresa` (pedido volta à escolha da empresa com valor, cliente, e-mail, complemento, referência e endereço; resumo anulado; evento `empresa_trocada`; com uma empresa só, explica que o escritório precisa autorizar o número na outra). Consultas, PDF e cancelamento no meio do pedido terminam com o lembrete do que falta. A mensagem de abertura do escritório passa a acompanhar também o resumo enviado direto na primeira mensagem (antes se perdia). Limpeza: contexto de simulação em 1 dia, demais em 90 dias. Testes: A8, A10 com contexto, troca de empresa, retenção; suíte 855 aprovados |
 | 24/12/2026 | 0.3 | Etapa 1: `InterpretadorMensagem::intencao()` reconhece saudação com variações, agradecimento, ajuda, atendimento humano, situação do pedido, cancelamento sem dizer qual nota e consulta por período; `pareceEmissao()` exige termo de emissão ou dado fiscal (CPF/CNPJ, valor, e-mail, CEP, "para …", "referente …"), e a conversa aceita também serviço citado ou cliente cadastrado com o nome enviado. Sem isso, nenhum pedido é aberto e a resposta é a ajuda. Com pedido em andamento, essas mensagens são respondidas sem alterar o pedido e com lembrete do que falta. A IA deixa de ser chamada para mensagens que não são pedido. Testes: A1–A3, A10, A12, A13, A16, lembretes e leitura das intenções; suíte 853 aprovados |
 | 24/12/2026 | 0.2 | Etapa 0: `InterpretadorMensagem::escolhaOpcao()` (número, "opção N", "Nª", ordinal, "a última", nome ou palavra exclusiva da opção; recusa "2,50", "2 reais", "segunda-feira" e opção inexistente); `incorporar()` lê só o resto da mensagem depois da escolha de cliente ou serviço; escolha da empresa pelo nome ou ordinal, com dados na mesma mensagem. Testes: A4, A5, escolha pelo nome, "opção N, valor X", opção inexistente, escolha da empresa e leitura isolada; suíte 850 aprovados |

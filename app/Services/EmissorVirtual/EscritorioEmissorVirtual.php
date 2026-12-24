@@ -26,26 +26,31 @@ class EscritorioEmissorVirtual
         private readonly EventosEmissorVirtual $eventos,
     ) {}
 
-    /** Resposta a um cumprimento ("oi", "bom dia") ou a uma mensagem sem dados de nota. */
-    public const SAUDACAO_PADRAO = 'Olá! Aqui é o atendimento de notas fiscais de {escritorio}. Para emitir uma nota, envie o CPF/CNPJ ou o nome do seu cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.'."\n".'Também posso listar as *notas de hoje* ou enviar o *PDF* de uma nota pelo número ou pelo cliente (ex.: PDF 123 ou PDF da Maria).';
-
-    /** Abertura da primeira resposta quando a mensagem já traz dados da nota; vazio = sem abertura. */
-    public const ABERTURA_PADRAO = '';
+    /**
+     * Apresentação do atendimento: a única mensagem que o escritório edita. Responde a "oi" (seguida das
+     * instruções de uso, sempre automáticas) e cumprimenta quando o pedido chega sem cumprimento.
+     */
+    public const APRESENTACAO_PADRAO = 'Olá! Aqui é o atendimento de notas fiscais de {escritorio}.';
 
     public const TAMANHO_MENSAGEM = 600;
 
-    /** Texto do atendimento com {escritorio} e {nome} (quem escreveu) preenchidos. */
-    public static function mensagem(int $operadoraId, string $tipo, string $nome = ''): string
+    /** Apresentação com {escritorio} e {nome} (quem escreveu) preenchidos. */
+    public static function apresentacao(int $operadoraId, string $nome = ''): string
     {
-        $coluna = $tipo === 'abertura' ? 'mensagem_abertura' : 'mensagem_saudacao';
-        $modelo = trim((string) Escritorio::query()->where('empresa_operadora_id', $operadoraId)->value($coluna));
-        if ($modelo === '') {
-            $modelo = $tipo === 'abertura' ? self::ABERTURA_PADRAO : self::SAUDACAO_PADRAO;
-        }
-        if ($modelo === '') {
-            return '';
-        }
-        $texto = strtr($modelo, ['{escritorio}' => self::nomeAtendimento($operadoraId), '{nome}' => trim($nome)]);
+        $modelo = trim((string) Escritorio::query()->where('empresa_operadora_id', $operadoraId)->value('mensagem_saudacao'));
+
+        return self::preencher($modelo !== '' ? $modelo : self::APRESENTACAO_PADRAO, self::nomeAtendimento($operadoraId), $nome);
+    }
+
+    /** Resposta a um cumprimento: a apresentação e o que o atendimento faz, que o escritório não precisa manter. */
+    public static function saudacao(int $operadoraId, string $nome = ''): string
+    {
+        return self::apresentacao($operadoraId, $nome)."\n\n".ConversaEmissorVirtual::textoAjuda();
+    }
+
+    public static function preencher(string $modelo, string $escritorio, string $nome): string
+    {
+        $texto = strtr($modelo, ['{escritorio}' => $escritorio, '{nome}' => trim($nome)]);
 
         // Sem nome conhecido, "Olá, {nome}!" vira "Olá!".
         return trim((string) preg_replace(['/[ \t]*,[ \t]*([!.?])/u', '/[ \t]{2,}/u'], ['$1', ' '], $texto));
@@ -72,31 +77,23 @@ class EscritorioEmissorVirtual
         // Os textos vêm preenchidos com o que o atendimento usa hoje, para editar a partir dele.
         return [
             'nome_atendimento' => (string) $preferencia?->nome_atendimento,
-            'mensagem_saudacao' => (string) ($preferencia?->mensagem_saudacao ?: self::SAUDACAO_PADRAO),
-            'mensagem_abertura' => (string) ($preferencia?->mensagem_abertura ?: self::ABERTURA_PADRAO),
+            'mensagem_saudacao' => (string) ($preferencia?->mensagem_saudacao ?: self::APRESENTACAO_PADRAO),
         ];
     }
 
-    public function salvarMensagens(?string $saudacao, ?string $abertura): void
+    public function salvarMensagens(?string $apresentacao): void
     {
         abort_unless($this->canais->podeAdministrar(), 403);
         $operadora = OperadoraContext::requireId();
-        $limpar = fn (?string $t) => trim(str_replace("\r\n", "\n", (string) $t));
-        $saudacao = $limpar($saudacao);
-        $abertura = $limpar($abertura);
-        $erros = [];
-        foreach (['mensagemSaudacao' => $saudacao, 'mensagemAbertura' => $abertura] as $campo => $texto) {
-            if (mb_strlen($texto) > self::TAMANHO_MENSAGEM) {
-                $erros[$campo] = 'Use até '.self::TAMANHO_MENSAGEM.' caracteres.';
-            }
-        }
-        if ($erros) {
-            throw ValidationException::withMessages($erros);
+        $apresentacao = trim(str_replace("\r\n", "\n", (string) $apresentacao));
+        if (mb_strlen($apresentacao) > self::TAMANHO_MENSAGEM) {
+            throw ValidationException::withMessages(['mensagemSaudacao' => 'Use até '.self::TAMANHO_MENSAGEM.' caracteres.']);
         }
         Escritorio::query()->updateOrCreate(['empresa_operadora_id' => $operadora], [
             // Igual ao padrão ou vazio: guarda-se nada, e uma melhoria futura do texto padrão chega ao escritório.
-            'mensagem_saudacao' => $saudacao === '' || $saudacao === self::SAUDACAO_PADRAO ? null : $saudacao,
-            'mensagem_abertura' => $abertura === '' || $abertura === self::ABERTURA_PADRAO ? null : $abertura,
+            // A antiga "abertura" deixou de existir: o cumprimento é a própria apresentação, só no início da conversa.
+            'mensagem_saudacao' => $apresentacao === '' || $apresentacao === self::APRESENTACAO_PADRAO ? null : $apresentacao,
+            'mensagem_abertura' => null,
             'atualizado_por' => auth()->id(),
         ]);
         $this->eventos->registrar($operadora, null, 'escritorio_atualizado', ['campo' => 'mensagens']);
