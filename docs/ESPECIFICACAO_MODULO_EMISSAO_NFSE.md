@@ -419,8 +419,9 @@ O transporte recusa rede quando existe transação externa de banco aberta; os t
 
 As empresas clientes do escritório podem pedir NFS-e pelo WhatsApp do escritório. O Emissor Virtual não tem motor fiscal próprio: cria o rascunho na Central ou, com emissão real liberada para o escritório, emite pelo mesmo caminho da emissão individual (Emissor Web ou API nacional), sempre depois de um resumo confirmado com SIM.
 
-- Pelo WhatsApp: emissão, notas de hoje, PDF pelo número ou pelo cliente, reenvio e pedido de cancelamento (o escritório aprova).
-- No sistema: **Configurações › Emissor Virtual (WhatsApp)** (número, mensagens, empresas e números autorizados), configuração por empresa com simulação, e **NFS-e › Emissor Virtual** (acompanhamento, pedidos de cancelamento, indicadores). A liberação por escritório fica nas configurações da plataforma.
+- Pelo WhatsApp: emissão; consulta de notas por período (hoje, ontem, semana, mês, mês pelo nome, intervalo, até 12 meses), total faturado e última nota; PDF pelo número ou pelo cliente; reenvio; situação do pedido; pedido de cancelamento (o escritório aprova); troca de empresa no meio do pedido; retomada ("vamos continuar") e referência à nota citada ("o PDF dela"); pedido para falar com uma pessoa, que avisa o responsável e pausa as respostas automáticas do número por até 4 h. Mensagens que não são pedido de nota não abrem pedido.
+- No sistema: **Configurações › Emissor Virtual (WhatsApp)** (número, telefone de contato, mensagens de apresentação, de pedido de atendimento e de mensagem não entendida, empresas e números autorizados), configuração por empresa com simulação, e **NFS-e › Emissor Virtual** (acompanhamento, pedidos de atendimento, pedidos de cancelamento, indicadores). A liberação por escritório fica nas configurações da plataforma.
+- Respostas: sempre textos fixos do sistema ou do escritório; a IA só complementa a extração de dados. O redesenho em que a IA decide a etapa do fluxo fixo está na seção 8.1 do plano de evolução.
 - Documentos: `PLANO_EMISSOR_VIRTUAL_NFSE.md` (plano, decisões e roteiro de testes), `LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md` (levantamento e contratos) e `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md` (evolução da conversa).
 - Situação: implementado e testado automaticamente; sem homologação com WhatsApp real nem piloto (EV-12).
 

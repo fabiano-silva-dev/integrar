@@ -1,6 +1,6 @@
 # Emissor Virtual de NFS-e | EV-01: levantamento técnico
 
-**Data:** 20/12/2026 · **Revisão:** 1.4 (24/12/2026: estado real dos contratos, seção 15)  
+**Data:** 20/12/2026 · **Revisão:** 1.5 (24/12/2026: estado real dos contratos, seção 15, conferida na base `7cb3175`)  
 **Repositório:** fabiano-silva-dev/integrar · **Branch:** master  
 **Base auditada:** [47fc54af31e16605ec0d8bc8964b998fe70f57f9](https://github.com/fabiano-silva-dev/integrar/commit/47fc54af31e16605ec0d8bc8964b998fe70f57f9)  
 **Base complementar de acesso:** [bc0856d228c3023613d1c88f824413037a2881cb](https://github.com/fabiano-silva-dev/integrar/commit/bc0856d228c3023613d1c88f824413037a2881cb)  
@@ -296,9 +296,9 @@ Executar futuramente `docker compose exec app php artisan test --filter=TenantAc
 
 Fonte vigente: `PLANO_EMISSOR_VIRTUAL_NFSE.md` v0.5. As revisões anteriores permanecem como histórico de evidência; os requisitos mais recentes prevalecem.
 
-## 15. Adendo v1.4: contratos propostos x implementação (24/12/2026)
+## 15. Adendo: contratos propostos x implementação (24/12/2026)
 
-Conferência na base `12af103`. As seções 6 e 7 eram proposta; o quadro abaixo registra o que foi implementado e onde. O detalhamento da camada de conversa e as próximas etapas estão em `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`.
+Conferência na base `12af103` (v1.4) e atualizada na base `7cb3175` (v1.5), depois das etapas 0 a 4 do plano de evolução do atendimento. As seções 6 e 7 eram proposta; o quadro abaixo registra o que foi implementado e onde. O detalhamento da camada de conversa e as próximas etapas estão em `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`.
 
 ### 15.1 Estados da solicitação
 
@@ -317,12 +317,20 @@ Conferência na base `12af103`. As seções 6 e 7 eram proposta; o quadro abaixo
 |---|---|
 | canais, configuracoes, remetentes, solicitacoes, mensagens, eventos | Tabelas `emissor_virtual_*` com esses nomes |
 | entregas | Não virou tabela: estado da entrega em `emissor_virtual_solicitacoes.entrega` (JSON) e mensagens de saída em `emissor_virtual_mensagens`; PDF avulso registrado como evento `pdf_consultado` |
-| — (novas) | `emissor_virtual_liberacoes` (módulo por escritório), `emissor_virtual_escritorios` (nome e mensagens do atendimento), `emissor_virtual_consumos_ia`, `emissor_virtual_cancelamentos`, `emissor_virtual_conversas` (contexto do número: última intenção, último pedido, última nota citada, validade de 2 h; só referências, retenção de 90 dias; D-28 do plano de evolução do atendimento) |
-| Estado de conversa separado da solicitação | Não existe; proposto como `emissor_virtual_conversas` (decisão D-28 do plano de evolução) |
+| — (novas) | `emissor_virtual_liberacoes` (módulo por escritório), `emissor_virtual_escritorios`, `emissor_virtual_consumos_ia`, `emissor_virtual_cancelamentos`, `emissor_virtual_conversas` (detalhes abaixo) |
+| Estado de conversa separado da solicitação | `emissor_virtual_conversas` (D-28): uma linha por escritório + número + simulação, só com referências: `ultima_intencao`, `ultima_solicitacao_id`, `ultima_nota_id` (nota citada, vale enquanto a conversa estiver vigente), `expira_em` (2 h, renovada a cada mensagem) e o atendimento humano (D-23): `humano_desde`, `humano_ate` (pausa das respostas automáticas, 4 h, prorrogada por resposta do escritório), `humano_empresa_id`, `humano_mensagem`. Retenção: 90 dias (simulação, 1 dia) |
+| Preferências do escritório | `emissor_virtual_escritorios`: `nome_atendimento`, `telefone_contato` (vazio usa o telefone do cadastro do escritório), `mensagem_saudacao` (frase de apresentação), `mensagem_humano`, `mensagem_nao_entendi`; vazio ou igual ao padrão não é guardado. Variáveis `{escritorio}`, `{nome}`, `{telefone}`; sem telefone, a frase que o cita sai. `mensagem_abertura` não é mais usada (limpa ao salvar; remover numa limpeza) |
 
 ### 15.3 IA (seção 7)
 
 - Implementada em `ClienteIaEmissorVirtual`, com chaves nas configurações da plataforma (`CredenciaisPlataforma`), e não em `CredenciaisIaDocumentoService`. Claude preferencial, Gemini e Groq como alternativas, limite diário por empresa e por escritório com reserva e registro de consumo.
 - O contrato estruturado previsto está no prompt de `interpretar()`: `intencao`, `documento`, `nome_tomador`, `valor`, `servico`, `complemento`, `email`, `endereco`, `ambiguidades`. A conversa usa só os campos de dados e ancora documento e e-mail no texto da mensagem. **`intencao` e `ambiguidades` são ignorados**; usá-los com lista fechada é a etapa 6 do plano de evolução.
-- A IA só é chamada depois de criada a solicitação e quando falta valor ou tomador. Por isso não ajuda a distinguir agradecimento, ajuda ou pedido de atendimento humano de um pedido de nota (etapa 1 do plano de evolução).
+- A IA só é chamada depois de criada a solicitação e quando falta valor ou tomador. Desde a etapa 1 do plano de evolução, a intenção é reconhecida por regras antes de abrir pedido (seção 15.4), e mensagens que não são pedido não chegam à IA.
+- **Redesenho previsto (etapa 6, seção 8.1 do plano de evolução):** toda mensagem passará pela IA, com o histórico curto do atendimento atual, para decidir em que etapa do fluxo fixo ela se encaixa e extrair os dados (inclusive de áudio, imagem e PDF). A IA não escreve resposta, não cria etapa e não confirma, cancela nem escolhe empresa. A proposta será aprovada antes do código.
+
+### 15.4 Intenções e eventos da conversa
+
+Intenções reconhecidas por regras (`InterpretadorMensagem::intencao()`), em ordem de verificação: `confirmar`, `cancelar` (desistir do pedido), `confirmacao_informal`, `cancelar_nota` (cancelamento fiscal com número ou cliente), `pdf`, `consulta_notas` (período, total ou última nota, até 12 meses, D-27), `reenviar`, `saudacao`, `trocar_empresa`, `continuar`, `humano`, `cancelar_ambiguo`, `consulta_periodo` (período não entendido), `agradecimento`, `situacao`, `ajuda`. Sem intenção: abre pedido só com termo de emissão ou dado fiscal (`pareceEmissao()`); senão, responde a mensagem não entendida.
+
+Eventos acrescentados às etapas do MVP: `empresa_trocada`, `atendimento_humano_pedido`, `atendimento_humano_devolvido`. O pedido de atendimento envia o e-mail `AtendimentoHumanoEmissorVirtual` (em fila) ao responsável da empresa.
 

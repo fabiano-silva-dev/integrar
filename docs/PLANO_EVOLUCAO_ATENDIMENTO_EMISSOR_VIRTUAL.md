@@ -2,10 +2,10 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.8 | 24/12/2026  
+**Versão documental:** 0.9 | 24/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** auditoria concluída; etapas 0 a 4 e o ajuste da apresentação publicados (último commit `94a3295`); **mensagens configuráveis de atendimento humano e de mensagem não entendida implementadas**, sem commit. Etapa 6 a redesenhar (seção 8.1); alterações de código dependem de autorização.
+**Situação:** auditoria concluída; etapas 0 a 4 e as mensagens configuráveis publicadas (último commit `7cb3175`). Etapa 6 a redesenhar (seção 8.1); etapas 5 e 7 pendentes. Alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -36,9 +36,14 @@ Este documento trata só da camada de conversa: como o Emissor Virtual entende a
 | Mês de referência `{mes}/{ano}` pelo dia do pedido | `ReferenciaDescricao` |
 | Emissão pelo Emissor Web ou pela API nacional, acompanhamento, resultado incerto sem nova tentativa, duplicidade vira pendência | `EmissaoEmissorVirtual`, `AcompanharEmissaoApiEmissorVirtualJob` |
 | Entrega do PDF por WhatsApp e e-mail; reenvio da última nota | `EntregaEmissorVirtual` |
-| Notas de hoje; PDF pelo número ou pelo cliente | `ConsultaNotasEmissorVirtual`, `notasDeHoje()`, `enviarPdf()` |
+| Consultas por período, total e última nota (até 12 meses); PDF pelo número ou pelo cliente, "última nota da Maria" envia a mais recente (etapa 3) | `ConsultaNotasEmissorVirtual`, `consultarNotas()`, `enviarPdf()` |
 | Pedido de cancelamento fiscal com aprovação do escritório | `CancelamentoEmissorVirtual`, painel |
-| Consulta durante um pedido sem perder o pedido | `conduzir()` — consultas retornam sem mexer na solicitação |
+| Consulta durante um pedido sem perder o pedido, com lembrete do que falta; "vamos continuar" (etapa 2) | `conduzir()`, `lembrete()` |
+| Intenção antes do pedido: agradecimento, ajuda, situação, cancelamento ambíguo, fora do assunto (etapa 1) | `InterpretadorMensagem::intencao()`, `responderConversa()` |
+| Escolha por número, ordinal ou nome, com correção na mesma mensagem (etapa 0) | `InterpretadorMensagem::escolhaOpcao()` |
+| Contexto da conversa: nota citada ("o PDF dela", "aquela nota"), troca de empresa (etapa 2) | `Conversa`, `trocarEmpresa()` |
+| Atendimento humano: painel, e-mail, pausa de 4 h prorrogada pelo escritório, devolução (etapa 4) | `AtendimentoHumanoEmissorVirtual`, painel |
+| Mensagens do escritório: apresentação, pedido de atendimento, mensagem não entendida, telefone de contato | `EscritorioEmissorVirtual::texto()`, tela do escritório |
 | "Sim" sem resumo não emite nada | `conduzir()` |
 | Simulação na configuração da empresa, sem WhatsApp e sem emissão | `ConversaEmissorVirtual::simular()` |
 | Retenção de mídia e texto; indicadores no painel | `LimpezaEmissorVirtual`, `IndicadoresEmissorVirtual` |
@@ -49,18 +54,18 @@ Este documento trata só da camada de conversa: como o Emissor Virtual entende a
 |---|---|---|
 | Escolha de opção | Número, "opção 2", "2ª", ordinal ("a segunda", "a última"), nome ou palavra exclusiva da opção, e escolha com correção na mesma mensagem (etapa 0) | Ordinal e nome na escolha do mês de referência |
 | Saudação | Variações ("bom dia, tudo bem?", "boa tarde pessoal") desde a etapa 1 | Resposta conforme o período do dia |
-| Segunda via pelo cliente | Lista até 5 notas e pede o número | "a **última** nota da Maria" deveria enviar a mais recente |
 | Valor por extenso | Só pela IA | Leitura determinística ("trezentos e cinquenta reais"), mais barata |
 | Mensagens fragmentadas | Cada mensagem soma ao pedido e responde | Sem agrupamento; ver decisão D-25 |
 | Simulador | Conversa, respostas e origem dos dados | Intenção reconhecida, estado, pendências, uso de IA |
 | Intenção vinda da IA | O contrato da IA já devolve `intencao` e `ambiguidades` | O motor **ignora** os dois campos |
-| Atendimento humano | Pendências técnicas viram "pendente no escritório" (D-17); desde a etapa 1, "quero falar com alguém" é reconhecido, recebe a orientação de procurar o escritório e gera o evento `atendimento_humano_pedido` | Feito na etapa 4 (D-23) |
 | Reenvio por e-mail | E-mail ao tomador na emissão | Pedido de reenvio por e-mail |
-| Retomada | Pedido ativo continua por 2 h | Referência explícita ("aquela nota", "o pedido da Maria") |
+| Retomada | Pedido ativo continua por 2 h; "aquela nota" e "o PDF dela" usam a nota citada (etapa 2) | "O pedido da Maria" (referência a um pedido pelo cliente) |
+| Atendimento como unidade | Conversa com validade de 2 h | Início e fim explícitos de cada atendimento (seção 8.1) |
+| Horário de atendimento | — | Não há horário configurável; a resposta ao pedido de atendimento informa só o prazo da pausa |
 
 ### 2.3 Não implementadas
 
-Mensagem de encerramento. (Agradecimento, ajuda, fora do escopo, situação do pedido e cancelamento ambíguo foram feitos na etapa 1; troca de empresa e retomada do pedido, na etapa 2; consultas por período, totais e última nota, na etapa 3; atendimento humano, na etapa 4; consultas por período são reconhecidas e respondidas com o que existe hoje.)
+Mensagem de encerramento ("era só isso, obrigado" encerrando o atendimento), prevista no redesenho da etapa 6 (seção 8.1).
 
 ## 3. Problemas confirmados no motor de conversa
 
@@ -176,6 +181,8 @@ Nada de motor paralelo. As camadas do pedido já existem em parte; o quadro most
 
 ### 6.1 Matriz de intenções
 
+Nomes desta tabela são os do desenho; a correspondência com os nomes usados em `InterpretadorMensagem::intencao()` está logo abaixo da tabela (contrato completo na seção 15.4 do levantamento técnico).
+
 | Intenção | Exemplo | Cria/altera solicitação? | Resposta |
 |---|---|---|---|
 | `saudacao` | "bom dia, tudo bem?" | Não | Saudação do escritório; se houver pedido ativo, lembra onde parou |
@@ -196,6 +203,8 @@ Nada de motor paralelo. As camadas do pedido já existem em parte; o quadro most
 | `humano` | "quero falar com alguém" | Não | Encaminhamento (D-23) |
 | `fora_escopo` | "previsão do tempo" | Não | Explica o que o atendimento faz |
 | `indefinida` | Texto sem dado fiscal e sem intenção clara | Não | Ajuda curta; se houver pedido ativo, repete a pergunta pendente |
+
+Nomes no código: `nova_emissao`, `complementar`, `corrigir` e `escolher_opcao` não são intenções próprias (sem intenção, a mensagem soma ao pedido em `incorporar()`); `cancelar_pedido` = `cancelar`; `consultar_notas` = `consulta_notas` (e `consulta_periodo` quando o período não é entendido); `fora_escopo` e `indefinida` = mensagem não entendida (texto do escritório); acrescentada `continuar` ("vamos continuar", etapa 2).
 
 Regra central: **um pedido fiscal só é criado com intenção de emissão ou com dado fiscal reconhecido** (CPF/CNPJ, valor, cliente cadastrado, serviço citado).
 
@@ -224,26 +233,26 @@ Isolamento por `empresa_operadora_id` em jobs e consultas; empresas limitadas ao
 
 ## 7. Cenários de aceitação
 
-| # | Cenário | Esperado |
-|---|---|---|
-| A1 | "Bom dia" | Saudação; nenhuma solicitação criada |
-| A2 | "Obrigado pela nota" | Cortesia; nenhuma solicitação |
-| A3 | "Como funciona?" | Ajuda; nenhuma solicitação |
-| A4 | "350 para a Maria" → "2" | Maria Oliveira **e valor R$ 350,00** |
-| A5 | "350 para a Maria" → "A segunda. Na verdade, o valor é 380." | Maria Oliveira, R$ 380,00, resumo |
-| A6 | Pedido fragmentado em 4 mensagens | Um resumo final, sem perguntas repetidas |
-| A7 | Resumo → "o valor é 750" | Novo resumo; o SIM anterior não vale |
-| A8 | Pedido → "quantas notas emiti hoje?" → "vamos continuar" | Consulta respondida; pedido retomado |
-| A9 | "Me manda a última nota da Maria" | PDF da nota mais recente dela |
-| A10 | "Quero cancelar aquela nota" (com e sem pedido ativo) | Pergunta de esclarecimento; nada cancelado |
-| A11 | "Quero falar com alguém do escritório" | Encaminhamento registrado; respostas automáticas conforme D-23 |
-| A12 | "Sim" sem resumo | Nada emitido |
-| A13 | "A nota saiu?" | Situação do último pedido |
-| A14 | "Notas de ontem" / "total do mês" | Lista ou total só das empresas do número |
-| A15 | Número de outra empresa pede "PDF 77" | Não encontra |
-| A16 | IA indisponível ou no limite | Ajuda curta; nenhum pedido aberto por texto sem dado |
-| A17 | Resposta da IA com intenção fora da lista ou `confirmar` | Ignorada |
-| A18 | Simulação de todos os itens acima | Nenhuma mensagem real, nenhuma nota |
+| # | Cenário | Esperado | Teste automatizado |
+|---|---|---|---|
+| A1 | "Bom dia" | Saudação; nenhuma solicitação criada | Sim (etapa 1) |
+| A2 | "Obrigado pela nota" | Cortesia; nenhuma solicitação | Sim (etapa 1) |
+| A3 | "Como funciona?" | Ajuda; nenhuma solicitação | Sim (etapa 1) |
+| A4 | "350 para a Maria" → "2" | Maria Oliveira **e valor R$ 350,00** | Sim (etapa 0) |
+| A5 | "350 para a Maria" → "A segunda. Na verdade, o valor é 380." | Maria Oliveira, R$ 380,00, resumo | Sim (etapa 0) |
+| A6 | Pedido fragmentado em 4 mensagens | Um resumo final, sem perguntas repetidas | Parcial (mensagens fragmentadas do MVP; sem agrupamento, D-25) |
+| A7 | Resumo → "o valor é 750" | Novo resumo; o SIM anterior não vale | Sim (MVP) |
+| A8 | Pedido → "quantas notas emiti hoje?" → "vamos continuar" | Consulta respondida; pedido retomado | Sim (etapa 2) |
+| A9 | "Me manda a última nota da Maria" | PDF da nota mais recente dela | Sim (etapa 3) |
+| A10 | "Quero cancelar aquela nota" (com e sem pedido ativo) | Pergunta de esclarecimento; nada cancelado | Sim (etapas 1 e 2) |
+| A11 | "Quero falar com alguém do escritório" | Encaminhamento registrado; respostas automáticas conforme D-23 | Sim (etapa 4) |
+| A12 | "Sim" sem resumo | Nada emitido | Sim (etapa 1) |
+| A13 | "A nota saiu?" | Situação do último pedido | Sim (etapa 1) |
+| A14 | "Notas de ontem" / "total do mês" | Lista ou total só das empresas do número | Sim (etapa 3) |
+| A15 | Número de outra empresa pede "PDF 77" | Não encontra | Sim (etapa 3) |
+| A16 | IA indisponível ou no limite | Ajuda curta; nenhum pedido aberto por texto sem dado | Parcial (sem IA, nenhum pedido sem dado; etapa 6) |
+| A17 | Resposta da IA com intenção fora da lista ou `confirmar` | Ignorada | Não (etapa 6) |
+| A18 | Simulação de todos os itens acima | Nenhuma mensagem real, nenhuma nota | Parcial (simulação nas etapas 2 e 4) |
 
 ## 8. Etapas de implementação
 
@@ -300,6 +309,7 @@ A proposta (estrutura do atendimento, prompt, lista de intenções, limite de us
 
 | Data | Versão | Evento |
 |---|---|---|
+| 24/12/2026 | 0.9 | Conferência da documentação com o código em `7cb3175`: matriz de funcionalidades (seção 2) atualizada com as etapas 0 a 4, nomes das intenções no código (6.1), situação dos testes de cada cenário (7); levantamento técnico v1.5 (seção 15: conversas, escritório, intenções e eventos) e especificação geral (seção 15) atualizados |
 | 24/12/2026 | 0.8 | Mensagens configuráveis (pedido do usuário): na tela do escritório, além da apresentação, "Pedido para falar com uma pessoa" e "Mensagem não entendida", já preenchidas com texto pronto, e o telefone de contato (`{telefone}`; sem telefone, a frase que o cita não é enviada; vazio usa o telefone do cadastro do escritório). O prazo da pausa e a lista do que o atendimento faz continuam acrescentados pelo sistema. Registrado o pedido de redesenho da etapa 6 (seção 8.1) |
 | 24/12/2026 | 0.7 | Etapa 4 (D-23 aprovada): "quero falar com alguém" grava na conversa do número `humano_desde`, `humano_ate` (agora + 4 h), a empresa (do pedido em andamento ou a única do número) e a mensagem; registra `atendimento_humano_pedido` e envia e-mail em fila ao responsável da empresa (ou das empresas do número). Durante a pausa, nenhuma resposta automática e o pedido em andamento não muda; mensagens enviadas pelo próprio WhatsApp do escritório para o número (`fromMe`) prorrogam a pausa por mais 4 h. O painel mostra "Pediram atendimento" com solicitante (nome cadastrado e final do número), empresa, mensagem e prazo, e o botão "Devolver ao automático" (confirmação do sistema, evento `atendimento_humano_devolvido`). Sem devolução, o automático volta sozinho no fim do prazo. Simulação não avisa nem pausa. Não há horário de atendimento configurável; a resposta informa só o prazo da pausa. Testes: A11, prorrogação, devolução, retorno automático, simulação; suíte 857 aprovados |
 | 24/12/2026 | 0.6 | Etapa 3 (D-27 aprovada: até 12 meses): `InterpretadorMensagem::consultaNotas()` lê hoje, ontem, anteontem, esta semana e a passada (segunda a domingo), este mês e o passado, mês pelo nome ou mm/aaaa (sem ano: o mais recente que não está no futuro), este ano, últimos N dias, um dia (dd/mm) e intervalo (de dd/mm a dd/mm); sem período, "quantas notas emiti?" e "quanto faturei?" valem para o mês corrente. "Quanto/total/faturei" responde só o total; sem isso, lista as 15 mais recentes por empresa. Canceladas aparecem marcadas e ficam fora do total. Antes de 12 meses, orienta procurar o escritório. "Qual foi a última nota?" e "última nota da Maria" respondem a nota e a deixam citada para "PDF"; "me manda a última nota da Maria" envia o PDF da mais recente dela (A9). Pedidos de emissão, PDF e cancelamento nunca são lidos como consulta. A data de referência é a da emissão registrada na nota (`updated_at`, como em "notas de hoje"): o cancelamento de uma nota antiga a move para o dia do cancelamento, marcada como cancelada. Testes: A9, A14, A15, total, canceladas, limite; suíte 856 aprovados |
