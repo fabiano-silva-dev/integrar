@@ -35,8 +35,30 @@ class DanfseNotaNfseTest extends TestCase
         $docs->shouldNotReceive('possui');
         $docs->shouldReceive('xml')->once()->with($empresa, $nota, 40)->andReturn('<NFSe/>');
         $gerador = Mockery::mock(NfseDanfseGenerator::class);
-        $gerador->shouldReceive('gerarPdf')->once()->with('<NFSe/>')->andReturn('%PDF-1.4');
+        $gerador->shouldReceive('gerarPdf')->once()->with('<NFSe/>', null)->andReturn('%PDF-1.4');
         $this->assertSame('%PDF-1.4', (new DanfseNotaNfse($docs, $gerador))->gerar($empresa, $nota, 40));
+    }
+
+    public function test_nota_cancelada_no_sistema_sai_com_marca_dagua_de_cancelada(): void
+    {
+        [$empresa, $nota] = $this->dados();
+        $nota->portal = $nota->portal + ['cancelamento' => ['estado' => 'cancelada']];
+        $docs = Mockery::mock(DocumentosAutorizadosNfse::class);
+        $docs->shouldReceive('xml')->once()->andReturn('<NFSe/>');
+        $gerador = Mockery::mock(NfseDanfseGenerator::class);
+        $gerador->shouldReceive('gerarPdf')->once()->with('<NFSe/>', 'CANCELADA')->andReturn('%PDF-1.4');
+        $this->assertSame('%PDF-1.4', (new DanfseNotaNfse($docs, $gerador))->gerar($empresa, $nota, 40));
+    }
+
+    public function test_cancelamento_pendente_nao_marca_como_cancelada(): void
+    {
+        [$empresa, $nota] = $this->dados();
+        $nota->portal = $nota->portal + ['cancelamento' => ['estado' => 'incerto']];
+        $docs = Mockery::mock(DocumentosAutorizadosNfse::class);
+        $docs->shouldReceive('xml')->once()->andReturn('<NFSe/>');
+        $gerador = Mockery::mock(NfseDanfseGenerator::class);
+        $gerador->shouldReceive('gerarPdf')->once()->with('<NFSe/>', null)->andReturn('%PDF-1.4');
+        (new DanfseNotaNfse($docs, $gerador))->gerar($empresa, $nota, 40);
     }
 
     public function test_xml_indisponivel_nao_gera_pdf_alternativo(): void

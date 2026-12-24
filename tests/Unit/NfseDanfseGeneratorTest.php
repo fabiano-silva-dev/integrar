@@ -47,6 +47,32 @@ class NfseDanfseGeneratorTest extends TestCase
         $this->assertSame($xml, (new NfseDanfseGenerator)->extrairXmlNfse($xml));
     }
 
+    public function test_marca_dagua_de_cancelada_vem_da_situacao_no_sistema(): void
+    {
+        $xml = file_get_contents(base_path('tests/fixtures/nfse-nacional-minima.xml'));
+        $this->assertStringContainsString('<cStat>100</cStat>', $xml);
+        $local = new \App\Services\AutomacaoFiscal\DanfseNacionalLocal;
+        $dto = $local->parseXml($xml);
+
+        $this->assertStringNotContainsString('class="watermark-danfse"', $local->generateHtml($dto));
+
+        $html = $local->comMarcaDagua(\App\Services\AutomacaoFiscal\DanfseNacionalLocal::CANCELADA)->generateHtml($dto);
+        $this->assertSame(1, substr_count($html, 'class="watermark-danfse"'));
+        $this->assertStringContainsString('<div class="watermark-danfse">CANCELADA</div>', $html);
+
+        $pdf = (new NfseDanfseGenerator)->gerarPdf($xml, \App\Services\AutomacaoFiscal\DanfseNacionalLocal::CANCELADA);
+        $this->assertTrue($this->pdfContem($pdf, 'CANCELADA'));
+    }
+
+    public function test_marca_dagua_nao_duplica_quando_o_xml_ja_esta_cancelado(): void
+    {
+        $xml = str_replace('<cStat>100</cStat>', '<cStat>101</cStat>',
+            file_get_contents(base_path('tests/fixtures/nfse-nacional-minima.xml')));
+        $local = (new \App\Services\AutomacaoFiscal\DanfseNacionalLocal)
+            ->comMarcaDagua(\App\Services\AutomacaoFiscal\DanfseNacionalLocal::CANCELADA);
+        $this->assertSame(1, substr_count($local->generateHtml($local->parseXml($xml)), 'class="watermark-danfse"'));
+    }
+
     public function test_extrai_nfse_de_envelope(): void
     {
         $inner = file_get_contents(base_path('tests/fixtures/nfse-nacional-minima.xml'));

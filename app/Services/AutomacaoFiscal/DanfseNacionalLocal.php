@@ -11,6 +11,23 @@ use DOMXPath;
 /** Adapta apenas os dados de renderização; o XML autorizado é mantido intacto. */
 class DanfseNacionalLocal extends DanfseGenerator
 {
+    public const CANCELADA = 'CANCELADA';
+
+    public const SUBSTITUIDA = 'SUBSTITUÍDA';
+
+    /**
+     * O XML autorizado mantém cStat 100 depois do cancelamento (o evento é um
+     * documento à parte), então a situação registrada no sistema define a marca.
+     */
+    private ?string $marcaDagua = null;
+
+    public function comMarcaDagua(?string $marca): static
+    {
+        $this->marcaDagua = in_array($marca, [self::CANCELADA, self::SUBSTITUIDA], true) ? $marca : null;
+
+        return $this;
+    }
+
     public function parseXml(string $xml): NFSe
     {
         $doc = new DOMDocument;
@@ -47,6 +64,22 @@ class DanfseNacionalLocal extends DanfseGenerator
                     '>'.htmlspecialchars($full, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'</span>', $html);
             }
         }
-        return $html;
+        return $this->aplicarMarcaDagua($html);
+    }
+
+    /** Marca d'água diagonal, clara e sem cobrir a leitura, como no DANFSe do portal nacional. */
+    private function aplicarMarcaDagua(string $html): string
+    {
+        if ($this->marcaDagua !== null && ! str_contains($html, 'class="watermark-danfse"')) {
+            $div = '<div class="watermark-danfse">'.htmlspecialchars($this->marcaDagua, ENT_QUOTES, 'UTF-8').'</div>';
+            $html = preg_replace('/<body\b[^>]*>/i', '$0'.$div, $html, 1) ?? $html;
+        }
+        if (! str_contains($html, 'class="watermark-danfse"')) {
+            return $html;
+        }
+        $estilo = '<style>.watermark-danfse{top:52%;left:50%;font-size:96pt;font-weight:normal;'
+            .'color:#000000;opacity:0.22;transform:translate(-50%,-50%) rotate(-38deg);}</style>';
+
+        return preg_replace('/<\/head>/i', $estilo.'</head>', $html, 1) ?? $html;
     }
 }

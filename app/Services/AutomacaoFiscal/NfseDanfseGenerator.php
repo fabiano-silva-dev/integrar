@@ -13,12 +13,13 @@ use Throwable;
  */
 class NfseDanfseGenerator
 {
-    public function gerarPdf(string $xml): string
+    /** @param  string|null  $marcaDagua  DanfseNacionalLocal::CANCELADA ou ::SUBSTITUIDA, conforme a situação no sistema. */
+    public function gerarPdf(string $xml, ?string $marcaDagua = null): string
     {
         $nfseXml = $this->extrairXmlNfse($xml);
 
         try {
-            $pdf = (new DanfseNacionalLocal())->generateFromXml($nfseXml);
+            $pdf = (new DanfseNacionalLocal())->comMarcaDagua($marcaDagua)->generateFromXml($nfseXml);
         } catch (Throwable $e) {
             throw new RuntimeException('Não foi possível gerar o DANFSe: '.$e->getMessage(), 0, $e);
         }

@@ -4,6 +4,7 @@ namespace App\Services\Nfse;
 
 use App\Models\Empresa;
 use App\Models\Nfse\Nota;
+use App\Services\AutomacaoFiscal\DanfseNacionalLocal;
 use App\Services\AutomacaoFiscal\NfseDanfseGenerator;
 use App\Services\AutomacaoFiscal\Sefaz\NfseConsultaXmlException;
 use Illuminate\Support\Facades\Log;
@@ -50,7 +51,9 @@ class DanfseNotaNfse
         }
 
         try {
-            return $this->gerador->gerarPdf($xml);
+            $cancelada = ($nota->portal['cancelamento']['estado'] ?? null) === 'cancelada';
+
+            return $this->gerador->gerarPdf($xml, $cancelada ? DanfseNacionalLocal::CANCELADA : null);
         } catch (\Throwable $e) {
             Log::error('nfse.danfse.renderizacao_falhou', ['nota_id' => $nota->id,
                 'empresa_id' => $prestador->id, 'tipo' => get_class($e)]);

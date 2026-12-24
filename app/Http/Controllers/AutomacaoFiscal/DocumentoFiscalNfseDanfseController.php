@@ -4,6 +4,7 @@ namespace App\Http\Controllers\AutomacaoFiscal;
 
 use App\Models\DocumentoFiscal;
 use App\Services\AutomacaoFiscal\AnaliseFiscalService;
+use App\Services\AutomacaoFiscal\DanfseNacionalLocal;
 use App\Services\AutomacaoFiscal\NfseDanfseGenerator;
 use App\Services\OperadoraContext;
 use Illuminate\Http\Request;
@@ -30,7 +31,13 @@ class DocumentoFiscalNfseDanfseController
         abort_unless(is_string($xml) && $xml !== '', 404);
 
         try {
-            $pdf = $gerador->gerarPdf($xml);
+            $situacao = strtoupper((string) $documento->situacao);
+            $marca = match (true) {
+                $documento->cancelado_em !== null || in_array($situacao, ['P100_CANCELADA', 'CANCELADA'], true) => DanfseNacionalLocal::CANCELADA,
+                in_array($situacao, ['P100_SUBSTITUIDA', 'SUBSTITUIDA'], true) => DanfseNacionalLocal::SUBSTITUIDA,
+                default => null,
+            };
+            $pdf = $gerador->gerarPdf($xml, $marca);
         } catch (Throwable $e) {
             report($e);
             abort(422, 'Não foi possível gerar o DANFSe: '.$e->getMessage());
