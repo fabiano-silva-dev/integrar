@@ -1175,9 +1175,15 @@ class CentralEmissao extends Component
         }
     }
 
+    /** Salva sem conferir e volta à listagem, onde o rascunho pode ser emitido ou reaberto. */
     public function salvarRascunhoNota(): void
     {
-        $this->persistirNota(false);
+        $registro = $this->persistirNota(false);
+        if ($registro === null) {
+            return;
+        }
+        $this->voltarListagem();
+        session()->flash('nfse_mensagem', 'Rascunho #'.$registro->id.' salvo no IntegraExpert. Use "Emitir" na listagem quando quiser emitir.');
     }
 
     private function andamentoNota(string $etapa): void
@@ -1199,7 +1205,7 @@ class CentralEmissao extends Component
         }
     }
 
-    private function persistirNota(bool $conferir): void
+    private function persistirNota(bool $conferir): ?Nota
     {
         abort_unless($this->formularioAberto && $this->aba === 'notas', 422);
         $empresa = $this->empresa();
@@ -1229,18 +1235,27 @@ class CentralEmissao extends Component
             if (! $conferir || ! $preparo->podeEmitir()) {
                 session()->flash('nfse_mensagem', 'Rascunho salvo no IntegraExpert. Ainda não conferido no portal.');
 
-                return;
+                return $registro;
             }
             if (\App\Services\Nfse\EmissaoApiNfse::canalApi($empresa)) {
-                session()->flash('nfse_mensagem', 'Nota conferida e salva. Esta empresa emite pela API nacional: prepare o lote na conferência e emita pela listagem.');
+                // Pela API não há etapa no portal: segue direto para o modal de emissão.
+                if (! $registro->podeExcluirRascunho()) {
+                    session()->flash('nfse_mensagem', 'Nota salva. Ela já tem uma tentativa de emissão registrada: confira o histórico antes de emitir.');
 
-                return;
+                    return $registro;
+                }
+                $this->voltarListagem();
+                $this->abrirEmissaoRascunho($registro->id);
+
+                return $registro;
             }
             $registro = $portal->executar($empresa->id, $registro->id, 'salvar', (int) $registro->versao, progresso: fn ($etapa) => $this->andamentoNota($etapa));
             $this->carregarNota($registro);
             if (($registro->portal['estado'] ?? '') === 'salva') {
                 session()->flash('nfse_mensagem', 'Dados conferidos no portal. Revise o resumo antes de emitir.');
             }
+
+            return $registro;
         } catch (ValidationException $e) {
             $this->resumoNota = false;
             $this->secaoNota = 'todas';
@@ -1251,6 +1266,8 @@ class CentralEmissao extends Component
                     $this->addError($chave, $mensagem);
                 }
             }
+
+            return null;
         }
     }
 

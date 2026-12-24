@@ -97,13 +97,14 @@ try {
     await page.getByLabel('Valor (R$)', { exact: true }).fill('45000');
     await screen('nota-tributacao-automatica');
     await ui(() => page.getByRole('button', { name: 'Salvar rascunho', exact: true }).click());
-    await page.getByText('Rascunho salvo no IntegraExpert. Ainda não conferido no portal.', { exact: true }).waitFor();
+    await page.getByText(/^Rascunho #\d+ salvo no IntegraExpert\./).waitFor();
     await screen('rascunho-local');
+    await ui(() => page.getByRole('button', { name: 'Abrir', exact: true }).first().click());
     await ui(() => page.getByRole('button', { name: 'Editar competência e valor', exact: true }).click());
     assert.equal(await page.getByLabel('Valor (R$)', { exact: true }).inputValue(), '450,00');
     await page.getByLabel('Valor (R$)', { exact: true }).fill('49000');
     await ui(() => page.getByRole('button', { name: 'Salvar rascunho', exact: true }).click());
-    await ui(() => page.getByRole('button', { name: 'Voltar à listagem', exact: true }).click());
+    await page.getByText(/^Rascunho #\d+ salvo no IntegraExpert\./).waitFor();
     await screen('central-estados');
 
     await page.locator('aside nav').getByRole('link', { name: 'Importar planilha', exact: true }).click();

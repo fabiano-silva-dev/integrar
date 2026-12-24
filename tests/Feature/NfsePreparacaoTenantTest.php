@@ -401,9 +401,10 @@ class NfsePreparacaoTenantTest extends TestCase
             ->assertSet('nota.descricao', 'Serviço teste 12/2026')
             ->set('nota.competencia', '2027-01-01')->assertSet('nota.descricao', 'Serviço teste 01/2027')
             ->set('nota.tomador_id', $dados['tomador_id'])->set('nota.valor', '123.45')
-            ->call('salvarRascunhoNota')->assertHasNoErrors();
+            ->call('salvarRascunhoNota')->assertHasNoErrors()
+            ->assertSet('formularioAberto', false)->assertSet('notaId', null);
 
-        $id = $tela->get('notaId');
+        $id = Nota::daEmpresa($this->empresa)->latest('id')->value('id');
         $this->assertSame('Serviço teste 01/2027', Nota::daEmpresa($this->empresa)->findOrFail($id)->descricao);
         $tela->call('voltarListagem')->call('abrirNota', $id)
             ->call('editarSecaoNota', 'todas')

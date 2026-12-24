@@ -1,3 +1,7 @@
+@php
+    // Pela API nacional não há etapa de conferência no portal: o botão principal já emite.
+    $emiteDiretoNota = app(\App\Services\Nfse\PreparacaoNfse::class)->podeEmitir() && \App\Services\Nfse\EmissaoApiNfse::canalApi($empresa);
+@endphp
 <div class="flex flex-wrap items-center justify-between gap-3 mt-6">
     <h2 class="text-lg font-semibold text-gray-800">{{ $resumoNota ? 'Resumo da nota' : 'Dados da nota' }}</h2>
     <div class="flex flex-wrap items-center gap-4">
@@ -47,7 +51,11 @@
                 </div>
             @elseif($notaSalva->status !== 'emitida')
                 <div class="flex flex-wrap items-center gap-2">
-                    @if($editavel && !$podeEmitir)<button type="button" wire:click="editarSecaoNota('todas')" class="rounded-lg border border-blue-300 bg-white px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">Conferir dados para emissão</button>@endif
+                    @if($editavel && $emiteDiretoNota && $notaSalva->podeExcluirRascunho())
+                        <button type="button" wire:click="editarSecaoNota('todas')" class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Editar nota</button>
+                        <button type="button" wire:click="salvarNota" wire:loading.attr="disabled" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Emitir nota</button>
+                        <span wire:loading wire:target="salvarNota" role="status" class="text-sm text-gray-600">Conferindo a nota…</span>
+                    @elseif($editavel && !$podeEmitir)<button type="button" wire:click="editarSecaoNota('todas')" class="rounded-lg border border-blue-300 bg-white px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50">Conferir dados para emissão</button>@endif
                     @if(filled($portal['idr'] ?? null))<a href="https://www.nfse.gov.br/EmissorNacional/DPS/EmitirNFSe?idr={{ urlencode($portal['idr']) }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700">Conferir no portal</a>@endif
                     @if($podeEmitir)<button type="button" wire:click="emitirNota" wire:confirm="Confirma a emissão desta nota com os dados apresentados no resumo?" wire:loading.attr="disabled" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Emitir nota</button>@endif
                     <span wire:loading wire:target="emitirNota" role="status" class="text-sm text-gray-600">Emitindo nota…</span>
@@ -176,17 +184,18 @@
             </details>
         @endif
         <div class="flex flex-wrap items-center gap-3">
-            <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Conferir para emissão</button>
-            <button type="button" wire:click="salvarRascunhoNota" wire:loading.attr="disabled" class="px-4 py-2 rounded-lg bg-gray-50">Salvar rascunho</button>
-            <button type="button" wire:click="{{ $notaId ? 'abrirNota('.$notaId.')' : 'voltarListagem' }}" wire:confirm="Descartar alterações não salvas da nota?" class="px-4 py-2 rounded-lg bg-gray-50">Cancelar</button>
-            <span wire:loading wire:target="salvarNota" role="status" class="text-sm text-gray-600">Salvando nota e preparando o resumo…</span>
+            <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">{{ $emiteDiretoNota ? 'Emitir nota' : 'Conferir para emissão' }}</button>
+            <button type="button" wire:click="salvarRascunhoNota" wire:loading.attr="disabled" class="px-4 py-2 rounded-lg bg-gray-50 disabled:opacity-50">Salvar rascunho</button>
+            <button type="button" wire:click="{{ $notaId ? 'abrirNota('.$notaId.')' : 'voltarListagem' }}" wire:confirm="Descartar alterações não salvas da nota?" data-confirm-se-alterado="nota" data-confirm-rotulo="Descartar alterações" class="px-4 py-2 rounded-lg bg-gray-50">Cancelar</button>
+            <span wire:loading wire:target="salvarNota" role="status" class="text-sm text-gray-600">{{ $emiteDiretoNota ? 'Conferindo a nota…' : 'Salvando nota e preparando o resumo…' }}</span>
+            <span wire:loading wire:target="salvarRascunhoNota" role="status" class="text-sm text-gray-600">Salvando rascunho…</span>
         </div>
     </form>
 @endif
 @if($cadastroNota !== '')
     <div x-data x-on:keydown.escape.prevent.stop="$refs.fecharCadastro.click()" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div role="dialog" aria-modal="true" aria-label="Editar cadastro" class="bg-white rounded-lg p-6 w-full max-w-7xl max-h-[90vh] overflow-y-auto">
-            <div class="flex items-center justify-between gap-3"><h3 class="text-xl font-bold">{{ $cadastroNota === 'tomadores' ? 'Editar tomador' : 'Editar cadastro do serviço' }}</h3><button type="button" x-ref="fecharCadastro" wire:click="fecharCadastroDaNota" wire:loading.attr="disabled" wire:confirm="Descartar alterações não salvas do cadastro?" class="text-blue-600">Fechar</button></div>
+            <div class="flex items-center justify-between gap-3"><h3 class="text-xl font-bold">{{ $cadastroNota === 'tomadores' ? 'Editar tomador' : 'Editar cadastro do serviço' }}</h3><button type="button" x-ref="fecharCadastro" wire:click="fecharCadastroDaNota" wire:loading.attr="disabled" wire:confirm="Descartar alterações não salvas do cadastro?" data-confirm-se-alterado="form,retemIssqn,textoCadastroIa" data-confirm-rotulo="Descartar alterações" class="text-blue-600">Fechar</button></div>
             <p class="mt-2 text-sm text-gray-600">As alterações atualizam o cadastro para as próximas notas. Notas já emitidas mantêm seus dados.</p>
             <form wire:submit="salvarCadastroDaNota" class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                 @include($cadastroNota === 'tomadores' ? 'livewire.nfse.partials.form-tomador' : 'livewire.nfse.partials.form-servico')

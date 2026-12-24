@@ -64,7 +64,7 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->nota = $this->criarNotaEmLote();
     }
 
-    private function criarNotaEmLote(array $tributacao = [], string $tomador = self::PROCURADOR): Nota
+    private function criarNotaEmLote(array $tributacao = [], string $tomador = self::PROCURADOR, bool $emLote = true): Nota
     {
         $p = app(PreparacaoNfse::class);
         $t = $p->salvarTomador($this->empresa->id, null, ['documento' => $tomador, 'nome' => 'Tomador teste', 'cep' => '96810000',
@@ -76,7 +76,9 @@ class NfseEmissaoApiTenantTest extends TestCase
                 'municipio_prestacao' => '4308003', 'regApTribSN' => '1', 'ibscbs' => '1', 'ind_op' => '100301', 'cst' => '000',
                 'cclass_trib' => '000001', 'iss_retido' => '0', 'regime_especial' => '0',
                 'percentual_federal' => '13.45', 'percentual_estadual' => '0', 'percentual_municipal' => '4.04']])->refresh();
-        app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-12', [$nota->id => $nota->versao], '');
+        if ($emLote) {
+            app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-12', [$nota->id => $nota->versao], '');
+        }
 
         return $nota->refresh();
     }
@@ -507,5 +509,20 @@ class NfseEmissaoApiTenantTest extends TestCase
         } catch (ValidationException|\Symfony\Component\HttpKernel\Exception\HttpException|\Illuminate\Database\Eloquent\ModelNotFoundException) {
             $this->assertSame('erro', Lote::withoutGlobalScopes()->find($nota->lote_id)->emissao['itens'][$nota->id]['status']);
         }
+    }
+
+    public function test_nota_avulsa_pela_api_emite_direto_do_modal_e_rascunho_fecha_o_modal(): void
+    {
+        $rascunho = $this->criarNotaEmLote([], '11144477735', false);
+
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'notas')
+            ->call('abrirNota', $rascunho->id)
+            ->assertSeeHtml('wire:click="salvarNota"')->assertDontSee('Conferir dados para emissão')
+            ->call('salvarRascunhoNota')->assertHasNoErrors()
+            ->assertSet('formularioAberto', false)->assertSee('Rascunho #'.$rascunho->id.' salvo')
+            ->call('abrirNota', $rascunho->id)
+            ->call('salvarNota')->assertHasNoErrors()
+            ->assertSet('formularioAberto', false)->assertSet('emissaoRascunhoId', $rascunho->id)
+            ->assertSee('Emitir NFS-e');
     }
 }

@@ -7,6 +7,7 @@
  *
  * Atributos opcionais no elemento com wire:confirm:
  *   data-confirm-titulo, data-confirm-rotulo, data-confirm-perigo
+ *   data-confirm-se-alterado: propriedades do componente; sem alteração, não pergunta
  */
 
 const PALAVRAS_DE_PERIGO = /\b(excluir|exclus[aã]o|cancelar|cancelamento|descartar|remover|apagar|encerrar|desfazer|revogar)\b/i;
@@ -38,6 +39,22 @@ function opcoesDoElemento(el, mensagem) {
         rotulo: dados.confirmRotulo || (texto && texto.length <= 40 ? texto : 'Confirmar'),
         titulo: dados.confirmTitulo || (perigo ? 'Confirme esta ação' : 'Confirme para continuar'),
     };
+}
+
+function valorEm(objeto, caminho) {
+    return caminho.split('.').reduce((atual, chave) => (atual == null ? undefined : atual[chave]), objeto);
+}
+
+/**
+ * Com data-confirm-se-alterado="form,retemIssqn", a confirmação só aparece se
+ * alguma dessas propriedades mudou desde que o elemento foi exibido.
+ * Vazio, nulo e ausente contam como iguais.
+ */
+function estadoMonitorado(el, component) {
+    const campos = (el.dataset.confirmSeAlterado || '').split(',').map((campo) => campo.trim()).filter(Boolean);
+    if (!campos.length || !component?.reactive) return null;
+
+    return () => JSON.stringify(campos.map((campo) => valorEm(component.reactive, campo)), (_, valor) => (valor === '' || valor === undefined ? null : valor));
 }
 
 function concluir() {
@@ -100,11 +117,20 @@ function registrarNoLivewire() {
     let pendente = null;
 
     // Roda depois da diretiva nativa e substitui o confirm() do navegador.
-    Livewire.hook('directive.init', ({ el, directive }) => {
+    Livewire.hook('directive.init', ({ el, component, directive, cleanup }) => {
         if (directive.value !== 'confirm') return;
+        // Sem isto, o botão continua pedindo confirmação depois que o wire:confirm sai do HTML.
+        cleanup?.(() => { delete el.__livewire_confirm; });
         const mensagem = (directive.expression || 'Deseja continuar?').replaceAll('\\n', '\n');
+        const estado = estadoMonitorado(el, component);
+        const estadoInicial = estado?.();
 
         el.__livewire_confirm = (acao, impedir) => {
+            // Descarte sem alteração: segue direto, sem perguntar.
+            if (estado && estado() === estadoInicial) {
+                acao();
+                return;
+            }
             impedir();
             const componente = el.closest('[wire\\:id]')?.getAttribute('wire:id');
             confirmarAcao({ ...opcoesDoElemento(el, mensagem), aguardar: true }).then((confirmado) => {

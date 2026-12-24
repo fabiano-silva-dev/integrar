@@ -48,7 +48,7 @@
                     @include('livewire.nfse.partials.listagem-notas')
                 </div>
                 @if($formularioAberto)
-                    <x-nfse.modal-edicao :titulo="$notaId ? 'Nota #'.$notaId : 'Nova nota avulsa'" identificador="nfse-modal-nota" fechar="voltarListagem" largura="max-w-7xl" :confirmar="!$resumoNota" :escape-habilitado="$cadastroNota === ''">
+                    <x-nfse.modal-edicao :titulo="$notaId ? 'Nota #'.$notaId : 'Nova nota avulsa'" identificador="nfse-modal-nota" fechar="voltarListagem" largura="max-w-7xl" :confirmar="!$resumoNota" confirmar-se-alterado="nota" :escape-habilitado="$cadastroNota === ''">
                         <div wire:key="nfse-erros-nota">
                             @if($errors->any())
                                 <div role="alert" class="border border-red-300 rounded-md bg-red-50 p-3 text-sm text-red-700">
