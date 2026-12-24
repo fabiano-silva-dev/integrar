@@ -60,8 +60,17 @@ class EmissorVirtualConfiguracao extends Component
         abort_unless(\App\Services\EmissorVirtual\AutorizacaoEmissorVirtual::moduloHabilitado(), 404);
         $servico = app(ConfiguracaoEmissorVirtual::class);
         abort_unless($servico->podeAdministrar(), 403);
-        if ($id = session('empresa_selecionada_id')) {
-            $empresa = $servico->empresa((int) $id);
+        // Vindo da tela do escritório (?empresa=), a empresa passa a ser a selecionada, como no seletor do topo.
+        $escolhida = request()->integer('empresa');
+        if ($id = $escolhida ?: session('empresa_selecionada_id')) {
+            try {
+                $empresa = $servico->empresa((int) $id);
+            } catch (\Illuminate\Validation\ValidationException) {
+                abort(404);
+            }
+            if ($escolhida) {
+                session(['empresa_selecionada_id' => $empresa->id]);
+            }
             $this->empresaId = $empresa->id;
             $this->carregar();
         }
@@ -312,7 +321,7 @@ class EmissorVirtualConfiguracao extends Component
         }
         $resultado = app(\App\Services\EmissorVirtual\ConversaEmissorVirtual::class)->simular($empresa, (int) auth()->id(), $texto);
         $solicitacao = $resultado['solicitacao'];
-        $this->simulacao[] = ['de' => 'cliente', 'texto' => $texto];
+        $this->simulacao[] = ['de' => 'solicitante', 'texto' => $texto];
         foreach ($resultado['respostas'] as $resposta) {
             $this->simulacao[] = ['de' => 'emissor', 'texto' => $resposta];
         }
@@ -359,7 +368,7 @@ class EmissorVirtualConfiguracao extends Component
             $permitidos->isNotEmpty() ? 'Serviços aceitos: '.$permitidos->implode(', ').'.' : 'Nenhum serviço permitido ainda.',
             $padrao ? "Sem serviço citado, usa {$padrao}." : 'Sem serviço citado, pergunta qual é.',
             $apelidos->isNotEmpty() ? 'Entende: '.$apelidos->take(8)->implode('; ').($apelidos->count() > 8 ? '…' : '').'.' : null,
-            match ($this->form['complemento_descricao'] ?? 'nao') { 'obrigatorio' => 'Pede sempre o complemento da descrição.', 'opcional' => 'Usa o complemento quando o cliente informar.', default => null },
+            match ($this->form['complemento_descricao'] ?? 'nao') { 'obrigatorio' => 'Pede sempre o complemento da descrição.', 'opcional' => 'Usa o complemento quando a empresa informar.', default => null },
             ! empty($this->form['permite_cadastro_tomador']) ? 'Cadastra tomador novo pela conversa.' : 'Tomador sem cadastro vira pendência no escritório.',
             'Lê texto'.($midias->isNotEmpty() ? ', '.$midias->implode(', ') : '').'.',
             ($this->form['teto_valor'] ?? '') !== '' ? 'Acima de R$ '.number_format((float) $this->form['teto_valor'], 2, ',', '.').' vira pendência.' : null,

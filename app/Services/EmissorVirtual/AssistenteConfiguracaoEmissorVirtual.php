@@ -61,7 +61,8 @@ class AssistenteConfiguracaoEmissorVirtual
         $passos = [
             ['chave' => 'configuracao', 'rotulo' => 'Atendimento e serviços', 'ok' => $ok('configuracao'), 'ancora' => 'ev-atendimento'],
             ['chave' => 'remetentes', 'rotulo' => 'Números autorizados', 'ok' => $ok('remetentes'), 'ancora' => 'ev-remetentes'],
-            ['chave' => 'canal', 'rotulo' => 'Número de atendimento', 'ok' => $ok('canal'), 'ancora' => 'ev-prontidao'],
+            // O número é do escritório: o passo leva à tela do escritório, não a uma seção da empresa.
+            ['chave' => 'canal', 'rotulo' => 'Número do escritório', 'ok' => $ok('canal'), 'ancora' => 'ev-prontidao', 'url' => route('configuracoes.emissor-virtual')],
             ['chave' => 'simulacao', 'rotulo' => 'Simulação', 'ok' => $ok('simulacao'), 'ancora' => 'ev-simulacao'],
             ['chave' => 'ativacao', 'rotulo' => 'Ativação', 'ok' => (bool) $config?->ativo, 'ancora' => 'ev-prontidao'],
         ];
@@ -191,8 +192,10 @@ class AssistenteConfiguracaoEmissorVirtual
         }
         RateLimiter::hit($chave, 60);
         $nome = $empresa->razao_social ?: $empresa->nome;
+        $escritorio = EscritorioEmissorVirtual::nomeAtendimento((int) $empresa->empresa_operadora_id);
         $ok = $this->mensageiro->texto($canal, (string) $remetente->numero, null,
-            "Teste do Emissor Virtual: este número está autorizado a pedir notas de {$nome}. Para emitir, envie o CPF/CNPJ ou o nome do cliente e o valor.");
+            "Teste do atendimento de notas fiscais de {$escritorio}: este número está autorizado a pedir notas de {$nome}. "
+            .'Para emitir, envie o CPF/CNPJ ou o nome do seu cliente e o valor.');
         $this->eventos->registrar((int) $empresa->empresa_operadora_id, (int) $empresa->id, 'teste_enviado', ['remetente_id' => $remetente->id, 'entregue' => $ok]);
         if (! $ok) {
             throw ValidationException::withMessages(['teste' => 'Não foi possível enviar o teste. Confira a conexão do número de atendimento.']);
@@ -215,8 +218,9 @@ class AssistenteConfiguracaoEmissorVirtual
         return 'Empresa prestadora: '.mb_substr((string) ($empresa->nome ?: $empresa->razao_social), 0, 120)."\n"
             ."Serviços que podem ser pedidos pelo WhatsApp:\n{$lista}\n"
             .($historico ? "Descrições usadas nas notas recentes:\n- ".implode("\n- ", $historico)."\n" : '')
-            ."\nEscreva, em português e na voz do escritório, um texto curto (até 6 frases) explicando ao atendente como os clientes desta empresa costumam pedir as notas "
-            .'e quando usar cada serviço. Sugira também até 3 apelidos por serviço (palavras que o cliente usaria no WhatsApp). '
+            ."\nQuem escreve no WhatsApp é a própria empresa prestadora (sócio ou funcionário autorizado), pedindo notas para os clientes dela (tomadores). "
+            .'Escreva, em português, um texto curto (até 6 frases) explicando ao atendente como esta empresa costuma pedir as notas dos seus clientes '
+            .'e quando usar cada serviço. Sugira também até 3 apelidos por serviço (palavras que a empresa usaria no WhatsApp ao pedir a nota). '
             .'Responda com o JSON: {"contexto": "texto", "apelidos": [{"apelido": "palavra", "servico_id": 0}]}';
     }
 

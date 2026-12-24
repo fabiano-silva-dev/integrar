@@ -140,7 +140,8 @@ class ConversaEmissorVirtual
                 return null;
             }
             if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
-                $this->responder($ctx, null, 'Olá! Para emitir uma nota, envie o CPF/CNPJ ou o nome do cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.');
+                $this->responder($ctx, null, 'Olá! Aqui é o atendimento de notas fiscais de '.EscritorioEmissorVirtual::nomeAtendimento($ctx->operadoraId)
+                    .'. Para emitir uma nota, envie o CPF/CNPJ ou o nome do seu cliente e o valor. Exemplo: CPF 123.456.789-09, 350,00.');
 
                 return null;
             }

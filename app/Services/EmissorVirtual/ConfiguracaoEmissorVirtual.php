@@ -161,7 +161,7 @@ class ConfiguracaoEmissorVirtual
             ['chave' => 'acesso', 'rotulo' => 'Empresa e acesso ao portal', 'ok' => $pendenciasPortal === [],
                 'detalhe' => $pendenciasPortal[0] ?? ($emissaoReal ? null : 'Confirmações geram rascunhos na Central para emissão manual.')],
             ['chave' => 'canal', 'rotulo' => 'Número de atendimento conectado', 'ok' => (bool) $canal?->conectado(),
-                'detalhe' => $canal?->conectado() ? NumeroWhatsapp::formatar($canal->numero) : 'Conecte o número do escritório.'],
+                'detalhe' => $canal?->conectado() ? NumeroWhatsapp::formatar($canal->numero) : 'Conecte o número do escritório em Configurações › Emissor Virtual (WhatsApp).'],
             ['chave' => 'configuracao', 'rotulo' => 'Responsável e serviços', 'ok' => $config !== null && $servicosAtivos > 0
                 && $this->autorizacao->responsavelValido((int) $config->responsavel_id, $empresa),
                 'detalhe' => $config ? null : 'Salve a configuração do atendimento.'],

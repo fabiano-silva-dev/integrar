@@ -284,6 +284,16 @@ trait MenuTrait
                         'title' => 'Configurar recebimento de documentos',
                         'roles' => ['admin', 'gerente'],
                     ],
+                    // O número de atendimento é do escritório: aparece só quando a plataforma liberou o módulo para ele.
+                    ...(\App\Services\EmissorVirtual\AutorizacaoEmissorVirtual::moduloHabilitado() ? [[
+                        'name' => 'Emissor Virtual (WhatsApp)',
+                        'url' => route('configuracoes.emissor-virtual'),
+                        'acesso_integral' => true,
+                        'icon' => 'cog',
+                        'active' => request()->routeIs('configuracoes.emissor-virtual'),
+                        'title' => 'Número de atendimento e empresas que pedem notas pelo WhatsApp',
+                        'roles' => ['admin', 'gerente'],
+                    ]] : []),
                     [
                         'name' => 'Logs',
                         'url' => '#',

@@ -52,6 +52,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/nfse/preparacao', App\Livewire\Nfse\OnboardingFiscal::class)->name('nfse.preparacao');
     Route::get('/nfse/emissor-virtual', App\Livewire\Nfse\EmissorVirtual::class)->name('nfse.emissor-virtual');
     Route::get('/nfse/emissor-virtual/configuracao', App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->name('nfse.emissor-virtual.configuracao');
+    Route::get('/configuracoes/emissor-virtual', App\Livewire\Nfse\EmissorVirtualEscritorio::class)->middleware(\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class)->name('configuracoes.emissor-virtual');
     Route::get('/configuracoes/nfse', App\Livewire\Nfse\OpcoesHomologacao::class)->middleware(\App\Http\Middleware\ExigirAcessoIntegralEmpresas::class)->name('configuracoes.nfse');
     Route::get('/nfse/homologacao/{empresa}/dps/{dps}', [App\Http\Controllers\Nfse\ArtefatoHomologacaoController::class, 'dps'])
         ->whereNumber(['empresa', 'dps'])->name('nfse.homologacao.dps');

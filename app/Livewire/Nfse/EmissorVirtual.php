@@ -43,48 +43,11 @@ class EmissorVirtual extends Component
     #[Locked]
     public ?int $detalheId = null;
 
-    #[Locked]
-    public ?string $qrcode = null;
-
     /** Vale para a abertura e para cada ação: permissões retiradas com a tela aberta já bloqueiam. */
     public function boot(): void
     {
         abort_unless(AutorizacaoEmissorVirtual::moduloHabilitado(), 404);
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
-    }
-
-    public function conectar(): void
-    {
-        try {
-            $this->qrcode = app(CanalEmissorVirtual::class)->conectar();
-        } catch (\RuntimeException $e) {
-            $this->addError('canal', $e->getMessage());
-        }
-    }
-
-    public function atualizarCanal(): void
-    {
-        $canais = app(CanalEmissorVirtual::class);
-        abort_unless($canais->podeAdministrar(), 403);
-        try {
-            $canal = $canais->atualizarEstado();
-            if ($canal?->conectado()) {
-                $this->qrcode = null;
-            }
-        } catch (\RuntimeException $e) {
-            $this->addError('canal', $e->getMessage());
-        }
-    }
-
-    public function desconectar(): void
-    {
-        try {
-            app(CanalEmissorVirtual::class)->desconectar();
-            $this->qrcode = null;
-            session()->flash('ev_mensagem', 'Número desconectado. O atendimento fica parado até uma nova conexão.');
-        } catch (\RuntimeException $e) {
-            $this->addError('canal', $e->getMessage());
-        }
     }
 
     public function updated(string $propriedade): void

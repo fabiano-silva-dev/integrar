@@ -1,15 +1,18 @@
 <div class="max-w-5xl mx-auto p-4 sm:p-6">
     <div class="bg-white rounded-lg shadow-md p-4 sm:p-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
-            <h1 class="text-2xl font-bold">Emissor Virtual · configuração</h1>
-            <a href="{{ route('nfse.emissor-virtual') }}" class="ie-list-action">Solicitações e número de atendimento</a>
+            <h1 class="text-2xl font-bold">Emissor Virtual · empresa cliente</h1>
+            <div class="flex flex-wrap gap-2">
+                <a href="{{ route('nfse.emissor-virtual') }}" class="ie-list-action">Solicitações</a>
+                <a href="{{ route('configuracoes.emissor-virtual') }}" class="ie-list-action">Configurações do escritório</a>
+            </div>
         </div>
-        <p class="text-gray-600 mt-2">Emissão de NFS-e pelo WhatsApp para os números autorizados desta empresa.</p>
+        <p class="text-gray-600 mt-2">O que vale para esta empresa: quem dela pode pedir notas pelo WhatsApp do escritório, quais serviços e como ela costuma pedir.</p>
         @if(session('ev_config_mensagem') && ! $errors->any())<p role="status" class="mt-3 rounded-md bg-green-50 p-3 text-green-800">{{ session('ev_config_mensagem') }}</p>@endif
         @if($errors->any() && ! $modalRemetente && ! $modalCopia)<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
 
         @if(!$empresa)
-            <p class="mt-4">Selecione a empresa prestadora no cabeçalho.</p>
+            <p class="mt-4">Selecione a empresa no cabeçalho ou escolha uma em <a href="{{ route('configuracoes.emissor-virtual') }}" class="text-indigo-700 underline">Configurações do escritório</a>.</p>
         @else
             <p class="mt-4 bg-gray-50 rounded-md p-3"><strong>{{ $empresa->razao_social ?: $empresa->nome }}</strong> · {{ $empresa->cnpj }}
                 · <span class="{{ $config?->ativo ? 'text-green-700' : 'text-amber-900' }} font-semibold">{{ $config?->ativo ? 'Atendimento ativo' : 'Atendimento desativado' }}</span></p>
@@ -23,7 +26,7 @@
                     <ol class="mt-3 grid grid-cols-1 sm:grid-cols-5 gap-2">
                         @foreach($etapas['passos'] as $i => $passo)
                             <li data-ev-passo="{{ $passo['chave'] }}" data-ok="{{ $passo['ok'] ? 'true' : 'false' }}">
-                                <a href="#{{ $passo['ancora'] }}" class="block rounded-md border p-2 text-sm hover:bg-gray-50 {{ $passo['ok'] ? 'border-green-300' : (($etapas['proximo']['chave'] ?? null) === $passo['chave'] ? 'border-indigo-400 ring-1 ring-indigo-300' : 'border-gray-200') }}">
+                                <a href="{{ $passo['url'] ?? '#'.$passo['ancora'] }}" class="block rounded-md border p-2 text-sm hover:bg-gray-50 {{ $passo['ok'] ? 'border-green-300' : (($etapas['proximo']['chave'] ?? null) === $passo['chave'] ? 'border-indigo-400 ring-1 ring-indigo-300' : 'border-gray-200') }}">
                                     <span class="block text-xs {{ $passo['ok'] ? 'text-green-700' : 'text-gray-500' }}">{{ $passo['ok'] ? 'Concluído' : 'Passo '.($i + 1) }}</span>
                                     <span class="font-medium">{{ $passo['rotulo'] }}</span>
                                 </a>
@@ -43,7 +46,7 @@
                     @foreach($prontidao as $item)
                         <li class="flex items-start gap-2" data-ev-prontidao="{{ $item['chave'] }}" data-ok="{{ $item['ok'] ? 'true' : 'false' }}">
                             <span class="{{ $item['ok'] ? 'text-green-700' : 'text-amber-900' }} font-semibold">{{ $item['ok'] ? 'Concluído' : 'Pendente' }}</span>
-                            <span>{{ $item['rotulo'] }}@if($item['detalhe'])<span class="block text-sm text-gray-600">{{ $item['detalhe'] }}</span>@endif</span>
+                            <span>{{ $item['rotulo'] }}@if($item['chave'] === 'canal' && ! $item['ok']) <a href="{{ route('configuracoes.emissor-virtual') }}" class="text-sm text-indigo-700 underline">Abrir configurações do escritório</a>@endif @if($item['detalhe'])<span class="block text-sm text-gray-600">{{ $item['detalhe'] }}</span>@endif</span>
                         </li>
                     @endforeach
                 </ol>
@@ -59,8 +62,7 @@
             <form wire:submit="salvar" class="mt-5 space-y-5">
                 <section class="border rounded-lg p-4 space-y-3" aria-labelledby="ev-atendimento">
                     <h2 id="ev-atendimento" class="font-bold text-lg">Atendimento</h2>
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <label class="block text-sm">Nome nas mensagens<input wire:model="form.nome_atendimento" maxlength="80" class="w-full rounded-md border-gray-300"></label>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <label class="block text-sm">Responsável interno
                             <select wire:model="form.responsavel_id" class="w-full rounded-md border-gray-300">
                                 <option value="">Selecione</option>
@@ -197,7 +199,7 @@
                         <h2 id="ev-simulacao" class="font-bold text-lg">Simulação</h2>
                         @if($simulacao)<button type="button" wire:click="novaSimulacao" class="ie-list-action">Nova simulação</button>@endif
                     </div>
-                    <p class="text-sm text-gray-600 mt-1">Escreva como o cliente escreveria. Nada é enviado ao WhatsApp nem ao portal.</p>
+                    <p class="text-sm text-gray-600 mt-1">Escreva como o sócio ou funcionário autorizado da empresa escreveria ao pedir a nota de um cliente. Nada é enviado ao WhatsApp nem ao portal.</p>
                     <div class="mt-3 rounded-md bg-gray-50 p-3 text-sm" data-ev-entendimento>
                         <p class="font-semibold">Como o atendimento vai entender (formulário atual)</p>
                         <ul class="mt-1 list-disc pl-5 text-gray-700">@foreach($entendimento as $linha)<li>{{ $linha }}</li>@endforeach</ul>
@@ -205,7 +207,7 @@
                     </div>
                     <div class="mt-3 space-y-2" aria-live="polite">
                         @foreach($simulacao as $i => $linha)
-                            <div wire:key="ev-sim-{{ $i }}" class="rounded-lg p-3 text-sm whitespace-pre-line {{ $linha['de'] === 'cliente' ? 'bg-green-50 ml-8' : ($linha['de'] === 'dados' ? 'bg-gray-50 text-gray-600' : 'bg-blue-50 mr-8') }}">{{ $linha['texto'] }}</div>
+                            <div wire:key="ev-sim-{{ $i }}" class="rounded-lg p-3 text-sm whitespace-pre-line {{ $linha['de'] === 'solicitante' ? 'bg-green-50 ml-8' : ($linha['de'] === 'dados' ? 'bg-gray-50 text-gray-600' : 'bg-blue-50 mr-8') }}">{{ $linha['texto'] }}</div>
                         @endforeach
                     </div>
                     <form wire:submit="simular" class="mt-3 flex flex-col sm:flex-row gap-2">

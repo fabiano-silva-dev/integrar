@@ -1,0 +1,133 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Livewire\Nfse\EmissorVirtualEscritorio;
+use App\Models\Empresa;
+use App\Models\EmissorVirtual\Canal;
+use App\Models\EmissorVirtual\Remetente;
+use App\Models\EmpresasOperadora;
+use App\Models\User;
+use App\Services\EmissorVirtual\ConfiguracaoEmissorVirtual;
+use App\Services\EmissorVirtual\EscritorioEmissorVirtual;
+use App\Services\EmissorVirtual\LiberacaoEmissorVirtual;
+use App\Services\Nfse\PreparacaoNfse;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Livewire\Livewire;
+use Tests\TestCase;
+
+/** Tela do escritório: o número de atendimento e a visão de todas as empresas clientes que pedem notas por ele. */
+class EmissorVirtualEscritorioTenantTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private EmpresasOperadora $operadora;
+    private User $admin;
+    private Empresa $clinica;
+    private Empresa $oficina;
+    private ConfiguracaoEmissorVirtual $config;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->operadora = EmpresasOperadora::factory()->create(['ativo' => true, 'nome_fantasia' => 'Dal Ongaro Contabilidade']);
+        LiberacaoEmissorVirtual::definir($this->operadora->id, 'rascunho', 300, null);
+        $this->admin = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'admin', 'ativo' => true]);
+        $this->actingAs($this->admin);
+        $preparo = app(PreparacaoNfse::class);
+        $this->config = app(ConfiguracaoEmissorVirtual::class);
+        foreach (['clinica' => 'Clínica Alfa', 'oficina' => 'Oficina Beta'] as $prop => $nome) {
+            $this->{$prop} = Empresa::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'ativo' => true, 'razao_social' => $nome]);
+            $preparo->salvarConfiguracao($this->{$prop}->id, ['habilitado_preparo' => true]);
+            $preparo->salvarServico($this->{$prop}->id, null, ['codigo' => 'S1', 'nome' => 'Serviço', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '040101', 'ativo' => true]);
+        }
+    }
+
+    private function salvarConfig(Empresa $empresa): void
+    {
+        $servico = \App\Models\Nfse\Servico::daEmpresa($empresa)->firstOrFail();
+        $this->config->salvar($empresa->id, ['servicos_permitidos' => [$servico->id], 'servico_padrao_id' => $servico->id,
+            'complemento_descricao' => 'nao', 'responsavel_id' => $this->admin->id], null);
+    }
+
+    public function test_tela_do_escritorio_fica_em_configuracoes_e_exige_modulo_e_acesso_integral(): void
+    {
+        $this->get(route('configuracoes.emissor-virtual'))->assertOk()->assertSee('Número de atendimento')
+            ->assertSee('Somente rascunhos na Central')->assertSee('0 de 300')->assertSee('Dal Ongaro Contabilidade');
+        $this->assertContains(route('configuracoes.emissor-virtual'), $this->urlsDoMenu());
+
+        $restrito = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'gerente', 'ativo' => true, 'modo_acesso_empresas' => 'exceto']);
+        $restrito->empresasAcesso()->sync([$this->clinica->id]);
+        $this->actingAs($restrito)->get(route('configuracoes.emissor-virtual'))->assertForbidden();
+        $operador = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'operador', 'ativo' => true]);
+        $this->actingAs($operador)->get(route('configuracoes.emissor-virtual'))->assertForbidden();
+
+        $this->actingAs($this->admin);
+        LiberacaoEmissorVirtual::definir($this->operadora->id, 'desligado', null, null);
+        $this->get(route('configuracoes.emissor-virtual'))->assertNotFound();
+        $this->assertNotContains(route('configuracoes.emissor-virtual'), $this->urlsDoMenu());
+    }
+
+    /** @return list<string> */
+    private function urlsDoMenu(): array
+    {
+        $menu = new class { use \App\Http\Controllers\Traits\MenuTrait; };
+
+        return collect($menu->getMenuOptions())->flatMap(fn ($grupo) => collect($grupo['items'] ?? [])->pluck('url'))->all();
+    }
+
+    public function test_qr_code_sai_do_acompanhamento_e_fica_no_escritorio(): void
+    {
+        Canal::query()->create(['empresa_operadora_id' => $this->operadora->id, 'nome_instancia' => 'ev-t-'.$this->operadora->id, 'estado' => 'conectado', 'numero' => '5555996320761']);
+        $this->get(route('nfse.emissor-virtual'))->assertOk()->assertSee('conectado · (55) 99632-0761')
+            ->assertDontSee('Conectar número')->assertDontSee('Desconectar')->assertSee(route('configuracoes.emissor-virtual'), false);
+        $this->get(route('configuracoes.emissor-virtual'))->assertSee('Conectado · (55) 99632-0761')->assertSee('Desconectar');
+    }
+
+    public function test_lista_empresas_e_agrupa_o_mesmo_celular_em_varias_empresas(): void
+    {
+        $this->salvarConfig($this->clinica);
+        $this->config->adicionarRemetente($this->clinica->id, '(55) 99904-6063', 'Fabiano', $this->admin->id);
+        $this->config->adicionarRemetente($this->oficina->id, '55 9904-6063', 'Fabiano', $this->admin->id);
+        $this->config->adicionarRemetente($this->oficina->id, '(55) 99111-2222', 'Recepção', $this->admin->id);
+
+        $tela = Livewire::test(EmissorVirtualEscritorio::class)
+            ->assertSee('Clínica Alfa')->assertSee('Oficina Beta')->assertSee('Pronto para simular')->assertSee('Revogar em todas');
+        $numeros = app(EscritorioEmissorVirtual::class)->numerosAutorizados();
+        $this->assertCount(2, $numeros);
+        $fabiano = $numeros->firstWhere('nomes', ['Fabiano']);
+        $this->assertEqualsCanonicalizing(['Clínica Alfa', 'Oficina Beta'], array_column($fabiano['empresas'], 'nome'));
+        $tela->set('buscaNumero', '1112222')->assertSee('Recepção')->assertDontSee('Revogar em todas');
+
+        $tela->set('buscaNumero', '')->call('revogarEmTodas', $fabiano['empresas'][0]['remetente_id'])->assertSee('Número revogado em 2 empresas.');
+        $this->assertSame(0, Remetente::query()->where('nome', 'Fabiano')->where('ativo', true)->count());
+        $this->assertSame(1, Remetente::query()->where('ativo', true)->count());
+    }
+
+    public function test_configurar_empresa_abre_a_configuracao_ja_selecionada(): void
+    {
+        Livewire::test(EmissorVirtualEscritorio::class)->assertSee('Oficina Beta')
+            ->set('novaEmpresa', (string) $this->oficina->id)->call('adicionarEmpresa')
+            ->assertRedirect(route('nfse.emissor-virtual.configuracao', ['empresa' => $this->oficina->id]));
+        $this->get(route('nfse.emissor-virtual.configuracao', ['empresa' => $this->oficina->id]))->assertOk()->assertSee('Oficina Beta');
+        $this->assertSame($this->oficina->id, session('empresa_selecionada_id'));
+
+        $outro = Empresa::factory()->create(['empresa_operadora_id' => EmpresasOperadora::factory()->create(['ativo' => true])->id, 'ativo' => true]);
+        $this->get(route('nfse.emissor-virtual.configuracao', ['empresa' => $outro->id]))->assertNotFound();
+    }
+
+    public function test_nome_do_escritorio_assina_a_saudacao_e_recusa_documento(): void
+    {
+        $this->salvarConfig($this->clinica);
+        session(['empresa_selecionada_id' => $this->clinica->id]);
+        Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->assertDontSee('Nome nas mensagens')
+            ->set('mensagemSimulada', 'oi')->call('simular')->assertSee('atendimento de notas fiscais de Dal Ongaro Contabilidade');
+
+        Livewire::test(EmissorVirtualEscritorio::class)->set('nomeAtendimento', 'Escritório 12.345.678/0001-90')->call('salvarNome')
+            ->assertHasErrors('nomeAtendimento')
+            ->set('nomeAtendimento', 'Dal Ongaro Notas')->call('salvarNome')->assertHasNoErrors()->assertSee('Nome do atendimento salvo.');
+        $this->assertSame('Dal Ongaro Notas', EscritorioEmissorVirtual::nomeAtendimento($this->operadora->id));
+        Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)
+            ->set('mensagemSimulada', 'olá')->call('simular')->assertSee('atendimento de notas fiscais de Dal Ongaro Notas');
+    }
+}

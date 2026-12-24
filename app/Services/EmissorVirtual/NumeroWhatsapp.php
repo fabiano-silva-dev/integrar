@@ -50,6 +50,15 @@ class NumeroWhatsapp
         return $variantes;
     }
 
+    /** Mesma chave para as variantes com e sem o nono dígito: agrupa o mesmo celular. */
+    public static function chave(?string $numero): string
+    {
+        $variantes = self::variantes($numero);
+        sort($variantes);
+
+        return $variantes[0] ?? (string) $numero;
+    }
+
     public static function mascarar(?string $numero): string
     {
         $numero = (string) $numero;
