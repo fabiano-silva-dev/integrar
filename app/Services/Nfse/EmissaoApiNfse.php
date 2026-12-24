@@ -537,7 +537,8 @@ class EmissaoApiNfse
             'tomador' => $tomador, 'nome_tomador' => (string) data_get($snap, 'tomador.nome'),
             'im_prestador' => preg_replace('/\D/', '', (string) data_get($snap, 'prestador.inscricao_municipal')) ?: null,
             'im_tomador' => preg_replace('/\D/', '', (string) data_get($snap, 'tomador.inscricao_municipal')) ?: null,
-            'endereco_tomador' => array_filter([
+            // Endereço só completo (o leiaute recusa parcial); dispensável e incompleto, a DPS sai sem ele.
+            'endereco_tomador' => ExigenciaEnderecoTomadorNfse::faltantes((array) data_get($snap, 'tomador', [])) !== [] ? [] : array_filter([
                 'municipio' => data_get($snap, 'tomador.codigo_municipio_ibge'),
                 'cep' => preg_replace('/\D/', '', (string) data_get($snap, 'tomador.cep')),
                 'logradouro' => data_get($snap, 'tomador.logradouro'), 'numero' => data_get($snap, 'tomador.numero'),

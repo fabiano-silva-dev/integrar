@@ -82,9 +82,9 @@ class EmissaoLoteNfse
                 } else {
                     try {
                         app(ConferenciaNfse::class)->atualizarNotaParaEmissao($empresa, $nota, atualizarCadastros: true);
-                        $faltantes = $this->camposEnderecoFaltantes($nota);
+                        $faltantes = $this->enderecoPendente($nota);
                         $itens[$nota->id] = $faltantes
-                            ? ['status' => 'erro', 'versao' => (int) $nota->versao, 'codigo' => 'ENDERECO_INCOMPLETO', 'mensagem' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']
+                            ? ['status' => 'erro', 'versao' => (int) $nota->versao, 'codigo' => 'ENDERECO_INCOMPLETO', 'mensagem' => $faltantes]
                             : ['status' => 'pendente', 'versao' => (int) $nota->versao];
                     } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
                         $itens[$nota->id] = ['status' => 'erro', 'versao' => (int) $nota->versao, 'mensagem' => 'Tomador ou serviço indisponível. Confira os cadastros da nota.'];
@@ -186,23 +186,16 @@ class EmissaoLoteNfse
         return Lote::withoutGlobalScope('operadora')->where('empresa_operadora_id', $operadoraId)->where('empresa_id', $empresaId)->whereKey($loteId);
     }
 
-    private function camposEnderecoFaltantes(Nota $nota): array
+    /**
+     * Mensagem de bloqueio quando o endereço do tomador é exigido e está incompleto; null quando a nota pode seguir.
+     * Endereço dispensável não bloqueia: a DPS sai sem o grupo do endereço (ExigenciaEnderecoTomadorNfse).
+     */
+    private function enderecoPendente(Nota $nota): ?string
     {
-        $endereco = $nota->snapshot['tomador'] ?? [];
-        $faltantes = [];
-        foreach (['logradouro' => 'logradouro', 'numero' => 'número', 'bairro' => 'bairro', 'uf' => 'UF'] as $campo => $rotulo) {
-            if (blank($endereco[$campo] ?? null)) {
-                $faltantes[] = $rotulo;
-            }
-        }
-        if (! preg_match('/^\\d{8}$/D', preg_replace('/\\D/', '', (string) ($endereco['cep'] ?? '')))) {
-            $faltantes[] = 'CEP';
-        }
-        if (! preg_match('/^\\d{7}$/D', (string) ($endereco['codigo_municipio_ibge'] ?? ''))) {
-            $faltantes[] = 'município';
-        }
+        $avaliacao = app(ExigenciaEnderecoTomadorNfse::class)->daNota($nota);
+        $faltantes = ExigenciaEnderecoTomadorNfse::exige($avaliacao) ? ExigenciaEnderecoTomadorNfse::faltantes((array) ($nota->snapshot['tomador'] ?? [])) : [];
 
-        return $faltantes;
+        return $faltantes ? 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'. Exigido por: '.ExigenciaEnderecoTomadorNfse::descreverMotivos($avaliacao).'.' : null;
     }
 
     private function proxima(array $execucao): ?int
@@ -271,9 +264,9 @@ class EmissaoLoteNfse
             abort_unless((int) $empresa->empresa_operadora_id === $operadoraId && Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->exists(), 403);
             $nota = Nota::daEmpresa($empresa)->where('lote_id', $loteId)->findOrFail($notaId);
             $versao = (int) $execucao['itens'][$notaId]['versao'];
-            $faltantes = $this->camposEnderecoFaltantes($nota);
-            if ($faltantes) {
-                throw ValidationException::withMessages(['endereco' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']);
+            $pendente = $this->enderecoPendente($nota);
+            if ($pendente !== null) {
+                throw ValidationException::withMessages(['endereco' => $pendente]);
             }
             if (EmissaoApiNfse::canalApi($empresa)) {
                 $nota = app(EmissaoApiNfse::class)->emitir($empresaId, $notaId, $versao, $loteId, $token);

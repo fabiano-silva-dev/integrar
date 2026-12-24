@@ -282,19 +282,13 @@ class PerfisTributariosNfse
             return [];
         }
         Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($servicoId);
-        [$geral, $especifico] = $this->perfisAplicaveis($empresa, $servicoId, $competencia);
-        $servico = ($especifico ?? $geral)?->dados ?? [];
-        // Perfis antigos completos continuam disponíveis quando não há perfil geral.
-        $prestador = ($geral ?? $especifico)?->dados ?? [];
-        $cfg = Configuracao::daEmpresa($empresa)->first();
+        [$servico, $prestador, $operacional] = $this->perfilOperacional($empresa, $servicoId, $competencia);
         $municipio = filled($servico['municipio_prestacao'] ?? null)
             ? $servico['municipio_prestacao'] : $this->municipioEmitente($empresa);
-        if (! $servico || ! $prestador || ($cfg?->regime_tributario && $cfg->regime_tributario !== ($prestador['regime'] ?? null))) {
+        if (! $operacional) {
             return $municipio !== null ? ['municipio_prestacao' => $municipio] : [];
         }
-        $ibscbs = match ($servico['ibscbs'] ?? null) {
-            'exigido' => '1', 'dispensado' => '0', default => null,
-        };
+        $ibscbs = self::ibscbs($servico);
         $regime = match ($prestador['regime_especial'] ?? null) {
             'nao' => '0', 'sim' => $prestador['regime_especial_codigo'] ?? null, default => null,
         };
@@ -306,9 +300,7 @@ class PerfisTributariosNfse
             'municipio_prestacao' => $municipio,
             'regApTribSN' => ($prestador['regime'] ?? null) === 'simples_nacional' ? ($prestador['regApTribSN'] ?? null) : null,
             'regime_especial' => $regime,
-            'iss_retido' => match ($servico['iss_retido'] ?? null) {
-                'nao' => '0', 'tomador' => '2', 'intermediario' => '3', default => null,
-            },
+            'iss_retido' => self::issRetido($servico),
             'aliquota_iss' => $servico['aliquota_iss'] ?? null,
             'ibscbs' => $ibscbs,
             'cst' => $ibscbs === '1' ? ($servico['cst'] ?? null) : null,
@@ -321,6 +313,63 @@ class PerfisTributariosNfse
             'percentual_estadual' => $percentuais['pTotTribEst'] ?? null,
             'percentual_municipal' => $percentuais['pTotTribMun'] ?? null,
         ], fn ($v) => $v !== null && $v !== '');
+    }
+
+    /**
+     * Retenção do ISS e IBS/CBS declarados para o serviço na competência, para decidir se o endereço do tomador
+     * é exigido (ExigenciaEnderecoTomadorNfse). Não depende de sessão: o chamador já conferiu que a empresa é do
+     * escritório (Emissor Virtual). Sem perfil operacional completo, devolve vazio.
+     *
+     * @return array{iss_retido?: string, ibscbs?: string, ind_op?: string, indop_catalogo_id?: int}
+     */
+    public function parametrosEnderecoTomador(Empresa $empresa, int $servicoId, string $competencia): array
+    {
+        if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/D', $competencia)) {
+            return [];
+        }
+        [$servico, , $operacional, $perfil] = $this->perfilOperacional($empresa, $servicoId, $competencia);
+        if (! $operacional) {
+            return [];
+        }
+        $ibscbs = self::ibscbs($servico);
+
+        return array_filter([
+            'iss_retido' => self::issRetido($servico),
+            'ibscbs' => $ibscbs,
+            'ind_op' => $ibscbs === '1' ? ($servico['ind_op'] ?? null) : null,
+            'indop_catalogo_id' => $ibscbs === '1' && $perfil?->indop_catalogo_id ? (int) $perfil->indop_catalogo_id : null,
+        ], fn ($v) => $v !== null && $v !== '');
+    }
+
+    /**
+     * Dados do serviço e do prestador vigentes na competência. Operacional quando os dois existem e o regime do
+     * perfil bate com o da empresa; perfis antigos completos continuam valendo quando não há perfil geral.
+     *
+     * @return array{0: array, 1: array, 2: bool, 3: ?PerfilTributario}
+     */
+    private function perfilOperacional(Empresa $empresa, int $servicoId, string $competencia): array
+    {
+        [$geral, $especifico] = $this->perfisAplicaveis($empresa, $servicoId, $competencia);
+        $servico = ($especifico ?? $geral)?->dados ?? [];
+        $prestador = ($geral ?? $especifico)?->dados ?? [];
+        $cfg = Configuracao::daEmpresa($empresa)->first();
+        $operacional = $servico && $prestador && ! ($cfg?->regime_tributario && $cfg->regime_tributario !== ($prestador['regime'] ?? null));
+
+        return [$servico, $prestador, $operacional, $especifico ?? $geral];
+    }
+
+    private static function ibscbs(array $servico): ?string
+    {
+        return match ($servico['ibscbs'] ?? null) {
+            'exigido' => '1', 'dispensado' => '0', default => null,
+        };
+    }
+
+    private static function issRetido(array $servico): ?string
+    {
+        return match ($servico['iss_retido'] ?? null) {
+            'nao' => '0', 'tomador' => '2', 'intermediario' => '3', default => null,
+        };
     }
 
     private function perfisAplicaveis(Empresa $empresa, int $servicoId, string $competencia): array

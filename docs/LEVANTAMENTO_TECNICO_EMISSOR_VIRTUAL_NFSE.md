@@ -333,5 +333,7 @@ Conferência na base `12af103` (v1.4) e atualizada na base `7cb3175` (v1.5), dep
 
 Intenções reconhecidas por regras (`InterpretadorMensagem::intencao()`), em ordem de verificação: `confirmar`, `cancelar` (desistir do pedido), `confirmacao_informal`, `cancelar_nota` (cancelamento fiscal com número ou cliente), `pdf`, `consulta_notas` (período, total ou última nota, até 12 meses, D-27), `reenviar`, `saudacao`, `trocar_empresa`, `continuar`, `humano`, `cancelar_ambiguo`, `consulta_periodo` (período não entendido), `despedida` (agradecimento e "seria isso"; encerra o atendimento), `situacao`, `ajuda`. Sem intenção: abre pedido só com termo de emissão ou dado fiscal (`pareceEmissao()`); senão, responde a mensagem não entendida.
 
-Eventos acrescentados às etapas do MVP: `empresa_trocada`, `atendimento_humano_pedido`, `atendimento_humano_devolvido`. O pedido de atendimento envia o e-mail `AtendimentoHumanoEmissorVirtual` (em fila) ao responsável da empresa.
+Eventos acrescentados às etapas do MVP: `empresa_trocada`, `atendimento_humano_pedido`, `atendimento_humano_devolvido` e `endereco_exigencia_indeterminada` (o endereço foi pedido por falta de base fiscal segura; dados: `servico_id`, `motivos`).
+
+**Endereço do cliente (24/12/2026):** decidido depois do serviço, pela regra central `ExigenciaEnderecoTomadorNfse` (ver `INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md`), e guardado em `solicitacao.dados.endereco_exigencia` (`exigencia`, `motivos`). CEP e número só são pedidos quando o endereço é obrigatório ou indeterminado; dispensável, o cliente novo é cadastrado sem endereço e o cadastro incompleto não vira pendência. O pedido de atendimento envia o e-mail `AtendimentoHumanoEmissorVirtual` (em fila) ao responsável da empresa.
 

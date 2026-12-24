@@ -1160,6 +1160,131 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame(0, \App\Models\EmissorVirtual\Conversa::query()->count(), 'Retenção de 90 dias.');
     }
 
+    /** Perfil tributário da empresa e do serviço vigente desde janeiro, com os parâmetros que decidem o endereço. */
+    private function perfilTributario(Empresa $empresa, int $servicoId, array $servico): void
+    {
+        foreach ([[null, ['regime' => 'normal', 'regime_especial' => 'nao']],
+            [$servicoId, ['regime' => 'normal', 'regime_especial' => 'nao', 'iss' => 'tributado', 'municipio_prestacao' => '4316907'] + $servico]] as [$id, $dados]) {
+            $perfil = new \App\Models\Nfse\PerfilTributario(['escopo' => $id === null ? 'empresa' : 'servico:'.$id, 'servico_id' => $id,
+                'vigencia' => '2026-01-01', 'dados' => $dados, 'usuario_id' => $this->admin->id]);
+            $perfil->empresa_id = $empresa->id;
+            $perfil->empresa_operadora_id = $empresa->empresa_operadora_id;
+            $perfil->save();
+        }
+    }
+
+    private function catalogoIndOp(): void
+    {
+        $csv = (string) file_get_contents(resource_path('nfse/catalogos/indop-anexo-c-v1.01-20260122.csv'));
+        app(\App\Services\Nfse\CatalogoIndicadoresNfse::class)->importar($csv, 'Anexo C v1.01', '2026-01-22', '2026-01-22', hash('sha256', $csv));
+    }
+
+    public function test_endereco_dispensavel_nao_pede_cep_e_cadastra_cliente_sem_endereco(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->perfilTributario($this->empresa, $this->servico->id, ['iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+
+        // Cliente cadastrado sem endereço: segue direto ao resumo, sem completar o cadastro.
+        $this->maria->update(['cep' => null, 'numero' => null]);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertNull($s->resumo['novo_tomador']);
+        $this->assertEquals(['exigencia' => 'dispensavel', 'motivos' => []], $s->dados['endereco_exigencia']);
+        $this->enviar('cancelar');
+
+        // Cliente novo: nome e resumo, sem CEP; o cadastro é gravado sem endereço depois do SIM.
+        $this->enviar('CNPJ 11.222.333/0001-81, 100');
+        $this->enviar('Empresa Cliente Ltda');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertStringNotContainsString('CEP', $this->ultimaResposta());
+        $this->assertSame([], $s->resumo['novo_tomador']['endereco']);
+        $this->enviar('sim');
+        $this->assertSame('rascunho_criado', $s->refresh()->estado);
+        $novo = Tomador::query()->where('documento', '11222333000181')->sole();
+        $this->assertSame([null, true], [$novo->cep, $novo->enderecoIncompleto()]);
+        $this->assertSame(0, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'endereco_exigencia_indeterminada')->count());
+    }
+
+    public function test_endereco_obrigatorio_pede_so_o_que_falta_ou_vai_para_o_escritorio(): void
+    {
+        $this->catalogoIndOp();
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        // IBS/CBS com local no domicílio do adquirente (100301): o endereço do tomador é obrigatório (E0239).
+        $this->perfilTributario($this->empresa, $this->servico->id, ['iss_retido' => 'nao', 'ibscbs' => 'exigido', 'cst' => '200', 'cclass_trib' => '200052', 'ind_op' => '100301']);
+        $this->maria->update(['numero' => null]);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $s = $this->solicitacao();
+        $this->assertStringContainsString('número do endereço', $this->ultimaResposta());
+        $this->assertStringNotContainsString('CEP', $this->ultimaResposta(), 'Pede só o que falta.');
+        $this->assertEquals(['exigencia' => 'obrigatorio', 'motivos' => ['ibscbs_local_adquirente']], $s->refresh()->dados['endereco_exigencia']);
+        $this->enviar('45');
+        $s->refresh();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertSame(['45', $this->maria->id], [$s->resumo['novo_tomador']['endereco']['numero'], $s->resumo['novo_tomador']['atualizar_id']]);
+        $this->enviar('cancelar');
+
+        // Sem permissão para completar cadastros, a falta vai para o escritório e nada é emitido.
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => false]);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertSame(['pendente', 'endereco_tomador_incompleto'], [$this->solicitacao()->estado, $this->solicitacao()->erro]);
+    }
+
+    public function test_troca_de_servico_reavalia_o_endereco_e_sem_perfil_pede_endereco(): void
+    {
+        $this->mock(ConsultaCepNfse::class, fn ($m) => $m->shouldReceive('consultar')->andReturn(['logradouro' => 'Rua do Acampamento', 'bairro' => 'Centro', 'ibge' => '4316907', 'uf' => 'RS']));
+        $assessoria = app(PreparacaoNfse::class)->salvarServico($this->empresa->id, null, ['codigo' => 'A1', 'nome' => 'Assessoria', 'descricao' => 'Assessoria', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        app(ConfiguracaoEmissorVirtual::class)->salvar($this->empresa->id, ['servicos_permitidos' => [$this->servico->id, $assessoria->id], 'servico_padrao_id' => $this->servico->id,
+            'complemento_descricao' => 'opcional', 'responsavel_id' => $this->admin->id, 'permite_cadastro_tomador' => true], null);
+        Configuracao::daEmpresa($this->empresa)->update(['ativo' => true]);
+        $this->perfilTributario($this->empresa, $this->servico->id, ['iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $this->maria->update(['cep' => null, 'numero' => null]);
+
+        $this->enviar('CPF 529.982.247-25, 350');
+        $s = $this->solicitacao();
+        $this->assertSame(['aguardando_confirmacao', 'Consulta'], [$s->estado, $s->resumo['servico']]);
+
+        // Assessoria sem perfil tributário: não presume a dispensa, pede o endereço e avisa o escritório uma vez.
+        $this->enviar('assessoria');
+        $s->refresh();
+        $this->assertSame(['coletando', 'indeterminado'], [$s->estado, $s->dados['endereco_exigencia']['exigencia']]);
+        $this->assertStringContainsString('CEP', $this->ultimaResposta());
+        $this->enviar('CEP 97010-000');
+        $this->assertStringContainsString('número do endereço', $this->ultimaResposta());
+        $evento = \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'endereco_exigencia_indeterminada')->sole();
+        $this->assertEquals(['servico_id' => $assessoria->id, 'motivos' => ['sem_perfil']], $evento->dados);
+
+        // De volta à consulta: o endereço deixa de ser exigido e o resumo sai sem ele.
+        $this->enviar('consulta');
+        $s->refresh();
+        $this->assertSame(['aguardando_confirmacao', 'Consulta', null], [$s->estado, $s->resumo['servico'], $s->resumo['novo_tomador']]);
+    }
+
+    public function test_troca_de_empresa_reavalia_o_endereco(): void
+    {
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico, $mariaDois] = $this->cadastros($outra);
+        $this->ativar($outra, $servico, ['permite_cadastro_tomador' => true]);
+        $this->perfilTributario($this->empresa, $this->servico->id, ['iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $this->perfilTributario($outra, $servico->id, ['iss_retido' => 'tomador', 'ibscbs' => 'dispensado']);
+        $this->maria->update(['numero' => null]);
+        $mariaDois->update(['numero' => null]);
+
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar((string) (array_search($this->empresa->id, $this->solicitacao()->dados['empresas'], true) + 1));
+        $s = $this->solicitacao();
+        $this->assertSame([$this->empresa->id, 'aguardando_confirmacao'], [(int) $s->empresa_id, $s->estado]);
+
+        // Na outra empresa o ISS é retido pelo tomador: o endereço passa a ser obrigatório (E0237/E0241).
+        $this->enviar('é pela outra empresa');
+        $this->enviar((string) (array_search($outra->id, $s->refresh()->dados['empresas'], true) + 1));
+        $s->refresh();
+        $this->assertSame([$outra->id, 'coletando'], [(int) $s->empresa_id, $s->estado]);
+        $this->assertSame(['iss_retido'], $s->dados['endereco_exigencia']['motivos']);
+        $this->assertStringContainsString('número do endereço', $this->ultimaResposta());
+    }
+
     public function test_troca_de_empresa_mantem_os_dados_e_exige_novo_resumo(): void
     {
         $this->assertStringContainsString('Este número emite notas só pela',

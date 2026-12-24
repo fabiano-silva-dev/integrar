@@ -14,6 +14,7 @@ use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Rules\CnpjOuCpfValido;
 use App\Services\Nfse\ConsultaCepNfse;
+use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
 use App\Services\Nfse\MunicipiosIbge;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -974,20 +975,9 @@ class ConversaEmissorVirtual
                 return;
             }
         }
-        $novoTomador = null;
+        // O endereço do cliente é decidido depois do serviço: só é pedido quando a nota o exige.
         if ($tomador) {
             $dados['tomador_id'] = (int) $tomador->id;
-            if ($tomador->enderecoIncompleto()) {
-                if (! $config->permite_cadastro_tomador) {
-                    $this->pendente($ctx, $solicitacao, 'endereco_tomador_incompleto', 'O cadastro deste cliente está sem endereço completo. O escritório vai completar e emitir a nota.', $dados);
-
-                    return;
-                }
-                $novoTomador = $this->enderecoNecessario($ctx, $solicitacao, $dados, $tomador);
-                if ($novoTomador === false) {
-                    return;
-                }
-            }
         } elseif (! empty($dados['documento'])) {
             if (! $config->permite_cadastro_tomador) {
                 $this->pendente($ctx, $solicitacao, 'tomador_nao_cadastrado', 'Este cliente não está cadastrado. O escritório vai cadastrá-lo e emitir a nota.', $dados);
@@ -997,10 +987,6 @@ class ConversaEmissorVirtual
             if (empty($dados['nome'])) {
                 $this->perguntar($ctx, $solicitacao, 'nome', 'Cliente novo. Qual é o nome completo ou a razão social?', null, $dados);
 
-                return;
-            }
-            $novoTomador = $this->enderecoNecessario($ctx, $solicitacao, $dados, null);
-            if ($novoTomador === false) {
                 return;
             }
         } else {
@@ -1048,6 +1034,13 @@ class ConversaEmissorVirtual
             return;
         }
         $dados['servico_id'] = (int) $servico->id;
+
+        // Endereço do cliente (docs/INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md): regra fiscal do serviço na competência,
+        // reavaliada a cada mensagem (troca de serviço ou de empresa). Dispensável: nada é perguntado nem inventado.
+        $novoTomador = $this->enderecoDoCliente($ctx, $solicitacao, $dados, $config, $empresa, $tomador, (int) $servico->id);
+        if ($novoTomador === false) {
+            return;
+        }
 
         // Descrição
         if ($config->complemento_descricao === 'obrigatorio' && empty($dados['complemento'])) {
@@ -1109,6 +1102,42 @@ class ConversaEmissorVirtual
     }
 
     /** @return array<string, mixed>|null|false false quando ainda falta dado de endereço */
+    /**
+     * Dados do cliente a cadastrar ou completar após o SIM; null quando o cadastro atual basta; false quando a conversa
+     * parou para pedir dado ou foi para o escritório. Obrigatório ou indeterminado (E-2): exige endereço completo.
+     */
+    private function enderecoDoCliente(ContextoConversa $ctx, Solicitacao $solicitacao, array &$dados, Configuracao $config, Empresa $empresa, ?Tomador $tomador, int $servicoId): array|false|null
+    {
+        $exigencia = app(ExigenciaEnderecoTomadorNfse::class)->doServico($empresa, $servicoId, now()->toDateString());
+        $anterior = $dados['endereco_exigencia']['exigencia'] ?? null;
+        $dados['endereco_exigencia'] = $exigencia;
+        if ($exigencia['exigencia'] === ExigenciaEnderecoTomadorNfse::INDETERMINADO && $anterior !== ExigenciaEnderecoTomadorNfse::INDETERMINADO) {
+            // O escritório vê por que o endereço foi pedido e pode completar o perfil tributário do serviço.
+            $this->eventos->registrar($ctx->operadoraId, (int) $empresa->id, 'endereco_exigencia_indeterminada',
+                ['servico_id' => $servicoId, 'motivos' => $exigencia['motivos']], $solicitacao->id, null);
+        }
+        if (! ExigenciaEnderecoTomadorNfse::exige($exigencia)) {
+            if ($tomador) {
+                return null;
+            }
+            // Cliente novo: cadastrado sem endereço; um endereço completo enviado na conversa é aproveitado (E-1).
+            $endereco = array_filter((array) ($dados['endereco'] ?? []));
+
+            return ['nome' => $dados['nome'], 'documento' => $dados['documento'], 'email' => $dados['email'] ?? null,
+                'endereco' => ExigenciaEnderecoTomadorNfse::faltantes($endereco) === [] ? $endereco : [], 'atualizar_id' => null];
+        }
+        if ($tomador && ! $tomador->enderecoIncompleto()) {
+            return null;
+        }
+        if ($tomador && ! $config->permite_cadastro_tomador) {
+            $this->pendente($ctx, $solicitacao, 'endereco_tomador_incompleto', 'O cadastro deste cliente está sem endereço completo. O escritório vai completar e emitir a nota.', $dados);
+
+            return false;
+        }
+
+        return $this->enderecoNecessario($ctx, $solicitacao, $dados, $tomador);
+    }
+
     private function enderecoNecessario(ContextoConversa $ctx, Solicitacao $solicitacao, array &$dados, ?Tomador $tomador): array|false
     {
         $endereco = array_filter((array) ($dados['endereco'] ?? []));
@@ -1882,7 +1911,8 @@ class ConversaEmissorVirtual
             'Data: '.\Illuminate\Support\Carbon::parse($resumo['competencia'])->format('d/m/Y'),
             '*Valor: R$ '.self::moeda($resumo['valor']).'*',
         ];
-        if ($resumo['novo_tomador']) {
+        // Cliente novo com endereço dispensável vai sem endereço: não há linha a mostrar.
+        if ($resumo['novo_tomador'] && array_filter((array) $resumo['novo_tomador']['endereco'])) {
             $e = $resumo['novo_tomador']['endereco'];
             $linhas[] = 'Endereço: '.trim(($e['logradouro'] ?? '').', '.($e['numero'] ?? '').' - '.($e['bairro'] ?? '').' - '.($e['uf'] ?? '').' - CEP '.($e['cep'] ?? ''));
         }

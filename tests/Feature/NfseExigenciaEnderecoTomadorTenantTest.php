@@ -1,0 +1,157 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Empresa;
+use App\Models\EmpresasOperadora;
+use App\Models\Nfse\PerfilTributario;
+use App\Models\Nfse\Tomador;
+use App\Models\User;
+use App\Services\Nfse\CatalogoIndicadoresNfse;
+use App\Services\Nfse\ConferenciaNfse;
+use App\Services\Nfse\EmissaoApiNfse;
+use App\Services\Nfse\EmissaoLoteNfse;
+use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
+use App\Services\Nfse\PortalWebNfseRunner;
+use App\Services\Nfse\PreparacaoNfse;
+use App\Services\Nfse\ValidacaoPortalNfse;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/** Regra central do endereço do tomador (docs/INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md). */
+class NfseExigenciaEnderecoTomadorTenantTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    private Empresa $empresa;
+
+    private ExigenciaEnderecoTomadorNfse $regra;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $op = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->empresa = Empresa::factory()->create(['empresa_operadora_id' => $op->id, 'ativo' => true]);
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $op->id, 'role' => 'admin', 'ativo' => true]));
+        app(PreparacaoNfse::class)->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true]);
+        $this->regra = app(ExigenciaEnderecoTomadorNfse::class);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-24 10:00'));
+    }
+
+    private function catalogo(string $versao, string $liberadoEm, string $linhas): object
+    {
+        $csv = implode(';', CatalogoIndicadoresNfse::CABECALHO)."\n".$linhas;
+
+        return app(CatalogoIndicadoresNfse::class)->importar($csv, $versao, '2026-01-01', $liberadoEm, hash('sha256', $csv));
+    }
+
+    private function perfil(Empresa $empresa, ?int $servicoId, array $dados, ?int $catalogoId = null): void
+    {
+        $perfil = new PerfilTributario(['escopo' => $servicoId === null ? 'empresa' : 'servico:'.$servicoId, 'servico_id' => $servicoId,
+            'vigencia' => '2026-01-01', 'dados' => $dados, 'usuario_id' => auth()->id()]);
+        $perfil->empresa_id = $empresa->id;
+        $perfil->empresa_operadora_id = $empresa->empresa_operadora_id;
+        $perfil->indop_catalogo_id = $catalogoId;
+        $perfil->save();
+    }
+
+    public function test_tabela_de_decisao_do_endereco(): void
+    {
+        $csv = (string) file_get_contents(resource_path('nfse/catalogos/indop-anexo-c-v1.01-20260122.csv'));
+        app(CatalogoIndicadoresNfse::class)->importar($csv, 'Anexo C v1.01', '2026-01-22', '2026-01-22', hash('sha256', $csv));
+        $avaliar = fn (array $t, string $codigo = '171901') => $this->regra->avaliar($t, $codigo, '2026-12-24');
+        $semIbs = ['iss_retido' => '0', 'ibscbs' => '0'];
+
+        $this->assertSame(['exigencia' => 'dispensavel', 'motivos' => []], $avaliar($semIbs));
+        $this->assertSame(['exigencia' => 'dispensavel', 'motivos' => []], $avaliar($semIbs, '040101'), 'Saúde: ISS no estabelecimento do prestador.');
+        $this->assertSame(['iss_retido'], $avaliar(['iss_retido' => '2', 'ibscbs' => '0'])['motivos'], 'E0237/E0241.');
+        $this->assertSame(['iss_retido'], $avaliar(['iss_retido' => '3', 'ibscbs' => '0'])['motivos']);
+        $this->assertSame(['incidencia_tomador'], $avaliar($semIbs, '17.05.01')['motivos'], 'E1321.');
+        $this->assertSame(['obrigatorio', ['ibscbs_local_adquirente']], array_values($avaliar(['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '100301'])), 'E0239.');
+        $this->assertSame(['ibscbs_local_destinatario'], $avaliar(['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '100302'])['motivos'], 'E0243 com indDest=0.');
+        $this->assertSame('dispensavel', $avaliar(['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '030101'])['exigencia'], 'Estabelecimento do fornecedor.');
+        $this->assertSame('dispensavel', $avaliar(['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '030104'])['exigencia'], 'Endereço diverso do adquirente.');
+        $this->assertSame('obrigatorio', $avaliar(['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '030102'])['exigencia'], 'No Anexo C v1.01, 030102 é o endereço do adquirente.');
+
+        // Sem base segura não presume a dispensa (E-2); uma causa obrigatória prevalece.
+        $this->assertSame(['indeterminado', ['sem_perfil']], array_values($avaliar([])));
+        $this->assertSame(['sem_codigo_tributacao'], $avaliar($semIbs, '')['motivos']);
+        $this->assertSame(['cindop_desconhecido'], $avaliar(['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '999999'])['motivos']);
+        $this->assertSame(['cindop_desconhecido'], $avaliar(['iss_retido' => '0', 'ibscbs' => '1'])['motivos']);
+        $this->assertSame(['obrigatorio', ['iss_retido']], array_values($avaliar(['iss_retido' => '2'])));
+        $this->assertSame(['CEP', 'município'], ExigenciaEnderecoTomadorNfse::faltantes(['logradouro' => 'Rua A', 'numero' => '1', 'bairro' => 'Centro', 'uf' => 'RS', 'cep' => '9701']));
+    }
+
+    public function test_vale_a_versao_do_catalogo_vinculada_ao_perfil(): void
+    {
+        $antiga = $this->catalogo('Versão A', '2026-01-01', "010001;Operação | Característica | Endereço do adquirente | Instrução;Art. 11;;\n");
+        $this->catalogo('Versão B', '2026-06-01', "010001;Operação | Característica | Estabelecimento do fornecedor | Instrução;Art. 11;;\n");
+        $linhaAntiga = (int) \Illuminate\Support\Facades\DB::table('nfse_indop_codigos')->where('versao_id', $antiga->id)->value('id');
+        $tributacao = ['iss_retido' => '0', 'ibscbs' => '1', 'ind_op' => '010001'];
+
+        $this->assertSame('dispensavel', $this->regra->avaliar($tributacao, '171901', '2026-12-24')['exigencia'], 'Sem vínculo: versão liberada.');
+        $this->assertSame('obrigatorio', $this->regra->avaliar($tributacao + ['indop_catalogo_id' => $linhaAntiga], '171901', '2026-12-24')['exigencia']);
+        $this->assertSame('indeterminado', $this->regra->avaliar(['ind_op' => '010002'] + $tributacao, '171901', '2026-12-24')['exigencia']);
+    }
+
+    public function test_perfil_do_servico_decide_sem_misturar_empresas(): void
+    {
+        $preparo = app(PreparacaoNfse::class);
+        $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'S1', 'nome' => 'Assessoria', 'descricao' => 'Assessoria', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        $this->assertSame(['sem_perfil'], $this->regra->doServico($this->empresa, $servico->id, '2026-12-24')['motivos']);
+
+        $this->perfil($this->empresa, null, ['regime' => 'normal', 'regime_especial' => 'nao']);
+        $this->perfil($this->empresa, $servico->id, ['regime' => 'normal', 'regime_especial' => 'nao', 'iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $this->assertSame('dispensavel', $this->regra->doServico($this->empresa, $servico->id, '2026-12-24')['exigencia']);
+        $this->assertSame('indeterminado', $this->regra->doServico($this->empresa, $servico->id, '2025-12-24')['exigencia'], 'Antes da vigência do perfil.');
+
+        // Mesmo id de serviço visto por outra empresa, até de outro escritório: nada do perfil alheio é usado.
+        $outra = Empresa::factory()->create(['empresa_operadora_id' => EmpresasOperadora::factory()->create(['ativo' => true])->id, 'ativo' => true]);
+        $this->assertSame(['sem_perfil', 'sem_codigo_tributacao'], $this->regra->doServico($outra, $servico->id, '2026-12-24')['motivos']);
+    }
+
+    public function test_lote_so_bloqueia_endereco_incompleto_quando_exigido(): void
+    {
+        Queue::fake();
+        $this->mock(ValidacaoPortalNfse::class)->shouldReceive('entradaParaNota')->andReturn(['fixture' => true]);
+        $this->mock(PortalWebNfseRunner::class)->shouldNotReceive('executarNota');
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $preparo = app(PreparacaoNfse::class);
+        $tomador = $preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Cliente sem endereço', 'ativo' => true]);
+        $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => '1', 'nome' => 'Assessoria', 'descricao' => 'Assessoria', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        $nota = fn (string $retido) => $preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), [
+            'tomador_id' => $tomador->id, 'servico_id' => $servico->id, 'competencia' => '2026-12-20', 'descricao' => 'Assessoria', 'valor' => '10.00',
+            'tributacao' => ['municipio_prestacao' => '4308003', 'ibscbs' => '0', 'iss_retido' => $retido, 'regime_especial' => '0',
+                'percentual_federal' => '1.00', 'percentual_estadual' => '0.00', 'percentual_municipal' => '2.00']]);
+        $dispensavel = $nota('0');
+        $retida = $nota('2');
+        $lote = app(ConferenciaNfse::class)->prepararLote($this->empresa->id, '2026-12', [$dispensavel->id => $dispensavel->versao, $retida->id => $retida->versao], 'Duas notas de teste para o mesmo cliente.');
+        app(EmissaoLoteNfse::class)->iniciar($this->empresa->id, $lote->id);
+
+        $itens = $lote->fresh()->emissao['itens'];
+        $this->assertNotSame('ENDERECO_INCOMPLETO', $itens[$dispensavel->id]['codigo'] ?? null, 'Endereço dispensável não bloqueia.');
+        $this->assertSame('ENDERECO_INCOMPLETO', $itens[$retida->id]['codigo']);
+        $this->assertStringContainsString('ISS retido pelo tomador', $itens[$retida->id]['mensagem']);
+    }
+
+    public function test_dps_nunca_leva_endereco_parcial(): void
+    {
+        $preparo = app(PreparacaoNfse::class);
+        $tomador = $preparo->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Cliente', 'ativo' => true, 'cep' => '97010000', 'uf' => 'RS']);
+        $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => '1', 'nome' => 'Assessoria', 'descricao' => 'Assessoria', 'codigo_tributacao_nacional' => '171901', 'ativo' => true]);
+        $nota = $preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), ['tomador_id' => $tomador->id, 'servico_id' => $servico->id,
+            'competencia' => '2026-12-20', 'descricao' => 'Assessoria', 'valor' => '10.00',
+            'tributacao' => ['municipio_prestacao' => '4308003', 'ibscbs' => '0', 'iss_retido' => '0', 'regime_especial' => '0',
+                'percentual_federal' => '1.00', 'percentual_estadual' => '0.00', 'percentual_municipal' => '2.00']]);
+        $fiscal = new \ReflectionMethod(EmissaoApiNfse::class, 'fiscal');
+
+        $this->assertSame([], $fiscal->invoke(app(EmissaoApiNfse::class), $this->empresa, $nota)['endereco_tomador'], 'CEP e UF sozinhos não formam endereço.');
+
+        Tomador::daEmpresa($this->empresa)->whereKey($tomador->id)->update(['logradouro' => 'Rua A', 'numero' => '1', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4316907']);
+        $nota->update(['snapshot' => array_replace_recursive($nota->snapshot, ['tomador' => ['logradouro' => 'Rua A', 'numero' => '1', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4316907']])]);
+        $this->assertSame(['municipio' => '4316907', 'cep' => '97010000', 'logradouro' => 'Rua A', 'numero' => '1', 'bairro' => 'Centro'],
+            $fiscal->invoke(app(EmissaoApiNfse::class), $this->empresa, $nota->fresh())['endereco_tomador']);
+    }
+}

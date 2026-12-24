@@ -1,7 +1,7 @@
 # Endereço do tomador na NFS-e Nacional: quando é obrigatório
 
-**Versão:** 0.1 | 24/12/2026
-**Situação:** investigação concluída; **aguarda validação do escritório** antes de qualquer código. Não equivale a parecer fiscal.
+**Versão:** 0.2 | 24/12/2026
+**Situação:** decisões E-1 a E-5 aprovadas pelo escritório conforme as sugestões (24/12/2026); regra implementada (seção 6). Não equivale a parecer fiscal.
 **Pedido:** melhorias do Emissor Virtual, item 2 (24/12/2026). Ver `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`.
 **Base de código:** commit `11b53b1`.
 
@@ -169,7 +169,7 @@ Supondo perfil sem retenção de ISS e cIndOp de acordo com a NT 009:
 
 Em empresas do Simples Nacional cujo perfil não informa IBS/CBS, só valem as regras do ISS (situações 1 e 2).
 
-## 5. O que o sistema faz hoje
+## 5. O que o sistema fazia antes da regra
 
 | Rotina | Comportamento | Onde |
 |---|---|---|
@@ -190,39 +190,41 @@ Em empresas do Simples Nacional cujo perfil não informa IBS/CBS, só valem as r
 
 Os demais pontos (cadastro, filtros e indicadores) só informam. A API e o portal já sabem emitir sem endereço.
 
-## 6. Proposta de implementação (não iniciada)
+## 6. Implementação
 
-**Regra central:** um serviço novo, `ExigenciaEnderecoTomadorNfse::avaliar(Empresa, Nota|contexto)`. Ele devolve:
-- `obrigatorio`, `dispensavel` ou `indeterminado`;
-- os motivos, com os códigos de rejeição: `iss_retido` (E0237/E0241), `incidencia_tomador` (E0241/E1321), `ibscbs_local_adquirente` (E0239), `ibscbs_local_destinatario` (E0243), `sem_perfil`, `cindop_desconhecido`.
+**Regra central:** `App\Services\Nfse\ExigenciaEnderecoTomadorNfse`. Devolve `exigencia` (`obrigatorio`, `dispensavel` ou `indeterminado`) e `motivos`:
 
-Ele lê a tributação já resolvida para a nota (`validarContextoPortal` / snapshot `tributacao`) e o catálogo de cIndOp da versão do perfil. O local vem da coluna do catálogo, não de uma lista fixa de códigos. Não usa configuração por empresa, e a IA não participa.
+| Motivo | Resultado | Regra |
+|---|---|---|
+| `iss_retido` (retenção `2` ou `3`) | obrigatório | E0237/E0241 |
+| `incidencia_tomador` (código 17.05.01) | obrigatório | E0241/E1321 |
+| `ibscbs_local_adquirente` | obrigatório | E0239 |
+| `ibscbs_local_destinatario` (indDest sempre 0: o destinatário é o tomador) | obrigatório | E0243 |
+| `sem_perfil` (retenção ou IBS/CBS não resolvidos para a competência) | indeterminado | E-2 |
+| `sem_codigo_tributacao` | indeterminado | E-2 |
+| `cindop_desconhecido` (IBS/CBS informado, cIndOp vazio ou fora do catálogo) | indeterminado | E-2 |
 
-**Quem passa a usar a regra:**
+- Motivo obrigatório prevalece sobre indeterminado. Sem nenhum motivo, o endereço é dispensável.
+- O local do IBS/CBS vem do 3º trecho da descrição do catálogo de cIndOp, não de lista fixa de códigos. Vale a linha vinculada ao perfil (`indop_catalogo_id`) quando o código bate; senão, a versão liberada para a competência (E-4). As 30 linhas do Anexo C v1.01 têm classificação.
+- Entradas: `daNota(Nota)` lê o snapshot (tributação e `servico.codigo_tributacao_nacional`); `doServico(Empresa, servico, competência)` lê o perfil vigente por `PerfisTributariosNfse::parametrosEnderecoTomador()`, que não depende de sessão (o Emissor Virtual roda sem usuário logado).
+- Sem configuração por empresa; a IA não participa.
 
-| Rotina | Mudança |
+**Quem usa a regra:**
+
+| Rotina | Comportamento |
 |---|---|
-| `EmissaoLoteNfse` | Só bloqueia por endereço quando `obrigatorio`/`indeterminado`; a mensagem cita o motivo |
-| `EmissaoApiNfse` | Envia o endereço só se completo; nunca parcial |
-| Emissor Virtual | Pergunta CEP e número só quando `obrigatorio`/`indeterminado`. Reavalia ao trocar serviço ou empresa. Cadastra cliente novo sem endereço quando dispensável. Nunca inventa endereço |
-| Central e importação | O aviso de endereço incompleto passa a dizer se ele impede a emissão |
-| Portal | Nada muda (já omite sem endereço completo) |
+| `EmissaoLoteNfse` (preparação e antes de transmitir) | Bloqueia endereço incompleto só quando obrigatório ou indeterminado. A mensagem diz o que falta e o motivo ("Exigido por: ISS retido pelo tomador") |
+| `EmissaoEmissorVirtual::processar` (após o SIM) | Mesma regra; a verificação duplicada foi removida |
+| `EmissaoApiNfse::fiscal` | Envia o endereço só completo; parcial é omitido (E-1). Endereço completo vai mesmo quando dispensável |
+| Emissor Virtual (`avaliar`) | O endereço é decidido depois do serviço e reavaliado a cada mensagem (troca de serviço ou de empresa). Dispensável: não pergunta CEP nem número; cliente novo é cadastrado sem endereço; cadastro existente incompleto não vai para o escritório. Obrigatório ou indeterminado: usa o cadastro e pergunta só o que falta, ou manda para o escritório quando não pode completar cadastro. Indeterminado registra o evento `endereco_exigencia_indeterminada` com os motivos (E-2). O resumo só mostra a linha de endereço quando há endereço |
+| Portal | Sem mudança: já omite o endereço incompleto |
+| Central e importação | Sem mudança nesta entrega: o aviso de endereço incompleto continua só informativo (a tela está em alteração por outra frente) |
 
-**Testes previstos:**
-- emissão com endereço dispensável e com endereço obrigatório (cada motivo);
-- tomador sem endereço e com endereço incompleto;
-- troca de serviço e de empresa no meio do pedido, com reavaliação;
-- DPS sem `end`, validada contra o XSD;
-- bloqueio com endereço obrigatório ausente;
-- cIndOp de versões diferentes do catálogo;
-- isolamento entre escritórios;
-- SIM antes da transmissão.
+**Testes:** `NfseExigenciaEnderecoTomadorTenantTest` (tabela de decisão, versões do catálogo, perfil sem misturar empresas, lote, DPS sem endereço parcial) e quatro cenários em `EmissorVirtualConversaTenantTest` (dispensável, obrigatório pedindo só o que falta, troca de serviço com perfil ausente, troca de empresa). A DPS sem `end` já é validada contra o XSD oficial em `NfseRecursosOficiaisTest`.
 
-**Conflito de arquivos:** a outra sessão está alterando a central de emissão, os tributos da nota, os perfis tributários e a `EmissaoApiNfse`. A implementação precisa ser combinada com ela.
+## 7. Decisões do escritório (aprovadas em 24/12/2026, conforme a sugestão)
 
-## 7. Decisões para o escritório
-
-| # | Pergunta | Sugestão |
+| # | Pergunta | Decisão |
 |---|---|---|
 | E-1 | Endereço dispensável, mas completo no cadastro: enviar ou omitir? | Enviar (comportamento de hoje, aparece no DANFSe). Endereço incompleto nunca vai |
 | E-2 | Situação indeterminada (sem perfil, cIndOp fora do catálogo): pedir endereço ou mandar para o escritório? | Pedir endereço e registrar o motivo para o escritório revisar o perfil |
@@ -233,7 +235,8 @@ Ele lê a tributação já resolvida para a nota (`validarContextoPortal` / snap
 ## 8. Limitações
 
 - Conclusões tiradas dos arquivos oficiais do repositório. Não houve transmissão de teste nem consulta à calculadora do IBS/CBS.
-- O `ind_IBSCBS` das regras E0239/E0243 vem da calculadora oficial, pelo CST/cClassTrib. A proposta usa o campo `ibscbs` do perfil como aproximação conservadora: informou IBS/CBS, a regra vale.
+- A regra foi testada só com testes automatizados; não houve teste no navegador, no WhatsApp real nem transmissão.
+- O `ind_IBSCBS` das regras E0239/E0243 vem da calculadora oficial, pelo CST/cClassTrib. A regra usa o campo `ibscbs` do perfil como aproximação conservadora: informou IBS/CBS, a regra vale.
 - A divergência entre a LC 116 (incisos XXIII a XXV) e a tabela do Anexo I não foi investigada a fundo. A situação dessas regras no STF não foi conferida.
 - Os manuais do contribuinte (v1.2, 09/12/2026) e o guia do Emissor Web não foram lidos.
 - **Achado fora do escopo:** a NT 009 (item 2.11) e o leiaute 1.02, em produção desde dezembro/2026, mudam `indDest` e o grupo `dest` de lugar, para a raiz de `infDPS`. O gerador da API usa o leiaute 1.01, com `indDest` dentro do grupo IBS/CBS. É preciso conferir se o 1.01 continua aceito em produção e até quando (regra E1260).

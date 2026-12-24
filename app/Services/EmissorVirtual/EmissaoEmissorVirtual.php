@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\Nfse\ConferenciaNfse;
 use App\Services\Nfse\EmissaoApiNfse;
 use App\Services\Nfse\EmissaoLoteNfse;
+use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
 use App\Services\Nfse\NotaPortalNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\SessaoPortalNfse;
@@ -203,7 +204,9 @@ class EmissaoEmissorVirtual
         if (! $real) {
             return $nota;
         }
-        $faltantes = $this->enderecoFaltante($nota);
+        // Mesma regra da emissão em lote: só bloqueia quando o endereço é exigido (ExigenciaEnderecoTomadorNfse).
+        $exigencia = app(ExigenciaEnderecoTomadorNfse::class)->daNota($nota);
+        $faltantes = ExigenciaEnderecoTomadorNfse::exige($exigencia) ? ExigenciaEnderecoTomadorNfse::faltantes((array) ($nota->snapshot['tomador'] ?? [])) : [];
         if ($faltantes) {
             throw ValidationException::withMessages(['endereco' => 'Endereço do tomador incompleto: '.implode(', ', $faltantes).'.']);
         }
@@ -264,26 +267,6 @@ class EmissaoEmissorVirtual
             $existente ? 'tomador_atualizado' : 'tomador_cadastrado', ['tomador_id' => $tomador->id], $solicitacao->id, (int) $solicitacao->responsavel_id);
 
         return (int) $tomador->id;
-    }
-
-    /** @return list<string> */
-    private function enderecoFaltante(Nota $nota): array
-    {
-        $e = $nota->snapshot['tomador'] ?? [];
-        $faltantes = [];
-        foreach (['logradouro' => 'logradouro', 'numero' => 'número', 'bairro' => 'bairro', 'uf' => 'UF'] as $campo => $rotulo) {
-            if (blank($e[$campo] ?? null)) {
-                $faltantes[] = $rotulo;
-            }
-        }
-        if (! preg_match('/^\d{8}$/D', preg_replace('/\D/', '', (string) ($e['cep'] ?? '')))) {
-            $faltantes[] = 'CEP';
-        }
-        if (! preg_match('/^\d{7}$/D', (string) ($e['codigo_municipio_ibge'] ?? ''))) {
-            $faltantes[] = 'município';
-        }
-
-        return $faltantes;
     }
 
     private function concluir(Solicitacao $solicitacao, Nota $nota, bool $real = true): void
