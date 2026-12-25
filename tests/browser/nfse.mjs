@@ -83,9 +83,22 @@ try {
     await page.getByText('Histórico de versões', { exact: true }).waitFor();
     await screen('perfis-vigencias');
 
-    // O rascunho da fixture é de novembro/2026. Fixe o filtro mensal para que o
-    // botão Abrir continue visível mesmo quando a CI rodar fora dos últimos 30 dias.
+    // A fixture é histórica. Selecione a competência na interface: a URL por
+    // si só não garante que o filtro mensal permaneça ativo após salvar.
+    const selecionarNovembro = async () => {
+        const mensal = page.getByRole('button', { name: 'Competência', exact: true }).and(page.locator('[aria-pressed]'));
+        if (await mensal.getAttribute('aria-pressed') !== 'true') {
+            await ui(() => mensal.click());
+        }
+        await field('competencia').waitFor({ state: 'visible' });
+        if (await field('competencia').inputValue() !== '2026-11') {
+            await ui(() => field('competencia').fill('2026-11'));
+        }
+        assert.equal(await mensal.getAttribute('aria-pressed'), 'true');
+        assert.equal(await field('competencia').inputValue(), '2026-11');
+    };
     await page.goto(base + '/nfse?mes=2026-11');
+    await selecionarNovembro();
     await ui(() => page.getByRole('button', { name: '+ Nova nota', exact: true }).click());
     assert.equal(await page.locator('details').evaluate(e => e.open), false);
     await ui(() => page.getByPlaceholder('Busque pelo nome ou documento', { exact: true }).fill('fictício'));
@@ -101,9 +114,16 @@ try {
     await page.getByLabel('Valor (R$)', { exact: true }).fill('45000');
     await screen('nota-tributacao-automatica');
     await ui(() => page.getByRole('button', { name: 'Salvar rascunho', exact: true }).click());
-    await page.getByText(/^Rascunho #\d+ salvo no IntegraExpert\./).waitFor();
+    const avisoRascunho = page.getByText(/^Rascunho #\d+ salvo no IntegraExpert\./);
+    await avisoRascunho.waitFor();
+    const idRascunho = (await avisoRascunho.innerText()).match(/Rascunho #(\d+)/)?.[1];
+    assert(idRascunho, 'O aviso de gravação deve identificar o rascunho criado.');
+    await selecionarNovembro();
     await screen('rascunho-local');
-    await ui(() => page.getByRole('button', { name: 'Abrir', exact: true }).first().click());
+    // Reabra exatamente a nota recém-salva, não a primeira nota da listagem.
+    const abrirRascunho = page.locator(`button[wire\\:click="abrirNota(${idRascunho})"]`);
+    await abrirRascunho.waitFor({ state: 'visible' });
+    await ui(() => abrirRascunho.click());
     await ui(() => page.getByRole('button', { name: 'Editar competência e valor', exact: true }).click());
     assert.equal(await page.getByLabel('Valor (R$)', { exact: true }).inputValue(), '450,00');
     await page.getByLabel('Valor (R$)', { exact: true }).fill('49000');
