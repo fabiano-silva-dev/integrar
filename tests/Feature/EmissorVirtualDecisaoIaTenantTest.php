@@ -7,6 +7,7 @@ use App\Models\Empresa;
 use App\Models\EmissorVirtual\Canal;
 use App\Models\EmissorVirtual\Configuracao;
 use App\Models\EmissorVirtual\ConsumoIa;
+use App\Models\EmissorVirtual\Evento;
 use App\Models\EmissorVirtual\Solicitacao;
 use App\Models\EmpresasOperadora;
 use App\Models\Nfse\Nota;
@@ -41,6 +42,8 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
 
     /** Respostas da IA simulada, na ordem das chamadas. */
     private array $decisoes = [];
+
+    private array $respostasAntesIa = [];
 
     protected function setUp(): void
     {
@@ -125,6 +128,7 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         app(CredenciaisPlataforma::class)->definir(CredenciaisPlataforma::IA_CLAUDE, 'chave-teste-claude', null);
         $this->decisoes = $decisoes;
         Http::fake(['api.anthropic.com/*' => function () {
+            $this->respostasAntesIa[] = count($this->whatsapp->enviadas);
             $d = array_shift($this->decisoes) ?? $this->decisao('fora_do_assunto');
 
             return Http::response(['content' => [['type' => 'text', 'text' => is_string($d) ? $d : json_encode($d)]],
@@ -243,6 +247,113 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         $this->enviarAnexo('imagem', '', 'nao e imagem');
         $this->assertSame(1, $this->whatsapp->downloads);
         Http::assertNothingSent();
+    }
+
+    public function test_sombra_preserva_resposta_e_registra_divergencia_sem_dados_fiscais(): void
+    {
+        LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'sombra', null);
+        $this->ia($this->decisao('ajuda', ['documento' => '52998224725']), $this->decisao('consultar_notas'));
+        $this->enviar('notas de hoje');
+        $this->assertSame(0, $this->decisoes(), 'Atalhos também são dispensados no modo sombra.');
+        $mensagem = 'quero ver as notas de hoje por favor se não for incômodo';
+        $this->enviar($mensagem);
+        $this->assertSame('Nenhuma nota emitida hoje até agora.', $this->ultimaResposta());
+        $this->assertSame(count($this->whatsapp->enviadas), $this->respostasAntesIa[0], 'A comparação ocorre depois da resposta normal.');
+        $this->enviar($mensagem);
+        $this->assertSame('Nenhuma nota emitida hoje até agora.', $this->ultimaResposta());
+        $this->assertSame(2, $this->decisoes());
+
+        $eventos = Evento::query()->where('empresa_operadora_id', $this->operadora->id)->where('tipo', 'caminho_divergente')->get();
+        $this->assertCount(1, $eventos);
+        $dados = $eventos->first()->dados;
+        $this->assertSame('sombra', $dados['modo_ia']);
+        $this->assertSame('consulta_notas', $dados['caminho_regra']);
+        $this->assertSame('ajuda', $dados['caminho_ia']);
+        $this->assertSame('alta', $dados['confianca_ia']);
+        $this->assertStringNotContainsString('52998224725', json_encode($dados));
+        $this->assertStringNotContainsString($mensagem, json_encode($dados));
+        $this->assertSame(0, Nota::query()->count());
+    }
+
+    public function test_sombra_nao_cancela_nem_altera_pedido_com_dados_da_ia(): void
+    {
+        LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'sombra', null);
+        $this->ia($this->decisao('desistir', ['valor' => '900']));
+        $this->enviar('CPF 529.982.247-25, 350');
+        $s = $this->solicitacao();
+        $this->enviar('o valor certo é R$ 380, a consulta teve procedimento a mais');
+
+        $this->assertSame(1, $this->decisoes());
+        $this->assertSame('aguardando_confirmacao', $s->fresh()->estado);
+        $this->assertSame('380.00', $s->fresh()->resumo['valor']);
+        $this->assertSame(0, Nota::query()->count());
+        Http::assertSent(fn (Request $r) => str_contains((string) $r['messages'][0]['content'], 'valor: R$ 350,00'));
+    }
+
+    public function test_simulador_mostra_divergencia_e_falha_em_sombra_sem_acao_real(): void
+    {
+        LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'sombra', null);
+        $this->ia($this->decisao('ajuda'), 'resposta invalida');
+        $conversa = app(\App\Services\EmissorVirtual\ConversaEmissorVirtual::class);
+        $mensagem = 'quero ver as notas de hoje por favor se não for incômodo';
+        $r = $conversa->simular($this->empresa, $this->admin->id, $mensagem);
+        $this->assertSame('sombra', $r['diagnostico']['ia_decisao']);
+        $this->assertSame('divergem', $r['diagnostico']['comparacao_ia']);
+        $this->assertSame('consulta_notas', $r['diagnostico']['intencao']);
+        $r = $conversa->simular($this->empresa, $this->admin->id, $mensagem);
+        $this->assertSame('falha_ou_sem_resposta', $r['diagnostico']['ia_decisao']);
+        $this->assertArrayNotHasKey('comparacao_ia', $r['diagnostico']);
+        $this->assertSame([], $this->whatsapp->enviadas);
+        $this->assertSame(0, Evento::query()->where('tipo', 'caminho_divergente')->count());
+    }
+
+    public function test_sombra_com_anexo_preserva_extracao_cadastral_e_reutiliza_download(): void
+    {
+        LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'sombra', null);
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_imagem' => true]);
+        $this->ia(
+            ['documento' => '52998224725', 'nome' => 'Maria Oliveira', 'titulares' => 1, 'legivel' => true],
+            $this->decisaoAnexo('cancelar_nota')
+        );
+        $this->enviarAnexo('imagem', '350');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertSame('350.00', $this->solicitacao()->resumo['valor']);
+        $this->assertSame(1, $this->whatsapp->downloads);
+        Http::assertSentCount(2);
+        $this->assertSame(1, $this->decisoes());
+        $this->assertSame(0, Nota::query()->count());
+    }
+
+    public function test_sombra_respeita_limite_sem_interromper_leitura_normal_do_anexo(): void
+    {
+        LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'sombra', null);
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_pdf' => true]);
+        config(['emissor_virtual.ia.limite_diario_empresa' => 1]);
+        $this->ia(['documento' => '52998224725', 'nome' => 'Maria Oliveira', 'titulares' => 1, 'legivel' => true]);
+        $this->enviarAnexo('pdf', '350');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertSame(0, $this->decisoes());
+        Http::assertSentCount(1);
+        $evento = Evento::query()->where('tipo', 'intencao_reconhecida')->latest('id')->firstOrFail();
+        $this->assertSame('limite', $evento->dados['ia_decisao']);
+    }
+
+    public function test_sombra_compara_arquivo_recusado_sem_abrir_pedido(): void
+    {
+        LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'sombra', null);
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_imagem' => true]);
+        $this->ia(
+            ['titulares' => 0, 'legivel' => false],
+            $this->decisaoAnexo('nova_nota', ['documento' => '52998224725', 'valor' => '350'])
+        );
+        $this->enviarAnexo('imagem');
+        $this->assertStringContainsString('por texto', $this->ultimaResposta());
+        $this->assertSame(0, Solicitacao::query()->where('empresa_operadora_id', $this->operadora->id)->count());
+        $this->assertSame(1, $this->decisoes());
+        $this->assertSame(1, $this->whatsapp->downloads);
+        $evento = Evento::query()->where('tipo', 'caminho_divergente')->firstOrFail();
+        $this->assertSame('mensagem_nao_lida', $evento->dados['caminho_regra']);
+        $this->assertSame('nova_nota', $evento->dados['caminho_ia']);
     }
 
     public function test_atalhos_nao_chamam_a_ia(): void

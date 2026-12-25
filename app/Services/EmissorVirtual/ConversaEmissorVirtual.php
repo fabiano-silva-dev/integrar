@@ -56,6 +56,13 @@ class ConversaEmissorVirtual
     /** Dados extraídos pela IA na decisão, aplicados com as travas em incorporar(). */
     private ?array $dadosIa = null;
 
+    private string $modoIa = 'desligada';
+
+    /** A comparação só acontece após o atendimento normal; arquivo e prompt ficam apenas na memória. */
+    private ?array $sombraPendente = null;
+
+    private ?array $arquivoSombra = null;
+
     /** Texto que a IA leu: CPF/CNPJ, e-mail, número de nota e valor sugeridos por ela precisam estar nele. */
     private string $textoIa = '';
 
@@ -170,6 +177,8 @@ class ConversaEmissorVirtual
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
     private function conduzir(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
     {
+        $this->sombraPendente = null;
+        $this->arquivoSombra = null;
         $this->diagnostico = [
             'intencao_regra' => null,
             'intencao' => null,
@@ -201,7 +210,10 @@ class ConversaEmissorVirtual
         $this->lembrarPedido = null;
         $this->recebido = null;
         $this->rotulo = null;
+        $this->modoIa = LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId);
+        $this->diagnostico['modo_ia'] = $this->modoIa;
         $solicitacao = $this->conduzirMensagem($ctx, $vinculos);
+        $this->finalizarSombra($ctx);
         $this->finalizarDiagnostico($ctx, $vinculos, $solicitacao);
         if ($this->recebido !== null && $this->atendimento->fim === null) {
             HistoricoAtendimento::registrar($this->atendimento, $this->recebido, $this->rotuloResposta($solicitacao));
@@ -236,6 +248,15 @@ class ConversaEmissorVirtual
                 $empresaId = $atual?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
                 $this->eventos->registrar($ctx->operadoraId, $empresaId, 'intencao_reconhecida',
                     $this->diagnostico + ['mensagem_id' => $ctx->mensagem?->id], $atual?->id);
+                if (($this->diagnostico['comparacao_ia'] ?? null) === 'divergem') {
+                    $this->eventos->registrar($ctx->operadoraId, $empresaId, 'caminho_divergente', [
+                        'modo_ia' => $this->modoIa,
+                        'caminho_regra' => $this->diagnostico['caminho_regra'],
+                        'caminho_ia' => $this->diagnostico['caminho_ia'],
+                        'confianca_ia' => $this->diagnostico['confianca_ia'],
+                        'mensagem_id' => $ctx->mensagem?->id,
+                    ], $atual?->id);
+                }
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha ao registrar diagnóstico.', ['tipo' => $e::class]);
             }
@@ -261,6 +282,9 @@ class ConversaEmissorVirtual
             $this->intencaoAtual = 'mensagem_nao_lida';
             $this->recebido = match ($tipo) { 'audio' => '[áudio não lido]', 'imagem' => '[imagem não lida]', 'pdf' => '[PDF não lido]', default => '[mensagem não lida]' };
             $this->rotulo = '[pediu os dados por texto]';
+            if ($this->arquivoSombra !== null) {
+                $this->prepararSombra($ctx, $vinculos, $solicitacao, (string) $ctx->mensagem?->texto, [], null);
+            }
 
             return $solicitacao;
         }
@@ -283,7 +307,12 @@ class ConversaEmissorVirtual
             return $solicitacao;
         }
         $pedidoIa = null;
-        $decisao = $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao, $anexo);
+        if ($this->modoIa === 'sombra') {
+            $this->prepararSombra($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao);
+            $decisao = null;
+        } else {
+            $decisao = $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao, $anexo);
+        }
         if ($anexo !== null) {
             // Anexo alimenta apenas o rascunho: nem a legenda nem a decisão executam ações.
             $extras = $decisao === null ? null : $this->dadosDoAnexo($ctx, (int) $empresaId, $solicitacao, $texto, $decisao);
@@ -477,8 +506,12 @@ class ConversaEmissorVirtual
                 return [$transcricao, []];
             }
             $legenda = (string) $mensagem->texto;
-            if (LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) === 'ligada') {
+            if ($this->modoIa === 'ligada') {
                 return [$legenda, [], $arquivo];
+            }
+            if ($this->modoIa === 'sombra') {
+                // A extração cadastral anterior ainda conduz a conversa. Reutiliza o download na comparação.
+                $this->arquivoSombra = $arquivo;
             }
             $dados = $this->ia->extrairDocumento($escopo, $arquivo['base64'], $arquivo['mime'], $legenda);
             $extras = $this->validarExtracao($dados);
@@ -772,7 +805,7 @@ class ConversaEmissorVirtual
         if ((empty($dados['valor']) || $faltaTomador) && ! in_array('valores', $dados['alertas'] ?? [], true)
             && $this->caminhoIa === null && $this->interpretador->temTextoLivre($texto) && $this->ia->disponivel()
             // Com a IA decidindo o caminho, os anexos também usam a decisão única (6d).
-            && ($extras !== [] || LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) !== 'ligada')) {
+            && ($extras !== [] || $this->modoIa !== 'ligada')) {
             try {
                 $this->complementarComIa($ctx, $solicitacao, $config, $servicos, $texto, $dados);
             } catch (LimiteIaAtingido) {
@@ -817,10 +850,9 @@ class ConversaEmissorVirtual
      */
     private function decidirComIa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao, ?array $anexo = null): ?array
     {
-        $modo = LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId);
         $motivo = match (true) {
-            $modo !== 'ligada' => 'desligada',
-            $extras !== [] => 'arquivo',
+            $this->modoIa === 'desligada' => 'desligada',
+            $extras !== [] && $anexo === null => 'arquivo',
             $anexo === null && trim($texto) === '' => 'sem_texto',
             $solicitacao?->estado === 'selecionando_empresa' => 'escolha_empresa',
             $this->atendimento === null => 'sem_atendimento',
@@ -849,15 +881,90 @@ class ConversaEmissorVirtual
         $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
         $config = $empresaId ? Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('empresa_id', $empresaId)->first() : null;
         $servicos = $config ? $this->servicosDaEmpresa($ctx->operadoraId, (int) $empresaId, $config)->pluck('nome')->all() : [];
-        $this->atendimento->chamadas_ia = (int) $this->atendimento->chamadas_ia + 1;
-        try {
-            $decisao = $this->ia->decidir(new Escopo($ctx->operadoraId, $empresaId ? (int) $empresaId : null, $solicitacao?->id, $ctx->mensagem?->id), $texto, [
+        $pedido = [
+            'escopo' => new Escopo($ctx->operadoraId, $empresaId ? (int) $empresaId : null, $solicitacao?->id, $ctx->mensagem?->id),
+            'texto' => $texto,
+            'dados' => [
                 'hoje' => now()->format('Y-m-d').' ('.now()->locale('pt_BR')->dayName.')',
                 'contexto' => (string) ($config?->contexto ?? ''),
                 'servicos' => $servicos,
                 'estado' => $this->estadoParaIa($solicitacao, $vinculos),
                 'historico' => HistoricoAtendimento::paraIa($this->atendimento),
-            ], $anexo);
+            ],
+            'anexo' => $anexo,
+        ];
+        if ($this->modoIa === 'sombra') {
+            // Captura o contexto anterior à resposta, mas não disputa a cota com a leitura normal desta mensagem.
+            $this->sombraPendente = $pedido;
+
+            return null;
+        }
+
+        $decisao = $this->executarDecisao($pedido);
+        if ($decisao === null) {
+            return null;
+        }
+        if ($anexo === null) {
+            try {
+                $regra = $intencao ?? ($solicitacao || $this->pareceEmissao($ctx, $vinculos, $texto) ? 'emissao' : 'fora_do_assunto');
+                $this->compararCaminhos($regra, $decisao);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha ao comparar caminhos.', ['tipo' => $e::class]);
+            }
+        }
+        if ($decisao['confianca'] === 'baixa' || ($decisao['confianca'] === 'media' && ($intencao !== null || $anexo !== null))) {
+            $this->diagnostico['ia_decisao'] = 'regras_prevaleceram';
+
+            return null;
+        }
+        $this->diagnostico['ia_decisao'] = 'aplicada';
+        $this->caminhoIa = $decisao['caminho'];
+        $this->textoIa = $texto;
+
+        return $decisao;
+    }
+
+    private function prepararSombra(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao): void
+    {
+        try {
+            $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao, $this->arquivoSombra);
+        } catch (\Throwable $e) {
+            $this->diagnostico['ia_decisao'] = 'falha_ou_sem_resposta';
+            \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha ao preparar comparação.', ['tipo' => $e::class]);
+        }
+    }
+
+    private function finalizarSombra(ContextoConversa $ctx): void
+    {
+        $pedido = $this->sombraPendente;
+        $this->sombraPendente = null;
+        $this->arquivoSombra = null;
+        if ($pedido === null) {
+            return;
+        }
+        try {
+            if (LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) !== 'sombra') {
+                $this->diagnostico['ia_decisao'] = 'desligada';
+
+                return;
+            }
+            $decisao = $this->executarDecisao($pedido);
+            if ($decisao !== null) {
+                $this->diagnostico['ia_decisao'] = 'sombra';
+                $this->compararCaminhos($this->intencaoAtual ?? 'fora_do_assunto', $decisao);
+            }
+        } catch (\Throwable $e) {
+            // O diagnóstico é opcional; falha dele nunca falha a mensagem já tratada.
+            $this->diagnostico['ia_decisao'] = 'falha_ou_sem_resposta';
+            \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha na comparação em sombra.', ['tipo' => $e::class]);
+        }
+    }
+
+    private function executarDecisao(array $pedido): ?array
+    {
+        $this->atendimento->chamadas_ia = (int) $this->atendimento->chamadas_ia + 1;
+        try {
+            $decisao = $this->ia->decidir($pedido['escopo'], $pedido['texto'], $pedido['dados'], $pedido['anexo']);
         } catch (LimiteIaAtingido) {
             $this->diagnostico['ia_decisao'] = 'limite';
 
@@ -870,16 +977,34 @@ class ConversaEmissorVirtual
         }
         $this->diagnostico['caminho_ia'] = $decisao['caminho'];
         $this->diagnostico['confianca_ia'] = $decisao['confianca'];
-        if ($decisao['confianca'] === 'baixa' || ($decisao['confianca'] === 'media' && ($intencao !== null || $anexo !== null))) {
-            $this->diagnostico['ia_decisao'] = 'regras_prevaleceram';
-
-            return null;
-        }
-        $this->diagnostico['ia_decisao'] = 'aplicada';
-        $this->caminhoIa = $decisao['caminho'];
-        $this->textoIa = $texto;
 
         return $decisao;
+    }
+
+    /** Compara famílias de intenções: as regras não distinguem novo pedido, correção e complemento. */
+    private function compararCaminhos(string $regra, array $decisao): void
+    {
+        $familia = fn (string $caminho) => match ($caminho) {
+            'nova_nota', 'continuar', 'corrigir', 'emissao' => 'emissao',
+            'consulta_periodo', 'consultar_notas', 'consulta_notas' => 'consulta_notas',
+            'reenviar', 'pdf' => 'pdf',
+            'desistir', 'cancelar' => 'cancelar',
+            'cumprimento', 'saudacao' => 'saudacao',
+            'encerrar', 'agradecimento', 'despedida' => 'despedida',
+            default => $caminho,
+        };
+        $caminho = $decisao['caminho'];
+        $semDados = array_filter(array_intersect_key($decisao['dados'], array_flip(['documento', 'nome_cliente', 'valor', 'servico', 'complemento', 'email']))) === [];
+        if (in_array($caminho, ['continuar', 'corrigir'], true) && $semDados && $decisao['parece_confirmacao']) {
+            $caminho = 'confirmacao_informal';
+        } elseif ($caminho === 'corrigir' && $semDados && $decisao['voltar_para'] !== null) {
+            $caminho = 'voltar';
+        }
+        if (isset($decisao['midia']) && (! $decisao['midia']['legivel'] || $decisao['midia']['titulares'] > 1 || $decisao['midia']['tipo'] === 'outro')) {
+            $caminho = 'mensagem_nao_lida';
+        }
+        $this->diagnostico['caminho_regra'] = $familia($regra);
+        $this->diagnostico['comparacao_ia'] = $familia($regra) === $familia($caminho) ? 'concordam' : 'divergem';
     }
 
     /**

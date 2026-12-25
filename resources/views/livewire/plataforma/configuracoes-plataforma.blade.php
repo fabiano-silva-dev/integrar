@@ -19,12 +19,13 @@
             </header>
             <div class="overflow-x-auto">
                 <table class="min-w-full text-sm">
-                    <thead class="bg-gray-50 text-left"><tr><th class="px-5 py-2">Escritório</th><th class="px-5 py-2">Situação</th><th class="px-5 py-2">Leituras de IA por dia</th><th class="px-5 py-2"><span class="sr-only">Ações</span></th></tr></thead>
+                    <thead class="bg-gray-50 text-left"><tr><th class="px-5 py-2">Escritório</th><th class="px-5 py-2">Situação</th><th class="px-5 py-2">IA decide o caminho</th><th class="px-5 py-2">Leituras de IA por dia</th><th class="px-5 py-2"><span class="sr-only">Ações</span></th></tr></thead>
                     <tbody>
                         @forelse ($escritorios as $escritorio)
                             @php($liberacao = $liberacoes->get($escritorio->id))
                             @php($modo = array_key_exists((string) $liberacao?->modo, $modos) ? $liberacao->modo : 'desligado')
-                            <tr class="border-t" wire:key="escritorio-{{ $escritorio->id }}" data-escritorio="{{ $escritorio->id }}" data-modo="{{ $modo }}">
+                            @php($modoIa = array_key_exists((string) $liberacao?->ia_caminho, $modosIa) ? $liberacao->ia_caminho : 'desligada')
+                            <tr class="border-t" wire:key="escritorio-{{ $escritorio->id }}" data-escritorio="{{ $escritorio->id }}" data-modo="{{ $modo }}" data-modo-ia="{{ $modoIa }}">
                                 <td class="px-5 py-3">
                                     <div class="font-medium text-gray-900">{{ $escritorio->nome_fantasia ?: $escritorio->razao_social }}</div>
                                     @if (! $escritorio->ativo)<div class="text-xs text-gray-500">Escritório inativo</div>@endif
@@ -33,11 +34,12 @@
                                     <span class="inline-block rounded-full px-2 py-0.5 text-xs font-semibold {{ $modo === 'emissao_real' ? 'bg-green-100 text-green-800' : ($modo === 'rascunho' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-600') }}">{{ $modos[$modo] }}</span>
                                     @if ($liberacao?->updated_at)<div class="text-xs text-gray-400 mt-1">Alterado em {{ $liberacao->updated_at->format('d/m/Y H:i') }}@if ($liberacao->autor) por {{ $liberacao->autor->name }}@endif</div>@endif
                                 </td>
+                                <td class="px-5 py-3">{{ $modosIa[$modoIa] }}</td>
                                 <td class="px-5 py-3">{{ $liberacao?->limite_ia_diario ?: \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::LIMITE_IA_PADRAO }}</td>
                                 <td class="px-5 py-3 text-right"><button type="button" class="ie-list-action" wire:click="abrirEscritorio({{ $escritorio->id }})">Alterar</button></td>
                             </tr>
                         @empty
-                            <tr><td colspan="4" class="px-5 py-4 text-gray-500">Nenhum escritório cadastrado.</td></tr>
+                            <tr><td colspan="5" class="px-5 py-4 text-gray-500">Nenhum escritório cadastrado.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -135,6 +137,22 @@
                         <p class="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-900">As empresas ativas deste escritório passam a emitir notas reais no portal após o SIM do solicitante. Libere só depois de homologar com o escritório.</p>
                     @endif
                 </fieldset>
+                <div>
+                    <label for="ia-caminho-escritorio" class="block text-sm font-medium text-gray-700">IA decide o caminho</label>
+                    <select id="ia-caminho-escritorio" wire:model.live="iaCaminhoEscritorio" class="mt-1 w-full rounded-lg border-gray-300 focus:ring-2 focus:ring-indigo-400 focus:border-indigo-500">
+                        @foreach ($modosIa as $valor => $rotulo)
+                            <option value="{{ $valor }}">{{ $rotulo }}</option>
+                        @endforeach
+                    </select>
+                    @error('iaCaminhoEscritorio') <p class="text-sm text-red-600">{{ $message }}</p> @enderror
+                    @if ($iaCaminhoEscritorio === 'sombra')
+                        <p class="mt-1 text-xs text-gray-500">Compara as decisões da IA com o atendimento atual, sem usar suas sugestões nas respostas. A comparação consome o limite diário de IA.</p>
+                    @elseif ($iaCaminhoEscritorio === 'ligada')
+                        <p class="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-900">A IA passa a decidir o caminho do atendimento. A emissão continua exigindo SIM. Habilite após homologar.</p>
+                    @else
+                        <p class="mt-1 text-xs text-gray-500">O atendimento mantém as regras e a leitura inteligente anterior.</p>
+                    @endif
+                </div>
                 <div>
                     <label for="limite-ia-escritorio" class="block text-sm font-medium text-gray-700">Leituras de IA por dia</label>
                     <input id="limite-ia-escritorio" type="number" min="1" max="100000" wire:model="limiteIaEscritorio" placeholder="{{ \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::LIMITE_IA_PADRAO }}"

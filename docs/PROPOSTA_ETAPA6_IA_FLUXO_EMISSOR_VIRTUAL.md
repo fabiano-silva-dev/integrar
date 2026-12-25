@@ -1,7 +1,7 @@
 # Emissor Virtual: proposta da etapa 6 (IA decide o caminho num fluxo fixo)
 
-**Versão:** 0.9 | 25/12/2026
-**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a a 6d implementadas (6d aguardando CI e homologação); 6e e 6f pendentes. A IA no caminho começa desligada em todos os escritórios.
+**Versão:** 0.10 | 25/12/2026
+**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a a 6e implementadas (6e aguardando CI e homologação); 6f pendente. A IA no caminho começa desligada em todos os escritórios.
 **Base:** `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`, seção 8.1 (pedido do usuário), e código no commit `3b0455b`.
 
 ## 1. Resumo
@@ -239,7 +239,7 @@ Texto em português, enviado como instrução de sistema. A parte fixa vem antes
 | 6b (implementada) | Montagem do histórico (rótulos, máscara de CPF/CNPJ, limite de 8) | Conteúdo exato enviado à IA |
 | 6c (implementada) | Atalhos sem IA (3.4); chamada de decisão com esquema, travas (3.2), regra de divergência (3.3), limites e queda para as regras | Cada atalho sem chamada à IA; mensagem mista com chamada; IA simulada: caminho inválido, `parece_confirmacao`, CPF que não está no texto, limite, demora |
 | 6d | Imagem e PDF na chamada de decisão | Print de pedido, documento de cadastro, arquivo ilegível |
-| 6e | Modo sombra, evento `caminho_divergente` e opção na liberação | Sombra não muda a resposta; divergência registrada |
+| 6e (implementada) | Modo sombra, evento `caminho_divergente` e opção na liberação | Sombra não muda a resposta; divergência registrada |
 | 6f | Conjunto de teste e rodada real com o Sonnet 5.5 (seção 9); mais adiante, a mesma rodada com o Haiku 5.5 para comparar | Relatório de acertos e custo medido |
 
 A **etapa 5** (simulador com diagnóstico) deve vir antes ou junto da 6e: é nela que se enxergam as decisões da IA.
@@ -262,11 +262,11 @@ A **etapa 5** (simulador com diagnóstico) deve vir antes ou junto da 6e: é nel
 
 ### 10.3 Parte 6c: o que foi feito
 
-- **Chave por escritório:** coluna `emissor_virtual_liberacoes.ia_caminho` (`desligada`, `sombra`, `ligada`), padrão `desligada`, lida por `LiberacaoEmissorVirtual::iaCaminho()`. Só `ligada` chama a IA. A opção na tela da plataforma e o modo sombra ficam para a parte 6e; até lá, nenhum escritório tem a IA no caminho, e o atendimento segue como hoje.
+- **Chave por escritório:** coluna `emissor_virtual_liberacoes.ia_caminho` (`desligada`, `sombra`, `ligada`), padrão `desligada`, lida por `LiberacaoEmissorVirtual::iaCaminho()`. Desde a parte 6e, `sombra` e `ligada` permitem chamadas de decisão; só `ligada` aplica a sugestão. O superadministrador escolhe por escritório na tela da plataforma.
 - **Atalhos** (`InterpretadorMensagem::atalho()`): confirmação e desistência exatas, cumprimento, resposta exata ao que está pendente (valor, CPF/CNPJ, CEP, número do endereço, opção da lista), pedido de nota sem dados ("preciso de uma nota", "oi, preciso de uma nota fiscal"), mensagem só com CPF/CNPJ, valor e CEP ("CPF 529.982.247-25, 350") e intenções das regras (conversa, consultas, PDF, cancelamento) até 8 palavras. Também não passam pela decisão de texto: a escolha da empresa, a resposta ao motivo de cancelamento e mensagens acima de 1.500 caracteres.
 - **Chamada** (`ClienteIaEmissorVirtual::decidir()`): Claude Sonnet 5.5 (`claude_modelo_decisao`) com saída estruturada no esquema fechado da seção 3.1, raciocínio curto (`effort: low`), instrução fixa em cache e o modelo alternativo da própria API se o modelo recusar. Gemini e Groq ficam como alternativas, com o mesmo esquema conferido no código. Envia a data de hoje, o contexto da empresa, os serviços permitidos, o estado do pedido (etapa, última pergunta e dados já informados, com CPF/CNPJ só como marcação), o histórico da parte 6b e a mensagem atual. O consumo fica registrado com o tipo `decisao`.
 - **Limites (D-32):** 8 s no total da decisão (sem tentar outro provedor depois disso), 40 decisões por atendimento (`chamadas_ia`), 300 chamadas por empresa por dia (valor padrão; a configuração da empresa pode reduzir) e o limite do escritório. Passou de qualquer um, falhou, demorou ou veio fora do esquema: as regras respondem como antes.
-- **Divergência (3.3):** confiança alta, vale a IA; média, vale a IA só quando a regra não reconhece a mensagem; baixa, valem as regras. O evento `caminho_divergente` fica para a parte 6e.
+- **Divergência (3.3):** confiança alta, vale a IA; média, vale a IA só quando a regra não reconhece a mensagem; baixa, valem as regras. Desde 6e, a divergência é registrada por família de intenção, sem dados fiscais nem texto da mensagem.
 - **Caminhos no fluxo fixo:** `continuar`, `corrigir` e `nova_nota` levam os dados ao pedido; `voltar` (ou `corrigir` sem dado novo) limpa o dado indicado e pergunta de novo; `consultar_notas` usa o período da IA (datas conferidas, até 12 meses), senão o das regras, senão o mês corrente; `pdf` e `cancelar_nota` usam número da nota, CPF/CNPJ ou nome; `pdf` sem alvo reenvia a última nota; `encerrar` e `agradecimento` vão para a despedida; `desistir` cancela o pedido aberto; com pedido aberto, `cumprimento` e `fora_do_assunto` repetem a pergunta pendente sem mexer nos dados.
 - **Travas (3.2):** nenhum caminho emite nota; "parece confirmação" com o resumo na tela repete o pedido de SIM. CPF/CNPJ, e-mail, número da nota e CEP só valem se estiverem escritos na mensagem; o valor, se os algarismos estiverem nela ou se ela trouxer valor por extenso; o serviço, se for um dos permitidos. Com cliente já definido, só `corrigir` ou `nova_nota` trocam o cliente, e não quando o nome citado é o do cliente atual ("corrige o valor da Maria").
 - Com a IA ligada, a leitura antiga por IA (`interpretar()`, chamada quando faltava valor ou cliente) deixa de ser usada para texto; desde a parte 6d, imagem e PDF também usam a decisão única quando a IA no caminho está ligada.
@@ -279,6 +279,14 @@ A **etapa 5** (simulador com diagnóstico) deve vir antes ou junto da 6e: é nel
 - Anexo nunca executa ações de consulta, emissão, confirmação, cancelamento ou troca de empresa; a legenda também não executa comandos. Divergências em dados já definidos e escolhas pendentes exigem mensagem de texto. A confirmação fiscal continua no fluxo fixo, após conferência do resumo.
 - Se desligada, conserva a extração cadastral anterior; áudio permanece com a transcrição existente. Falha, ambiguidade ou limite pedem envio por texto sem alterar o pedido ativo.
 - Testes de integração com respostas simuladas: print, PDF cadastral, ambiguidade, arquivo ilegível, valor sem evidência, tentativa de ação, conflito, opção desabilitada, MIME inválido e compatibilidade desligada. Homologar com anexos fictícios e IA real antes de ativar.
+
+### Parte 6e — modo sombra e liberação
+
+- Em Administração → Configurações da plataforma → Emissor Virtual: escritórios, o superadministrador pode selecionar IA desligada, sombra ou ligada, independentemente da liberação fiscal. Nenhum escritório é ativado automaticamente.
+- Na sombra, os atalhos não chamam a IA. Para as demais mensagens, captura-se o contexto antes do tratamento normal e compara-se a decisão após a resposta. A extração antiga ainda pode ocorrer como antes, inclusive para anexos; o arquivo já baixado é reutilizado apenas em memória. Os limites de consumo da IA e de chamadas por atendimento continuam valendo; a sombra pode consumir chamadas adicionais, inclusive reduzir a cota disponível para mensagens seguintes.
+- A decisão de sombra não passa por `rotaDaDecisao` e não modifica dados, estado, emissão, cancelamento ou resposta. Falha na comparação não falha a mensagem atendida.
+- O diagnóstico compara famílias de caminhos (por exemplo, novo pedido, correção e complemento = emissão). Em ligada também registra divergência de texto; sem uma leitura cadastral antiga na ligada, não compara anexos como se houvesse uma decisão independente das regras.
+- `caminho_divergente` registra modo, caminho da regra, caminho proposto, confiança e ID da mensagem. Simulações mostram a comparação sem criar eventos reais. Indicadores do escritório exibem comparações, divergências e concordância em sombra, respeitando período, empresa e acesso. Concordância é uma medida de comparação, não de exatidão fiscal.
 
 ## 11. Decisões (aprovadas em 24/12/2026)
 

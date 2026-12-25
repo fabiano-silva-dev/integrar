@@ -41,6 +41,9 @@
                 <p class="mt-1 text-xs text-gray-600">Por provedor: @foreach($i['ia']['por_provedor'] as $p => $q){{ ucfirst($p) }} {{ $num($q) }}@if(! $loop->last) · @endif @endforeach</p>
                 <p class="mt-1 text-xs text-gray-600">Volume: {{ $num($i['ia']['unidades_entrada']) }} unidades enviadas e {{ $num($i['ia']['unidades_saida']) }} recebidas.</p>
             @endif
+            <h3 class="mt-2 text-sm font-semibold">Modo sombra</h3>
+            <p class="mt-1 text-sm" data-indicador="ia_sombra">{{ $num($i['sombra']['comparadas']) }} {{ $i['sombra']['comparadas'] === 1 ? 'comparação' : 'comparações' }} · {{ $num($i['sombra']['divergem']) }} {{ $i['sombra']['divergem'] === 1 ? 'divergência' : 'divergências' }} · {{ $pct($i['sombra']['concordancia']) }} de concordância</p>
+            <p class="mt-1 text-xs text-gray-500">Mensagens do período e da empresa selecionada, inclusive sem pedido. Concordância não mede a exatidão da IA.</p>
             <p class="mt-2 text-xs text-gray-500">Custo em reais: não disponível até definirmos a tabela de preços no piloto.</p>
         </div>
     </div>

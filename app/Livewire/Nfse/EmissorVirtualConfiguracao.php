@@ -360,7 +360,7 @@ class EmissorVirtualConfiguracao extends Component
             'indisponivel' => 'Indisponível', 'atalho' => 'Atalho por regra, sem chamada', 'mensagem_longa' => 'Mensagem acima do limite',
             'limite_atendimento' => 'Limite de chamadas do atendimento', 'limite' => 'Limite diário atingido',
             'falha_ou_sem_resposta' => 'Sem resposta válida; regras mantidas', 'regras_prevaleceram' => 'Regras prevaleceram', 'arquivo_recusado' => 'Arquivo sem dados seguros para o pedido',
-            'aplicada' => 'Decisão da IA aplicada', 'nao_utilizada' => 'Não utilizada', 'retornou_dados' => 'Retornou dados',
+            'aplicada' => 'Decisão da IA aplicada', 'sombra' => 'Modo sombra: sugestão não aplicada', 'nao_utilizada' => 'Não utilizada', 'retornou_dados' => 'Retornou dados',
         ];
         $estados = \App\Models\EmissorVirtual\Solicitacao::ROTULOS + ['simulacao_confirmada' => 'Confirmação simulada; nenhuma nota emitida'];
         $linhas = [
@@ -373,6 +373,11 @@ class EmissorVirtualConfiguracao extends Component
         ];
         if (isset($dados['caminho_ia'])) {
             $linhas[] = 'Caminho sugerido: '.str_replace('_', ' ', $dados['caminho_ia']).' (confiança '.($dados['confianca_ia'] ?? 'não informada').')';
+        }
+
+        if (isset($dados['comparacao_ia'])) {
+            $linhas[] = 'Caminho pelas regras: '.($intencoes[$dados['caminho_regra'] ?? ''] ?? 'Não identificado');
+            $linhas[] = $dados['comparacao_ia'] === 'divergem' ? 'Comparação: caminhos divergentes' : 'Comparação: caminhos concordantes';
         }
 
         return implode("\n", $linhas);

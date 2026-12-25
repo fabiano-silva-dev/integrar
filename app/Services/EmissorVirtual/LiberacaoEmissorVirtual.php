@@ -73,15 +73,20 @@ class LiberacaoEmissorVirtual
         return $limite > 0 ? $limite : self::LIMITE_IA_PADRAO;
     }
 
-    public static function definir(int $operadoraId, string $modo, ?int $limiteIa, ?int $usuarioId): Liberacao
+    public static function definir(int $operadoraId, string $modo, ?int $limiteIa, ?int $usuarioId, ?string $iaCaminho = null): Liberacao
     {
         if (! array_key_exists($modo, self::MODOS)) {
             throw new \InvalidArgumentException('Modo inválido.');
         }
-        $liberacao = Liberacao::query()->updateOrCreate(['empresa_operadora_id' => $operadoraId], [
-            'modo' => $modo, 'limite_ia_diario' => $limiteIa && $limiteIa > 0 ? $limiteIa : null, 'atualizado_por' => $usuarioId,
-        ]);
-        Log::info('Emissor Virtual: liberação do escritório alterada.', ['operadora_id' => $operadoraId, 'modo' => $modo, 'usuario_id' => $usuarioId]);
+        $atributos = ['modo' => $modo, 'limite_ia_diario' => $limiteIa && $limiteIa > 0 ? $limiteIa : null, 'atualizado_por' => $usuarioId];
+        if ($iaCaminho !== null) {
+            if (! array_key_exists($iaCaminho, self::IA_CAMINHO)) {
+                throw new \InvalidArgumentException('Opção de IA inválida.');
+            }
+            $atributos['ia_caminho'] = $iaCaminho;
+        }
+        $liberacao = Liberacao::query()->updateOrCreate(['empresa_operadora_id' => $operadoraId], $atributos);
+        Log::info('Emissor Virtual: liberação do escritório alterada.', ['operadora_id' => $operadoraId, 'modo' => $modo, 'ia_caminho' => $liberacao->ia_caminho, 'usuario_id' => $usuarioId]);
 
         return $liberacao;
     }

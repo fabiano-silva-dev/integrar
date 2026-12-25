@@ -593,6 +593,13 @@ class EmissorVirtualConversaTenantTest extends TestCase
         ConsumoIa::query()->create(['empresa_operadora_id' => $this->operadora->id, 'empresa_id' => $outra->id, 'modalidade' => 'audio',
             'provedor' => 'groq', 'status' => 'falha']);
 
+        $eventos = app(\App\Services\EmissorVirtual\EventosEmissorVirtual::class);
+        $eventos->registrar($this->operadora->id, $this->empresa->id, 'intencao_reconhecida', ['modo_ia' => 'sombra', 'comparacao_ia' => 'divergem']);
+        $eventos->registrar($this->operadora->id, $outra->id, 'intencao_reconhecida', ['modo_ia' => 'sombra', 'comparacao_ia' => 'concordam']);
+        $eventos->registrar($this->operadora->id, $outra->id, 'intencao_reconhecida', ['modo_ia' => 'ligada', 'comparacao_ia' => 'divergem']);
+        $terceiraOperadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $eventos->registrar($terceiraOperadora->id, null, 'intencao_reconhecida', ['modo_ia' => 'sombra', 'comparacao_ia' => 'divergem']);
+
         $i = app(\App\Services\EmissorVirtual\IndicadoresEmissorVirtual::class)->calcular(
             Solicitacao::query()->where('simulacao', false)->whereNotNull('empresa_id'), now()->subDays(30));
         $this->assertSame(2, $i['recebidas']);
@@ -605,6 +612,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame(1, $i['tempos']['confirmacao_ate_nota']['n']);
         $this->assertSame(0, $i['tempos']['nota_ate_entrega']['n'], 'Rascunho não tem entrega: sem par válido.');
         $this->assertSame(2, $i['ia']['chamadas']);
+        $this->assertEquals(['comparadas' => 2, 'concordam' => 1, 'divergem' => 1, 'concordancia' => 0.5], $i['sombra']);
         $this->assertEquals(['claude' => 1, 'groq' => 1], $i['ia']['por_provedor']);
 
         Livewire::test(PainelEmissorVirtual::class)->assertDontSee('data-ev-indicadores', false)
@@ -616,7 +624,8 @@ class EmissorVirtualConversaTenantTest extends TestCase
         \Illuminate\Support\Facades\DB::table('usuario_empresa_acessos')->insert(['user_id' => $restrito->id, 'empresa_id' => $outra->id]);
         $this->actingAs($restrito);
         Livewire::test(PainelEmissorVirtual::class)->set('mostrarIndicadores', true)
-            ->assertSeeHtml('data-indicador="recebidas">0<')->assertSee('1 leituras · 0 com sucesso · 1 sem sucesso');
+            ->assertSeeHtml('data-indicador="recebidas">0<')->assertSee('1 leituras · 0 com sucesso · 1 sem sucesso')
+            ->assertSee('1 comparação · 0 divergências · 100,0% de concordância');
     }
 
     public function test_limpeza_aplica_retencao_e_expira_conversas_abandonadas(): void

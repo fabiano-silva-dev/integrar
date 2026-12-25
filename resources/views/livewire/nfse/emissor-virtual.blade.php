@@ -244,7 +244,11 @@
             <h3 class="font-semibold mt-4">Histórico</h3>
             <ul class="text-sm text-gray-700 list-disc pl-5">
                 @foreach($eventos as $e)
-                    <li wire:key="ev-evt-{{ $e->id }}">{{ $e->created_at->format('d/m H:i') }} — {{ \Illuminate\Support\Str::of($e->tipo)->replace('_', ' ')->ucfirst() }}</li>
+                    <li wire:key="ev-evt-{{ $e->id }}">{{ $e->created_at->format('d/m H:i') }} — {{ \Illuminate\Support\Str::of($e->tipo)->replace('_', ' ')->ucfirst() }}
+                        @if ($e->tipo === 'caminho_divergente')
+                            ({{ $e->dados['modo_ia'] ?? '' }}: regras {{ str_replace('_', ' ', $e->dados['caminho_regra'] ?? '') }}, IA {{ str_replace('_', ' ', $e->dados['caminho_ia'] ?? '') }}, confiança {{ $e->dados['confianca_ia'] ?? '' }})
+                        @endif
+                    </li>
                 @endforeach
             </ul>
             <x-slot:rodape>

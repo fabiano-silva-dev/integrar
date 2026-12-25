@@ -76,6 +76,7 @@ class IndicadoresEmissorVirtual
             'perguntas_media' => $total > 0 ? $linhas->avg('perguntas') : null,
             'tempos' => array_map(fn (array $v) => $this->distribuicao($v), $tempos),
             'ia' => $this->consumoIa($desde, $empresaId),
+            'sombra' => $this->comparacoesSombra($desde, $empresaId),
         ];
     }
 
@@ -100,6 +101,23 @@ class IndicadoresEmissorVirtual
             'por_modalidade' => $linhas->groupBy('modalidade')->map(fn ($g) => (int) $g->sum('chamadas'))->sortDesc()->all(),
             'por_provedor' => $linhas->groupBy(fn ($l) => $l->provedor ?: 'sem provedor')->map(fn ($g) => (int) $g->sum('chamadas'))->sortDesc()->all(),
         ];
+    }
+
+    /** Inclui mensagens sem solicitação: uma consulta também pode divergir. */
+    private function comparacoesSombra(Carbon $desde, ?int $empresaId): array
+    {
+        $consulta = Evento::query()->where('created_at', '>=', $desde)
+            ->where('tipo', 'intencao_reconhecida')->where('dados->modo_ia', 'sombra');
+        if ($empresaId !== null) {
+            $consulta->where('empresa_id', $empresaId);
+        }
+        AcessoEmpresas::filtrar($consulta, 'empresa_id');
+        $concordam = (clone $consulta)->where('dados->comparacao_ia', 'concordam')->count();
+        $divergem = (clone $consulta)->where('dados->comparacao_ia', 'divergem')->count();
+        $total = $concordam + $divergem;
+
+        return ['comparadas' => $total, 'concordam' => $concordam, 'divergem' => $divergem,
+            'concordancia' => $total > 0 ? $concordam / $total : null];
     }
 
     private function par(array &$lista, ?Carbon $inicio, ?Carbon $fim): void

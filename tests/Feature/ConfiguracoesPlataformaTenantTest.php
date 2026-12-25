@@ -153,6 +153,33 @@ class ConfiguracoesPlataformaTenantTest extends TestCase
         Livewire::actingAs($admin)->test(ConfiguracoesPlataforma::class)->assertForbidden();
     }
 
+    public function test_modo_ia_por_escritorio_e_independente_da_liberacao_fiscal(): void
+    {
+        $operadora = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $outra = EmpresasOperadora::factory()->create(['ativo' => true]);
+        $this->actingAs($this->superAdmin);
+        $this->assertSame('desligada', LiberacaoEmissorVirtual::iaCaminho($operadora->id));
+
+        $tela = Livewire::test(ConfiguracoesPlataforma::class)->call('abrirEscritorio', $operadora->id)
+            ->assertSet('iaCaminhoEscritorio', 'desligada')
+            ->set('modoEscritorio', 'rascunho')->set('iaCaminhoEscritorio', 'sombra')->call('salvarEscritorio')
+            ->assertHasNoErrors()->assertSee('Sombra (só registra)');
+        $this->assertSame('sombra', LiberacaoEmissorVirtual::iaCaminho($operadora->id));
+        $this->assertSame('desligada', LiberacaoEmissorVirtual::iaCaminho($outra->id));
+        $this->assertFalse(LiberacaoEmissorVirtual::emissaoReal($operadora->id));
+
+        $tela->call('abrirEscritorio', $operadora->id)->assertSet('iaCaminhoEscritorio', 'sombra')
+            ->set('iaCaminhoEscritorio', 'invalida')->set('modoEscritorio', 'emissao_real')->call('salvarEscritorio')
+            ->assertHasErrors('iaCaminhoEscritorio');
+        $this->assertSame('sombra', LiberacaoEmissorVirtual::iaCaminho($operadora->id));
+        $this->assertFalse(LiberacaoEmissorVirtual::emissaoReal($operadora->id));
+
+        $tela->set('modoEscritorio', 'rascunho')->set('iaCaminhoEscritorio', 'ligada')->call('salvarEscritorio')->assertHasNoErrors();
+        $this->assertSame('ligada', LiberacaoEmissorVirtual::iaCaminho($operadora->id));
+        $tela->call('abrirEscritorio', $operadora->id)->set('iaCaminhoEscritorio', 'desligada')->call('salvarEscritorio')->assertHasNoErrors();
+        $this->assertSame('desligada', LiberacaoEmissorVirtual::iaCaminho($operadora->id));
+    }
+
     public function test_endereco_de_recebimento_e_definido_na_tela_e_reaplicado(): void
     {
         $credenciais = app(CredenciaisPlataforma::class);

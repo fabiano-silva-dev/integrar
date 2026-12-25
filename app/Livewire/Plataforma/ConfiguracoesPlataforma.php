@@ -28,6 +28,8 @@ class ConfiguracoesPlataforma extends Component
 
     public string $modoEscritorio = 'desligado';
 
+    public string $iaCaminhoEscritorio = 'desligada';
+
     public string $limiteIaEscritorio = '';
 
     public bool $editandoUrl = false;
@@ -119,6 +121,7 @@ class ConfiguracoesPlataforma extends Component
         $this->resetValidation();
         $this->escritorioId = (int) $operadora->id;
         $this->modoEscritorio = LiberacaoEmissorVirtual::modo($operadora->id);
+        $this->iaCaminhoEscritorio = LiberacaoEmissorVirtual::iaCaminho($operadora->id);
         $this->limiteIaEscritorio = (string) ($liberacao?->limite_ia_diario ?? '');
     }
 
@@ -136,11 +139,12 @@ class ConfiguracoesPlataforma extends Component
         $this->validate([
             'modoEscritorio' => 'required|in:'.implode(',', array_keys(LiberacaoEmissorVirtual::MODOS)),
             'limiteIaEscritorio' => 'nullable|integer|min:1|max:100000',
-        ], [], ['modoEscritorio' => 'situação', 'limiteIaEscritorio' => 'limite diário de IA']);
+            'iaCaminhoEscritorio' => 'required|in:'.implode(',', array_keys(LiberacaoEmissorVirtual::IA_CAMINHO)),
+        ], [], ['modoEscritorio' => 'situação', 'limiteIaEscritorio' => 'limite diário de IA', 'iaCaminhoEscritorio' => 'IA decide o caminho']);
         LiberacaoEmissorVirtual::definir((int) $operadora->id, $this->modoEscritorio,
-            $this->limiteIaEscritorio !== '' ? (int) $this->limiteIaEscritorio : null, auth()->id());
+            $this->limiteIaEscritorio !== '' ? (int) $this->limiteIaEscritorio : null, auth()->id(), $this->iaCaminhoEscritorio);
         $this->mensagem = 'Emissor Virtual de '.($operadora->nome_fantasia ?: $operadora->razao_social).': '
-            .LiberacaoEmissorVirtual::MODOS[$this->modoEscritorio].'.';
+            .LiberacaoEmissorVirtual::MODOS[$this->modoEscritorio].'. IA: '.LiberacaoEmissorVirtual::IA_CAMINHO[$this->iaCaminhoEscritorio].'.';
         $this->fecharEscritorio();
     }
 
@@ -193,6 +197,7 @@ class ConfiguracoesPlataforma extends Component
             'escritorios' => EmpresasOperadora::query()->orderBy('razao_social')->get(['id', 'razao_social', 'nome_fantasia', 'ativo']),
             'liberacoes' => Liberacao::query()->with('autor:id,name')->get()->keyBy('empresa_operadora_id'),
             'modos' => LiberacaoEmissorVirtual::MODOS,
+            'modosIa' => LiberacaoEmissorVirtual::IA_CAMINHO,
         ]);
     }
 
