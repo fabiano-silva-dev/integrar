@@ -21,7 +21,7 @@ class AcompanhamentoOnboardingNfse
         $automacao = app(OnboardingAutomacaoNfse::class)->situacao($empresa);
         $janelas = AutomacaoExecucao::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
             ->where('empresa_id', $empresa->id)->where('gatilho', CargaInicialNfse::GATILHO)
-            ->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim', 'iniciada_em', 'finalizada_em', 'created_at', 'updated_at']);
+            ->orderByDesc('periodo_fim')->get(['gatilho', 'status', 'etapa_atual', 'tentativa', 'periodo_inicio', 'periodo_fim', 'iniciada_em', 'finalizada_em', 'created_at', 'updated_at']);
         $total = $janelas->count();
         $prontas = $janelas->where('status', 'sucesso')->count();
         $erros = $janelas->whereIn('status', ['falha', 'sucesso_parcial'])->count();
@@ -30,6 +30,7 @@ class AcompanhamentoOnboardingNfse
         $inicio = $janelas->last()?->periodo_inicio;
         $fim = $janelas->first()?->periodo_fim;
         $atualizacao = $janelas->max('updated_at');
+        $novaTentativa = $janelas->map(fn ($j) => CargaInicialNfse::proximaTentativa($j))->filter()->min();
         $concluida = $total > 0 && $prontas === $total;
         $documentos = $concluida ? app(AcervoHistoricoNfse::class)->resumo($empresa) : null;
         $preparando = $concluida && $documentos['pendentes'] > 0;
@@ -92,7 +93,9 @@ class AcompanhamentoOnboardingNfse
             'procuracao_expirada', 'certificado_indisponivel' => 'Revise a configuração do acesso antes de retomar as consultas.',
             'executando' => 'Recuperando o histórico de NFS-e. Você pode continuar utilizando o sistema normalmente.',
             'na_fila', 'registrada' => 'A solicitação está registrada. Você pode continuar utilizando o sistema normalmente.',
-            'parcial', 'falha' => 'Confira os períodos e revise o acesso antes de tentar novamente.',
+            'parcial', 'falha' => $novaTentativa
+                ? 'O Portal Nacional ficou instável em um período. Uma nova tentativa automática está prevista para '.$novaTentativa->format('d/m/Y H:i').'.'
+                : 'Confira os períodos e revise o acesso antes de tentar novamente.',
             'pausada', 'indisponivel', 'pendente' => 'Confira a configuração da automação fiscal.',
             default => 'A automação está configurada, mas ainda não há consulta histórica registrada.',
         };
@@ -150,6 +153,7 @@ class AcompanhamentoOnboardingNfse
             'atualizada_em' => $atualizacao?->format('d/m/Y H:i'),
             'consulta_concluida_em' => $concluida ? $janelas->max('finalizada_em')?->format('d/m/Y H:i') : null,
             'acompanhar' => $acesso !== null || $total > 0,
+            'nova_tentativa_em' => $novaTentativa?->format('d/m/Y H:i'),
             'em_curso' => in_array($estado, ['registrada', 'na_fila', 'executando', 'preparando_documentos'], true)
                 || ($estado === 'documentos_incompletos' && $documentos['novas_tentativas'] > 0 && ! $simulacao && $automacao === 'configurada'),
         ];

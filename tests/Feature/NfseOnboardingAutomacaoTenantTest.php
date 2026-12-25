@@ -442,6 +442,68 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         Queue::assertPushed(ExecutarAutomacaoPortalJob::class, 2);
     }
 
+    private function executarComRespostaDoPortal(array $resposta): AutomacaoExecucao
+    {
+        $this->salvarSenha();
+        $execucao = $this->janelas()->where('status', 'na_fila')->firstOrFail();
+        $runner = \Mockery::mock(PortalWebNfseRunner::class);
+        $runner->shouldReceive('consultar')->once()->andReturn($resposta + ['identityConfirmed' => false, 'representationConfirmed' => false]);
+        $this->app->instance(PortalWebNfseRunner::class, $runner);
+        $usuario = auth()->user();
+        auth()->logout();
+        (new ExecutarAutomacaoPortalJob($execucao->id))->handle(app(AutomacaoExecucaoService::class));
+        $this->actingAs($usuario);
+
+        return $execucao->refresh();
+    }
+
+    public function test_instabilidade_do_portal_repete_a_janela_com_intervalo_e_limite(): void
+    {
+        $service = app(CargaInicialNfse::class);
+        $execucao = $this->executarComRespostaDoPortal(['code' => 'UNAVAILABLE']);
+        $this->assertSame('falha', $execucao->status);
+        $this->assertSame(CargaInicialNfse::FALHA_TEMPORARIA, $execucao->etapa_atual);
+        $this->assertEquals($execucao->finalizada_em->copy()->addMinutes(10), CargaInicialNfse::proximaTentativa($execucao));
+
+        // Antes do intervalo nada muda; a janela com falha segura as seguintes.
+        $this->assertSame(0, $service->repetirFalhasTemporarias());
+        $this->assertFalse($service->despachar((int) $this->empresa->empresa_operadora_id));
+
+        $this->travel(11)->minutes();
+        $this->assertSame(1, $service->repetirFalhasTemporarias());
+        $this->assertSame(0, $service->repetirFalhasTemporarias());
+        $this->assertSame('pendente', $execucao->refresh()->status);
+        $this->assertSame(2, $execucao->tentativa);
+        $this->assertTrue($service->despachar((int) $this->empresa->empresa_operadora_id));
+        $this->assertSame('na_fila', $execucao->refresh()->status);
+
+        // Esgotadas as tentativas automáticas, a janela aguarda a retomada manual.
+        $execucao->update(['status' => 'falha', 'etapa_atual' => CargaInicialNfse::FALHA_TEMPORARIA,
+            'tentativa' => CargaInicialNfse::MAX_TENTATIVAS, 'finalizada_em' => now()->subDay()]);
+        $this->assertNull(CargaInicialNfse::proximaTentativa($execucao->refresh()));
+        $this->assertSame(0, $service->repetirFalhasTemporarias());
+    }
+
+    public function test_falha_de_credencial_nao_e_repetida_automaticamente(): void
+    {
+        $execucao = $this->executarComRespostaDoPortal(['code' => 'LOGIN_REJECTED']);
+        $this->assertSame('falha', $execucao->status);
+        $this->assertSame('finalizado', $execucao->etapa_atual);
+        $this->assertNull(CargaInicialNfse::proximaTentativa($execucao));
+        $this->travel(2)->hours();
+        $this->assertSame(0, app(CargaInicialNfse::class)->repetirFalhasTemporarias());
+    }
+
+    public function test_acervo_informa_nova_tentativa_automatica(): void
+    {
+        $execucao = $this->executarComRespostaDoPortal(['code' => 'REPRESENTATION_NOT_CONFIRMED']);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('Uma nova tentativa automática está prevista para '.CargaInicialNfse::proximaTentativa($execucao)->format('d/m/Y H:i'))
+            ->assertSee('Instabilidade do portal, nova tentativa automática')
+            ->assertDontSee('Solicite ao suporte a retomada da busca');
+    }
+
     private function notaPendente(): DocumentoFiscal
     {
         return DocumentoFiscal::create([

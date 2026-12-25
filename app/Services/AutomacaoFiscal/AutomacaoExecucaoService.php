@@ -236,7 +236,8 @@ class AutomacaoExecucaoService
                 $duracao = (int) round((microtime(true) - $inicio) * 1000);
                 $execucao->update([
                     'status' => $resultado->status,
-                    'etapa_atual' => 'finalizado',
+                    // O driver pode distinguir uma falha temporária, repetida pelo agendador.
+                    'etapa_atual' => $resultado->metadados['etapa_final'] ?? 'finalizado',
                     'mensagem_usuario' => $resultado->mensagemUsuario,
                     'quantidade_encontrada' => $resultado->quantidadeEncontrada,
                     'quantidade_importada' => $resultado->quantidadeImportada,

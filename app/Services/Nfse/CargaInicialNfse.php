@@ -18,6 +18,15 @@ class CargaInicialNfse
 {
     public const GATILHO = 'onboarding_nfse';
 
+    /** Etapa gravada quando o portal ficou instável; o agendador repete a janela. */
+    public const FALHA_TEMPORARIA = 'falha_temporaria';
+
+    /** Tentativas automáticas por janela, contando a primeira execução. */
+    public const MAX_TENTATIVAS = 4;
+
+    /** Minutos de espera multiplicados pela tentativa: 10, 20, 30. */
+    public const INTERVALO_MINUTOS = 10;
+
     /** @return list<array{0: string, 1: string}> */
     public static function janelas(CarbonImmutable $referencia): array
     {
@@ -141,8 +150,53 @@ class CargaInicialNfse
         }, 3);
     }
 
+    /** Momento da próxima tentativa automática, ou null quando a janela exige correção. */
+    public static function proximaTentativa(AutomacaoExecucao $execucao): ?\Illuminate\Support\Carbon
+    {
+        if ($execucao->gatilho !== self::GATILHO || $execucao->status !== 'falha'
+            || $execucao->etapa_atual !== self::FALHA_TEMPORARIA || (int) $execucao->tentativa >= self::MAX_TENTATIVAS
+            || ! $execucao->finalizada_em) {
+            return null;
+        }
+
+        return $execucao->finalizada_em->copy()->addMinutes(self::INTERVALO_MINUTOS * max(1, (int) $execucao->tentativa));
+    }
+
+    /** Devolve à fila as janelas com falha temporária cujo intervalo de espera já passou. */
+    public function repetirFalhasTemporarias(): int
+    {
+        $total = 0;
+        AutomacaoExecucao::withoutGlobalScope('operadora')->where('gatilho', self::GATILHO)
+            ->where('status', 'falha')->where('etapa_atual', self::FALHA_TEMPORARIA)
+            ->where('tentativa', '<', self::MAX_TENTATIVAS)->whereNotNull('finalizada_em')
+            ->orderBy('id')->limit(100)->get()
+            ->each(function (AutomacaoExecucao $execucao) use (&$total) {
+                if (self::proximaTentativa($execucao)?->isFuture() !== false) {
+                    return;
+                }
+                // A condição no update evita repetir uma janela já retomada por outra via.
+                $total += AutomacaoExecucao::withoutGlobalScope('operadora')->whereKey($execucao->id)
+                    ->where('status', 'falha')->where('etapa_atual', self::FALHA_TEMPORARIA)
+                    ->where('tentativa', $execucao->tentativa)->update([
+                        'status' => 'pendente',
+                        'etapa_atual' => 'aguardando_fila',
+                        'mensagem_usuario' => 'Nova tentativa automática após instabilidade do Portal Nacional.',
+                        'iniciada_em' => null,
+                        'finalizada_em' => null,
+                        'tentativa' => DB::raw('tentativa + 1'),
+                    ]);
+            });
+
+        return $total;
+    }
+
     public function reconciliar(): int
     {
+        try {
+            $this->repetirFalhasTemporarias();
+        } catch (\Throwable $e) {
+            report($e);
+        }
         $total = 0;
         $operadoras = AutomacaoExecucao::withoutGlobalScope('operadora')->where('gatilho', self::GATILHO)
             ->where('status', 'pendente')->distinct()->pluck('empresa_operadora_id');

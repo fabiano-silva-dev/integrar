@@ -88,7 +88,7 @@ class NfseNacionalPortal implements PortalAutomacao
         } catch (\Illuminate\Validation\ValidationException $e) {
             return ResultadoAutomacao::falha($e->errors()['acesso'][0] ?? 'Acesso para emissão de NFS-e inválido.');
         } catch (\Throwable) {
-            return ResultadoAutomacao::falha('Não foi possível preparar ou executar o acesso à NFS-e.');
+            return $this->falha('Não foi possível preparar ou executar o acesso à NFS-e.', $onboarding);
         }
         if (($result['code'] ?? '') !== 'ACCESS_CONFIRMED'
             || ($result['identityConfirmed'] ?? false) !== true
@@ -101,7 +101,10 @@ class NfseNacionalPortal implements PortalAutomacao
                 'LAYOUT_CHANGED' => 'Não foi possível confirmar a listagem de NFS-e no Portal Nacional.',
                 default => 'Não foi possível confirmar a consulta ao Portal Nacional da NFS-e.',
             };
-            return ResultadoAutomacao::falha($mensagem);
+            // Credencial, identidade, confirmação manual ou modo de acesso divergente exigem correção.
+            $temporaria = ! in_array($result['code'] ?? '', ['LOGIN_REJECTED', 'IDENTITY_MISMATCH', 'MANUAL_REQUIRED', 'ACCESS_CONFIRMED', 'INVALID_INPUT'], true);
+
+            return $this->falha($mensagem, $onboarding && $temporaria);
         }
         $this->logs->registrar($execucao, 'info', 'Identidade da empresa confirmada.', 'AUTHENTICATION_CONFIRMED');
         if ($representante) {
@@ -112,7 +115,7 @@ class NfseNacionalPortal implements PortalAutomacao
         }
         if (! is_string($result['extrato'] ?? null) || $result['extrato'] === ''
             || ! is_int($result['quantidade'] ?? null) || $result['quantidade'] < 0) {
-            return ResultadoAutomacao::falha('O coletor não retornou um extrato válido.');
+            return $this->falha('O coletor não retornou um extrato válido.', $onboarding);
         }
         try {
             // Não importar linhas de outro tipo/período; um extrato apenas com
@@ -154,6 +157,17 @@ class NfseNacionalPortal implements PortalAutomacao
         } catch (\Throwable) {
             return ResultadoAutomacao::falha('Consulta concluída, mas a importação do extrato NFS-e falhou.');
         }
+    }
+
+    /**
+     * Instabilidades do portal na carga inicial são repetidas pelo agendador
+     * (CargaInicialNfse::repetirFalhasTemporarias); as demais aguardam correção.
+     */
+    private function falha(string $mensagem, bool $temporaria): ResultadoAutomacao
+    {
+        return $temporaria
+            ? new ResultadoAutomacao('falha', $mensagem, quantidadeErros: 1, metadados: ['etapa_final' => CargaInicialNfse::FALHA_TEMPORARIA])
+            : ResultadoAutomacao::falha($mensagem);
     }
 
     /**

@@ -237,7 +237,7 @@ class AcervoHistorico extends Component
         $tecnico = auth()->user()?->isSuperAdmin();
         $grupos = $origens = collect();
         // A busca dos seis meses é acompanhada por todos que consultam o acervo.
-        $janelas = $this->periodos($empresa)->orderByDesc('periodo_fim')->get(['status', 'periodo_inicio', 'periodo_fim']);
+        $janelas = $this->periodos($empresa)->orderByDesc('periodo_fim')->get(['gatilho', 'status', 'etapa_atual', 'tentativa', 'periodo_inicio', 'periodo_fim', 'finalizada_em']);
         $andamento = app(PreparacaoNfse::class)->podeEmitir()
             ? app(\App\Services\Nfse\AcompanhamentoOnboardingNfse::class)->consultar($empresa) : null;
         if ($tecnico) {

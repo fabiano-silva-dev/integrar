@@ -1,7 +1,7 @@
 @php
     $alerta = in_array($andamento['estado'], ['simulacao','pausada','indisponivel','falha','parcial','procuracao_expirada','certificado_indisponivel','sem_acesso','pendente'], true);
-    $travada = in_array($andamento['estado'], ['falha','parcial'], true);
-    $rotulos = ['sucesso' => 'Concluído', 'sucesso_parcial' => 'Incompleto', 'falha' => 'Falha', 'pendente' => 'Aguardando', 'na_fila' => 'Na fila', 'executando' => 'Consultando'];
+    $travada = in_array($andamento['estado'], ['falha','parcial'], true) && !$andamento['nova_tentativa_em'];
+    $rotulos = ['sucesso' => 'Concluído', 'sucesso_parcial' => 'Incompleto', 'falha' => 'Falha', 'falha_temporaria' => 'Instabilidade do portal, nova tentativa automática', 'pendente' => 'Aguardando', 'na_fila' => 'Na fila', 'executando' => 'Consultando'];
 @endphp
 <section aria-labelledby="andamento-busca-acervo" class="rounded-xl border p-4 text-sm {{ $alerta ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-blue-200 bg-blue-50 text-blue-900' }}"
     @if($andamento['em_curso'] && !$detalhe) wire:poll.visible.15s @endif>
@@ -26,7 +26,7 @@
             <summary class="cursor-pointer text-blue-700">Ver períodos</summary>
             <ul class="mt-1 space-y-1">
                 @foreach($janelas as $janela)
-                    <li>{{ $janela->periodo_inicio?->format('d/m/Y') }} a {{ $janela->periodo_fim?->format('d/m/Y') }} · {{ $rotulos[$janela->status] ?? str_replace('_', ' ', $janela->status) }}</li>
+                    <li>{{ $janela->periodo_inicio?->format('d/m/Y') }} a {{ $janela->periodo_fim?->format('d/m/Y') }} · {{ $rotulos[\App\Services\Nfse\CargaInicialNfse::proximaTentativa($janela) ? 'falha_temporaria' : $janela->status] ?? str_replace('_', ' ', $janela->status) }}</li>
                 @endforeach
             </ul>
         </details>

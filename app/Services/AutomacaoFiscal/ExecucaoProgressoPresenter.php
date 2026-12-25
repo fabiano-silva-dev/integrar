@@ -69,6 +69,7 @@ class ExecucaoProgressoPresenter
                     'fim',
                     'finalizado',
                     'erro',
+                    'falha_temporaria',
                     'TRACE_SAVED',
                     'RUN_FINISHED',
                     'RUN_FAILED',
@@ -132,6 +133,7 @@ class ExecucaoProgressoPresenter
             'erro' => 'Erro',
             'na_fila' => 'Na fila',
             'finalizado' => 'Finalizado',
+            'falha_temporaria' => 'Falha temporária',
         ];
 
         return $labels[$etapa] ?? str_replace('_', ' ', $etapa);
