@@ -27,12 +27,15 @@ class EscritorioEmissorVirtual
     ) {}
 
     /**
-     * Apresentação do atendimento, editável pelo escritório. Responde a "oi" (seguida do convite, sempre
-     * automático) e cumprimenta quando o pedido chega direto, sem convite. {cumprimento} segue o horário.
+     * Apresentação do atendimento, editável pelo escritório: é a resposta inteira a "oi" (o sistema não acrescenta
+     * nada) e cumprimenta quando o pedido chega direto. {cumprimento} segue o horário.
      */
-    public const APRESENTACAO_PADRAO = '{cumprimento}! Aqui é o Emissor Virtual de {escritorio}.';
+    public const APRESENTACAO_PADRAO = self::APRESENTACAO_CURTA."\n".self::CONVITE;
 
-    /** Acrescentado à apresentação só quando a mensagem não traz pedido: quem escreve já conhece o atendimento. */
+    /** Apresentação padrão sem o convite, para o pedido que chega já na primeira mensagem. */
+    private const APRESENTACAO_CURTA = '{cumprimento}! Aqui é o Emissor Virtual de {escritorio}.';
+
+    /** Parte do texto padrão; sozinho, responde a "oi" ou "sim" sem pedido no meio da conversa. */
     public const CONVITE = 'Aguardo as informações do seu cliente para emitirmos a nota fiscal.';
 
     /** Acrescentado à mensagem não entendida no lugar da lista de funções, que só aparece quando pedem ajuda. */
@@ -54,8 +57,14 @@ class EscritorioEmissorVirtual
     private const PADROES = ['saudacao' => self::APRESENTACAO_PADRAO, 'humano' => self::HUMANO_PADRAO, 'nao_entendi' => self::NAO_ENTENDI_PADRAO, 'encerramento' => self::ENCERRAMENTO_PADRAO];
 
     /** Apresentação com {cumprimento}, {escritorio} e {nome} (quem escreveu) preenchidos. */
-    public static function apresentacao(int $operadoraId, string $nome = '', ?string $cumprimento = null): string
+    /** Com o pedido já na mensagem, o texto padrão sai sem o convite; texto do escritório vai sempre como escrito. */
+    public static function apresentacao(int $operadoraId, string $nome = '', ?string $cumprimento = null, bool $comPedido = false): string
     {
+        $proprio = trim((string) Escritorio::query()->where('empresa_operadora_id', $operadoraId)->value(self::COLUNAS['saudacao']));
+        if ($comPedido && $proprio === '') {
+            return self::preencher(self::APRESENTACAO_CURTA, self::nomeAtendimento($operadoraId), $nome, self::telefoneContato($operadoraId), $cumprimento);
+        }
+
         return self::texto($operadoraId, 'saudacao', $nome, $cumprimento);
     }
 
@@ -93,10 +102,10 @@ class EscritorioEmissorVirtual
         return $telefone !== '' ? $telefone : trim((string) EmpresasOperadora::query()->whereKey($operadoraId)->value('telefone'));
     }
 
-    /** Resposta a um cumprimento no início da conversa: a apresentação e o convite, sem lista de funções. */
+    /** Resposta a um cumprimento no início da conversa: só a apresentação do escritório, sem lista de funções. */
     public static function saudacao(int $operadoraId, string $nome = '', ?string $cumprimento = null): string
     {
-        return self::apresentacao($operadoraId, $nome, $cumprimento)."\n".self::CONVITE;
+        return self::apresentacao($operadoraId, $nome, $cumprimento);
     }
 
     public static function preencher(string $modelo, string $escritorio, string $nome, string $telefone = '', ?string $cumprimento = null): string

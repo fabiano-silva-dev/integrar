@@ -315,10 +315,10 @@ class ConversaEmissorVirtual
                 return null;
             }
             $solicitacao = $this->criar($ctx, $vinculos);
-            // Pedido logo na primeira mensagem: cumprimenta com a apresentação, sem convite, e já trata os dados;
+            // Pedido logo na primeira mensagem: cumprimenta com a apresentação e já trata os dados;
             // no meio da conversa, vai direto ao assunto.
             $this->abertura = $this->conversaEmAndamento ? null
-                : EscritorioEmissorVirtual::apresentacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos), EscritorioEmissorVirtual::cumprimento($texto));
+                : EscritorioEmissorVirtual::apresentacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos), EscritorioEmissorVirtual::cumprimento($texto), comPedido: true);
             if ($solicitacao->estado === 'selecionando_empresa') {
                 $solicitacao->update(['dados' => ['pendente' => ['texto' => $texto, 'extras' => $extras]]]);
                 $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);

@@ -70,8 +70,8 @@
                         <button type="button" wire:click="restaurarSaudacao" class="mt-1 text-xs text-indigo-700 underline">Voltar ao texto padrão</button>
                     </div>
                     <div>
-                        <p class="text-xs text-gray-500">Prévia da resposta a "oi" (com o nome Ana; o convite é acrescentado pelo sistema e não vai quando a mensagem já traz o pedido):</p>
-                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemSaudacao">{{ $previaSaudacao }}<span class="text-gray-500">{{ "\n".$convite }}</span></p>
+                        <p class="text-xs text-gray-500">Prévia da resposta a "oi" (com o nome Ana):</p>
+                        <p class="mt-1 rounded-lg bg-blue-50 p-3 text-sm whitespace-pre-line" data-ev-previa="mensagemSaudacao">{{ $previaSaudacao }}</p>
                     </div>
                 </div>
                 <div class="lg:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-4 border-t pt-4">

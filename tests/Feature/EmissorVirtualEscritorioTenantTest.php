@@ -151,10 +151,10 @@ class EmissorVirtualEscritorioTenantTest extends TestCase
             ->assertSee('Olá, Ana! Você está no Dal Ongaro Contabilidade.')
             ->call('salvarMensagens')->assertHasNoErrors()->assertSee('Mensagens do atendimento salvas.');
 
-        // "Bom dia": apresentação e convite automático, sem lista de funções.
+        // "Bom dia": só a apresentação do escritório, sem convite acrescentado nem lista de funções.
         session(['empresa_selecionada_id' => $this->clinica->id]);
         $sim = Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', 'bom dia')->call('simular');
-        $this->assertSame("Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.\n".EscritorioEmissorVirtual::CONVITE, $sim->get('simulacao')[1]['texto']);
+        $this->assertSame('Olá, Ana Souza! Você está no Dal Ongaro Contabilidade.', $sim->get('simulacao')[1]['texto']);
         // Pedido logo depois do "oi": não cumprimenta de novo.
         $sim->set('mensagemSimulada', 'CPF 529.982.247-25, 350')->call('simular');
         $this->assertStringStartsWith('*Confira a nota:*', collect($sim->get('simulacao'))->where('de', 'emissor')->last()['texto']);

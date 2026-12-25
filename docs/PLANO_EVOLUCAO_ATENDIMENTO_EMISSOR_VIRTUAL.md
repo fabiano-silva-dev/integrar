@@ -2,7 +2,7 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.18 | 24/12/2026  
+**Versão documental:** 0.19 | 25/12/2026  
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
 **Situação:** etapas 0 a 4 e as mensagens configuráveis publicadas. Etapa 6 redesenhada e aprovada (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`); partes 6a, 6b e 6c implementadas (a IA no caminho começa desligada em todos os escritórios). Saudação simplificada (versão 0.14). Endereço condicional do tomador: decisões E-1 a E-5 aprovadas e regra central implementada (versão 0.16, `INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md`). Etapas 5 e 7 pendentes. Alterações de código dependem de autorização.
@@ -25,7 +25,7 @@ Este documento trata só da camada de conversa: como o Emissor Virtual entende a
 | Funcionalidade | Onde está |
 |---|---|
 | Liberação por escritório (desligado, rascunhos, emissão real) e limite de IA do escritório | `LiberacaoEmissorVirtual`, tela da plataforma |
-| Número de WhatsApp do escritório, nome no atendimento e frase de apresentação editável (`{cumprimento}` conforme o horário; convite curto automático, sem lista de funções; apresentação uma vez por conversa) | `EscritorioEmissorVirtual`, `EmissorVirtualEscritorio` |
+| Número de WhatsApp do escritório, nome no atendimento e frase de apresentação editável (`{cumprimento}` conforme o horário; a apresentação é a resposta inteira ao "oi", sem convite acrescentado nem lista de funções; uma vez por conversa) | `EscritorioEmissorVirtual`, `EmissorVirtualEscritorio` |
 | Configuração por empresa: serviços, padrão, apelidos, descrição, complemento, cadastro de tomador, áudio/imagem/PDF, entrega, teto de valor, limite de IA, contexto | `ConfiguracaoEmissorVirtual`, `Configuracao` |
 | Remetentes autorizados, número compartilhado entre empresas com escolha explícita | `AutorizacaoEmissorVirtual`, `perguntarEmpresa()` |
 | Recebimento, deduplicação, ordem por número (lock) e eventos | `ReceptorEmissorVirtual`, `ConversaEmissorVirtual::processar()` |
@@ -309,6 +309,7 @@ A proposta (estrutura do atendimento, prompt, lista de intenções, limite de us
 
 | Data | Versão | Evento |
 |---|---|---|
+| 25/12/2026 | 0.19 | Convite deixa de ser acrescentado à apresentação (pedido do usuário: o escritório já escreve o convite no texto de apresentação). O "oi" responde só com a apresentação configurada; o texto padrão passa a trazer o convite na segunda linha e, quando o pedido chega na primeira mensagem, sai sem ela. Texto próprio do escritório vai sempre como escrito. No meio da conversa, "oi" e "sim" sem pedido continuam com cumprimento e convite. Suíte 905 aprovados |
 | 24/12/2026 | 0.18 | Aviso de endereço na nota da central: o resumo e o formulário dizem se o endereço incompleto do tomador impede a emissão e por quê; no formulário, o aviso acompanha o serviço e a retenção escolhidos. Campo de tributação vazio deixa de contar como retenção na regra. Teste novo: 1; suíte 902 aprovados. Sem conferência no navegador |
 | 24/12/2026 | 0.17 | Avisos de endereço incompleto na central (aba Tomadores) e na importação passam a dizer se impedem a emissão e por quê, pela regra `ExigenciaEnderecoTomadorNfse`. Testes novos: 2; suíte 901 aprovados. Sem conferência no navegador |
 | 24/12/2026 | 0.16 | Endereço do tomador condicional (decisões E-1 a E-5 aprovadas conforme a sugestão). Regra central `ExigenciaEnderecoTomadorNfse`: obrigatório com ISS retido, 17.05.01 ou IBS/CBS no endereço do tomador ou destinatário; indeterminado sem perfil, sem código ou com cIndOp fora do catálogo; dispensável no resto. A emissão em lote e a do Emissor Virtual só bloqueiam endereço incompleto quando obrigatório ou indeterminado; a API nunca envia endereço parcial. No Emissor Virtual o endereço passa a ser decidido depois do serviço e reavaliado a cada mensagem; dispensável, não pergunta CEP e cadastra cliente novo sem endereço; indeterminado registra o evento `endereco_exigencia_indeterminada`. Testes novos: 5 da regra e 4 da conversa; suíte 894 aprovados. Sem teste no navegador, no WhatsApp real ou com transmissão |

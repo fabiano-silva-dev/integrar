@@ -1022,12 +1022,16 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('preciso de uma nota');
         $this->assertSame("Boa noite! Aqui é o Emissor Virtual de {$nome}.\n\nPara quem é a nota? Envie o CPF/CNPJ ou o nome do cliente.", $this->ultimaResposta());
 
-        // Texto próprio do escritório sem {cumprimento} continua igual.
+        // Texto próprio do escritório sem {cumprimento} continua igual e vai sozinho, sem convite acrescentado.
         \App\Models\EmissorVirtual\Escritorio::query()->updateOrCreate(['empresa_operadora_id' => $this->operadora->id], ['mensagem_saudacao' => 'Olá! Aqui é a equipe de notas.']);
         $this->enviar('cancelar');
         $this->travel(3)->hours();
         $this->enviar('oi');
-        $this->assertSame("Olá! Aqui é a equipe de notas.\n".EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
+        $this->assertSame('Olá! Aqui é a equipe de notas.', $this->ultimaResposta());
+        $this->enviar('cancelar');
+        $this->travel(3)->hours();
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertStringStartsWith("Olá! Aqui é a equipe de notas.\n\n*Confira a nota:*", $this->ultimaResposta(), 'Texto do escritório vai como escrito.');
     }
 
     public function test_conversa_sem_pedido_de_nota_nao_abre_solicitacao(): void
