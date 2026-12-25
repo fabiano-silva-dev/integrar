@@ -4,6 +4,7 @@ namespace App\Services\EmissorVirtual;
 
 use App\Models\EmissorVirtual\Atendimento;
 use App\Models\EmissorVirtual\Conversa;
+use App\Models\EmissorVirtual\Evento;
 use App\Models\EmissorVirtual\Mensagem;
 use App\Models\EmissorVirtual\Solicitacao;
 
@@ -33,6 +34,8 @@ class LimpezaEmissorVirtual
             'atendimentos' => Atendimento::withoutGlobalScopes()->where(fn ($q) => $q
                 ->where(fn ($s) => $s->where('simulacao', true)->where('updated_at', '<', $agora->copy()->subDay()))
                 ->orWhere('updated_at', '<', $texto))->delete(),
+            'diagnosticos' => Evento::withoutGlobalScopes()->where('tipo', 'intencao_reconhecida')
+                ->where('created_at', '<', $texto)->delete(),
             'midias' => Mensagem::withoutGlobalScopes()->whereNotNull('midia')->where('created_at', '<', $midia)
                 ->update(['midia' => null, 'updated_at' => $agora]),
             'textos' => Mensagem::withoutGlobalScopes()->whereNotNull('texto')->where('created_at', '<', $texto)

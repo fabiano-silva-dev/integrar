@@ -207,7 +207,14 @@
                     </div>
                     <div class="mt-3 space-y-2" aria-live="polite">
                         @foreach($simulacao as $i => $linha)
-                            <div wire:key="ev-sim-{{ $i }}" class="rounded-lg p-3 text-sm whitespace-pre-line {{ $linha['de'] === 'solicitante' ? 'bg-green-50 ml-8' : ($linha['de'] === 'dados' ? 'bg-gray-50 text-gray-600' : 'bg-blue-50 mr-8') }}">{{ $linha['texto'] }}</div>
+                            @if($linha['de'] === 'diagnostico')
+                                <details wire:key="ev-sim-{{ $i }}" class="rounded-lg p-3 text-sm bg-gray-50 text-gray-600">
+                                    <summary class="font-semibold">Diagnóstico da mensagem</summary>
+                                    <p class="mt-2 whitespace-pre-line">{{ $linha['texto'] }}</p>
+                                </details>
+                            @else
+                                <div wire:key="ev-sim-{{ $i }}" class="rounded-lg p-3 text-sm whitespace-pre-line {{ $linha['de'] === 'solicitante' ? 'bg-green-50 ml-8' : ($linha['de'] === 'dados' ? 'bg-gray-50 text-gray-600' : 'bg-blue-50 mr-8') }}">{{ $linha['texto'] }}</div>
+                            @endif
                         @endforeach
                     </div>
                     <form wire:submit="simular" class="mt-3 flex flex-col sm:flex-row gap-2">

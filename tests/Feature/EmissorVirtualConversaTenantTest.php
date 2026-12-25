@@ -305,6 +305,62 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame(0, Solicitacao::query()->where('estado', 'confirmada')->count());
     }
 
+    public function test_simulacao_mostra_diagnostico_sem_efeitos_fiscais_e_isola_empresas(): void
+    {
+        $conversa = app(ConversaEmissorVirtual::class);
+        $outra = $this->empresaEmissora('Outra clínica');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'CPF 529.982.247-25');
+        $id = $r['solicitacao']->id;
+        $this->assertSame('coletando', $r['diagnostico']['estado']);
+        $this->assertSame('o valor', $r['diagnostico']['pendencia']);
+        $this->assertSame('desligada', $r['diagnostico']['ia_decisao']);
+        $this->assertStringNotContainsString('52998224725', json_encode($r['diagnostico']));
+
+        $r = $conversa->simular($outra, $this->admin->id, 'oi');
+        $this->assertNull($r['solicitacao']);
+        $this->assertSame('saudacao', $r['diagnostico']['intencao']);
+        $r = $conversa->simular($outra, $this->admin->id, 'CPF 529.982.247-25, 600');
+        $this->assertNotSame($id, $r['solicitacao']->id);
+        $this->assertSame($outra->id, $r['solicitacao']->empresa_id);
+        $conversa->encerrarSimulacoes($outra, $this->admin->id);
+
+        $r = $conversa->simular($this->empresa, $this->admin->id, '350');
+        $this->assertSame($id, $r['solicitacao']->id);
+        $this->assertSame('aguardando_confirmacao', $r['diagnostico']['estado']);
+        $this->assertSame('350.00', $r['solicitacao']->resumo['valor']);
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'sim');
+        $this->assertSame('simulacao_confirmada', $r['diagnostico']['estado']);
+        $this->assertNull($r['diagnostico']['pendencia']);
+        $this->assertSame([], $this->whatsapp->enviadas);
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
+        $this->assertSame(0, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'intencao_reconhecida')->count());
+
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)
+            ->set('mensagemSimulada', 'oi')->call('simular')->assertHasNoErrors()
+            ->assertSee('Diagnóstico da mensagem')->assertSee('Intenção reconhecida: Cumprimento')
+            ->call('novaSimulacao')->assertSet('simulacao', []);
+    }
+
+    public function test_diagnostico_da_mensagem_real_nao_persiste_dados_do_tomador(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 350')->assertOk();
+        $evento = \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'intencao_reconhecida')->sole();
+        $this->assertSame($this->empresa->id, $evento->empresa_id);
+        $this->assertSame($this->operadora->id, $evento->empresa_operadora_id);
+        $this->assertSame('aguardando_confirmacao', $evento->dados['estado']);
+        $this->assertArrayNotHasKey('texto', $evento->dados);
+        $this->assertStringNotContainsString('52998224725', json_encode($evento->dados));
+        $this->assertStringNotContainsString('529.982.247-25', json_encode($evento->dados));
+        $evento->forceFill(['created_at' => now()->subDays(91)])->save();
+        $this->assertSame(1, app(LimpezaEmissorVirtual::class)->executar()['diagnosticos']);
+        $this->assertNull($evento->fresh());
+        $this->assertGreaterThan(0, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'resumo_apresentado')->count());
+    }
+
     public function test_confirmacao_sem_emissao_real_cria_um_unico_rascunho_na_central(): void
     {
         $this->enviar('CPF 529.982.247-25, 350 referente consulta de retorno');

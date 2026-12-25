@@ -331,6 +331,7 @@ class EmissorVirtualConfiguracao extends Component
                 $servico->registrarSimulacao($empresa, (int) $config->versao);
             }
         }
+        $this->simulacao[] = ['de' => 'diagnostico', 'texto' => $this->descreverDiagnostico($resultado['diagnostico'])];
         $this->mensagemSimulada = '';
     }
 
@@ -339,6 +340,42 @@ class EmissorVirtualConfiguracao extends Component
         $servico = app(ConfiguracaoEmissorVirtual::class);
         app(\App\Services\EmissorVirtual\ConversaEmissorVirtual::class)->encerrarSimulacoes($servico->empresa($this->empresaId), (int) auth()->id());
         $this->simulacao = [];
+    }
+
+    private function descreverDiagnostico(array $dados): string
+    {
+        $intencoes = [
+            'emissao' => 'Pedido de nota / complemento', 'saudacao' => 'Cumprimento', 'ajuda' => 'Ajuda',
+            'humano' => 'Atendimento humano', 'situacao' => 'Situação do pedido', 'consulta_notas' => 'Consulta de notas',
+            'consulta_periodo' => 'Período não reconhecido', 'pdf' => 'Pedido de PDF', 'reenviar' => 'Reenvio de PDF',
+            'confirmar' => 'Confirmação expressa', 'confirmacao_informal' => 'Confirmação informal',
+            'cancelar' => 'Desistência', 'cancelar_nota' => 'Pedido de cancelamento fiscal',
+            'cancelar_ambiguo' => 'Cancelamento ambíguo', 'motivo_cancelamento' => 'Motivo de cancelamento',
+            'continuar' => 'Retomada', 'voltar' => 'Retorno à etapa anterior', 'trocar_empresa' => 'Troca de empresa',
+            'despedida' => 'Despedida', 'fora_do_assunto' => 'Assunto não reconhecido', 'mensagem_nao_lida' => 'Mensagem não lida',
+        ];
+        $ia = [
+            'nao_avaliada' => 'Não avaliada', 'desligada' => 'Desativada para o escritório', 'arquivo' => 'Arquivo tratado à parte',
+            'sem_texto' => 'Sem texto', 'escolha_empresa' => 'Escolha de empresa por regra', 'sem_atendimento' => 'Sem atendimento',
+            'indisponivel' => 'Indisponível', 'atalho' => 'Atalho por regra, sem chamada', 'mensagem_longa' => 'Mensagem acima do limite',
+            'limite_atendimento' => 'Limite de chamadas do atendimento', 'limite' => 'Limite diário atingido',
+            'falha_ou_sem_resposta' => 'Sem resposta válida; regras mantidas', 'regras_prevaleceram' => 'Regras prevaleceram',
+            'aplicada' => 'Decisão da IA aplicada', 'nao_utilizada' => 'Não utilizada', 'retornou_dados' => 'Retornou dados',
+        ];
+        $estados = \App\Models\EmissorVirtual\Solicitacao::ROTULOS + ['simulacao_confirmada' => 'Confirmação simulada; nenhuma nota emitida'];
+        $linhas = [
+            'Intenção reconhecida: '.($intencoes[$dados['intencao'] ?? ''] ?? 'Sem intenção identificada'),
+            'Intenção pelas regras: '.($intencoes[$dados['intencao_regra'] ?? ''] ?? 'Sem intenção específica'),
+            'Estado: '.($estados[$dados['estado'] ?? ''] ?? 'Sem pedido em andamento'),
+            'Pendência: '.($dados['pendencia'] ?? 'Nenhuma'),
+            'IA (decisão): '.($ia[$dados['ia_decisao'] ?? ''] ?? 'Não avaliada'),
+            'IA (extração de texto): '.($ia[$dados['ia_extracao'] ?? ''] ?? 'Não utilizada'),
+        ];
+        if (isset($dados['caminho_ia'])) {
+            $linhas[] = 'Caminho sugerido: '.str_replace('_', ' ', $dados['caminho_ia']).' (confiança '.($dados['confianca_ia'] ?? 'não informada').')';
+        }
+
+        return implode("\n", $linhas);
     }
 
     private function descreverOrigens(array $dados): string

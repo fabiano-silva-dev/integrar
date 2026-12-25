@@ -167,6 +167,28 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         });
     }
 
+    public function test_diagnostico_distingue_atalho_decisao_aplicada_e_regras(): void
+    {
+        $this->ia(
+            $this->decisao('nova_nota', ['nome_cliente' => 'Maria Oliveira', 'valor' => '350', 'servico' => 'Consulta']),
+            $this->decisao('ajuda', [], 'baixa'),
+        );
+        $conversa = app(\App\Services\EmissorVirtual\ConversaEmissorVirtual::class);
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'oi');
+        $this->assertSame('atalho', $r['diagnostico']['ia_decisao']);
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'bom dia! preciso de uma nota pra Maria Oliveira, foi trezentos e cinquenta da consulta');
+        $this->assertSame('aplicada', $r['diagnostico']['ia_decisao']);
+        $this->assertSame('nova_nota', $r['diagnostico']['caminho_ia']);
+        $this->assertSame('alta', $r['diagnostico']['confianca_ia']);
+        $this->assertSame('aguardando_confirmacao', $r['diagnostico']['estado']);
+        $this->assertSame('nao_utilizada', $r['diagnostico']['ia_extracao']);
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'na verdade eu gostaria que alterasse o valor para quatrocentos reais');
+        $this->assertSame('regras_prevaleceram', $r['diagnostico']['ia_decisao']);
+        $this->assertSame('baixa', $r['diagnostico']['confianca_ia']);
+        $this->assertSame(2, $this->decisoes());
+        $this->assertSame([], $this->whatsapp->enviadas);
+    }
+
     public function test_desligada_nao_decide_com_ia(): void
     {
         LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'desligada', null);

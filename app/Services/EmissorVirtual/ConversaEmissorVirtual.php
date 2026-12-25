@@ -30,6 +30,9 @@ class ConversaEmissorVirtual
     /** @var list<string> respostas da simulação */
     private array $respostas = [];
 
+    /** Apenas rótulos e estados, sem texto nem dados fiscais, para o diagnóstico da mensagem. */
+    private array $diagnostico = [];
+
     /** Abertura definida pelo escritório, colocada no início da primeira resposta de um pedido novo. */
     private ?string $abertura = null;
 
@@ -134,32 +137,47 @@ class ConversaEmissorVirtual
     /**
      * Simulação na tela de configuração: mesma lógica, sem WhatsApp e sem emissão.
      *
-     * @return array{respostas: list<string>, solicitacao: ?Solicitacao}
+     * @return array{respostas: list<string>, solicitacao: ?Solicitacao, diagnostico: array}
      */
     public function simular(Empresa $empresa, int $usuarioId, string $texto): array
     {
         $config = Configuracao::daEmpresa($empresa)->firstOrFail();
         $this->respostas = [];
-        $ctx = new ContextoConversa((int) $empresa->empresa_operadora_id, 'sim-'.$usuarioId, null, null, true, $texto);
+        $ctx = new ContextoConversa((int) $empresa->empresa_operadora_id, self::numeroSimulacao($empresa, $usuarioId), null, null, true, $texto);
         $vinculos = collect([['empresa_id' => (int) $empresa->id, 'remetente_id' => null, 'responsavel_id' => (int) $config->responsavel_id]]);
         $solicitacao = $this->conduzir($ctx, $vinculos);
 
-        return ['respostas' => $this->respostas, 'solicitacao' => $solicitacao?->fresh()];
+        return ['respostas' => $this->respostas, 'solicitacao' => $solicitacao?->fresh(), 'diagnostico' => $this->diagnostico];
+    }
+
+    private static function numeroSimulacao(Empresa $empresa, int $usuarioId): string
+    {
+        // O campo tem 20 caracteres. A chave sintética de 96 bits separa as empresas do mesmo usuário.
+        return 'sim-'.substr(strtr(base64_encode(hash('sha256', $usuarioId.':'.$empresa->id, true)), '+/', '-_'), 0, 16);
     }
 
     public function encerrarSimulacoes(Empresa $empresa, int $usuarioId): void
     {
-        Solicitacao::daEmpresa($empresa)->where('simulacao', true)->where('remetente_numero', 'sim-'.$usuarioId)
+        $numero = self::numeroSimulacao($empresa, $usuarioId);
+        Solicitacao::daEmpresa($empresa)->where('simulacao', true)->where('remetente_numero', $numero)
             ->whereIn('estado', Solicitacao::ATIVOS)->update(['estado' => 'cancelada']);
         Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
-            ->where('remetente_numero', 'sim-'.$usuarioId)->where('simulacao', true)->delete();
+            ->where('remetente_numero', $numero)->where('simulacao', true)->delete();
         Atendimento::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
-            ->where('remetente_numero', 'sim-'.$usuarioId)->where('simulacao', true)->delete();
+            ->where('remetente_numero', $numero)->where('simulacao', true)->delete();
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
     private function conduzir(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
     {
+        $this->diagnostico = [
+            'intencao_regra' => null,
+            'intencao' => null,
+            'estado' => null,
+            'pendencia' => null,
+            'ia_decisao' => 'nao_avaliada',
+            'ia_extracao' => 'nao_utilizada',
+        ];
         $this->conversa = Conversa::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
             ->where('remetente_numero', $ctx->numero)->where('simulacao', $ctx->simulacao)->first()
             ?? (new Conversa)->forceFill(['empresa_operadora_id' => $ctx->operadoraId, 'remetente_numero' => $ctx->numero, 'simulacao' => $ctx->simulacao]);
@@ -184,6 +202,7 @@ class ConversaEmissorVirtual
         $this->recebido = null;
         $this->rotulo = null;
         $solicitacao = $this->conduzirMensagem($ctx, $vinculos);
+        $this->finalizarDiagnostico($ctx, $vinculos, $solicitacao);
         if ($this->recebido !== null && $this->atendimento->fim === null) {
             HistoricoAtendimento::registrar($this->atendimento, $this->recebido, $this->rotuloResposta($solicitacao));
         }
@@ -198,6 +217,29 @@ class ConversaEmissorVirtual
         ])->save();
 
         return $solicitacao;
+    }
+
+    private function finalizarDiagnostico(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao): void
+    {
+        $atual = $solicitacao?->fresh() ?? $this->ativa($ctx);
+        $this->diagnostico['intencao'] = $this->intencaoAtual;
+        $this->diagnostico['estado'] = ! empty($atual?->dados['simulacao_confirmada']) ? 'simulacao_confirmada' : $atual?->estado;
+        $this->diagnostico['pendencia'] = match ($atual?->estado) {
+            'coletando' => self::falta($atual->dados['aguardando'] ?? null),
+            'selecionando_empresa' => 'escolher a empresa',
+            'aguardando_confirmacao' => 'confirmar o resumo com SIM',
+            default => null,
+        };
+        if (! $ctx->simulacao) {
+            // O diagnóstico não pode interromper a conversa depois de uma resposta já enviada.
+            try {
+                $empresaId = $atual?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
+                $this->eventos->registrar($ctx->operadoraId, $empresaId, 'intencao_reconhecida',
+                    $this->diagnostico + ['mensagem_id' => $ctx->mensagem?->id], $atual?->id);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha ao registrar diagnóstico.', ['tipo' => $e::class]);
+            }
+        }
     }
 
     private function conduzirMensagem(ContextoConversa $ctx, Collection $vinculos): ?Solicitacao
@@ -216,6 +258,7 @@ class ConversaEmissorVirtual
         $conteudo = $this->conteudo($ctx, $solicitacao, $empresaId ? (int) $empresaId : null);
         $tipo = $ctx->simulacao ? 'texto' : (string) $ctx->mensagem?->tipo;
         if ($conteudo === null) {
+            $this->intencaoAtual = 'mensagem_nao_lida';
             $this->recebido = match ($tipo) { 'audio' => '[áudio não lido]', 'imagem' => '[imagem não lida]', 'pdf' => '[PDF não lido]', default => '[mensagem não lida]' };
             $this->rotulo = '[pediu os dados por texto]';
 
@@ -228,9 +271,11 @@ class ConversaEmissorVirtual
             default => $texto,
         };
         $intencao = $extras === [] ? $this->interpretador->intencao($texto) : null;
+        $this->diagnostico['intencao_regra'] = $intencao;
         $this->intencaoAtual = $intencao ?? 'emissao';
         if ($extras === [] && ! in_array($intencao, ['cancelar_nota', 'consulta_notas', 'pdf'], true)
             && ! $ctx->simulacao && ($pedido = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero))) {
+            $this->intencaoAtual = 'motivo_cancelamento';
             $this->rotulo = '[tratou o motivo do cancelamento de nota]';
             $this->motivoCancelamento($ctx, $pedido, $texto, $intencao);
 
@@ -309,6 +354,7 @@ class ConversaEmissorVirtual
             }
             if ($extras === [] && $this->caminhoIa !== 'nova_nota' && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
                 // Sem intenção de emitir nem dado fiscal: não abre pedido.
+                $this->intencaoAtual = 'fora_do_assunto';
                 $this->rotulo = '[não entendeu a mensagem]';
                 $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".EscritorioEmissorVirtual::DICA_AJUDA);
 
@@ -598,6 +644,7 @@ class ConversaEmissorVirtual
             try {
                 $this->complementarComIa($ctx, $solicitacao, $config, $servicos, $texto, $dados);
             } catch (LimiteIaAtingido) {
+                $this->diagnostico['ia_extracao'] = 'limite';
                 $dados['alertas'][] = 'ia_limite';
             }
         }
@@ -638,16 +685,33 @@ class ConversaEmissorVirtual
      */
     private function decidirComIa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao): ?array
     {
-        if ($extras !== [] || trim($texto) === '' || $solicitacao?->estado === 'selecionando_empresa' || $this->atendimento === null
-            || LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) !== 'ligada' || ! $this->ia->disponivel()) {
+        $modo = LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId);
+        $motivo = match (true) {
+            $modo !== 'ligada' => 'desligada',
+            $extras !== [] => 'arquivo',
+            trim($texto) === '' => 'sem_texto',
+            $solicitacao?->estado === 'selecionando_empresa' => 'escolha_empresa',
+            $this->atendimento === null => 'sem_atendimento',
+            ! $this->ia->disponivel() => 'indisponivel',
+            default => null,
+        };
+        if ($motivo !== null) {
+            $this->diagnostico['ia_decisao'] = $motivo;
+
             return null;
         }
         $aguardando = $solicitacao?->dados['aguardando'] ?? null;
         $rotulos = in_array($aguardando, ['tomador', 'servico'], true)
             ? $this->rotulosOpcoes($solicitacao, $aguardando, (array) ($solicitacao->dados['opcoes'] ?? [])) : [];
-        if ($this->interpretador->atalho($texto, $intencao, $aguardando, $rotulos)
-            || mb_strlen($texto) > (int) config('emissor_virtual.ia.tamanho_mensagem_decisao')
-            || (int) $this->atendimento->chamadas_ia >= (int) config('emissor_virtual.ia.decisoes_por_atendimento')) {
+        $motivo = match (true) {
+            $this->interpretador->atalho($texto, $intencao, $aguardando, $rotulos) => 'atalho',
+            mb_strlen($texto) > (int) config('emissor_virtual.ia.tamanho_mensagem_decisao') => 'mensagem_longa',
+            (int) $this->atendimento->chamadas_ia >= (int) config('emissor_virtual.ia.decisoes_por_atendimento') => 'limite_atendimento',
+            default => null,
+        };
+        if ($motivo !== null) {
+            $this->diagnostico['ia_decisao'] = $motivo;
+
             return null;
         }
         $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
@@ -663,11 +727,23 @@ class ConversaEmissorVirtual
                 'historico' => HistoricoAtendimento::paraIa($this->atendimento),
             ]);
         } catch (LimiteIaAtingido) {
+            $this->diagnostico['ia_decisao'] = 'limite';
+
             return null;
         }
-        if ($decisao === null || $decisao['confianca'] === 'baixa' || ($decisao['confianca'] === 'media' && $intencao !== null)) {
+        if ($decisao === null) {
+            $this->diagnostico['ia_decisao'] = 'falha_ou_sem_resposta';
+
             return null;
         }
+        $this->diagnostico['caminho_ia'] = $decisao['caminho'];
+        $this->diagnostico['confianca_ia'] = $decisao['confianca'];
+        if ($decisao['confianca'] === 'baixa' || ($decisao['confianca'] === 'media' && $intencao !== null)) {
+            $this->diagnostico['ia_decisao'] = 'regras_prevaleceram';
+
+            return null;
+        }
+        $this->diagnostico['ia_decisao'] = 'aplicada';
         $this->caminhoIa = $decisao['caminho'];
         $this->textoIa = $texto;
 
@@ -870,6 +946,7 @@ class ConversaEmissorVirtual
     {
         $escopo = new Escopo($ctx->operadoraId, (int) $solicitacao->empresa_id, $solicitacao->id, $ctx->mensagem?->id);
         $r = $this->ia->interpretar($escopo, $texto, (string) $config->contexto, $servicos->pluck('nome')->all());
+        $this->diagnostico['ia_extracao'] = is_array($r) ? 'retornou_dados' : 'falha_ou_sem_resposta';
         if (! is_array($r)) {
             return;
         }
@@ -1800,7 +1877,7 @@ class ConversaEmissorVirtual
     private function expirar(ContextoConversa $ctx): void
     {
         Solicitacao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)
-            ->where('remetente_numero', $ctx->numero)->whereIn('estado', Solicitacao::ATIVOS)
+            ->where('remetente_numero', $ctx->numero)->where('simulacao', $ctx->simulacao)->whereIn('estado', Solicitacao::ATIVOS)
             ->where('expira_em', '<', now())->update(['estado' => 'expirada', 'updated_at' => now()]);
     }
 

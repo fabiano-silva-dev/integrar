@@ -83,14 +83,18 @@ try {
     await page.getByText('Histórico de versões', { exact: true }).waitFor();
     await screen('perfis-vigencias');
 
-    await page.goto(base + '/nfse');
+    // O rascunho da fixture é de novembro/2026. Fixe o filtro mensal para que o
+    // botão Abrir continue visível mesmo quando a CI rodar fora dos últimos 30 dias.
+    await page.goto(base + '/nfse?mes=2026-11');
     await ui(() => page.getByRole('button', { name: '+ Nova nota', exact: true }).click());
     assert.equal(await page.locator('details').evaluate(e => e.open), false);
     await ui(() => page.getByPlaceholder('Busque pelo nome ou documento', { exact: true }).fill('fictício'));
     await ui(() => page.getByRole('button', { name: /Tomador fictício A/ }).click());
     await ui(() => page.getByPlaceholder('Busque pelo nome do serviço', { exact: true }).fill('consultoria'));
     await ui(() => page.getByRole('button', { name: /1 — Consultoria fictícia/ }).click());
-    await ui(() => field('nota.competencia').fill('2026-11-01'));
+    if (await field('nota.competencia').inputValue() !== '2026-11-01') {
+        await ui(() => field('nota.competencia').fill('2026-11-01'));
+    }
     assert.equal(await page.getByLabel('Valor (R$)', { exact: true }).inputValue(), '350,00');
     await page.getByText('Tributação — visualizar e editar', { exact: true }).click();
     assert.equal(await page.getByLabel('Estadual (%)', { exact: true }).inputValue(), '0,00');
@@ -109,6 +113,7 @@ try {
 
     await page.locator('aside nav').getByRole('link', { name: 'Importar planilha', exact: true }).click();
     await page.waitForURL(url => url.searchParams.get('aba') === 'importar');
+    await page.goto(base + '/nfse?aba=importar&mes=2026-12');
     await page.locator('input[type="file"]').setInputFiles(path.join(dir, 'planilha.xlsx'));
     await page.getByText('Mapeamento de colunas', { exact: true }).waitFor();
     await ui(() => field('config.coluna_servico').selectOption('2'));
@@ -122,6 +127,7 @@ try {
 
     await page.locator('aside nav').getByRole('link', { name: 'Recorrências', exact: true }).click();
     await page.waitForURL(url => url.searchParams.get('aba') === 'recorrencias');
+    await page.goto(base + '/nfse?aba=recorrencias&mes=2026-12');
     await ui(() => page.getByRole('button', { name: '+ Novo contrato', exact: true }).click());
     await field('form.referencia').fill('RECORRENCIA-FICTICIA');
     await ui(() => page.getByPlaceholder('Busque pelo nome ou documento', { exact: true }).fill('fictício'));
@@ -130,7 +136,9 @@ try {
     await ui(() => page.getByRole('button', { name: 'Consultoria fictícia', exact: true }).click());
     await field('form.inicio').fill('2026-12');
     await ui(() => page.getByRole('button', { name: 'Cadastrar contrato', exact: true }).click());
-    await ui(() => field('mes').fill('2026-12'));
+    if (await field('mes').inputValue() !== '2026-12') {
+        await ui(() => field('mes').fill('2026-12'));
+    }
     await ui(() => page.getByRole('button', { name: 'Conferir recorrências', exact: true }).click());
     await screen('recorrencia-previa');
     await ui(() => page.getByRole('button', { name: 'Pausar mês', exact: true }).click());
@@ -142,6 +150,7 @@ try {
 
     await page.locator('aside nav').getByRole('link', { name: 'Conferência e lotes', exact: true }).click();
     await page.waitForURL(url => url.searchParams.get('aba') === 'conferencia');
+    await page.goto(base + '/nfse?aba=conferencia&mes=2026-12');
     const selecaoGeral = page.getByRole('checkbox', { name: /^Selecionar todas \(\d+\)$/ });
     assert(!(await selecaoGeral.isChecked()));
     await ui(() => selecaoGeral.click());

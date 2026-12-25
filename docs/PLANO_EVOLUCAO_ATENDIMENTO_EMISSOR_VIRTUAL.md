@@ -2,10 +2,11 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.19 | 25/12/2026  
+**Versão documental:** 0.20 | 25/12/2026
+
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** etapas 0 a 4 e as mensagens configuráveis publicadas. Etapa 6 redesenhada e aprovada (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`); partes 6a, 6b e 6c implementadas (a IA no caminho começa desligada em todos os escritórios). Saudação simplificada (versão 0.14). Endereço condicional do tomador: decisões E-1 a E-5 aprovadas e regra central implementada (versão 0.16, `INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md`). Etapas 5 e 7 pendentes. Alterações de código dependem de autorização.
+**Situação:** etapas 0 a 4 e as mensagens configuráveis publicadas. Etapa 6 redesenhada e aprovada (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`); partes 6a, 6b e 6c implementadas (a IA no caminho começa desligada em todos os escritórios). Saudação simplificada (versão 0.14). Endereço condicional do tomador: decisões E-1 a E-5 aprovadas e regra central implementada (versão 0.16, `INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md`). Etapa 5 implementada, aguardando validação da CI; etapa 7 pendente. Alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -56,7 +57,7 @@ Este documento trata só da camada de conversa: como o Emissor Virtual entende a
 | Saudação | Variações ("bom dia, tudo bem?", "boa tarde pessoal") desde a etapa 1; resposta conforme o período do dia desde a versão 0.14 | — |
 | Valor por extenso | Só pela IA | Leitura determinística ("trezentos e cinquenta reais"), mais barata |
 | Mensagens fragmentadas | Cada mensagem soma ao pedido e responde | Sem agrupamento; ver decisão D-25 |
-| Simulador | Conversa, respostas e origem dos dados | Intenção reconhecida, estado, pendências, uso de IA |
+| Simulador | Conversa, respostas, origem dos dados e diagnóstico por mensagem (etapa 5; aguardando validação da CI) | Homologação com IA real |
 | Intenção vinda da IA | O contrato da IA já devolve `intencao` e `ambiguidades` | O motor **ignora** os dois campos |
 | Reenvio por e-mail | E-mail ao tomador na emissão | Pedido de reenvio por e-mail |
 | Retomada | Pedido ativo continua por 2 h; "aquela nota" e "o PDF dela" usam a nota citada (etapa 2) | "O pedido da Maria" (referência a um pedido pelo cliente) |
@@ -265,11 +266,11 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 | **2. Contexto de conversa** (implementada) | Tabela `emissor_virtual_conversas`; "aquela nota"; retomada com lembrete do que falta; troca de empresa | migration, model, `conduzir()` | A8, troca de empresa |
 | **3. Consultas** (implementada) | Ontem, semana, mês, período (até 12 meses), total, última nota, última do cliente | `ConsultaNotasEmissorVirtual`, `InterpretadorMensagem` | A9, A14, A15 |
 | **4. Atendimento humano** (implementada) | Conforme D-23: pendência no painel, aviso ao responsável, pausa das respostas automáticas e retorno | painel, `EscritorioEmissorVirtual`, conversa | A11 |
-| **5. Simulador e diagnóstico** | Intenção, estado, pendências e uso de IA por mensagem, num painel recolhível para quem configura; evento `intencao_reconhecida` | `EmissorVirtualConfiguracao`, `EventosEmissorVirtual` | A18 |
+| **5. Simulador e diagnóstico** (implementada, aguardando CI) | Intenção, estado, pendências e uso de IA por mensagem, num painel recolhível para quem configura; evento `intencao_reconhecida` | `EmissorVirtualConfiguracao`, `EventosEmissorVirtual` | A18 |
 | **6. IA decide o caminho num fluxo fixo** (redesenhada; 6a, 6b e 6c implementadas) | Conforme `PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`: atendimento com início e fim (6a), histórico (6b), decisão pela IA com atalhos e travas (6c), imagem e PDF (6d), modo sombra (6e), teste (6f) | `AtendimentosEmissorVirtual`, `ClienteIaEmissorVirtual`, `conduzir()` | A16, A17, medição de custo |
 | **7. Homologação** | EV-12 do plano do MVP: WhatsApp real, simulação completa, piloto | — | Roteiro da seção 10 do plano do MVP |
 
-**Próxima etapa proposta:** parte 6d (imagem e PDF na chamada de decisão). A etapa 5 (simulador e diagnóstico) vem antes de ligar o modo sombra (6e).
+**Próxima etapa proposta:** validar a etapa 5 e a homologação automatizada do navegador; avançar para a parte 6d (imagem e PDF na chamada de decisão), seguida do modo sombra (6e).
 
 ### 8.1 Pedido de 24/12/2026 para a etapa 6 (a propor antes de implementar)
 
@@ -309,6 +310,7 @@ A proposta (estrutura do atendimento, prompt, lista de intenções, limite de us
 
 | Data | Versão | Evento |
 |---|---|---|
+| 25/12/2026 | 0.20 | Simulador com diagnóstico por mensagem (intenção pelas regras e aplicada, estado, pendência, decisão e extração de IA), sem envio ao WhatsApp nem transmissão fiscal. Simulações separadas por usuário e empresa; eventos `intencao_reconhecida` sem conteúdo de mensagens, retidos por 90 dias. Teste de navegador usa competências fixas das fixtures, sem depender dos últimos 30 dias. Testes de regressão acrescentados; execução da CI pendente. |
 | 25/12/2026 | 0.19 | Convite deixa de ser acrescentado à apresentação (pedido do usuário: o escritório já escreve o convite no texto de apresentação). O "oi" responde só com a apresentação configurada; o texto padrão passa a trazer o convite na segunda linha e, quando o pedido chega na primeira mensagem, sai sem ela. Texto próprio do escritório vai sempre como escrito. No meio da conversa, "oi" e "sim" sem pedido continuam com cumprimento e convite. Suíte 905 aprovados |
 | 24/12/2026 | 0.18 | Aviso de endereço na nota da central: o resumo e o formulário dizem se o endereço incompleto do tomador impede a emissão e por quê; no formulário, o aviso acompanha o serviço e a retenção escolhidos. Campo de tributação vazio deixa de contar como retenção na regra. Teste novo: 1; suíte 902 aprovados. Sem conferência no navegador |
 | 24/12/2026 | 0.17 | Avisos de endereço incompleto na central (aba Tomadores) e na importação passam a dizer se impedem a emissão e por quê, pela regra `ExigenciaEnderecoTomadorNfse`. Testes novos: 2; suíte 901 aprovados. Sem conferência no navegador |
