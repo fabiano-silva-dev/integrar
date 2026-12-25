@@ -2,11 +2,11 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.20 | 25/12/2026
+**Versão documental:** 0.21 | 25/12/2026
 
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
-**Situação:** etapas 0 a 4 e as mensagens configuráveis publicadas. Etapa 6 redesenhada e aprovada (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`); partes 6a, 6b e 6c implementadas (a IA no caminho começa desligada em todos os escritórios). Saudação simplificada (versão 0.14). Endereço condicional do tomador: decisões E-1 a E-5 aprovadas e regra central implementada (versão 0.16, `INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md`). Etapa 5 implementada, aguardando validação da CI; etapa 7 pendente. Alterações de código dependem de autorização.
+**Situação:** etapas 0 a 4 e as mensagens configuráveis publicadas. Etapa 6 redesenhada e aprovada (`PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`); partes 6a a 6d implementadas (6d aguardando CI e homologação) (a IA no caminho começa desligada em todos os escritórios). Saudação simplificada (versão 0.14). Endereço condicional do tomador: decisões E-1 a E-5 aprovadas e regra central implementada (versão 0.16, `INVESTIGACAO_ENDERECO_TOMADOR_NFSE.md`). Etapa 5 implementada, aguardando validação da CI; etapa 7 pendente. Alterações de código dependem de autorização.
 
 Este documento trata só da camada de conversa: como o Emissor Virtual entende a mensagem, mantém o contexto e responde. A infraestrutura fiscal (emissão, acompanhamento, entrega, cancelamento) já existe e não muda aqui.
 
@@ -267,10 +267,10 @@ Cada etapa termina com testes automatizados, atualização deste documento e com
 | **3. Consultas** (implementada) | Ontem, semana, mês, período (até 12 meses), total, última nota, última do cliente | `ConsultaNotasEmissorVirtual`, `InterpretadorMensagem` | A9, A14, A15 |
 | **4. Atendimento humano** (implementada) | Conforme D-23: pendência no painel, aviso ao responsável, pausa das respostas automáticas e retorno | painel, `EscritorioEmissorVirtual`, conversa | A11 |
 | **5. Simulador e diagnóstico** (implementada, aguardando CI) | Intenção, estado, pendências e uso de IA por mensagem, num painel recolhível para quem configura; evento `intencao_reconhecida` | `EmissorVirtualConfiguracao`, `EventosEmissorVirtual` | A18 |
-| **6. IA decide o caminho num fluxo fixo** (redesenhada; 6a, 6b e 6c implementadas) | Conforme `PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`: atendimento com início e fim (6a), histórico (6b), decisão pela IA com atalhos e travas (6c), imagem e PDF (6d), modo sombra (6e), teste (6f) | `AtendimentosEmissorVirtual`, `ClienteIaEmissorVirtual`, `conduzir()` | A16, A17, medição de custo |
+| **6. IA decide o caminho num fluxo fixo** (redesenhada; 6a a 6d implementadas) | Conforme `PROPOSTA_ETAPA6_IA_FLUXO_EMISSOR_VIRTUAL.md`: atendimento com início e fim (6a), histórico (6b), decisão pela IA com atalhos e travas (6c), imagem e PDF (6d), modo sombra (6e), teste (6f) | `AtendimentosEmissorVirtual`, `ClienteIaEmissorVirtual`, `conduzir()` | A16, A17, medição de custo |
 | **7. Homologação** | EV-12 do plano do MVP: WhatsApp real, simulação completa, piloto | — | Roteiro da seção 10 do plano do MVP |
 
-**Próxima etapa proposta:** validar a etapa 5 e a homologação automatizada do navegador; avançar para a parte 6d (imagem e PDF na chamada de decisão), seguida do modo sombra (6e).
+**Próxima etapa proposta:** validar a etapa 5 e a homologação automatizada do navegador; validar a parte 6d (imagem e PDF na chamada de decisão) e avançar para o modo sombra (6e), sem ativar em produção.
 
 ### 8.1 Pedido de 24/12/2026 para a etapa 6 (a propor antes de implementar)
 

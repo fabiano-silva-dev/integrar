@@ -359,7 +359,7 @@ class EmissorVirtualConfiguracao extends Component
             'sem_texto' => 'Sem texto', 'escolha_empresa' => 'Escolha de empresa por regra', 'sem_atendimento' => 'Sem atendimento',
             'indisponivel' => 'Indisponível', 'atalho' => 'Atalho por regra, sem chamada', 'mensagem_longa' => 'Mensagem acima do limite',
             'limite_atendimento' => 'Limite de chamadas do atendimento', 'limite' => 'Limite diário atingido',
-            'falha_ou_sem_resposta' => 'Sem resposta válida; regras mantidas', 'regras_prevaleceram' => 'Regras prevaleceram',
+            'falha_ou_sem_resposta' => 'Sem resposta válida; regras mantidas', 'regras_prevaleceram' => 'Regras prevaleceram', 'arquivo_recusado' => 'Arquivo sem dados seguros para o pedido',
             'aplicada' => 'Decisão da IA aplicada', 'nao_utilizada' => 'Não utilizada', 'retornou_dados' => 'Retornou dados',
         ];
         $estados = \App\Models\EmissorVirtual\Solicitacao::ROTULOS + ['simulacao_confirmada' => 'Confirmação simulada; nenhuma nota emitida'];

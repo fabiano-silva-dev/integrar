@@ -1,7 +1,7 @@
 # Emissor Virtual: proposta da etapa 6 (IA decide o caminho num fluxo fixo)
 
-**Versão:** 0.8 | 24/12/2026
-**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a, 6b e 6c implementadas; 6d a 6f pendentes. A IA no caminho começa desligada em todos os escritórios.
+**Versão:** 0.9 | 25/12/2026
+**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a a 6d implementadas (6d aguardando CI e homologação); 6e e 6f pendentes. A IA no caminho começa desligada em todos os escritórios.
 **Base:** `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`, seção 8.1 (pedido do usuário), e código no commit `3b0455b`.
 
 ## 1. Resumo
@@ -263,14 +263,22 @@ A **etapa 5** (simulador com diagnóstico) deve vir antes ou junto da 6e: é nel
 ### 10.3 Parte 6c: o que foi feito
 
 - **Chave por escritório:** coluna `emissor_virtual_liberacoes.ia_caminho` (`desligada`, `sombra`, `ligada`), padrão `desligada`, lida por `LiberacaoEmissorVirtual::iaCaminho()`. Só `ligada` chama a IA. A opção na tela da plataforma e o modo sombra ficam para a parte 6e; até lá, nenhum escritório tem a IA no caminho, e o atendimento segue como hoje.
-- **Atalhos** (`InterpretadorMensagem::atalho()`): confirmação e desistência exatas, cumprimento, resposta exata ao que está pendente (valor, CPF/CNPJ, CEP, número do endereço, opção da lista), pedido de nota sem dados ("preciso de uma nota", "oi, preciso de uma nota fiscal"), mensagem só com CPF/CNPJ, valor e CEP ("CPF 529.982.247-25, 350") e intenções das regras (conversa, consultas, PDF, cancelamento) até 8 palavras. Também não passam pela IA: arquivos (parte 6d), a escolha da empresa, a resposta ao motivo de cancelamento e mensagens acima de 1.500 caracteres.
+- **Atalhos** (`InterpretadorMensagem::atalho()`): confirmação e desistência exatas, cumprimento, resposta exata ao que está pendente (valor, CPF/CNPJ, CEP, número do endereço, opção da lista), pedido de nota sem dados ("preciso de uma nota", "oi, preciso de uma nota fiscal"), mensagem só com CPF/CNPJ, valor e CEP ("CPF 529.982.247-25, 350") e intenções das regras (conversa, consultas, PDF, cancelamento) até 8 palavras. Também não passam pela decisão de texto: a escolha da empresa, a resposta ao motivo de cancelamento e mensagens acima de 1.500 caracteres.
 - **Chamada** (`ClienteIaEmissorVirtual::decidir()`): Claude Sonnet 5.5 (`claude_modelo_decisao`) com saída estruturada no esquema fechado da seção 3.1, raciocínio curto (`effort: low`), instrução fixa em cache e o modelo alternativo da própria API se o modelo recusar. Gemini e Groq ficam como alternativas, com o mesmo esquema conferido no código. Envia a data de hoje, o contexto da empresa, os serviços permitidos, o estado do pedido (etapa, última pergunta e dados já informados, com CPF/CNPJ só como marcação), o histórico da parte 6b e a mensagem atual. O consumo fica registrado com o tipo `decisao`.
 - **Limites (D-32):** 8 s no total da decisão (sem tentar outro provedor depois disso), 40 decisões por atendimento (`chamadas_ia`), 300 chamadas por empresa por dia (valor padrão; a configuração da empresa pode reduzir) e o limite do escritório. Passou de qualquer um, falhou, demorou ou veio fora do esquema: as regras respondem como antes.
 - **Divergência (3.3):** confiança alta, vale a IA; média, vale a IA só quando a regra não reconhece a mensagem; baixa, valem as regras. O evento `caminho_divergente` fica para a parte 6e.
 - **Caminhos no fluxo fixo:** `continuar`, `corrigir` e `nova_nota` levam os dados ao pedido; `voltar` (ou `corrigir` sem dado novo) limpa o dado indicado e pergunta de novo; `consultar_notas` usa o período da IA (datas conferidas, até 12 meses), senão o das regras, senão o mês corrente; `pdf` e `cancelar_nota` usam número da nota, CPF/CNPJ ou nome; `pdf` sem alvo reenvia a última nota; `encerrar` e `agradecimento` vão para a despedida; `desistir` cancela o pedido aberto; com pedido aberto, `cumprimento` e `fora_do_assunto` repetem a pergunta pendente sem mexer nos dados.
 - **Travas (3.2):** nenhum caminho emite nota; "parece confirmação" com o resumo na tela repete o pedido de SIM. CPF/CNPJ, e-mail, número da nota e CEP só valem se estiverem escritos na mensagem; o valor, se os algarismos estiverem nela ou se ela trouxer valor por extenso; o serviço, se for um dos permitidos. Com cliente já definido, só `corrigir` ou `nova_nota` trocam o cliente, e não quando o nome citado é o do cliente atual ("corrige o valor da Maria").
-- Com a IA ligada, a leitura antiga por IA (`interpretar()`, chamada quando faltava valor ou cliente) deixa de ser usada para texto; continua só para a legenda de arquivo até a parte 6d.
+- Com a IA ligada, a leitura antiga por IA (`interpretar()`, chamada quando faltava valor ou cliente) deixa de ser usada para texto; desde a parte 6d, imagem e PDF também usam a decisão única quando a IA no caminho está ligada.
 - **Testes** (`EmissorVirtualDecisaoIaTenantTest`, IA simulada): atalhos sem chamada; mensagem mista com uma chamada e o conteúdo enviado; IA desligada; caminho fora da lista e resposta quebrada; `parece_confirmacao`; CPF e valor que não estão no texto; confiança média com e sem caminho da regra; limite do atendimento e diário; demora; voltar; correção pelo nome do mesmo cliente; período da IA. Nenhuma chamada à IA real foi feita.
+
+### Parte 6d — imagem e PDF na decisão
+
+- Quando `ia_caminho = ligada`, a imagem ou PDF e a legenda seguem juntos na decisão, com o mesmo escopo autorizado, limites de consumo e atendimento e verificação de MIME real e tamanho. Claude e Gemini aceitam anexos; Groq não participa dessa chamada. Não há segunda extração no fluxo normal (fallback de provedor em falhas continua possível).
+- A decisão classifica cadastro, pedido ou outro e propõe campos com trechos literais, legibilidade, quantidade de possíveis tomadores e valor literal. Só alta confiança, arquivo legível e dados não ambíguos alimentam o rascunho. CPF/CNPJ, valor, serviço permitido, e-mail e endereço passam pelas validações; valor em documento cadastral só pode vir da legenda. Os trechos da IA não são uma conferência independente e não são persistidos.
+- Anexo nunca executa ações de consulta, emissão, confirmação, cancelamento ou troca de empresa; a legenda também não executa comandos. Divergências em dados já definidos e escolhas pendentes exigem mensagem de texto. A confirmação fiscal continua no fluxo fixo, após conferência do resumo.
+- Se desligada, conserva a extração cadastral anterior; áudio permanece com a transcrição existente. Falha, ambiguidade ou limite pedem envio por texto sem alterar o pedido ativo.
+- Testes de integração com respostas simuladas: print, PDF cadastral, ambiguidade, arquivo ilegível, valor sem evidência, tentativa de ação, conflito, opção desabilitada, MIME inválido e compatibilidade desligada. Homologar com anexos fictícios e IA real antes de ativar.
 
 ## 11. Decisões (aprovadas em 24/12/2026)
 

@@ -48,13 +48,15 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         ConfiguracaoPlataforma::query()->create(['chave' => CredenciaisPlataforma::WEBHOOK, 'valor' => 'segredo-teste']);
         $this->whatsapp = new class implements TransporteWhatsapp {
             public array $enviadas = [];
+            public ?array $midia = null;
+            public int $downloads = 0;
             public function conectar($canal): ?string { return null; }
             public function configurarWebhook($canal): void {}
             public function estado($canal): array { return ['estado' => 'open', 'numero' => null]; }
             public function desconectar($canal): void {}
             public function enviarTexto($canal, string $numero, string $texto): ?string { $this->enviadas[] = [$numero, $texto]; return 'out-'.count($this->enviadas); }
             public function enviarDocumento($canal, string $numero, string $base64, string $nomeArquivo, string $legenda): ?string { $this->enviadas[] = [$numero, 'PDF:'.$nomeArquivo]; return 'doc-'.count($this->enviadas); }
-            public function baixarMidia($canal, array $dados): ?array { return null; }
+            public function baixarMidia($canal, array $dados): ?array { $this->downloads++; return $this->midia; }
         };
         $this->app->instance(TransporteWhatsapp::class, $this->whatsapp);
 
@@ -83,6 +85,28 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
             'key' => ['remoteJid' => self::NUMERO.'@s.whatsapp.net', 'fromMe' => false, 'id' => 'DEC'.(++$this->sequencia)],
             'message' => ['conversation' => $texto],
         ]], ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook($this->canal->nome_instancia)])->assertOk();
+    }
+
+    private function enviarAnexo(string $tipo, string $legenda = '', ?string $binario = null): void
+    {
+        $binario ??= $tipo === 'pdf' ? "%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n"
+            : base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=');
+        $mime = $tipo === 'pdf' ? 'application/pdf' : 'image/png';
+        $this->whatsapp->midia = ['base64' => base64_encode($binario), 'mime' => $mime];
+        $this->postJson(route('webhooks.emissor-virtual'), ['event' => 'messages.upsert', 'instance' => $this->canal->nome_instancia, 'data' => [
+            'key' => ['remoteJid' => self::NUMERO.'@s.whatsapp.net', 'fromMe' => false, 'id' => 'DEC'.(++$this->sequencia)],
+            'message' => [($tipo === 'pdf' ? 'documentMessage' : 'imageMessage') => [
+                'mimetype' => $mime, 'fileLength' => strlen($binario), 'caption' => $legenda,
+            ]],
+        ]], ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook($this->canal->nome_instancia)])->assertOk();
+    }
+
+    private function decisaoAnexo(string $caminho, array $dados = [], array $midia = [], bool $confirmacao = false): array
+    {
+        return $this->decisao($caminho, $dados, 'alta', $confirmacao) + ['midia' => array_merge([
+            'tipo' => 'pedido', 'legivel' => true, 'titulares' => 1,
+            'trechos' => 'Maria Oliveira CPF 529.982.247-25 Consulta R$ 350,00', 'valor_literal' => '350,00',
+        ], $midia)];
     }
 
     private function ultimaResposta(): string
@@ -121,6 +145,104 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
     private function decisoes(): int
     {
         return ConsumoIa::query()->where('empresa_operadora_id', $this->operadora->id)->where('modalidade', 'decisao')->count();
+    }
+
+    public function test_print_de_pedido_classifica_e_extrai_em_uma_decisao_sem_emitir(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_imagem' => true]);
+        $this->ia($this->decisaoAnexo('nova_nota', ['nome_cliente' => 'Maria Oliveira', 'documento' => '52998224725', 'valor' => '350.00', 'servico' => 'Consulta']));
+        $this->enviarAnexo('imagem');
+
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertSame('350.00', $s->resumo['valor']);
+        $this->assertSame('documento_enviado', $s->dados['origens']['valor']);
+        $this->assertSame(1, $this->decisoes());
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r) => $r['messages'][0]['content'][0]['type'] === 'image'
+            && isset($r['output_config']['format']['schema']['properties']['midia']));
+        $this->assertStringNotContainsString('trechos', json_encode($s->dados));
+        $this->assertSame(0, Nota::query()->count());
+    }
+
+    public function test_pdf_cadastral_prepara_pedido_sem_usar_numeros_do_documento_como_valor(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_pdf' => true]);
+        $this->ia($this->decisaoAnexo('nova_nota', ['documento' => '52998224725', 'nome_cliente' => 'Maria Oliveira'], [
+            'tipo' => 'cadastro', 'trechos' => 'Maria Oliveira CPF 529.982.247-25', 'valor_literal' => null,
+        ]));
+        $this->enviarAnexo('pdf');
+
+        $this->assertSame('valor', $this->solicitacao()->dados['aguardando']);
+        Http::assertSent(fn (Request $r) => $r['messages'][0]['content'][0]['type'] === 'document');
+        $this->enviar('350');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        Http::assertSentCount(1);
+        $this->assertSame(0, Nota::query()->count());
+    }
+
+    public function test_anexo_ambiguo_ilegivel_ou_sem_evidencia_nao_abre_pedido(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_imagem' => true]);
+        $dados = ['documento' => '52998224725', 'valor' => '350.00'];
+        $this->ia(
+            $this->decisaoAnexo('nova_nota', $dados, ['titulares' => 2]),
+            $this->decisaoAnexo('nova_nota', $dados, ['legivel' => false]),
+            $this->decisaoAnexo('nova_nota', $dados, ['valor_literal' => '500,00']),
+            $this->decisaoAnexo('nova_nota', $dados, ['tipo' => 'cadastro']),
+            $this->decisaoAnexo('nova_nota', $dados, ['trechos' => 'CPF 529.982.247-25 R$ 350,00 ou R$ 500,00']),
+        );
+        for ($i = 0; $i < 5; $i++) {
+            $this->enviarAnexo('imagem');
+            $this->assertStringContainsString('por texto', $this->ultimaResposta());
+            $this->assertSame(0, Solicitacao::query()->where('empresa_operadora_id', $this->operadora->id)->count());
+        }
+        $this->assertSame(5, $this->decisoes());
+    }
+
+    public function test_anexo_nao_confirma_cancela_nem_altera_valor_ja_definido(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_imagem' => true]);
+        $this->ia(
+            $this->decisaoAnexo('continuar', [], [], true),
+            $this->decisaoAnexo('cancelar_nota'),
+            $this->decisaoAnexo('corrigir', ['valor' => '500.00'], ['trechos' => 'R$ 500,00', 'valor_literal' => '500,00', 'titulares' => 0]),
+            $this->decisaoAnexo('continuar', ['valor' => '350.00']),
+        );
+        $this->enviar('CPF 529.982.247-25, 350');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->enviarAnexo('imagem', 'SIM');
+        $this->enviarAnexo('imagem', 'CANCELAR');
+        $this->enviarAnexo('imagem');
+        $this->assertSame($s->resumo_hash, $s->fresh()->resumo_hash);
+        $this->enviarAnexo('imagem', 'SIM');
+        $this->assertSame('aguardando_confirmacao', $s->fresh()->estado);
+        $this->assertSame('350.00', $s->fresh()->resumo['valor']);
+        $this->assertSame(0, Nota::query()->count());
+        $this->assertSame(4, $this->decisoes());
+    }
+
+    public function test_ia_desligada_conserva_leitura_cadastral_anterior(): void
+    {
+        LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'desligada', null);
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_imagem' => true]);
+        $this->ia(['documento' => '52998224725', 'nome' => 'Maria Oliveira', 'titulares' => 1, 'legivel' => true]);
+        $this->enviarAnexo('imagem', '350');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertSame(0, $this->decisoes());
+        Http::assertSentCount(1);
+    }
+
+    public function test_midia_desabilitada_ou_mime_invalido_nao_chama_ia(): void
+    {
+        $this->ia();
+        $this->enviarAnexo('imagem');
+        $this->assertSame(0, $this->whatsapp->downloads);
+        Configuracao::daEmpresa($this->empresa)->update(['aceita_imagem' => true]);
+        $this->enviarAnexo('imagem', '', 'nao e imagem');
+        $this->assertSame(1, $this->whatsapp->downloads);
+        Http::assertNothingSent();
     }
 
     public function test_atalhos_nao_chamam_a_ia(): void

@@ -265,15 +265,16 @@ class ConversaEmissorVirtual
             return $solicitacao;
         }
         [$texto, $extras] = $conteudo;
+        $anexo = $conteudo[2] ?? null;
         $this->recebido = match ($tipo) {
             'audio' => '[áudio] '.$texto,
             'imagem', 'pdf' => trim('[documento enviado] '.$texto),
             default => $texto,
         };
-        $intencao = $extras === [] ? $this->interpretador->intencao($texto) : null;
+        $intencao = $anexo === null && $extras === [] ? $this->interpretador->intencao($texto) : null;
         $this->diagnostico['intencao_regra'] = $intencao;
         $this->intencaoAtual = $intencao ?? 'emissao';
-        if ($extras === [] && ! in_array($intencao, ['cancelar_nota', 'consulta_notas', 'pdf'], true)
+        if ($anexo === null && $extras === [] && ! in_array($intencao, ['cancelar_nota', 'consulta_notas', 'pdf'], true)
             && ! $ctx->simulacao && ($pedido = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero))) {
             $this->intencaoAtual = 'motivo_cancelamento';
             $this->rotulo = '[tratou o motivo do cancelamento de nota]';
@@ -282,8 +283,22 @@ class ConversaEmissorVirtual
             return $solicitacao;
         }
         $pedidoIa = null;
-        $decisao = $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao);
-        if ($decisao !== null) {
+        $decisao = $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao, $anexo);
+        if ($anexo !== null) {
+            // Anexo alimenta apenas o rascunho: nem a legenda nem a decisão executam ações.
+            $extras = $decisao === null ? null : $this->dadosDoAnexo($ctx, (int) $empresaId, $solicitacao, $texto, $decisao);
+            if ($extras === null) {
+                if ($decisao !== null) {
+                    $this->diagnostico['ia_decisao'] = 'arquivo_recusado';
+                }
+                $this->intencaoAtual = 'mensagem_nao_lida';
+                $this->rotulo = '[pediu os dados por texto]';
+                $this->responder($ctx, $solicitacao, 'Não consegui aproveitar os dados desse arquivo com segurança. Envie o CPF/CNPJ ou nome do cliente, valor e eventuais correções por texto.');
+
+                return $solicitacao;
+            }
+            $texto = '';
+        } elseif ($decisao !== null) {
             [$intencao, $texto, $pedidoIa] = $this->rotaDaDecisao($decisao, $solicitacao, $texto);
             $this->intencaoAtual = $intencao ?? 'emissao';
         }
@@ -423,7 +438,7 @@ class ConversaEmissorVirtual
         return $solicitacao;
     }
 
-    /** @return array{0: string, 1: array<string, mixed>}|null */
+    /** @return array{0: string, 1: array<string, mixed>, 2?: array{base64: string, mime: string}}|null */
     private function conteudo(ContextoConversa $ctx, ?Solicitacao $solicitacao, ?int $empresaId): ?array
     {
         if ($ctx->simulacao) {
@@ -462,6 +477,9 @@ class ConversaEmissorVirtual
                 return [$transcricao, []];
             }
             $legenda = (string) $mensagem->texto;
+            if (LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) === 'ligada') {
+                return [$legenda, [], $arquivo];
+            }
             $dados = $this->ia->extrairDocumento($escopo, $arquivo['base64'], $arquivo['mime'], $legenda);
             $extras = $this->validarExtracao($dados);
             if ($extras === null) {
@@ -485,7 +503,8 @@ class ConversaEmissorVirtual
         $limites = (array) config('emissor_virtual.midia');
         // Sem tamanho informado não se baixa: o arquivo inteiro iria para a memória do worker.
         $bytes = (int) ($midia['bytes'] ?? 0);
-        if ($bytes <= 0 || $bytes > (int) $limites['max_bytes']) {
+        if ($bytes <= 0 || $bytes > (int) $limites['max_bytes']
+            || ($mensagem->tipo === 'pdf' && (int) ($midia['paginas'] ?? 0) > (int) $limites['max_paginas_pdf'])) {
             return null;
         }
         $baixado = $this->transporte->baixarMidia($ctx->canal, ['key' => (array) ($midia['key'] ?? []), 'message' => []]);
@@ -509,6 +528,119 @@ class ConversaEmissorVirtual
         }
 
         return ['base64' => base64_encode($binario), 'mime' => $mime === 'application/ogg' ? 'audio/ogg' : $mime];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function dadosDoAnexo(ContextoConversa $ctx, int $empresaId, ?Solicitacao $solicitacao, string $legenda, array $decisao): ?array
+    {
+        $m = $decisao['midia'];
+        $d = $decisao['dados'];
+        $atuais = (array) ($solicitacao?->dados ?? []);
+        if (! in_array($decisao['caminho'], ['nova_nota', 'continuar', 'corrigir'], true)
+            || $decisao['parece_confirmacao'] || ! $m['legivel'] || $m['tipo'] === 'outro'
+            || $m['titulares'] > 1 || ($m['tipo'] === 'cadastro' && $m['titulares'] !== 1)
+            || in_array($atuais['aguardando'] ?? null, ['tomador', 'servico', 'referencia'], true)) {
+            return null;
+        }
+        // Os trechos são evidências propostas pela IA, não uma segunda leitura independente.
+        // Nunca guardar os trechos nem confiar neles para emitir; o resumo continua obrigatório.
+        $evidencia = $m['trechos']."\n".$legenda;
+        $normal = InterpretadorMensagem::normalizar($evidencia);
+        $contido = fn (string $v) => InterpretadorMensagem::normalizar($v) !== '' && str_contains($normal, InterpretadorMensagem::normalizar($v));
+        $leg = $this->interpretador->extrair($legenda);
+        $lidos = $this->interpretador->extrair($evidencia);
+        if (count($lidos['documentos']) > 1 || $leg['documentos_invalidos'] !== [] || count($leg['valores']) > 1
+            || ($m['tipo'] === 'pedido' && count($lidos['valores']) > 1)) {
+            return null;
+        }
+        $extras = [];
+        $documento = preg_replace('/\D/', '', (string) $d['documento']);
+        if ($d['documento'] !== null) {
+            if ($m['titulares'] !== 1 || ! $this->documentoValido($documento) || ! in_array($documento, $lidos['documentos'], true)
+                || ($leg['documentos'] !== [] && $leg['documentos'][0] !== $documento)
+                || (! empty($atuais['documento']) && $atuais['documento'] !== $documento)) {
+                return null;
+            }
+            $extras['documento'] = $documento;
+        } elseif ($leg['documentos'] !== [] || array_intersect((array) ($atuais['alertas'] ?? []), ['documentos', 'documento_invalido'])) {
+            return null;
+        }
+        if ($d['nome_cliente'] !== null) {
+            $nome = mb_substr(trim($d['nome_cliente']), 0, 255);
+            if ($m['titulares'] !== 1 || mb_strlen($nome) < 2 || ! $contido($nome)
+                || ($leg['nome'] !== null && InterpretadorMensagem::normalizar($leg['nome']) !== InterpretadorMensagem::normalizar($nome))
+                || ((! empty($atuais['nome']) || ! empty($atuais['nome_busca']) || ! empty($atuais['tomador_id'])) && ! $this->mesmoCliente($atuais, $nome))) {
+                return null;
+            }
+            if (empty($atuais['tomador_id'])) {
+                $extras[isset($extras['documento']) || ! empty($atuais['documento']) ? 'nome' : 'nome_busca'] = $nome;
+            }
+        }
+        if ($d['valor'] !== null) {
+            $valor = $this->interpretador->canonico($d['valor']);
+            $literal = $m['valor_literal'];
+            if ($valor === null || $literal === null || $this->interpretador->canonico($literal) !== $valor
+                || ! preg_match('/(?<![\d.,])'.preg_quote($literal, '/').'(?![\d.,])/', $m['tipo'] === 'cadastro' ? $legenda : $evidencia)
+                || ($leg['valores'] !== [] && $leg['valores'][0] !== $valor)) {
+                return null;
+            }
+            $extras['valor'] = $valor;
+        } elseif ($leg['valores'] !== [] || in_array('valores', (array) ($atuais['alertas'] ?? []), true)) {
+            return null;
+        }
+        $config = Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('empresa_id', $empresaId)->first();
+        if ($d['servico'] !== null) {
+            $servicos = $config ? $this->servicosDaEmpresa($ctx->operadoraId, $empresaId, $config) : collect();
+            $citados = $config ? $this->interpretador->servicosCitados($m['tipo'] === 'cadastro' ? $legenda : $evidencia, $servicos->pluck('nome', 'id')->all(), (array) $config->aliases_servicos) : [];
+            $servico = $servicos->first(fn ($s) => InterpretadorMensagem::normalizar($s->nome) === InterpretadorMensagem::normalizar($d['servico']));
+            if (! $servico || count($citados) !== 1 || (int) $citados[0] !== (int) $servico->id) {
+                return null;
+            }
+            $extras['servico_id'] = (int) $servico->id;
+        }
+        if ($d['email'] !== null) {
+            if (! filter_var($d['email'], FILTER_VALIDATE_EMAIL) || ! str_contains(Str::lower($evidencia), Str::lower($d['email']))) {
+                return null;
+            }
+            $extras['email'] = Str::lower($d['email']);
+        }
+        if ($d['complemento'] !== null) {
+            if ($config && $config->complemento_descricao !== 'nao') {
+                if ($m['tipo'] !== 'pedido' || ! $contido($d['complemento'])) {
+                    return null;
+                }
+                $extras['complemento'] = $d['complemento'];
+            }
+        }
+        $endereco = array_intersect_key($d['endereco'], array_flip(['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf']));
+        foreach (array_filter($endereco) as $campo => $v) {
+            if ($campo === 'cep') {
+                $cep = preg_replace('/\D/', '', $v);
+                if (strlen($cep) !== 8 || ! preg_match('/(?<!\d)'.substr($cep, 0, 5).'-?'.substr($cep, 5).'(?!\d)/', $evidencia)) {
+                    return null;
+                }
+            } elseif (! $contido($v)) {
+                return null;
+            }
+        }
+        if ($endereco = $this->endereco($endereco)) {
+            foreach ($endereco as $campo => $v) {
+                if (! empty($atuais['endereco'][$campo]) && (string) $atuais['endereco'][$campo] !== (string) $v) {
+                    return null;
+                }
+            }
+            $extras['endereco'] = $endereco;
+        }
+        foreach (['valor', 'servico_id', 'email', 'complemento'] as $campo) {
+            if (isset($extras[$campo], $atuais[$campo]) && (string) $extras[$campo] !== (string) $atuais[$campo]) {
+                return null;
+            }
+        }
+        if ($m['tipo'] === 'cadastro' && ! isset($extras['documento']) && ! isset($extras['nome_busca']) && ! isset($extras['nome'])) {
+            return null;
+        }
+
+        return $extras !== [] ? $extras : null;
     }
 
     /** @return array<string, mixed>|null */
@@ -639,7 +771,7 @@ class ConversaEmissorVirtual
         $faltaTomador = empty($dados['documento']) && empty($dados['tomador_id']) && empty($dados['nome_busca']) && empty($dados['nome']);
         if ((empty($dados['valor']) || $faltaTomador) && ! in_array('valores', $dados['alertas'] ?? [], true)
             && $this->caminhoIa === null && $this->interpretador->temTextoLivre($texto) && $this->ia->disponivel()
-            // Com a IA decidindo o caminho (6c), a leitura antiga só vale para a legenda de arquivo (até a parte 6d).
+            // Com a IA decidindo o caminho, os anexos também usam a decisão única (6d).
             && ($extras !== [] || LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId) !== 'ligada')) {
             try {
                 $this->complementarComIa($ctx, $solicitacao, $config, $servicos, $texto, $dados);
@@ -683,16 +815,16 @@ class ConversaEmissorVirtual
      *
      * @param  array<string, mixed>  $extras
      */
-    private function decidirComIa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao): ?array
+    private function decidirComIa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao, ?array $anexo = null): ?array
     {
         $modo = LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId);
         $motivo = match (true) {
             $modo !== 'ligada' => 'desligada',
             $extras !== [] => 'arquivo',
-            trim($texto) === '' => 'sem_texto',
+            $anexo === null && trim($texto) === '' => 'sem_texto',
             $solicitacao?->estado === 'selecionando_empresa' => 'escolha_empresa',
             $this->atendimento === null => 'sem_atendimento',
-            ! $this->ia->disponivel() => 'indisponivel',
+            ! ($anexo === null ? $this->ia->disponivel() : $this->ia->disponivelParaAnexo()) => 'indisponivel',
             default => null,
         };
         if ($motivo !== null) {
@@ -704,7 +836,7 @@ class ConversaEmissorVirtual
         $rotulos = in_array($aguardando, ['tomador', 'servico'], true)
             ? $this->rotulosOpcoes($solicitacao, $aguardando, (array) ($solicitacao->dados['opcoes'] ?? [])) : [];
         $motivo = match (true) {
-            $this->interpretador->atalho($texto, $intencao, $aguardando, $rotulos) => 'atalho',
+            $anexo === null && $this->interpretador->atalho($texto, $intencao, $aguardando, $rotulos) => 'atalho',
             mb_strlen($texto) > (int) config('emissor_virtual.ia.tamanho_mensagem_decisao') => 'mensagem_longa',
             (int) $this->atendimento->chamadas_ia >= (int) config('emissor_virtual.ia.decisoes_por_atendimento') => 'limite_atendimento',
             default => null,
@@ -725,7 +857,7 @@ class ConversaEmissorVirtual
                 'servicos' => $servicos,
                 'estado' => $this->estadoParaIa($solicitacao, $vinculos),
                 'historico' => HistoricoAtendimento::paraIa($this->atendimento),
-            ]);
+            ], $anexo);
         } catch (LimiteIaAtingido) {
             $this->diagnostico['ia_decisao'] = 'limite';
 
@@ -738,7 +870,7 @@ class ConversaEmissorVirtual
         }
         $this->diagnostico['caminho_ia'] = $decisao['caminho'];
         $this->diagnostico['confianca_ia'] = $decisao['confianca'];
-        if ($decisao['confianca'] === 'baixa' || ($decisao['confianca'] === 'media' && $intencao !== null)) {
+        if ($decisao['confianca'] === 'baixa' || ($decisao['confianca'] === 'media' && ($intencao !== null || $anexo !== null))) {
             $this->diagnostico['ia_decisao'] = 'regras_prevaleceram';
 
             return null;
