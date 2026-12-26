@@ -422,6 +422,35 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         $this->assertSame([], $this->whatsapp->enviadas);
     }
 
+    public function test_diagnostico_mostra_resposta_endereco_e_chamadas_de_ia(): void
+    {
+        $this->ia($this->decisao('nova_nota', ['nome_cliente' => 'Maria Oliveira', 'valor' => '350', 'servico' => 'Consulta']),
+            $this->decisao('nova_nota', ['nome_cliente' => 'Maria Oliveira', 'valor' => '350', 'servico' => 'Consulta']));
+        $mista = 'bom dia! preciso de uma nota pra Maria Oliveira, foi trezentos e cinquenta da consulta';
+
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)->set('mensagemSimulada', $mista)->call('simular');
+        $texto = collect($tela->get('simulacao'))->firstWhere('de', 'diagnostico')['texto'];
+        $this->assertStringContainsString('Resposta: mostrou o resumo e pediu SIM', $texto);
+        $this->assertStringContainsString('Endereço do cliente: indeterminado (pedido por segurança) — ', $texto);
+        $this->assertMatchesRegularExpression('/Chamadas de IA nesta mensagem: 1\n  • decisao · claude-sonnet-5-5 · sucesso · 900 entrada \/ 60 saída · \d+ ms/', $texto);
+        $this->assertStringContainsString('Uso de IA hoje no escritório: 1 de ', $texto);
+
+        $tela->set('mensagemSimulada', 'notas de hoje')->call('simular');
+        $texto = collect($tela->get('simulacao'))->where('de', 'diagnostico')->last()['texto'];
+        $this->assertStringContainsString('Resposta: mostrou a consulta de notas', $texto);
+        $this->assertStringContainsString('Chamadas de IA nesta mensagem: nenhuma', $texto);
+
+        // Mensagem real: o evento guarda só a contagem de chamadas, sem o detalhe nem o uso do dia.
+        $this->enviar($mista);
+        $evento = Evento::query()->where('tipo', 'intencao_reconhecida')->latest('id')->firstOrFail();
+        $this->assertSame(1, $evento->dados['chamadas_ia']);
+        $this->assertSame('mostrou o resumo e pediu SIM', $evento->dados['resposta']);
+        $this->assertSame('indeterminado', $evento->dados['endereco']);
+        $this->assertArrayNotHasKey('chamadas', $evento->dados);
+        $this->assertArrayNotHasKey('consumo_dia', $evento->dados);
+    }
+
     public function test_desligada_nao_decide_com_ia(): void
     {
         LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'desligada', null);

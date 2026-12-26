@@ -212,6 +212,7 @@ class ConversaEmissorVirtual
         $this->rotulo = null;
         $this->modoIa = LiberacaoEmissorVirtual::iaCaminho($ctx->operadoraId);
         $this->diagnostico['modo_ia'] = $this->modoIa;
+        $this->ia->retirarChamadas();
         $solicitacao = $this->conduzirMensagem($ctx, $vinculos);
         $this->finalizarSombra($ctx);
         $this->finalizarDiagnostico($ctx, $vinculos, $solicitacao);
@@ -242,6 +243,19 @@ class ConversaEmissorVirtual
             'aguardando_confirmacao' => 'confirmar o resumo com SIM',
             default => null,
         };
+        $this->diagnostico['resposta'] = trim($this->rotuloResposta($solicitacao), '[]');
+        $endereco = $atual?->dados['endereco_exigencia'] ?? null;
+        $this->diagnostico['endereco'] = is_array($endereco) ? ($endereco['exigencia'] ?? null) : null;
+        $this->diagnostico['endereco_motivos'] = is_array($endereco) ? array_values((array) ($endereco['motivos'] ?? [])) : [];
+        $chamadas = $this->ia->retirarChamadas();
+        $this->diagnostico['chamadas_ia'] = count($chamadas);
+        if ($ctx->simulacao) {
+            // Detalhe e uso do dia só no simulador: o evento das mensagens reais guarda apenas a contagem.
+            $this->diagnostico['chamadas'] = $chamadas;
+            $this->diagnostico['consumo_dia'] = \App\Models\EmissorVirtual\ConsumoIa::withoutGlobalScopes()
+                ->where('empresa_operadora_id', $ctx->operadoraId)->where('created_at', '>=', now()->startOfDay())->count();
+            $this->diagnostico['limite_dia'] = LiberacaoEmissorVirtual::limiteIaDiario($ctx->operadoraId);
+        }
         if (! $ctx->simulacao) {
             // O diagnóstico não pode interromper a conversa depois de uma resposta já enviada.
             try {

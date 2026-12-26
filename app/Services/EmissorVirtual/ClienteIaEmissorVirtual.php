@@ -72,6 +72,9 @@ class ClienteIaEmissorVirtual
     /** Tempo de espera da chamada em curso (a decisão espera menos que a extração). */
     private ?int $timeout = null;
 
+    /** Chamadas feitas desde a última retirada, para o diagnóstico do simulador (etapa 5). */
+    private array $chamadas = [];
+
     /**
      * Rascunho de contexto e apelidos para a configuração assistida; o responsável revisa antes de salvar.
      *
@@ -309,6 +312,18 @@ class ClienteIaEmissorVirtual
         return null;
     }
 
+    /**
+     * Devolve e esvazia as chamadas registradas: modalidade, provedor, modelo, situação, unidades e latência.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function retirarChamadas(): array
+    {
+        [$chamadas, $this->chamadas] = [$this->chamadas, []];
+
+        return $chamadas;
+    }
+
     private function chamar(Escopo $escopo, string $modalidade, string $provedor, callable $chamada): mixed
     {
         $consumo = $this->reservar($escopo, $modalidade, $provedor);
@@ -343,6 +358,8 @@ class ClienteIaEmissorVirtual
             }
 
             return null;
+        } finally {
+            $this->chamadas[] = $consumo->only(['modalidade', 'provedor', 'modelo', 'status', 'unidades_entrada', 'unidades_saida', 'latencia_ms']);
         }
     }
 

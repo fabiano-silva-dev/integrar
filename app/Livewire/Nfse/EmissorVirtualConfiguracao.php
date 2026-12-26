@@ -379,6 +379,25 @@ class EmissorVirtualConfiguracao extends Component
             $linhas[] = 'Caminho pelas regras: '.($intencoes[$dados['caminho_regra'] ?? ''] ?? 'Não identificado');
             $linhas[] = $dados['comparacao_ia'] === 'divergem' ? 'Comparação: caminhos divergentes' : 'Comparação: caminhos concordantes';
         }
+        if (! empty($dados['resposta'])) {
+            $linhas[] = 'Resposta: '.$dados['resposta'];
+        }
+        if (! empty($dados['endereco'])) {
+            $exigencia = ['obrigatorio' => 'obrigatório', 'dispensavel' => 'dispensável', 'indeterminado' => 'indeterminado (pedido por segurança)'];
+            $motivos = $dados['endereco_motivos'] ?? [];
+            $linhas[] = 'Endereço do cliente: '.($exigencia[$dados['endereco']] ?? $dados['endereco'])
+                .($motivos ? ' — '.\App\Services\Nfse\ExigenciaEnderecoTomadorNfse::descreverMotivos(['motivos' => $motivos]) : '');
+        }
+        if (array_key_exists('chamadas', $dados)) {
+            $numero = fn ($v) => number_format((int) $v, 0, ',', '.');
+            $chamadas = array_map(fn ($c) => '  • '.implode(' · ', array_filter([
+                $c['modalidade'] ?? null, $c['modelo'] ?? $c['provedor'] ?? null, $c['status'] ?? null,
+                isset($c['unidades_entrada']) ? $numero($c['unidades_entrada']).' entrada / '.$numero($c['unidades_saida'] ?? 0).' saída' : null,
+                isset($c['latencia_ms']) ? $numero($c['latencia_ms']).' ms' : null,
+            ])), $dados['chamadas']);
+            $linhas[] = 'Chamadas de IA nesta mensagem: '.($chamadas ? count($chamadas)."\n".implode("\n", $chamadas) : 'nenhuma');
+            $linhas[] = 'Uso de IA hoje no escritório: '.$dados['consumo_dia'].' de '.$dados['limite_dia'].' chamadas';
+        }
 
         return implode("\n", $linhas);
     }

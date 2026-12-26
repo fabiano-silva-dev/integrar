@@ -2,7 +2,7 @@
 
 **Produto:** IntegraExpert  
 **Repositório:** `fabiano-silva-dev/integrar` · branch `master`  
-**Versão documental:** 0.23 | 25/12/2026
+**Versão documental:** 0.24 | 26/12/2026
 
 **Base auditada:** commit `12af103` (cancelamento pelo WhatsApp)  
 **Documentos relacionados:** [PLANO_EMISSOR_VIRTUAL_NFSE.md](PLANO_EMISSOR_VIRTUAL_NFSE.md) (plano do MVP, decisões D-01 a D-22, roteiro de testes) e [LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md](LEVANTAMENTO_TECNICO_EMISSOR_VIRTUAL_NFSE.md) (levantamento técnico e contratos).  
@@ -310,6 +310,7 @@ A proposta (estrutura do atendimento, prompt, lista de intenções, limite de us
 
 | Data | Versão | Evento |
 |---|---|---|
+| 26/12/2026 | 0.24 | Diagnóstico do simulador ampliado: rótulo da resposta dada, exigência do endereço do cliente com os motivos, chamadas de IA da mensagem (modalidade, modelo, situação, unidades e latência) e uso de IA do dia contra o limite do escritório. O evento `intencao_reconhecida` passa a guardar `resposta`, `endereco`, `endereco_motivos` e a contagem `chamadas_ia`; o detalhe das chamadas e o uso do dia ficam só no simulador. Teste novo: 1; suíte com 929 aprovados. Sem conferência no navegador |
 | 25/12/2026 | 0.20 | Simulador com diagnóstico por mensagem (intenção pelas regras e aplicada, estado, pendência, decisão e extração de IA), sem envio ao WhatsApp nem transmissão fiscal. Simulações separadas por usuário e empresa; eventos `intencao_reconhecida` sem conteúdo de mensagens, retidos por 90 dias. Teste de navegador usa competências fixas das fixtures, sem depender dos últimos 30 dias. Testes de regressão acrescentados; execução da CI pendente. |
 | 25/12/2026 | 0.19 | Convite deixa de ser acrescentado à apresentação (pedido do usuário: o escritório já escreve o convite no texto de apresentação). O "oi" responde só com a apresentação configurada; o texto padrão passa a trazer o convite na segunda linha e, quando o pedido chega na primeira mensagem, sai sem ela. Texto próprio do escritório vai sempre como escrito. No meio da conversa, "oi" e "sim" sem pedido continuam com cumprimento e convite. Suíte 905 aprovados |
 | 24/12/2026 | 0.18 | Aviso de endereço na nota da central: o resumo e o formulário dizem se o endereço incompleto do tomador impede a emissão e por quê; no formulário, o aviso acompanha o serviço e a retenção escolhidos. Campo de tributação vazio deixa de contar como retenção na regra. Teste novo: 1; suíte 902 aprovados. Sem conferência no navegador |
