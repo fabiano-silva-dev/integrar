@@ -173,7 +173,8 @@ class CadastrosAcervoNfse
         };
         $familias = [];
         foreach ($grupos as $grupo) {
-            $servico = $notas->get($grupo->origem)?->nfse_evidencia['servico'] ?? null;
+            $evidencia = $notas->get($grupo->origem)?->nfse_evidencia ?? [];
+            $servico = $evidencia['servico'] ?? null;
             $codigo = $servico['codigo_tributacao_nacional'] ?? null;
             if (! is_string($codigo) || ! preg_match('/^[0-9]{6}$/D', $codigo)) {
                 continue;
@@ -188,8 +189,13 @@ class CadastrosAcervoNfse
             $familia['grupos'][] = $grupo->nfse_grupo;
             $texto = trim(preg_replace('/\s+/u', ' ', (string) $servico['descricao']));
             $chaveDescricao = $normalizar($texto);
-            $familia['descricoes'][$chaveDescricao] ??= ['texto' => $texto, 'quantidade' => 0];
+            $nomeTomador = trim((string) ($evidencia['tomador']['nome'] ?? ''));
+            $familia['descricoes'][$chaveDescricao] ??= ['texto' => $texto, 'texto_ia' => $texto, 'quantidade' => 0, 'grupos' => []];
+            if (mb_strlen($nomeTomador) >= 3) {
+                $familia['descricoes'][$chaveDescricao]['texto_ia'] = preg_replace('/'.preg_quote($nomeTomador, '/').'/iu', '[cliente]', $familia['descricoes'][$chaveDescricao]['texto_ia']) ?? $texto;
+            }
             $familia['descricoes'][$chaveDescricao]['quantidade'] += (int) $grupo->quantidade;
+            $familia['descricoes'][$chaveDescricao]['grupos'][] = $grupo->nfse_grupo;
             $familias[$chave] = $familia;
         }
 
@@ -243,6 +249,99 @@ class CadastrosAcervoNfse
         $s = $nota->nfse_evidencia['servico'];
 
         return $s + ['nome' => mb_substr($s['descricao'], 0, 100), 'codigo' => 'HIST-'.$nota->id];
+    }
+
+    /** Identifica a fotografia da revisão para não vincular descrições que mudaram durante o cadastro. */
+    public function versaoFamilia(array $familia): string
+    {
+        return hash('sha256', json_encode([$familia['chave'], $familia['descricoes']], JSON_THROW_ON_ERROR));
+    }
+
+    /** Catálogo existente com a mesma classificação; nunca sugere serviço de outra empresa. */
+    public function existentesFamilia(Empresa $empresa, array $codigos, bool $somenteAtivos = true): Collection
+    {
+        $codigo = (string) ($codigos['codigo_tributacao_nacional'] ?? '');
+
+        return Servico::daEmpresa($empresa)->when($somenteAtivos, fn ($q) => $q->where('ativo', true))->where('codigo_tributacao_nacional', $codigo)
+            ->orderBy('nome')->orderBy('id')->get()->filter(fn ($servico) =>
+                self::codigoOpcional($servico->codigo_tributacao_municipal) === self::codigoOpcional($codigos['codigo_tributacao_municipal'] ?? null)
+                && self::codigoOpcional($servico->nbs) === self::codigoOpcional($codigos['nbs'] ?? null))->values();
+    }
+
+    public function equivalentes(Collection $existentes, string $nome, string $descricao): Collection
+    {
+        $normalizar = fn ($s) => \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii(trim(preg_replace('/\s+/u', ' ', (string) $s))));
+
+        return $existentes->filter(fn ($s) => ($nome !== '' && $normalizar($s->nome) === $normalizar($nome))
+            || ($descricao !== '' && $normalizar($s->descricao) === $normalizar($descricao)))->values();
+    }
+
+    /**
+     * Cada descrição pendente é atribuída a no máximo um cadastro. O lote é atômico; notas vinculadas,
+     * canceladas, de outra família ou empresa jamais são reclassificadas pela sugestão.
+     */
+    public function confirmarDivisao(Empresa $empresa, string $chave, string $versao, array $codigos, array $itens, array $atribuicoes): Collection
+    {
+        abort_unless($this->preparo->podeConfigurar(), 403);
+        $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($empresa->id);
+
+        return DB::transaction(function () use ($empresa, $chave, $versao, $codigos, $itens, $atribuicoes) {
+            $this->bloquear($empresa);
+            $familia = $this->familias($empresa)->firstWhere('chave', $chave);
+            if (! $familia || $this->versaoFamilia($familia) !== $versao) {
+                throw ValidationException::withMessages(['servico' => 'As notas da família mudaram. Feche e abra novamente a revisão.']);
+            }
+            $codigos = \Illuminate\Support\Facades\Validator::make($codigos, [
+                'codigo_tributacao_nacional' => 'required|digits:6',
+                'codigo_tributacao_municipal' => 'nullable|string|max:30',
+                'nbs' => 'nullable|digits:9',
+            ])->validate();
+            $porItem = [];
+            foreach ($atribuicoes as $indice => $destino) {
+                if ($destino === '' || $destino === null) {
+                    continue;
+                }
+                if (! isset($familia['descricoes'][$indice]) || (! is_int($destino) && (! is_string($destino) || ! ctype_digit($destino))) || ! isset($itens[$destino])) {
+                    throw ValidationException::withMessages(['servico' => 'Revise a distribuição das descrições.']);
+                }
+                $porItem[$destino] = array_merge($porItem[$destino] ?? [], $familia['descricoes'][$indice]['grupos']);
+            }
+            if ($porItem === [] || count($porItem) > 12) {
+                throw ValidationException::withMessages(['servico' => 'Distribua as descrições entre 1 e 12 serviços por vez.']);
+            }
+            $salvos = collect();
+            foreach ($porItem as $destino => $grupos) {
+                $item = $itens[$destino];
+                $existentes = $this->existentesFamilia($empresa, $codigos, false);
+                if (filled($item['existente_id'] ?? null)) {
+                    $servico = $existentes->firstWhere('id', (int) $item['existente_id']);
+                    if (! $servico || ! $servico->ativo) {
+                        throw ValidationException::withMessages(['servico' => 'O serviço existente não possui os códigos fiscais selecionados ou não está ativo.']);
+                    }
+                } else {
+                    $nome = trim((string) ($item['nome'] ?? ''));
+                    $descricao = trim((string) ($item['descricao'] ?? ''));
+                    if ($this->equivalentes($existentes, $nome, $descricao)->isNotEmpty()) {
+                        throw ValidationException::withMessages(['servico' => 'Já existe um serviço equivalente a '.$nome.'. Selecione um cadastro ativo equivalente, revise os inativos ou ajuste o nome e a descrição.']);
+                    }
+                    $base = 'SERV-'.$codigos['codigo_tributacao_nacional'];
+                    $codigo = $base;
+                    for ($n = 2; Servico::daEmpresa($empresa)->where('codigo', $codigo)->exists(); $n++) {
+                        $codigo = $base.'-'.$n;
+                    }
+                    $servico = $this->preparo->salvarServico($empresa->id, null, $codigos + [
+                        'nome' => $nome, 'descricao' => $descricao, 'codigo' => $codigo, 'ativo' => true,
+                    ]);
+                }
+                $quantidade = $this->emitidas($empresa)->whereIn('nfse_grupo', $grupos)
+                    ->whereNull('nfse_servico_id')->update(['nfse_servico_id' => $servico->id]);
+                app(HistoricoNfse::class)->registrar($empresa, 'vincular_servico', 'nfse_servicos', $servico->id,
+                    ['familia' => $chave, 'grupos' => count($grupos), 'notas' => $quantidade]);
+                $salvos->push($servico);
+            }
+
+            return $salvos->unique('id')->values();
+        });
     }
 
     /** Com $familia, vincula também as notas de outras descrições com os mesmos códigos fiscais. */

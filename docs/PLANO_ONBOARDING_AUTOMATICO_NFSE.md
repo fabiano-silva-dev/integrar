@@ -1,11 +1,17 @@
 # IntegraExpert | Onboarding automático da Central de NFS-e
 
-**Versão:** 1.4
+**Versão:** 1.5
 
-**Data:** 18/12/2026  
+**Data:** 26/12/2026
 **Repositório:** `fabiano-silva-dev/integrar`  
 **Branch de referência:** `master`  
 **Base desta etapa** `master` em `5b0e9bf`. O provisionamento, a carga de seis meses e o acervo já estavam publicados. Esta etapa acrescenta o acompanhamento, os cadastros derivados de XML e a revisão de retenção. Homologação real pendente.
+
+### Evolução de 26/12/2026 — serviços operacionais sugeridos pela IA
+
+A família de códigos nacional, municipal e NBS é uma unidade de análise fiscal, não necessariamente um único cadastro comercial. O assistente de preparação usa a IA já configurada para propor serviços operacionais diferentes, com nomes e descrições padrão, e mantém os índices das descrições originais para vincular somente as notas correspondentes. Na revisão, é possível editar, distribuir ou deixar pendentes as descrições, adicionar/descartar sugestões, unir ou separar cadastros e escolher um serviço ativo existente com os mesmos códigos. O lote é confirmado explicitamente e gravado em transação; se o acervo mudou, solicita-se nova revisão. A IA não determina os códigos, preços, retenções ou alíquotas. O perfil tributário de cada serviço continua sendo revisado separadamente.
+
+A IA recebe as até 40 descrições mais frequentes por família, com minimização de contatos e documentos e nome identificado do tomador, e pode propor até 12 cadastros por lote. Todas as descrições pendentes aparecem para distribuição manual; as não atribuídas permanecem pendentes. A ausência de IA permite revisão manual. Cadastros e vínculos anteriores são preservados. Roteiro específico: usar notas fictícias de quatro procedimentos sob os mesmos códigos, revisar sugestões distintas e variantes equivalentes, reaproveitar um serviço existente e verificar os vínculos; testar descarte, lote parcial e isolamento entre empresas.
 
 ### Roteiro de validação local
 

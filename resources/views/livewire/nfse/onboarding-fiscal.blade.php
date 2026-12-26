@@ -39,6 +39,9 @@
                     <p class="text-sm text-gray-600">Novos serviços podem aparecer conforme o histórico é recuperado.</p>
                     <button type="button" wire:click="$refresh" class="text-blue-700 text-sm">Atualizar sugestões</button>
                 </div>
+                @if($avisoCadastro)
+                    <div role="status" class="rounded-md bg-green-50 text-green-800 p-3 text-sm">{{ $avisoCadastro }}</div>
+                @endif
                 @if($pendentes->isNotEmpty())
                     <h2 class="font-semibold">Serviços que precisam de tributação</h2>
                     @foreach($pendentes as $servico)
@@ -51,7 +54,7 @@
                 @if($familias->isNotEmpty())
                     <div>
                         <h2 class="font-semibold">Serviços encontrados nas notas</h2>
-                        <p class="text-sm text-gray-600">{{ $familias->total() }} {{ $familias->total() === 1 ? 'grupo' : 'grupos' }} com {{ $totalDescricoes }} {{ $totalDescricoes === 1 ? 'descrição' : 'descrições' }} nas notas. Cada grupo reúne notas com os mesmos códigos nacional, municipal e NBS, e vira um serviço cadastrado.</p>
+                        <p class="text-sm text-gray-600">{{ $familias->total() }} {{ $familias->total() === 1 ? 'grupo' : 'grupos' }} com {{ $totalDescricoes }} {{ $totalDescricoes === 1 ? 'descrição' : 'descrições' }} nas notas. Cada grupo reúne notas com os mesmos códigos nacional, municipal e NBS. Pode originar um ou vários serviços.</p>
                     </div>
                     @if($organizandoDescricoes)
                         <p wire:init="organizarDescricoes" role="status" class="text-sm text-gray-600">
@@ -78,15 +81,15 @@
                                 </div>
                                 <div class="flex items-center gap-3">
                                     <span class="text-sm text-gray-600 whitespace-nowrap">{{ $familia['quantidade'] }} {{ $familia['quantidade'] === 1 ? 'nota' : 'notas' }}</span>
-                                    <button type="button" wire:click="abrirServico('{{ $familia['chave'] }}')" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Revisar sugestão</button>
+                                    <button type="button" wire:click="abrirServico('{{ $familia['chave'] }}')" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Revisar {{ ($resumo && count($resumo['itens']) > 1) ? count($resumo['itens']).' sugestões' : 'sugestão' }}</button>
                                 </div>
                             </div>
                             @if($resumo)
                                 <div>
-                                    <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Serviços prestados <span class="normal-case font-normal">(resumo da IA)</span></p>
+                                    <p class="text-xs font-medium uppercase tracking-wide text-gray-500">Serviços sugeridos <span class="normal-case font-normal">(IA)</span></p>
                                     <ul class="mt-1 max-w-3xl space-y-1 text-sm text-gray-800">
                                         @foreach($resumo['itens'] as $item)
-                                            <li class="flex justify-between gap-3"><span class="break-words">• {{ $item['texto'] }}</span><span class="text-gray-500 whitespace-nowrap">{{ $item['notas'] }} {{ $item['notas'] === 1 ? 'nota' : 'notas' }}</span></li>
+                                            <li class="flex justify-between gap-3"><span class="break-words">• {{ $item['nome'] ?? $item['texto'] }}</span><span class="text-gray-500 whitespace-nowrap">{{ $item['notas'] }} {{ $item['notas'] === 1 ? 'nota' : 'notas' }}</span></li>
                                         @endforeach
                                     </ul>
                                 </div>
@@ -129,17 +132,19 @@
             $errosGerais = collect($errors->getMessages())->except($camposFormulario)->flatten()->unique();
             $notasFamilia = (int) ($familiaServico['quantidade'] ?? 0);
             $descricoesFamilia = (int) ($familiaServico['descricoes'] ?? 0);
+            $multiplos = $descricoesFamilia > 1;
+            $notasSelecionadas = collect($familiaServico['revisao'] ?? [])->filter(fn ($d, $i) => isset($atribuicoes[$i]) && $atribuicoes[$i] !== '' && isset($servicosSugeridos[$atribuicoes[$i]]))->sum('quantidade');
             $municipaisNotas = $seletor['municipaisNotas'] ?? [];
             $nenhumMunicipalAceito = $municipaisNotas !== [] && ! collect($municipaisNotas)->contains('aceito', true);
         @endphp
-        <x-nfse.modal-edicao titulo="Cadastrar serviço" identificador="nfse-onboarding-servico" fechar="fecharServico" largura="max-w-3xl" :confirmar="true">
+        <x-nfse.modal-edicao :titulo="$multiplos ? 'Revisar serviços sugeridos' : 'Cadastrar serviço'" identificador="nfse-onboarding-servico" fechar="fecharServico" largura="max-w-3xl" :confirmar="true">
             <form id="nfse-onboarding-servico-form" wire:submit="confirmarServico" class="space-y-6">
                 <section class="rounded-lg border border-blue-100 bg-blue-50 p-4 space-y-2">
                     <p class="text-sm font-semibold text-blue-950">
                         {{ $notasFamilia }} {{ $notasFamilia === 1 ? 'nota emitida' : 'notas emitidas' }} com os mesmos códigos fiscais{{ $descricoesFamilia > 1 ? ' e '.$descricoesFamilia.' descrições diferentes' : '' }}
                     </p>
-                    <p class="text-sm text-blue-900">Todas passam a usar este serviço, e a tributação dele será sugerida com base nelas no próximo passo.</p>
-                    @if(!empty($familiaServico['itens']))
+                    <p class="text-sm text-blue-900">{{ $multiplos ? 'Distribua as descrições entre os serviços. Os códigos fiscais abaixo são comuns ao lote; a tributação de cada serviço será revisada separadamente.' : 'Todas passam a usar este serviço, e a tributação dele será sugerida com base nelas no próximo passo.' }}</p>
+                    @if(!$multiplos && !empty($familiaServico['itens']))
                         <ul class="flex flex-wrap gap-2 pt-1" aria-label="Serviços prestados nas notas">
                             @foreach($familiaServico['itens'] as $item)
                                 <li class="rounded-full bg-white px-3 py-1 text-xs text-blue-900 ring-1 ring-blue-200">{{ \Illuminate\Support\Str::limit($item['texto'], 80) }} · {{ $item['notas'] }}</li>
@@ -154,6 +159,71 @@
                     </div>
                 @endif
 
+                @if($multiplos)
+                    <section class="space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h3 class="font-semibold text-gray-900">Serviços a cadastrar ou vincular</h3>
+                                <p class="text-sm text-gray-600">{{ $nomeSugeridoIa ? 'Sugestões da IA, separadas pelo serviço prestado.' : 'IA indisponível; sugestões pelas descrições originais. Una as equivalentes antes de cadastrar.' }}</p>
+                            </div>
+                            <button type="button" wire:click="adicionarServicoSugerido" wire:loading.attr="disabled" @disabled(count($servicosSugeridos) >= 12) class="ie-list-action">Adicionar serviço</button>
+                        </div>
+                        @foreach($servicosSugeridos as $indice => $item)
+                            @php $notasItem = collect($familiaServico['revisao'])->filter(fn ($d, $i) => (string) ($atribuicoes[$i] ?? '') === (string) $indice)->sum('quantidade'); @endphp
+                            <div wire:key="onboarding-sugestao-{{ $indice }}" class="rounded-md border border-gray-200 p-3 space-y-3">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <strong class="text-sm text-gray-900">{{ $notasItem }} {{ $notasItem === 1 ? 'nota' : 'notas' }}{{ !$notasItem ? ' · sem vínculo, não será cadastrado' : '' }}</strong>
+                                    <button type="button" wire:click="descartarServicoSugerido({{ $indice }})" wire:loading.attr="disabled" class="ie-list-action ie-list-action-danger">Descartar sugestão</button>
+                                </div>
+                                @if($existentes->isNotEmpty())
+                                    <label class="block text-sm">Cadastro
+                                        <select wire:model.live="servicosSugeridos.{{ $indice }}.existente_id" class="mt-1 block w-full rounded-md border-gray-300">
+                                            <option value="">Criar novo serviço</option>
+                                            @foreach($existentes as $existente)
+                                                <option value="{{ $existente->id }}">Vincular a {{ $existente->nome }} ({{ $existente->codigo }})</option>
+                                            @endforeach
+                                        </select>
+                                    </label>
+                                @endif
+                                @if(empty($item['existente_id']))
+                                    <label class="block text-sm">Nome do serviço
+                                        <input type="text" wire:model.live.debounce.500ms="servicosSugeridos.{{ $indice }}.nome" maxlength="255" class="mt-1 block w-full rounded-md border-gray-300">
+                                    </label>
+                                    <label class="block text-sm">Descrição padrão na nota
+                                        <textarea wire:model="servicosSugeridos.{{ $indice }}.descricao" rows="2" maxlength="2000" class="mt-1 block w-full rounded-md border-gray-300"></textarea>
+                                    </label>
+                                @elseif($existente = $existentes->firstWhere('id', (int) $item['existente_id']))
+                                    <p class="text-sm text-gray-600">O cadastro de {{ $existente->nome }} será preservado. Apenas as notas selecionadas serão vinculadas.</p>
+                                @else
+                                    <p class="text-sm text-red-700">O cadastro selecionado não corresponde aos códigos fiscais atuais. Escolha outro ou crie um novo.</p>
+                                    <button type="button" wire:click="$set('servicosSugeridos.{{ $indice }}.existente_id', '')" class="ie-list-action">Criar novo serviço</button>
+                                @endif
+                            </div>
+                        @endforeach
+                    </section>
+                    <section class="space-y-3 border-t border-gray-200 pt-5">
+                        <div>
+                            <h3 class="font-semibold text-gray-900">Distribuição das notas</h3>
+                            <p class="text-sm text-gray-600">Para unir serviços, escolha o mesmo cadastro para suas descrições. Para separar, adicione um cadastro e altere a seleção. Notas deixadas pendentes não serão vinculadas.</p>
+                        </div>
+                        <p class="text-sm font-medium text-gray-900">{{ $notasSelecionadas }} de {{ $notasFamilia }} notas selecionadas para vínculo.</p>
+                        @if($descricoesFamilia > 40)
+                            <p class="text-sm text-gray-600">A IA analisa as 40 descrições mais frequentes nesta revisão. As demais podem ser distribuídas manualmente ou revisadas em outro lote.</p>
+                        @endif
+                        @foreach($familiaServico['revisao'] as $i => $d)
+                            <div wire:key="onboarding-descricao-{{ $i }}" class="rounded-md border border-gray-200 p-3 space-y-2">
+                                <label for="onboarding-atribuicao-{{ $i }}" class="block text-sm break-words">{{ $d['texto'] }} <span class="text-gray-500">({{ $d['quantidade'] }} {{ $d['quantidade'] === 1 ? 'nota' : 'notas' }})</span></label>
+                                <select id="onboarding-atribuicao-{{ $i }}" wire:model.live="atribuicoes.{{ $i }}" class="block w-full rounded-md border-gray-300">
+                                    <option value="">Deixar pendente</option>
+                                    @foreach($servicosSugeridos as $indice => $item)
+                                        @php $existente = $existentes->firstWhere('id', (int) ($item['existente_id'] ?? 0)); @endphp
+                                        <option value="{{ $indice }}">{{ $existente?->nome ?? ($item['nome'] ?: 'Novo serviço') }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        @endforeach
+                    </section>
+                @else
                 <section class="space-y-3">
                     <h3 class="font-semibold text-gray-900">Identificação</h3>
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -169,6 +239,7 @@
                         </div>
                     </div>
                 </section>
+                @endif
 
                 <section class="space-y-4 border-t border-gray-200 pt-5">
                     <div>
@@ -213,6 +284,7 @@
                     @endforeach
                 </section>
 
+                @if(!$multiplos)
                 <section class="space-y-2 border-t border-gray-200 pt-5">
                     <label for="onboarding-servico-descricao" class="block font-semibold text-gray-900">Descrição padrão na nota</label>
                     <p class="text-xs text-gray-500">Texto que vem preenchido ao emitir. Veio da descrição mais usada nas notas; ajuste para servir aos próximos serviços.</p>
@@ -220,11 +292,12 @@
                     @error('descricao')<p class="text-xs text-red-700">{{ $message }}</p>@enderror
                     @include('livewire.nfse.partials.referencia-descricao-servico')
                 </section>
+                @endif
             </form>
             <x-slot:rodape>
                 <button type="button" wire:click="fecharServico" wire:confirm="Descartar alterações não salvas?" wire:loading.attr="disabled" wire:target="confirmarServico" class="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Cancelar</button>
-                <button type="submit" form="nfse-onboarding-servico-form" wire:loading.attr="disabled" wire:target="confirmarServico" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-                    <span wire:loading.remove wire:target="confirmarServico">Cadastrar e configurar tributação</span>
+                <button type="submit" form="nfse-onboarding-servico-form" wire:loading.attr="disabled" wire:target="confirmarServico" @disabled($multiplos && !$notasSelecionadas) class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+                    <span wire:loading.remove wire:target="confirmarServico">{{ $multiplos ? 'Confirmar serviços selecionados' : 'Cadastrar e configurar tributação' }}</span>
                     <span wire:loading wire:target="confirmarServico">Cadastrando…</span>
                 </button>
             </x-slot:rodape>

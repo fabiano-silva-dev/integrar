@@ -57,6 +57,13 @@ class OnboardingFiscal extends Component
 
     public array $servicoForm = [];
 
+    public array $servicosSugeridos = [];
+
+    public array $atribuicoes = [];
+
+    #[Locked]
+    public string $avisoCadastro = '';
+
     public function hydrate(): void
     {
         if ($this->empresaId) {
@@ -94,13 +101,18 @@ class OnboardingFiscal extends Component
         abort_unless($familia, 404);
         $nota = $cadastros->emitidas($empresa)->whereNotNull('nfse_grupo')->whereNull('nfse_servico_id')->findOrFail($familia['origem']);
         $this->resetValidation();
+        $this->reset('servicosSugeridos', 'atribuicoes', 'avisoCadastro');
         $this->origemServico = $nota->id;
         $this->servicoForm = $cadastros->sugestaoFamilia($empresa, $nota, $familia);
         $this->reset('buscaNacional', 'buscaNbs', 'buscaMunicipal');
         $this->nomeSugeridoIa = false;
         $sugestao = app(SugestaoFiscalOnboardingNfse::class);
-        $resumo = $sugestao->resumosServicos($empresa, [$familia], false)[$chave] ?? null;
+        $multiplos = count($familia['descricoes']) > 1;
+        $resumo = $sugestao->resumosServicos($empresa, [$familia], $multiplos)[$chave] ?? null;
         $this->familiaServico = [
+            'chave' => $familia['chave'],
+            'versao' => $cadastros->versaoFamilia($familia),
+            'revisao' => array_map(fn ($d) => ['texto' => $d['texto'], 'quantidade' => $d['quantidade']], $familia['descricoes']),
             'codigo' => $familia['codigo'],
             'quantidade' => $familia['quantidade'],
             'descricoes' => count($familia['descricoes']),
@@ -108,6 +120,28 @@ class OnboardingFiscal extends Component
                 array_slice($familia['descricoes'], 0, 3)),
             'municipais' => $familia['municipais'],
         ];
+        if ($multiplos) {
+            $this->nomeSugeridoIa = $resumo !== null;
+            $existentes = $cadastros->existentesFamilia($empresa, $this->servicoForm);
+            $itens = $resumo['itens'] ?? array_map(fn ($d, $i) => [
+                'nome' => mb_substr($sugestao->mascararDescricao($d['texto_ia']), 0, 100), 'descricao' => $sugestao->mascararDescricao($d['texto_ia']), 'indices' => [$i],
+            ], array_slice($familia['descricoes'], 0, 12), range(0, min(count($familia['descricoes']), 12) - 1));
+            foreach ($itens as $i => $item) {
+                $equivalentes = $cadastros->equivalentes($existentes, $item['nome'], $item['descricao']);
+                $this->servicosSugeridos[$i] = [
+                    'nome' => $item['nome'], 'descricao' => $item['descricao'],
+                    'existente_id' => $equivalentes->count() === 1 ? (string) $equivalentes->first()->id : '',
+                ];
+                foreach ($item['indices'] as $indice) {
+                    $this->atribuicoes[$indice] = (string) $i;
+                }
+            }
+            foreach ($familia['descricoes'] as $i => $descricao) {
+                $this->atribuicoes[$i] ??= '';
+            }
+
+            return;
+        }
         $nome = $resumo['nome'] ?? null;
         $nome ??= $sugestao->nomeServico($empresa, (string) $this->servicoForm['codigo_tributacao_nacional']);
         if ($nome) {
@@ -124,6 +158,27 @@ class OnboardingFiscal extends Component
         $this->organizacaoSolicitada[] = $pagina;
         $familias = app(CadastrosAcervoNfse::class)->familias($empresa)->forPage($pagina, self::POR_PAGINA);
         app(SugestaoFiscalOnboardingNfse::class)->resumosServicos($empresa, $familias, true);
+    }
+
+    public function adicionarServicoSugerido(): void
+    {
+        $this->exigirServicoAberto();
+        abort_unless(($this->familiaServico['descricoes'] ?? 0) > 1, 422);
+        if (count($this->servicosSugeridos) < 12) {
+            $this->servicosSugeridos[] = ['nome' => '', 'descricao' => '', 'existente_id' => ''];
+        }
+    }
+
+    public function descartarServicoSugerido(int $indice): void
+    {
+        $this->exigirServicoAberto();
+        abort_unless(($this->familiaServico['descricoes'] ?? 0) > 1, 422);
+        unset($this->servicosSugeridos[$indice]);
+        foreach ($this->atribuicoes as $i => $destino) {
+            if ((string) $destino === (string) $indice) {
+                $this->atribuicoes[$i] = '';
+            }
+        }
     }
 
     private function exigirServicoAberto(): Empresa
@@ -234,6 +289,31 @@ class OnboardingFiscal extends Component
         $empresa = $this->empresa();
         abort_unless($this->origemServico, 422);
         $this->validate(['servicoForm' => 'required|array', 'servicoForm.*' => 'nullable|string|max:2000']);
+        if (($this->familiaServico['descricoes'] ?? 0) > 1) {
+            $this->validate([
+                'servicoForm.codigo_tributacao_nacional' => 'required|digits:6',
+                'servicoForm.codigo_tributacao_municipal' => 'nullable|string|max:30',
+                'servicoForm.nbs' => 'nullable|digits:9',
+                'servicosSugeridos' => 'required|array|max:12',
+                'servicosSugeridos.*' => 'array:nome,descricao,existente_id',
+                'servicosSugeridos.*.nome' => 'nullable|string|max:255',
+                'servicosSugeridos.*.descricao' => 'nullable|string|max:2000',
+                'servicosSugeridos.*.existente_id' => 'nullable|integer|min:1',
+                'atribuicoes' => 'required|array',
+                'atribuicoes.*' => 'nullable|integer|min:0',
+            ]);
+            $salvos = DB::transaction(function () use ($empresa) {
+                Empresa::where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+                $this->exigirPerfil($empresa);
+
+                return app(CadastrosAcervoNfse::class)->confirmarDivisao($empresa, $this->familiaServico['chave'],
+                    $this->familiaServico['versao'], $this->servicoForm, $this->servicosSugeridos, $this->atribuicoes);
+            });
+            $this->fecharServico();
+            $this->avisoCadastro = $salvos->count().' '.($salvos->count() === 1 ? 'serviço cadastrado ou vinculado' : 'serviços cadastrados ou vinculados').'. Revise a tributação dos serviços pendentes.';
+
+            return;
+        }
         $servico = DB::transaction(function () use ($empresa) {
             Empresa::where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
             $this->exigirPerfil($empresa);
@@ -246,7 +326,7 @@ class OnboardingFiscal extends Component
 
     public function fecharServico(): void
     {
-        $this->reset('origemServico', 'servicoForm', 'nomeSugeridoIa', 'familiaServico', 'buscaNacional', 'buscaNbs', 'buscaMunicipal');
+        $this->reset('origemServico', 'servicoForm', 'nomeSugeridoIa', 'familiaServico', 'servicosSugeridos', 'atribuicoes', 'buscaNacional', 'buscaNbs', 'buscaMunicipal');
         $this->resetValidation();
     }
 
@@ -304,6 +384,9 @@ class OnboardingFiscal extends Component
         }
         $seletor = $empresa && $perfilPronto && $this->origemServico ? $this->seletorCodigos($empresa) : [];
 
-        return view('livewire.nfse.onboarding-fiscal', ['seletor' => $seletor] + compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'temServico', 'revisarAcesso'));
+        $existentes = $empresa && $perfilPronto && ($this->familiaServico['descricoes'] ?? 0) > 1
+            ? app(CadastrosAcervoNfse::class)->existentesFamilia($empresa, $this->servicoForm) : collect();
+
+        return view('livewire.nfse.onboarding-fiscal', ['seletor' => $seletor, 'existentes' => $existentes] + compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'temServico', 'revisarAcesso'));
     }
 }

@@ -958,7 +958,8 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             ->call('organizarDescricoes')
             ->assertSee('Consultoria empresarial')->assertSee('Planejamento tributário')->assertDontSee('Inválido')
             ->call('abrirServico', $familias[0]['chave'])
-            ->assertSet('servicoForm.nome', 'Consultoria empresarial')
+            ->assertSet('servicosSugeridos.0.nome', 'Consultoria')
+            ->assertSet('servicosSugeridos.1.nome', 'Planejamento tributário')
             ->assertSet('servicoForm.codigo_tributacao_municipal', null)
             ->assertSet('servicoForm.codigo', 'SERV-170101')
             ->assertSee('com os mesmos códigos fiscais e 2 descrições diferentes')
@@ -970,18 +971,108 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             && ! str_contains($r->data()['contents'][0]['parts'][0]['text'], 'Cliente teste'));
         $servico = $consultoria->refresh()->nfse_servico_id;
         $this->assertNotNull($servico);
-        $this->assertSame($servico, $planejamento->refresh()->nfse_servico_id);
+        $this->assertNotNull($planejamento->refresh()->nfse_servico_id);
+        $this->assertNotSame($servico, $planejamento->nfse_servico_id);
         $this->assertNull($outra->refresh()->nfse_servico_id);
 
         $tela->call('voltarServicos')->call('abrirServico', $familias[1]['chave'])
-            ->assertSet('servicoForm.codigo', 'SERV-170101-2')
+            ->assertSet('servicoForm.codigo', 'SERV-170101-3')
             ->assertSet('servicoForm.codigo_tributacao_municipal', null)
             ->assertSet('servicoForm.nbs', '106084000')
             ->assertSee('Nas notas foram usados: 001.')
             ->call('confirmarServico')->assertHasNoErrors();
         $this->assertNotNull($outra->refresh()->nfse_servico_id);
         $this->assertNotSame($servico, $outra->nfse_servico_id);
-        $this->assertSame(2, Servico::daEmpresa($this->empresa)->count());
+        $this->assertSame(3, Servico::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_onboarding_ia_separa_quatro_servicos_e_reutiliza_cadastro_existente(): void
+    {
+        $this->salvarSenha();
+        $inicial = $this->analisarXml(descricao: 'Consulta inicial');
+        $completa = $this->analisarXml(descricao: 'Consulta completa');
+        $facial = $this->analisarXml(descricao: 'Procedimento facial');
+        $facial2 = $this->analisarXml(descricao: 'Procedimento facial - parcela 2');
+        $corporal = $this->analisarXml(descricao: 'Procedimento corporal');
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
+            ->shouldReceive('credenciais')->andReturn([]);
+        Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
+            ->set('form.regime', 'normal')->set('form.regime_especial', 'nao')->call('salvar')->assertHasNoErrors();
+
+        $existente = app(\App\Services\Nfse\PreparacaoNfse::class)->salvarServico($this->empresa->id, null, [
+            'codigo' => 'FACIAL', 'nome' => 'Procedimento facial', 'descricao' => 'Procedimento facial',
+            'codigo_tributacao_nacional' => '170101', 'ativo' => true,
+        ]);
+        $familia = app(CadastrosAcervoNfse::class)->familias($this->empresa)->sole();
+        $indices = array_flip(array_column($familia['descricoes'], 'texto'));
+        $rotulos = ['Consulta inicial', 'Consulta completa', 'Procedimento facial', 'Procedimento corporal'];
+        $itens = [];
+        foreach ($rotulos as $rotulo) {
+            $itens[] = ['texto' => $rotulo, 'nome' => $rotulo, 'descricao' => $rotulo, 'indices' => $rotulo === 'Procedimento facial'
+                ? [$indices[$rotulo], $indices['Procedimento facial - parcela 2']] : [$indices[$rotulo]]];
+        }
+        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
+            ->shouldReceive('credenciais')->andReturn(['gemini' => 'teste']);
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        \Illuminate\Support\Facades\Http::fake([
+            'https://generativelanguage.googleapis.com/*' => \Illuminate\Support\Facades\Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode(['servicos' => [$familia['chave'] => [
+                    'nome' => 'Serviços de estética', 'itens' => $itens,
+                ]]])]]]]],
+            ]),
+        ]);
+        $tela = Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)
+            ->call('abrirServico', $familia['chave'])
+            ->assertSet('servicosSugeridos.2.existente_id', (string) $existente->id)
+            ->assertSet('atribuicoes.'.$indices['Procedimento facial - parcela 2'], '2')
+            ->assertSee('Consulta completa')->assertSee('Vincular a Procedimento facial')
+            ->call('confirmarServico')->assertHasNoErrors();
+        $tela->assertSee('4 serviços cadastrados ou vinculados');
+        $this->assertSame(4, Servico::daEmpresa($this->empresa)->count());
+        $this->assertEquals($existente->id, $facial->refresh()->nfse_servico_id);
+        $this->assertEquals($existente->id, $facial2->refresh()->nfse_servico_id);
+        $ids = collect([$inicial, $completa, $facial, $corporal])->map(fn ($nota) => $nota->refresh()->nfse_servico_id);
+        $this->assertFalse($ids->contains(null));
+        $this->assertCount(4, $ids->unique());
+        $this->assertSame(['170101'], Servico::daEmpresa($this->empresa)->distinct()->pluck('codigo_tributacao_nacional')->all());
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+    }
+
+    public function test_divisao_preserva_pendencias_e_rejeita_lote_desatualizado_ou_cadastro_de_outra_empresa(): void
+    {
+        $this->salvarSenha();
+        $a = $this->analisarXml(descricao: 'Consultoria');
+        $b = $this->analisarXml(descricao: 'Planejamento');
+        $outraEmpresa = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'ativo' => true]);
+        $alheio = Servico::forceCreate([
+            'empresa_operadora_id' => $outraEmpresa->empresa_operadora_id, 'empresa_id' => $outraEmpresa->id,
+            'codigo' => 'OUTRO', 'nome' => 'Consultoria', 'descricao' => 'Consultoria', 'codigo_tributacao_nacional' => '170101', 'ativo' => true,
+        ]);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $cadastros = app(CadastrosAcervoNfse::class);
+        $familia = $cadastros->familias($this->empresa)->sole();
+        $versao = $cadastros->versaoFamilia($familia);
+        $indices = array_flip(array_column($familia['descricoes'], 'texto'));
+        $codigos = ['codigo_tributacao_nacional' => '170101', 'codigo_tributacao_municipal' => null, 'nbs' => null];
+        try {
+            $cadastros->confirmarDivisao($this->empresa, $familia['chave'], $versao, $codigos,
+                [['nome' => 'Consultoria', 'descricao' => 'Consultoria'], ['existente_id' => $alheio->id]],
+                [$indices['Consultoria'] => '0', $indices['Planejamento'] => '1']);
+            $this->fail('Cadastro de outra empresa não pode ser vinculado.');
+        } catch (ValidationException) {
+            $this->assertSame(0, Servico::daEmpresa($this->empresa)->count());
+            $this->assertNull($a->refresh()->nfse_servico_id);
+            $this->assertNull($b->refresh()->nfse_servico_id);
+        }
+        $cadastros->confirmarDivisao($this->empresa, $familia['chave'], $versao, $codigos,
+            [['nome' => 'Consultoria', 'descricao' => 'Consultoria']], [$indices['Consultoria'] => '0', $indices['Planejamento'] => '']);
+        $this->assertNotNull($a->refresh()->nfse_servico_id);
+        $this->assertNull($b->refresh()->nfse_servico_id);
+        $this->expectException(ValidationException::class);
+        $cadastros->confirmarDivisao($this->empresa, $familia['chave'], $versao, $codigos,
+            [['nome' => 'Planejamento', 'descricao' => 'Planejamento']], [$indices['Planejamento'] => '0']);
     }
 
     public function test_retencao_exige_confirmacao_respeita_vigencia_e_heranca(): void
