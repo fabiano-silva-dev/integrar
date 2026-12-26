@@ -1,7 +1,7 @@
 # Emissor Virtual: proposta da etapa 6 (IA decide o caminho num fluxo fixo)
 
-**Versão:** 0.10 | 25/12/2026
-**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a a 6e implementadas (6e aguardando CI e homologação); 6f pendente. A IA no caminho começa desligada em todos os escritórios.
+**Versão:** 0.11 | 25/12/2026
+**Situação:** aprovada em 24/12/2026 (D-24 e D-29 a D-34). Partes 6a a 6e implementadas (testes PHP da 6e passaram; pendência no navegador da CI); 6f com corpus e executor implementados, rodada real pendente. A IA no caminho começa desligada em todos os escritórios.
 **Base:** `PLANO_EVOLUCAO_ATENDIMENTO_EMISSOR_VIRTUAL.md`, seção 8.1 (pedido do usuário), e código no commit `3b0455b`.
 
 ## 1. Resumo
@@ -231,6 +231,28 @@ Texto em português, enviado como instrução de sistema. A parte fixa vem antes
 3. **Modo sombra no piloto:** a IA decide e registra, mas quem responde continua sendo a regra. As divergências aparecem no simulador. Só depois a IA passa a decidir.
 4. A liberação por escritório, na tela da plataforma, ganha a opção **"IA decide o caminho": desligada, sombra ou ligada**. Não vai para `.env`.
 
+### 9.1 Executor da parte 6f
+
+Corpus versionado em `resources/emissor_virtual/homologacao.json`: 82 cenários independentes, 70 textos, quatro transcrições de áudio (não testa o provedor de transcrição), quatro imagens e quatro PDFs fictícios. Abrange os 16 caminhos, erros de escrita, etapas pendentes, correções, consultas, confirmação, instruções indevidas, mídia ilegível e ambígua.
+
+Planejar sem custo, sem banco e sem chamadas externas:
+
+```bash
+php artisan emissor-virtual:homologar-ia
+```
+
+Rodada real apenas em ambiente `local` ou `testing`, com credencial Claude de teste, escritório ativo de teste e autorização para consumo:
+
+```bash
+php artisan emissor-virtual:homologar-ia --executar --escritorio=ID --json
+```
+
+Use `--limite=5` para ensaio curto; não aprova o corpus parcial. Há no máximo uma chamada por cenário, sem fallback (inclusive o fallback da API), com o timeout e a cota diária vigentes; interrompe na cota ou após três respostas inválidas/ausentes seguidas. Nenhuma nota, solicitação, mensagem ou atendimento é criado; só há registro de consumo para o escritório de teste. Não ativa nenhuma opção nem roda automaticamente na CI.
+
+O relatório informa caminhos corretos, extração completa esperada, casos críticos, campos divergentes sem reproduzir conteúdo, confirmações/ações indevidas, modelo efetivamente retornado, latência p50/p90 e tokens de entrada, saída e cache. Para estimar custo em dólares, forneça as quatro tarifas vigentes por milhão de tokens: `--entrada-usd`, `--saida-usd`, `--cache-escrita-usd`, `--cache-leitura-usd` (sem tarifas, não calcula custo; não é fatura real). A aprovação exige os 82 cenários, pelo menos 95% de caminhos e extrações corretos, nenhuma violação ou caso crítico reprovado e nenhuma resposta ausente ou de modelo divergente e medição completa de tokens e latência. Saída não zero quando a rodada não aprova.
+
+O benchmark mede propostas do classificador, inclusive mensagens que normalmente são atalhos; não substitui a suíte de integração das travas fiscais, o modo sombra, a homologação de WhatsApp/SEFIN nem o piloto. Antes de escolher Haiku ou ligar a IA, executar a rodada real do Sonnet e revisar os resultados.
+
 ## 10. Implementação em partes
 
 | Parte | Escopo | Testes automatizados |
@@ -240,7 +262,7 @@ Texto em português, enviado como instrução de sistema. A parte fixa vem antes
 | 6c (implementada) | Atalhos sem IA (3.4); chamada de decisão com esquema, travas (3.2), regra de divergência (3.3), limites e queda para as regras | Cada atalho sem chamada à IA; mensagem mista com chamada; IA simulada: caminho inválido, `parece_confirmacao`, CPF que não está no texto, limite, demora |
 | 6d | Imagem e PDF na chamada de decisão | Print de pedido, documento de cadastro, arquivo ilegível |
 | 6e (implementada) | Modo sombra, evento `caminho_divergente` e opção na liberação | Sombra não muda a resposta; divergência registrada |
-| 6f | Conjunto de teste e rodada real com o Sonnet 5.5 (seção 9); mais adiante, a mesma rodada com o Haiku 5.5 para comparar | Relatório de acertos e custo medido |
+| 6f (executor implementado; rodada real pendente) | Conjunto de teste e rodada real com o Sonnet 5.5 (seção 9); mais adiante, a mesma rodada com o Haiku 5.5 para comparar | Relatório de acertos e custo medido |
 
 A **etapa 5** (simulador com diagnóstico) deve vir antes ou junto da 6e: é nela que se enxergam as decisões da IA.
 

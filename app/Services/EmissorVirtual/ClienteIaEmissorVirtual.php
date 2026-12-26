@@ -122,6 +122,33 @@ class ClienteIaEmissorVirtual
         }
     }
 
+    private bool $homologacao = false;
+
+    private ?array $medicaoHomologacao = null;
+
+    /** Ensaio isolado do classificador, sem atendimento nem fallback. Conserva a reserva de consumo. */
+    public function homologarDecisao(Escopo $escopo, string $mensagem, array $dados, ?array $anexo = null): array
+    {
+        if (! app()->environment(['local', 'testing']) || $escopo->operadoraId <= 0
+            || $escopo->empresaId !== null || $escopo->solicitacaoId !== null || $escopo->mensagemId !== null) {
+            throw new \LogicException('Homologação permitida apenas em desenvolvimento, sem vínculo com emissão.');
+        }
+        if ($this->chave('claude') === '') {
+            throw new \LogicException('Configure a credencial Claude de teste.');
+        }
+
+        $this->homologacao = true;
+        $this->medicaoHomologacao = null;
+        try {
+            $decisao = $this->decidir($escopo, $mensagem, $dados, $anexo);
+
+            return ['decisao' => $decisao, 'medicao' => $this->medicaoHomologacao];
+        } finally {
+            $this->homologacao = false;
+            $this->medicaoHomologacao = null;
+        }
+    }
+
     /** Esquema fechado da decisão (saída estruturada no Claude; nos demais provedores, conferido em validarDecisao). */
     public static function esquemaDecisao(bool $comAnexo = false): array
     {
@@ -260,7 +287,7 @@ class ClienteIaEmissorVirtual
     private function json(Escopo $escopo, string $modalidade, string $prompt, ?array $anexo = null): ?array
     {
         $inicio = hrtime(true);
-        foreach (['claude', 'gemini', 'groq'] as $provedor) {
+        foreach ($this->homologacao ? ['claude'] : ['claude', 'gemini', 'groq'] as $provedor) {
             if ($this->chave($provedor) === '' || ($anexo && $provedor === 'groq')) {
                 continue;
             }
@@ -290,18 +317,30 @@ class ClienteIaEmissorVirtual
         }
         $inicio = hrtime(true);
         try {
-            [$resultado, $entrada, $saida] = $chamada() + [null, null, null];
+            [$resultado, $entrada, $saida, $modelo, $cacheEscrita, $cacheLeitura] = $chamada() + [null, null, null, null, null, null];
             $consumo->update([
                 'status' => $resultado !== null ? 'sucesso' : 'falha',
                 'unidades_entrada' => $entrada, 'unidades_saida' => $saida,
                 'latencia_ms' => (int) ((hrtime(true) - $inicio) / 1000000),
             ]);
 
+            if ($this->homologacao) {
+                $this->medicaoHomologacao = [
+                    'modelo' => $modelo, 'entrada' => $entrada, 'saida' => $saida,
+                    'cache_escrita' => $cacheEscrita, 'cache_leitura' => $cacheLeitura,
+                    'latencia_ms' => (int) ((hrtime(true) - $inicio) / 1000000),
+                ];
+            }
+
             return $resultado;
         } catch (\Throwable $e) {
             // Mensagens de erro dos provedores podem repetir o conteúdo enviado: não registrar.
             Log::warning('Emissor Virtual: falha na IA.', ['provedor' => $provedor, 'modalidade' => $modalidade, 'tipo' => $e::class]);
             $consumo->update(['status' => 'falha', 'latencia_ms' => (int) ((hrtime(true) - $inicio) / 1000000)]);
+
+            if ($this->homologacao) {
+                $this->medicaoHomologacao = ['latencia_ms' => (int) ((hrtime(true) - $inicio) / 1000000)];
+            }
 
             return null;
         }
@@ -371,9 +410,9 @@ class ClienteIaEmissorVirtual
 
     /**
      * Decisão pelo Claude com saída estruturada (esquema fechado), raciocínio curto e, se o modelo recusar,
-     * o modelo alternativo que a própria API escolhe (fallbacks "default").
+     * o modelo alternativo que a própria API escolhe (fallbacks "default"), exceto na homologação.
      *
-     * @return array{0: ?string, 1: ?int, 2: ?int}
+     * @return array{0: ?string, 1: ?int, 2: ?int, 3: ?string, 4: ?int, 5: ?int}
      */
     private function claudeDecisao(string $prompt, ?array $anexo): array
     {
@@ -384,18 +423,24 @@ class ClienteIaEmissorVirtual
             ['type' => 'text', 'text' => $prompt],
         ];
         $servico = app(ClaudeDocumentoService::class);
-        $resposta = $servico->requisicao($this->chave('claude'), (int) $this->timeout)
-            ->withHeaders(['anthropic-beta' => 'server-side-fallback-2026-07-01'])
-            ->post('https://api.anthropic.com/v1/messages', [
-                'model' => $this->modelo('claude', 'decisao'),
-                'max_tokens' => 2048,
-                'system' => [['type' => 'text', 'text' => $this->sistema, 'cache_control' => ['type' => 'ephemeral']]],
-                'output_config' => ['effort' => 'low', 'format' => ['type' => 'json_schema', 'schema' => self::esquemaDecisao($anexo !== null)]],
-                'fallbacks' => 'default',
-                'messages' => [['role' => 'user', 'content' => $conteudo]],
-            ]);
+        $requisicao = $servico->requisicao($this->chave('claude'), (int) $this->timeout);
+        $corpo = [
+            'model' => $this->modelo('claude', 'decisao'),
+            'max_tokens' => 2048,
+            'system' => [['type' => 'text', 'text' => $this->sistema, 'cache_control' => ['type' => 'ephemeral']]],
+            'output_config' => ['effort' => 'low', 'format' => ['type' => 'json_schema', 'schema' => self::esquemaDecisao($anexo !== null)]],
+            'messages' => [['role' => 'user', 'content' => $conteudo]],
+        ];
+        if (! $this->homologacao) {
+            $requisicao->withHeaders(['anthropic-beta' => 'server-side-fallback-2026-07-01']);
+            $corpo['fallbacks'] = 'default';
+        }
+        $resposta = $requisicao->post('https://api.anthropic.com/v1/messages', $corpo);
 
-        return [$servico->texto($resposta), $resposta->json('usage.input_tokens'), $resposta->json('usage.output_tokens')];
+        return [
+            $servico->texto($resposta), $resposta->json('usage.input_tokens'), $resposta->json('usage.output_tokens'),
+            $resposta->json('model'), $resposta->json('usage.cache_creation_input_tokens', 0), $resposta->json('usage.cache_read_input_tokens', 0),
+        ];
     }
 
     /** @return array{0: ?string, 1: ?int, 2: ?int} */
