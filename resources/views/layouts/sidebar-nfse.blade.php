@@ -21,10 +21,10 @@
         ],
     ];
     if ($empresaNfse && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa()) {
-        // O operador mantém perfis tributários e acessos; preparação e configuração fiscal ficam com o gestor.
+        // O operador mantém configurações fiscais, perfis tributários e acessos; a preparação fica com o gestor.
         $itensNfse['Configurações'] = array_values(array_filter([
             $podeConfigurarNfse ? ['Preparação da empresa', route('nfse.preparacao'), request()->routeIs('nfse.preparacao')] : null,
-            $podeConfigurarNfse ? ['Configurações fiscais', route('nfse.empresas', ['empresa' => $empresaNfse->id, 'aba' => 'nfse']), request()->routeIs('nfse.empresas') && $abaNfse === 'nfse'] : null,
+            ['Configurações fiscais', route('nfse.empresas', ['empresa' => $empresaNfse->id, 'aba' => 'nfse']), request()->routeIs('nfse.empresas') && $abaNfse === 'nfse'],
             ['Perfis tributários', route('nfse.perfis-tributarios'), request()->routeIs('nfse.perfis-tributarios')],
             ['Certificados e acessos', route('nfse.acessos'), request()->routeIs('nfse.acessos')],
         ]));

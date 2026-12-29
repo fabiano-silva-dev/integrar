@@ -80,10 +80,15 @@ class NfseCentralTenantTest extends TestCase
             '/nfse/homologacao', '/nfse/simulacoes', '/nfse/fila-homologacao', '/configuracoes/nfse'] as $rota) {
             $this->get($rota)->assertForbidden();
         }
-        // Perfis tributários e certificados e acessos continuam com o operador.
+        // Configurações fiscais, perfis tributários e certificados e acessos continuam com o operador.
+        $fiscais = route('nfse.empresas', ['empresa' => $this->empresa->id, 'aba' => 'nfse']);
         $this->get('/nfse/acessos')->assertOk();
         $this->get('/nfse/perfis-tributarios')->assertOk();
+        $this->get($fiscais)->assertOk()->assertSee('Configurações de emissão');
         $this->get('/nfse/inicio')->assertOk()->assertDontSee('Preparar perfil e serviços')
+            // Item do menu lateral e card de atalho (a etapa do passo a passo leva ao mesmo endereço).
+            ->assertSee('hover:text-white">Configurações fiscais</a>', false)
+            ->assertSee('hover:border-indigo-200 transition">Configurações fiscais</a>', false)
             ->assertSee('href="'.route('nfse.acessos').'"', false)->assertSee('href="'.route('nfse.perfis-tributarios').'"', false)
             ->assertDontSee('href="'.route('nfse.preparacao').'"', false);
         $this->get(route('nfse.central', ['aba' => 'notas']))->assertOk();
