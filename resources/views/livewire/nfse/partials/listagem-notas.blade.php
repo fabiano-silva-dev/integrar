@@ -189,7 +189,7 @@
                             <td class="whitespace-nowrap px-4 py-3">
                                 <div class="flex flex-wrap gap-2 text-xs font-medium">
                                     @if($avulsa)<button type="button" wire:click="abrirNota({{ $registro->id }})" class="text-blue-700 hover:underline ie-list-action">Abrir</button>
-                                    @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" aria-expanded="{{ $notaConsultaId === $registro->id ? 'true' : 'false' }}" class="text-blue-700 hover:underline ie-list-action">{{ $notaConsultaId === $registro->id ? 'Fechar' : 'Detalhes' }}</button>@endif
+                                    @else<button type="button" wire:click="visualizarNota({{ $registro->id }})" wire:loading.attr="disabled" aria-haspopup="dialog" class="text-blue-700 hover:underline ie-list-action">Detalhes</button>@endif
                                     @if($podeEmitirIndividual)
                                         <button type="button" wire:click="emitirNotaDoLote({{ $registro->id }}, {{ $registro->versao }})" wire:confirm="Confirma a emissão real somente da nota #{{ $registro->id }}, no valor de R$ {{ number_format($registro->valor, 2, ',', '.') }}? As outras notas permanecerão no lote sem emissão." wire:loading.attr="disabled" @disabled($emissaoEmAndamento) class="ie-list-action ie-list-action-primary">Emitir nota</button>
                                     @endif
@@ -215,10 +215,26 @@
                             </td>
                         </tr>
                         @if(!$avulsa && $notaConsultaId === $registro->id)
-                            <tr wire:key="detalhes-nota-{{ $registro->id }}"><td colspan="10" class="bg-gray-50 p-4">
-                                <div class="rounded-lg border border-gray-200 bg-white p-4">
-                                    <h3 class="font-semibold text-gray-900">Detalhes do registro #{{ $registro->id }}</h3>
-                                    <div class="mt-3 grid gap-3 text-sm md:grid-cols-3">
+                            @php($consultaNota = compact('registro', 'loteRegistro', 'itemLote', 'podeOperarLote', 'podeEmitirIndividual', 'urlLote', 'chave', 'temDocumento'))
+                        @endif
+                    @empty
+                        <tr><td colspan="10" class="px-4 py-12 text-center"><p class="font-semibold text-gray-800">Nenhuma nota encontrada</p><p class="mt-1 text-sm text-gray-500">Altere os filtros ou a competência para consultar outros registros.</p></td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        <div class="border-t border-gray-200 p-4">{{ $registros->links() }}</div>
+    </section>
+    @if(!empty($consultaNota))
+        @php(extract($consultaNota))
+        <div wire:key="modal-consulta-nota-{{ $registro->id }}" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="titulo-consulta-nota" wire:keydown.escape.window="fecharConsultaNota" x-data x-init="$nextTick(() => $refs.fecharConsulta.focus())">
+            <div class="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
+                <div class="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
+                    <h2 id="titulo-consulta-nota" class="text-lg font-semibold text-gray-900">Detalhes do registro #{{ $registro->id }}</h2>
+                    <button type="button" x-ref="fecharConsulta" wire:click="fecharConsultaNota" class="text-xl leading-none text-gray-400 hover:text-gray-600" aria-label="Fechar">&times;</button>
+                </div>
+                <div class="overflow-y-auto px-5 py-4">
+                    <div class="grid gap-3 text-sm md:grid-cols-3">
                                         <div><p class="text-xs text-gray-500">Tomador</p><p>{{ data_get($registro->snapshot, 'tomador.nome') }}</p><p>{{ \App\Rules\CnpjOuCpfValido::format(data_get($registro->snapshot, 'tomador.documento')) }}</p></div>
                                         <div><p class="text-xs text-gray-500">Serviço</p><p class="whitespace-pre-wrap">{{ $registro->descricao }}</p></div>
                                         <div><p class="text-xs text-gray-500">Valor</p><p class="font-medium">R$ {{ number_format($registro->valor, 2, ',', '.') }}</p><p>{{ $registro->situacaoOperacional() }}</p></div>
@@ -249,17 +265,10 @@
                                             </div>
                                         @endif
                                     </div>
-                                </div>
-                            </td></tr>
-                        @endif
-                    @empty
-                        <tr><td colspan="10" class="px-4 py-12 text-center"><p class="font-semibold text-gray-800">Nenhuma nota encontrada</p><p class="mt-1 text-sm text-gray-500">Altere os filtros ou a competência para consultar outros registros.</p></td></tr>
-                    @endforelse
-                </tbody>
-            </table>
+                </div>
+            </div>
         </div>
-        <div class="border-t border-gray-200 p-4">{{ $registros->links() }}</div>
-    </section>
+    @endif
     @include('livewire.nfse.partials.modal-cancelamento-nfse')
     @include('livewire.nfse.partials.modal-emissao-rascunho')
 </div>

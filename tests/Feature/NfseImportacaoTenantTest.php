@@ -219,6 +219,26 @@ class NfseImportacaoTenantTest extends TestCase
             ->call('visualizarNota', $nota->id)->assertStatus(404);
     }
 
+    public function test_detalhes_de_nota_avulsa_em_lote_abre_em_modal(): void
+    {
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        $lote = new \App\Models\Nfse\Lote(['competencia' => '2026-11-01', 'valor_total' => $nota->valor, 'usuario_id' => auth()->id(), 'status' => 'com_pendencias', 'quantidade' => 1, 'snapshot' => [], 'emissao' => ['itens' => [$nota->id => ['status' => 'erro', 'mensagem' => 'Rejeição de teste']]]]);
+        $lote->empresa_id = $this->empresa->id;
+        $lote->empresa_operadora_id = $this->empresa->empresa_operadora_id;
+        $lote->save();
+        $nota->forceFill(['importacao_id' => null, 'lote_id' => $lote->id, 'status' => 'em_lote'])->saveQuietly();
+
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->call('selecionarPeriodoNotas', 'mensal')->set('competencia', '2026-11')->set('situacaoNota', 'pendencias')
+            ->assertSee('visualizarNota('.$nota->id.')')
+            ->call('visualizarNota', $nota->id)->assertOk()->assertSet('notaConsultaId', $nota->id)
+            ->assertSee('Detalhes do registro #'.$nota->id)->assertSee('aria-modal="true"', false)
+            ->call('fecharConsultaNota')->assertSet('notaConsultaId', null)
+            ->assertDontSee('Detalhes do registro #'.$nota->id);
+    }
+
     public function test_listagem_pesquisa_sem_distinguir_maiusculas_e_minusculas(): void
     {
         $importacao = $this->importarPrimeiro();

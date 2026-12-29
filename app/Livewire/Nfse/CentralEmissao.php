@@ -659,9 +659,14 @@ class CentralEmissao extends Component
     {
         abort_unless($this->aba === 'notas' && ! $this->formularioAberto, 422);
         abort_unless(Nota::daEmpresa($this->empresa())->where(function ($q) {
-            $q->whereNotNull('importacao_id')->orWhereNotNull('recorrencia_id');
+            $q->whereNotNull('importacao_id')->orWhereNotNull('recorrencia_id')->orWhereNotNull('lote_id');
         })->whereKey($id)->exists(), 404);
         $this->notaConsultaId = $this->notaConsultaId === $id ? null : $id;
+    }
+
+    public function fecharConsultaNota(): void
+    {
+        $this->notaConsultaId = null;
     }
 
     public function voltarListagem(): void
