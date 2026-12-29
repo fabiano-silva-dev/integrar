@@ -39,6 +39,9 @@ class OnboardingFiscal extends Component
     public ?int $servicoTributacao = null;
 
     #[Locked]
+    public array $filaTributacao = [];
+
+    #[Locked]
     public bool $nomeSugeridoIa = false;
 
     /** Resumo das notas do código em revisão, exibido no topo do modal. */
@@ -310,7 +313,9 @@ class OnboardingFiscal extends Component
                     $this->familiaServico['versao'], $this->servicoForm, $this->servicosSugeridos, $this->atribuicoes);
             });
             $this->fecharServico();
-            $this->avisoCadastro = $salvos->count().' '.($salvos->count() === 1 ? 'serviço cadastrado ou vinculado' : 'serviços cadastrados ou vinculados').'. Revise a tributação dos serviços pendentes.';
+            $this->avisoCadastro = $salvos->count().' '.($salvos->count() === 1 ? 'serviço cadastrado ou vinculado' : 'serviços cadastrados ou vinculados').'. Confira a tributação sugerida.';
+            $this->filaTributacao = $salvos->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+            $this->avancarTributacao($empresa);
 
             return;
         }
@@ -320,7 +325,8 @@ class OnboardingFiscal extends Component
             return app(CadastrosAcervoNfse::class)->confirmar($empresa, $this->origemServico, $this->servicoForm, familia: true);
         });
         $this->fecharServico();
-        $this->servicoTributacao = $servico->id;
+        $this->filaTributacao = [(int) $servico->id];
+        $this->avancarTributacao($empresa);
         $this->resetPage();
     }
 
@@ -334,6 +340,7 @@ class OnboardingFiscal extends Component
     {
         $empresa = $this->empresa();
         $this->exigirPerfil($empresa);
+        $this->filaTributacao = [];
         $this->servicoTributacao = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($id)->id;
     }
 
@@ -348,6 +355,27 @@ class OnboardingFiscal extends Component
     {
         $this->empresa();
         $this->servicoTributacao = null;
+        $this->filaTributacao = [];
+    }
+
+    public function revisarProximoServico(): void
+    {
+        $empresa = $this->empresa();
+        $this->exigirPerfil($empresa);
+        abort_unless($this->servicoTributacao && $this->filaTributacao !== [], 422);
+        $this->avancarTributacao($empresa);
+    }
+
+    private function avancarTributacao(Empresa $empresa): void
+    {
+        $this->servicoTributacao = null;
+        while ($this->filaTributacao !== []) {
+            $id = array_shift($this->filaTributacao);
+            if (Servico::daEmpresa($empresa)->where('ativo', true)->whereKey($id)->exists()) {
+                $this->servicoTributacao = $id;
+                break;
+            }
+        }
     }
 
     #[On('nfse-perfil-onboarding-salvo')]
@@ -355,7 +383,7 @@ class OnboardingFiscal extends Component
     {
         $empresa = $this->empresa();
         if ($this->servicoTributacao !== null && ! app(SituacaoOnboardingFiscalNfse::class)->servicosPendentes($empresa)->contains('id', $this->servicoTributacao)) {
-            $this->servicoTributacao = null;
+            $this->avancarTributacao($empresa);
         }
     }
 
@@ -365,7 +393,7 @@ class OnboardingFiscal extends Component
         $empresa = $this->empresaId ? $this->empresa() : null;
         $situacao = app(SituacaoOnboardingFiscalNfse::class);
         $perfilPronto = $empresa && $situacao->perfilPronto($empresa);
-        $familias = $pendentes = collect();
+        $familias = $pendentes = $revisaveis = collect();
         $pendenciasAdiadas = false;
         $resumos = $oficiais = [];
         $organizandoDescricoes = false;
@@ -388,6 +416,10 @@ class OnboardingFiscal extends Component
             $organizandoDescricoes = ! in_array($pagina, $this->organizacaoSolicitada, true)
                 && collect($familias->items())->contains(fn ($f) => count($f['descricoes']) > 1 && ! isset($resumos[$f['chave']]));
             $pendentes = $situacao->servicosPendentes($empresa);
+            $revisaveis = Servico::daEmpresa($empresa)->where('ativo', true)
+                ->whereNotIn('id', $pendentes->pluck('id')->all())
+                ->whereIn('id', $cadastros->emitidas($empresa)->whereNotNull('nfse_servico_id')->select('nfse_servico_id'))
+                ->orderBy('nome')->get();
             $pendenciasAdiadas = $pendentes->isNotEmpty() && (collect(app(\App\Services\Nfse\ChecklistPreparacaoNfse::class)
                 ->etapas($empresa->id, now()->startOfMonth()->toDateString()))->firstWhere(0, 'Serviços')[4]['dispensada'] ?? false);
             $temServico = Servico::daEmpresa($empresa)->where('ativo', true)->exists();
@@ -397,6 +429,6 @@ class OnboardingFiscal extends Component
         $existentes = $empresa && $perfilPronto && ($this->familiaServico['descricoes'] ?? 0) > 1
             ? app(CadastrosAcervoNfse::class)->existentesFamilia($empresa, $this->servicoForm) : collect();
 
-        return view('livewire.nfse.onboarding-fiscal', ['seletor' => $seletor, 'existentes' => $existentes] + compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'temServico', 'revisarAcesso', 'pendenciasAdiadas'));
+        return view('livewire.nfse.onboarding-fiscal', ['seletor' => $seletor, 'existentes' => $existentes] + compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'revisaveis', 'temServico', 'revisarAcesso', 'pendenciasAdiadas'));
     }
 }

@@ -29,19 +29,23 @@
                     <p>{{ $perfilPronto ? 'Revise os serviços que precisam de configuração' : 'Após confirmar o perfil da empresa' }}</p>
                 </li>
             </ol>
+                @if($avisoCadastro)
+                    <div role="status" class="rounded-md bg-green-50 text-green-800 p-3 text-sm">{{ $avisoCadastro }}</div>
+                @endif
             @if(!$perfilPronto)
                 <livewire:nfse.perfis-tributarios :modo-onboarding="true" :empresa-esperada-id="$empresa->id" :key="'onboarding-perfil-'.$empresa->id" />
             @elseif($servicoTributacao)
                 <button type="button" wire:click="voltarServicos" class="text-blue-700 text-sm" wire:confirm="Voltar à lista? Alterações não salvas serão perdidas.">Voltar aos serviços</button>
+                @if($filaTributacao)
+                    <p class="text-sm text-gray-600">{{ count($filaTributacao) }} serviço(s) a seguir nesta revisão.</p>
+                    <button type="button" wire:click="revisarProximoServico" wire:confirm="Deixar a revisão deste serviço para depois? Alterações não salvas serão descartadas." class="ie-list-action">Revisar próximo serviço</button>
+                @endif
                 <livewire:nfse.perfis-tributarios :modo-onboarding="true" :servico-fixo-id="$servicoTributacao" :empresa-esperada-id="$empresa->id" :key="'onboarding-servico-'.$empresa->id.'-'.$servicoTributacao" />
             @else
                 <div class="flex flex-wrap justify-between items-center gap-2">
                     <p class="text-sm text-gray-600">Novos serviços podem aparecer conforme o histórico é recuperado.</p>
                     <button type="button" wire:click="$refresh" class="text-blue-700 text-sm">Atualizar sugestões</button>
                 </div>
-                @if($avisoCadastro)
-                    <div role="status" class="rounded-md bg-green-50 text-green-800 p-3 text-sm">{{ $avisoCadastro }}</div>
-                @endif
                 @if($pendentes->isNotEmpty())
                     <div>
                         <h2 class="font-semibold">Serviços que precisam de tributação</h2>
@@ -56,6 +60,15 @@
                         <div wire:key="pendente-{{ $servico->id }}" class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 p-3">
                             <div><strong>{{ $servico->nome }}</strong><p class="text-sm text-gray-600">{{ $servico->codigo_tributacao_nacional }}</p></div>
                             <button type="button" wire:click="configurarServico({{ $servico->id }})" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Configurar tributação</button>
+                        </div>
+                    @endforeach
+                @endif
+                @if($revisaveis->isNotEmpty())
+                    <h2 class="font-semibold">Serviços cadastrados com histórico</h2>
+                    @foreach($revisaveis as $servico)
+                        <div wire:key="revisavel-{{ $servico->id }}" class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 p-3">
+                            <div><strong>{{ $servico->nome }}</strong><p class="text-sm text-gray-600">{{ $servico->codigo_tributacao_nacional }}</p></div>
+                            <button type="button" wire:click="configurarServico({{ $servico->id }})" class="ie-list-action">Complementar pelo acervo</button>
                         </div>
                     @endforeach
                 @endif
@@ -151,7 +164,7 @@
                     <p class="text-sm font-semibold text-blue-950">
                         {{ $notasFamilia }} {{ $notasFamilia === 1 ? 'nota emitida' : 'notas emitidas' }} com os mesmos códigos fiscais{{ $descricoesFamilia > 1 ? ' e '.$descricoesFamilia.' descrições diferentes' : '' }}
                     </p>
-                    <p class="text-sm text-blue-900">{{ $multiplos ? 'Distribua as descrições entre os serviços. Os códigos fiscais abaixo são comuns ao lote; a tributação de cada serviço será revisada separadamente.' : 'Todas passam a usar este serviço, e a tributação dele será sugerida com base nelas no próximo passo.' }}</p>
+                    <p class="text-sm text-blue-900">{{ $multiplos ? 'Distribua as descrições entre os serviços. Os códigos fiscais abaixo são comuns ao lote; a tributação de cada serviço será sugerida e revisada em sequência.' : 'Todas passam a usar este serviço, e a tributação dele será sugerida com base nelas no próximo passo.' }}</p>
                     @if(!$multiplos && !empty($familiaServico['itens']))
                         <ul class="flex flex-wrap gap-2 pt-1" aria-label="Serviços prestados nas notas">
                             @foreach($familiaServico['itens'] as $item)

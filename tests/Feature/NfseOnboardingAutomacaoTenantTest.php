@@ -711,7 +711,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $federais = $comTotais ? '<tribFed><piscofins><tpRetPisCofins>0</tpRetPisCofins></piscofins></tribFed>' : '';
         $xml = <<<XML
         <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe>{$valoresNfse}<DPS><infDPS>
-            <prest><CNPJ>11222333000181</CNPJ></prest>
+            <dCompet>2026-10-10</dCompet><prest><CNPJ>11222333000181</CNPJ><regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>
             <toma><CPF>52998224725</CPF><xNome>{$nome}</xNome><email>{$email}</email></toma>
             <serv><locPrest><cLocPrestacao>4316907</cLocPrestacao></locPrest><cServ><cTribNac>170101</cTribNac><xDescServ>{$descricao}</xDescServ>{$nbs}</cServ></serv>
             <valores>{$valorServico}<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>{$retencao}</tpRetISSQN></tribMun>{$federais}</trib></valores>
@@ -767,7 +767,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         Livewire::test(AcervoHistorico::class, ['empresaId' => $this->empresa->id + 1])->assertForbidden();
     }
 
-    public function test_sugestao_fiscal_ia_usa_somente_evidencias_do_servico_confirmado(): void
+    public function test_sugestao_fiscal_usa_todas_evidencias_sem_enviar_dados_a_ia(): void
     {
         $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
         $this->salvarSenha();
@@ -778,6 +778,11 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         unset($dados['perfil_fiscal']);
         $nota->update(['nfse_evidencia' => $dados]);
         session(['empresa_selecionada_id' => $this->empresa->id]);
+        \App\Models\Nfse\PerfilTributario::forceCreate([
+            'empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
+            'escopo' => 'empresa', 'vigencia' => '2026-12-01', 'usuario_id' => auth()->id(),
+            'dados' => ['regime' => 'normal', 'regime_especial' => 'nao'],
+        ]);
         $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
             ->shouldReceive('credenciais')->with((int) $this->empresa->empresa_operadora_id)->andReturn(['gemini' => 'teste']);
         config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
@@ -789,15 +794,13 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             ]),
         ]);
         $resultado = app(\App\Services\Nfse\SugestaoFiscalOnboardingNfse::class)->perfil($this->empresa, $servico->id);
-        $this->assertSame('ia', $resultado['origem']);
+        $this->assertSame('historico', $resultado['origem']);
         $this->assertSame(1, $resultado['amostra']);
-        $this->assertSame(['iss' => 'tributado'], $resultado['campos']);
-        \Illuminate\Support\Facades\Http::assertSent(function ($r) {
-            $corpo = $r->body();
-            return str_contains($corpo, 'tributado') && ! str_contains($corpo, '52998224725')
-                && ! str_contains($corpo, '11222333000181') && ! str_contains($corpo, 'Cliente teste')
-                && ! str_contains($corpo, 'Consultoria');
-        });
+        $this->assertSame('tributado', $resultado['campos']['iss']);
+        $this->assertSame('tomador', $resultado['campos']['iss_retido']);
+        $this->assertSame('4316907', $resultado['campos']['municipio_prestacao']);
+        $this->assertArrayNotHasKey('retencoes.inss', $resultado['campos']);
+        \Illuminate\Support\Facades\Http::assertNothingSent();
     }
 
     public function test_sugestao_reanalisa_evidencia_antiga_e_preenche_retencoes_e_deducoes_comprovadas(): void
@@ -816,6 +819,11 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         }
         $nota->update(['nfse_evidencia' => $dados]);
         session(['empresa_selecionada_id' => $this->empresa->id]);
+        \App\Models\Nfse\PerfilTributario::forceCreate([
+            'empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
+            'escopo' => 'empresa', 'vigencia' => '2026-12-01', 'usuario_id' => auth()->id(),
+            'dados' => ['regime' => 'normal', 'regime_especial' => 'nao'],
+        ]);
         $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
             ->shouldReceive('credenciais')->andReturn(['gemini' => 'teste']);
         config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
@@ -825,7 +833,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             ]),
         ]);
         $resultado = app(\App\Services\Nfse\SugestaoFiscalOnboardingNfse::class)->perfil($this->empresa, $servico->id);
-        $this->assertSame('ia', $resultado['origem']);
+        $this->assertSame('historico', $resultado['origem']);
         $this->assertSame(1, $resultado['amostra']);
         foreach (['deducoes_beneficios', 'retencoes.irrf', 'retencoes.csll', 'retencoes.inss'] as $campo) {
             $this->assertSame('nao', $resultado['candidatos'][$campo]);
@@ -833,7 +841,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         }
     }
 
-    public function test_sugestao_fiscal_consolida_seis_meses_e_reutiliza_analise_ia(): void
+    public function test_sugestao_fiscal_consolida_seis_meses_e_preserva_divergencias(): void
     {
         $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
         $this->salvarSenha();
@@ -846,6 +854,7 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             $copia->nfse_servico_id = $servicoId;
             $dados = $copia->nfse_evidencia;
             $dados['perfil_fiscal']['servico']['iss_retido'] = $retencao;
+            $dados['perfil_fiscal']['competencia'] = $dia;
             $copia->nfse_evidencia = $dados;
             if ($cancelada) {
                 $copia->cancelado_em = now();
@@ -866,8 +875,13 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $externa->save();
 
         session(['empresa_selecionada_id' => $this->empresa->id]);
+        \App\Models\Nfse\PerfilTributario::forceCreate([
+            'empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
+            'escopo' => 'empresa', 'vigencia' => '2026-12-01', 'usuario_id' => auth()->id(),
+            'dados' => ['regime' => 'normal', 'regime_especial' => 'nao'],
+        ]);
         $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)
-            ->shouldReceive('credenciais')->once()->andReturn(['gemini' => 'teste']);
+            ->shouldReceive('credenciais')->never()->andReturn(['gemini' => 'teste']);
         config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
         \Illuminate\Support\Facades\Http::fake([
             'https://generativelanguage.googleapis.com/*' => \Illuminate\Support\Facades\Http::response([
@@ -882,20 +896,41 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame(1, $resultado['grupos_servicos']);
         $this->assertSame(2, $resultado['padroes_fiscais']);
         $this->assertSame('2026-06-21', $resultado['periodo']['inicio']);
-        $this->assertSame(['iss' => 'tributado'], $resultado['campos']);
+        $this->assertSame('tributado', $resultado['campos']['iss']);
+        $this->assertArrayNotHasKey('iss_retido', $resultado['campos']);
+        $this->assertContains('iss_retido', $resultado['divergencias']);
         $this->assertSame($resultado, $ia->perfil($this->empresa, $servico->id));
-        \Illuminate\Support\Facades\Http::assertSentCount(1);
-        \Illuminate\Support\Facades\Http::assertSent(function ($r) {
-            $prompt = $r->data()['contents'][0]['parts'][0]['text'];
-            $dados = json_decode(explode(' Dados: ', $prompt, 2)[1], true);
-            return $dados['amostra'] === 42
-                && $dados['frequencias']['iss_retido']['nao'] === 1
-                && $dados['frequencias']['iss_retido']['tomador'] === 41
-                && $dados['meses']['2026-07'] === 1
-                && ! str_contains($prompt, '52998224725')
-                && ! str_contains($prompt, 'Cliente teste')
-                && ! str_contains($prompt, 'Consultoria');
-        });
+        \Illuminate\Support\Facades\Http::assertNothingSent();
+    }
+
+    public function test_onboarding_preenche_tributacao_do_servico_sem_sobrescrever_perfil_revisado(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
+        $this->salvarSenha();
+        $nota = $this->analisarXml(retencao: '1', comTotais: true);
+        $servico = app(CadastrosAcervoNfse::class)->confirmar($this->empresa, $nota->id, []);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, [
+            'modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id,
+        ])->set('form.regime', 'normal')->set('form.regime_especial', 'nao')->call('salvar')->assertHasNoErrors();
+
+        $parametros = ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id, 'servicoFixoId' => $servico->id];
+        $tela = Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, $parametros)
+            ->call('sugerirHistorico')->assertHasNoErrors()
+            ->assertSet('form.iss', 'tributado')
+            ->assertSet('form.iss_retido', 'nao')
+            ->assertSet('form.retencoes.pis', 'nao')
+            ->assertSet('form.retencoes.cofins', 'nao')
+            ->assertSet('form.retencoes.csll', 'nao')
+            ->assertSet('form.ibscbs', '');
+        // O histórico não comprova dispensa de IBS/CBS.
+        $tela->set('form.ibscbs', 'indefinido')->set('form.iss_retido', 'tomador')->call('salvar')->assertHasNoErrors();
+        $perfil = \App\Models\Nfse\PerfilTributario::daEmpresa($this->empresa)->where('servico_id', $servico->id)->sole();
+
+        Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, $parametros)
+            ->call('sugerirHistorico')->call('aplicarSugestao', true)
+            ->assertSet('form.iss_retido', 'tomador');
+        $this->assertSame('tomador', $perfil->refresh()->dados['iss_retido']);
     }
 
     public function test_preparacao_fiscal_exige_perfil_antes_de_confirmar_servicos(): void
@@ -1030,6 +1065,8 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             ->assertSee('Consulta completa')->assertSee('Vincular a Procedimento facial')
             ->call('confirmarServico')->assertHasNoErrors();
         $tela->assertSee('4 serviços cadastrados ou vinculados');
+        $this->assertCount(3, $tela->get('filaTributacao'));
+        $this->assertNotNull($tela->get('servicoTributacao'));
         $this->assertSame(4, Servico::daEmpresa($this->empresa)->count());
         $this->assertEquals($existente->id, $facial->refresh()->nfse_servico_id);
         $this->assertEquals($existente->id, $facial2->refresh()->nfse_servico_id);

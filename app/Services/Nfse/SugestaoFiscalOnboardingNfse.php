@@ -6,6 +6,7 @@ use App\Models\AutomacaoExecucao;
 use App\Models\DocumentoFiscal;
 use App\Models\Empresa;
 use App\Models\Nfse\Servico;
+use App\Models\Nfse\PerfilTributario;
 use App\Services\Documentos\ClaudeDocumentoService;
 use App\Services\Documentos\CredenciaisIaDocumentoService;
 use Carbon\CarbonImmutable;
@@ -27,16 +28,25 @@ class SugestaoFiscalOnboardingNfse
             ->where('situacao', 'P100_GERADA')->whereNull('cancelado_em')
             ->whereBetween('data_emissao', [$periodo['inicio'], $periodo['fim']])
             ->when($servico !== null, fn ($q) => $q->where('nfse_servico_id', $servico->id));
+        $vigencia = now()->format('Y-m');
+        $perfilEmpresa = $servico === null ? null : PerfilTributario::daEmpresa($empresa)
+            ->where('escopo', 'empresa')->whereNull('servico_id')
+            ->where('vigencia', '<=', $vigencia.'-01')->latest('vigencia')->first();
         $total = (clone $base)->count();
         $notas = $base->where('nfse_xml_validacao', 'confirmado')->where('nfse_enriquecimento_status', 'xml_confirmado');
         $conferidas = (clone $notas)->count();
 
-        $linhas = function () use ($notas, $empresa, $servico) {
+        $foraContexto = 0;
+        $linhas = function () use ($notas, $empresa, $servico, $perfilEmpresa, $vigencia, &$foraContexto) {
             foreach ($notas->lazyById(200) as $nota) {
                 try {
                     $linha = $this->dadosNota($empresa, $nota);
                     // nfse_evidencia é criptografada: não pode ser consultada como JSON em SQL.
                     if (! $linha || ($servico !== null && $linha['servico']['codigo_nacional'] !== $servico->codigo_tributacao_nacional)) {
+                        continue;
+                    }
+                    if ($servico !== null && ! self::contextoCompativel($linha['perfil'], $perfilEmpresa?->dados ?? [], $vigencia)) {
+                        $foraContexto++;
                         continue;
                     }
                     yield [
@@ -45,7 +55,7 @@ class SugestaoFiscalOnboardingNfse
                         'servico' => $linha['servico'],
                         'familia' => $linha['familia'],
                         'tomador' => $linha['tomador'],
-                        'mes' => $nota->data_emissao?->format('Y-m'),
+                        'mes' => $servico ? substr($linha['perfil']['competencia'], 0, 7) : $nota->data_emissao?->format('Y-m'),
                     ];
                 } catch (\Throwable) {
                     // Arquivo inacessível ou evidência inválida não constitui prova fiscal.
@@ -59,7 +69,12 @@ class SugestaoFiscalOnboardingNfse
         $evidencias['base_parcial'] = ! $periodo['consulta_concluida'] || $total > $evidencias['amostra'];
         $evidencias['notas_conferidas_nao_utilizadas'] = max(0, $conferidas - $evidencias['amostra']);
         $candidatos = $evidencias['candidatos'];
-        $resposta = $candidatos === [] ? null : $this->consultar($empresa, 'perfil-v3', $evidencias,
+        if ($servico !== null) {
+            // Não importar os percentuais meramente informativos: a emissão utiliza o IBPT.
+            $candidatos = array_filter($candidatos, fn ($campo) => ! str_starts_with($campo, 'percentuais_tributos.'), ARRAY_FILTER_USE_KEY);
+            $candidatos = $this->codigosVigentes($candidatos, $vigencia);
+        }
+        $resposta = $candidatos === [] || $servico !== null ? null : $this->consultar($empresa, 'perfil-v3', $evidencias,
             'Analise o resumo de todo o período, incluindo famílias de serviço, tipos de tomador, padrões e frequências. '
             .'Grupos e valores omitidos do resumo por tamanho já foram considerados na seleção de candidatos. '
             .'Não confunda frequência com regra legal nem ignore divergências, meses ou dados ausentes. '
@@ -69,6 +84,10 @@ class SugestaoFiscalOnboardingNfse
             ? $this->validarProposta($candidatos, $resposta['dados']['campos']) : $candidatos;
         // As situações comprovadas em toda a amostra não dependem de a IA repetir
         // o candidato. Divergências e ausências continuam fora da sugestão.
+        if ($servico !== null) {
+            // Evidências unânimes são determinísticas; a IA não deve omitir valores comprovados.
+            $campos = $candidatos;
+        }
         $campos += array_intersect_key($candidatos, array_flip([
             'deducoes_beneficios', 'retencoes.irrf', 'retencoes.csll', 'retencoes.inss',
         ]));
@@ -76,11 +95,60 @@ class SugestaoFiscalOnboardingNfse
         return [
             'campos' => $campos, 'candidatos' => $candidatos, 'amostra' => $evidencias['amostra'],
             'periodo' => $periodo, 'notas_acervo' => $total,
+            'base_parcial' => $evidencias['base_parcial'],
+            'fora_contexto' => $foraContexto,
+            'pendencias' => array_values(array_diff(array_keys($evidencias['frequencias']), array_keys($candidatos))),
+            'divergencias' => array_keys(array_filter($evidencias['frequencias'], fn ($valores) => count($valores) > 1)),
             'tomadores_distintos' => $evidencias['tomadores']['distintos'],
             'grupos_servicos' => $evidencias['servicos']['total_grupos'],
             'padroes_fiscais' => $evidencias['servicos']['total_padroes'],
             'origem' => $resposta && is_array($resposta['dados']['campos'] ?? null) ? 'ia' : 'historico',
         ];
+    }
+
+    /** A competência e o regime comprovados delimitam a evidência para uma nova configuração. */
+    public static function contextoCompativel(array $historico, array $empresa, string $vigencia): bool
+    {
+        $competencia = $historico['competencia'] ?? '';
+        if (! is_string($competencia) || ! preg_match('/^\d{4}-\d{2}-\d{2}$/D', $competencia)
+            || ! checkdate((int) substr($competencia, 5, 2), (int) substr($competencia, 8, 2), (int) substr($competencia, 0, 4))
+            || substr($competencia, 0, 4) !== substr($vigencia, 0, 4)
+            || substr($competencia, 0, 7) > $vigencia) {
+            return false;
+        }
+        $regime = $historico['empresa'] ?? [];
+        foreach (['regime', 'regime_especial'] as $campo) {
+            if (empty($empresa[$campo]) || ($regime[$campo] ?? null) !== $empresa[$campo]) {
+                return false;
+            }
+        }
+        foreach (['regApTribSN' => ($empresa['regime'] ?? null) === 'simples_nacional',
+            'regime_especial_codigo' => ($empresa['regime_especial'] ?? null) === 'sim'] as $campo => $obrigatorio) {
+            if ($obrigatorio && (empty($empresa[$campo]) || (string) ($regime[$campo] ?? '') !== (string) $empresa[$campo])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function codigosVigentes(array $campos, string $vigencia): array
+    {
+        $catalogo = app(CatalogoTributarioNfse::class);
+        $versao = $catalogo->atual();
+        if (! isset($campos['cst'], $campos['cclass_trib']) || ! $versao
+            || ! $catalogo->consulta((int) $versao->id, $vigencia)->where('cst', $campos['cst'])
+                ->where('cclass_trib', $campos['cclass_trib'])->exists()) {
+            unset($campos['cst'], $campos['cclass_trib']);
+        }
+        $indicadores = app(CatalogoIndicadoresNfse::class);
+        $edicao = $indicadores->atual();
+        if (! isset($campos['ind_op']) || ! $edicao
+            || ! $indicadores->consulta((int) $edicao->id, $vigencia)->where('codigo', $campos['ind_op'])->exists()) {
+            unset($campos['ind_op']);
+        }
+
+        return $campos;
     }
 
     private function periodo(Empresa $empresa): array

@@ -143,11 +143,19 @@ class PerfisTributarios extends Component
         }
     }
 
-    public function aplicarSugestao(bool $substituir = true): void
+    public function aplicarSugestao(bool $substituir = false): void
     {
         $this->empresa();
         abort_unless($this->modoOnboarding && $this->formularioAberto, 422);
-        foreach ($this->sugestaoHistorico['campos'] ?? [] as $campo => $valor) {
+        $substituir = $substituir && $this->servicoFixoId === null;
+        $campos = $this->sugestaoHistorico['campos'] ?? [];
+        if (! $substituir && isset($campos['cst'], $campos['cclass_trib'])
+            && ((filled($this->form['cst']) && $this->form['cst'] !== $campos['cst'])
+                || (filled($this->form['cclass_trib']) && $this->form['cclass_trib'] !== $campos['cclass_trib'])
+                || $this->form['ibscbs'] === 'dispensado')) {
+            unset($campos['cst'], $campos['cclass_trib'], $campos['ind_op']);
+        }
+        foreach ($campos as $campo => $valor) {
             if ($substituir || blank(data_get($this->form, $campo)) || data_get($this->form, $campo) === 'indefinido') {
                 data_set($this->form, $campo, $valor);
             }
@@ -176,7 +184,7 @@ class PerfisTributarios extends Component
             return;
         }
         $this->iniciarNovoPerfil();
-        if (! $perfil && $this->servicoFixoId !== null) {
+        if (! $perfil && $this->servicoFixoId !== null && ! $this->modoOnboarding) {
             $geral = PerfilTributario::daEmpresa($empresa)->where('escopo', 'empresa')->whereNull('servico_id')
                 ->where('vigencia', '<=', $mes.'-01')->latest('vigencia')->first();
             if (isset($geral?->dados['iss'])) {
@@ -189,7 +197,12 @@ class PerfisTributarios extends Component
             $this->versaoRevisada = $this->versaoCatalogo();
             $this->versaoIndopRevisada = $this->versaoIndicador();
         }
-        $this->form['municipio_prestacao'] = $this->form['municipio_prestacao'] ?: (app(PerfisTributariosNfse::class)->municipioEmitente($empresa) ?? '');
+        // Em cadastro novo do onboarding, o município do XML tem precedência sobre o padrão.
+        if (! $perfil && $this->modoOnboarding && $this->servicoFixoId !== null) {
+            $this->form['municipio_prestacao'] = '';
+        } else {
+            $this->form['municipio_prestacao'] = $this->form['municipio_prestacao'] ?: (app(PerfisTributariosNfse::class)->municipioEmitente($empresa) ?? '');
+        }
     }
 
     public function novoPerfil(): void

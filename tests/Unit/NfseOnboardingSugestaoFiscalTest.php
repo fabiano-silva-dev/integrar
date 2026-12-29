@@ -10,6 +10,34 @@ use PHPUnit\Framework\TestCase;
 
 class NfseOnboardingSugestaoFiscalTest extends TestCase
 {
+    public function test_competencia_e_regime_delimitam_sugestao_do_servico(): void
+    {
+        $empresa = ['regime' => 'simples_nacional', 'regApTribSN' => '1', 'regime_especial' => 'nao'];
+        $evidencia = ['competencia' => '2026-10-01', 'empresa' => $empresa];
+        $this->assertTrue(SugestaoFiscalOnboardingNfse::contextoCompativel($evidencia, $empresa, '2026-12'));
+        foreach (['2025-12-01', '2027-01-01', '2026-02-30', null] as $data) {
+            $this->assertFalse(SugestaoFiscalOnboardingNfse::contextoCompativel(
+                array_replace($evidencia, ['competencia' => $data]), $empresa, '2026-12'));
+        }
+        $this->assertFalse(SugestaoFiscalOnboardingNfse::contextoCompativel(
+            $evidencia, array_replace($empresa, ['regApTribSN' => '2']), '2026-12'));
+        $this->assertFalse(SugestaoFiscalOnboardingNfse::contextoCompativel(
+            $evidencia, array_replace($empresa, ['regime' => 'normal']), '2026-12'));
+    }
+
+    public function test_retencoes_pis_cofins_omissas_exigem_totais_coerentes(): void
+    {
+        $campos = $this->camposServico($this->xmlFiscal());
+        $this->assertSame('nao', $campos['retencoes.pis']);
+        $this->assertSame('nao', $campos['retencoes.cofins']);
+        $campos = $this->camposServico($this->xmlFiscal(valoresNfse: '<vLiq>149.99</vLiq>'));
+        $this->assertNull($campos['retencoes.pis']);
+        $this->assertNull($campos['retencoes.cofins']);
+        $campos = $this->camposServico($this->xmlFiscal(federais: '<piscofins><tpRetPisCofins>3</tpRetPisCofins></piscofins>'));
+        $this->assertNull($campos['retencoes.pis']);
+        $this->assertNull($campos['retencoes.cofins']);
+    }
+
     public function test_extrai_so_campos_fiscais_e_nao_presume_retencao_ausente(): void
     {
         $analisador = new SugestaoFiscalOnboardingNfse($this->createMock(CredenciaisIaDocumentoService::class));

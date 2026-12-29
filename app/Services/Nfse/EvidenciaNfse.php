@@ -9,7 +9,7 @@ use InvalidArgumentException;
 
 class EvidenciaNfse
 {
-    public const VERSAO_PERFIL_FISCAL = 2;
+    public const VERSAO_PERFIL_FISCAL = 3;
 
     /** Recebe somente XML já conferido pelo XmlAcervoNfse. */
     public function extrair(string $xml): array
@@ -63,6 +63,7 @@ class EvidenciaNfse
         // Indexa os campos fiscais uma única vez, junto ao XML conferido pelo worker.
         $perfil_fiscal = [
             'versao' => self::VERSAO_PERFIL_FISCAL,
+            'competencia' => $ler('dCompet'),
             'empresa' => self::camposPerfilXml($xp, true),
             'servico' => self::camposPerfilXml($xp, false),
         ];
@@ -151,8 +152,8 @@ class EvidenciaNfse
             'retencoes.irrf' => self::retencaoIndividual($irrf, $semRetencao, $totalZerado),
             'retencoes.inss' => self::retencaoIndividual($inss, $semRetencao, $totalZerado),
             'retencoes.csll' => self::csllRetida($tipoRet, $csll, $semRetencao, $totalZerado),
-            'retencoes.pis' => $retPis[$tipoRet] ?? null,
-            'retencoes.cofins' => $retCofins[$tipoRet] ?? null,
+            'retencoes.pis' => $totalZerado && ($retPis[$tipoRet] ?? null) === 'sim' ? null : ($retPis[$tipoRet] ?? ($tipoRet === null && $semRetencao ? 'nao' : null)),
+            'retencoes.cofins' => $totalZerado && ($retCofins[$tipoRet] ?? null) === 'sim' ? null : ($retCofins[$tipoRet] ?? ($tipoRet === null && $semRetencao ? 'nao' : null)),
             'ibscbs' => $ibscbs ? 'exigido' : null,
             'cst' => $ibscbs ? $cst : null,
             'cclass_trib' => $ibscbs ? $classe : null,

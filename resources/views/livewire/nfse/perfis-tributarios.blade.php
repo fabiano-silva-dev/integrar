@@ -28,24 +28,41 @@
                 <div class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm space-y-2">
                     <p wire:loading wire:target="sugerirHistorico">Consolidando as notas dos seis meses…</p>
                     @if($sugestaoConsultada)
+                        @if($sugestaoHistorico['fora_contexto'] ?? 0)
+                            <p>{{ $sugestaoHistorico['fora_contexto'] }} nota(s) fora da competência ou do regime compatível foram desconsideradas.</p>
+                        @endif
                         @if(($sugestaoHistorico['amostra'] ?? 0) > 0)
                             <p><strong>{{ ($sugestaoHistorico['origem'] ?? '') === 'ia' ? 'Sugestão assistida por IA' : 'Análise pelo histórico' }}</strong> · {{ $sugestaoHistorico['amostra'] }} de {{ $sugestaoHistorico['notas_acervo'] }} notas encontradas no período analisadas.</p>
                             @if(auth()->user()?->isSuperAdmin())
                                 <p>Período: {{ \Illuminate\Support\Carbon::parse($sugestaoHistorico['periodo']['inicio'])->format('d/m/Y') }} a {{ \Illuminate\Support\Carbon::parse($sugestaoHistorico['periodo']['fim'])->format('d/m/Y') }}.</p>
                                 <p>{{ $sugestaoHistorico['tomadores_distintos'] }} tomadores identificados · {{ $sugestaoHistorico['grupos_servicos'] }} grupos de serviços · {{ $sugestaoHistorico['padroes_fiscais'] }} padrões fiscais.</p>
                             @endif
+                            @if($sugestaoHistorico['base_parcial'] ?? false)
+                                <p>Base parcial: nem todas as notas foram utilizadas. Confira antes de salvar.</p>
+                            @endif
                             <p>Confira a sugestão. Novas notas podem enriquecer a análise; informações ausentes ou divergentes precisam ser definidas pelo responsável fiscal.</p>
-                            @if($sugestaoHistorico['campos'] ?? [])
-                                @php
+                            @php
                                     $rotulosSugestao = ['regime'=>'Regime tributário','regApTribSN'=>'Apuração do Simples','regime_especial'=>'Regime especial','regime_especial_codigo'=>'Código do regime especial','municipio_prestacao'=>'Município IBGE','iss'=>'Tributação ISS','iss_retido'=>'Retenção ISS','aliquota_iss'=>'Alíquota ISS','deducoes_beneficios'=>'Deduções ou benefícios','pis_cofins_situacao'=>'CST PIS/COFINS','aliquota_pis'=>'Alíquota PIS','aliquota_cofins'=>'Alíquota COFINS','ibscbs'=>'IBS/CBS','cst'=>'CST IBS/CBS','cclass_trib'=>'Classificação tributária','ind_op'=>'Indicador da operação','percentuais_tributos.pTotTribFed'=>'Percentual federal','percentuais_tributos.pTotTribEst'=>'Percentual estadual','percentuais_tributos.pTotTribMun'=>'Percentual municipal'];
                                     $valoresSugestao = ['normal'=>'Regime normal','mei'=>'MEI','simples_nacional'=>'Simples Nacional','nao'=>'Não','sim'=>'Sim','tributado'=>'Tributado','imune'=>'Imune','nao_incidente'=>'Não incidente','exportacao'=>'Exportação','tomador'=>'Tomador','intermediario'=>'Intermediário','exigido'=>'Exigido'];
                                 @endphp
+                                @foreach($sugestaoHistorico['divergencias'] ?? [] as $campo)
+                                    <p>Divergência: {{ $rotulosSugestao[$campo] ?? ('Retenção '.strtoupper(str_replace('retencoes.', '', $campo))) }}. Confira manualmente.</p>
+                                @endforeach
+                                @foreach(array_diff($sugestaoHistorico['pendencias'] ?? [], $sugestaoHistorico['divergencias'] ?? []) as $campo)
+                                    @unless(str_starts_with($campo, 'percentuais_tributos.'))
+                                        <p>A conferir: {{ $rotulosSugestao[$campo] ?? ('Retenção '.strtoupper(str_replace('retencoes.', '', $campo))) }} — evidência insuficiente ou código não vigente.</p>
+                                    @endunless
+                                @endforeach
+                                @if($sugestaoHistorico['campos'] ?? [])
                                 @foreach($sugestaoHistorico['campos'] as $campo=>$valor)
                                     @if((string)data_get($form, $campo) !== $valor)
                                         <p>{{ $rotulosSugestao[$campo] ?? ('Retenção '.strtoupper(str_replace('retencoes.', '', $campo))) }}: {{ $valoresSugestao[$valor] ?? $valor }}</p>
                                     @endif
                                 @endforeach
-                                <button type="button" wire:click="aplicarSugestao" wire:confirm="Substituir os campos sugeridos pelos valores observados no histórico?" class="text-blue-700 underline">Aplicar valores sugeridos</button>
+                                <button type="button" wire:click="aplicarSugestao(false)" class="ie-list-action">Complementar campos pendentes</button>
+                                @if($servicoFixoId === null)
+                                    <button type="button" wire:click="aplicarSugestao(true)" wire:confirm="Substituir os campos sugeridos pelos valores observados no histórico?" class="ie-list-action">Aplicar todos os valores sugeridos</button>
+                                @endif
                             @else
                                 <p>Não há dados consistentes suficientes para preencher automaticamente.</p>
                             @endif
