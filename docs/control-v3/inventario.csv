@@ -1,0 +1,102 @@
+﻿tabela;motor;KiB_estimados;criterio;linhas;operadora_1;operadora_2;sem_operadora;outra_operadora;referencias_FK;tratamento_proposto
+agendas_automacao;InnoDB;32;empresa_operadora_id;3;3;0;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+ajuste_lancamento_itens;InnoDB;128;empresa_operadora_id;588;588;0;0;0;ajuste_lancamento_lote_id>ajuste_lancamento_lotes | empresa_operadora_id>empresas_operadoras | lancamento_id>lancamentos;Separar por operadora e reconciliar dependências
+ajuste_lancamento_lotes;InnoDB;112;empresa_operadora_id;2;2;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | importacao_id>importacoes | revertido_por_user_id>users | user_id>users;Separar por operadora e reconciliar dependências
+alteracao_logs;InnoDB;512;via lancamentos;3142;3142;0;0;0;lancamento_id>lancamentos;Separar por operadora e reconciliar dependências
+amarracoes;InnoDB;48;empresa_operadora_id;0;0;0;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+automacao_artefatos;InnoDB;7712;empresa_operadora_id;22500;22500;0;0;0;automacao_execucao_id>automacao_execucoes | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+automacao_configuracoes;InnoDB;32;empresa_operadora_id;2;1;1;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+automacao_consultas_salvas;InnoDB;80;empresa_operadora_id;6;6;0;0;0;empresa_id>empresas | empresa_integracao_id>empresa_integracoes | empresa_operadora_id>empresas_operadoras | portal_recurso_id>portal_recursos;Separar por operadora e reconciliar dependências
+automacao_execucao_logs;InnoDB;25168;empresa_operadora_id;91821;91821;0;0;0;automacao_execucao_id>automacao_execucoes | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+automacao_execucoes;InnoDB;4400;empresa_operadora_id;3376;3376;0;0;0;agenda_automacao_id>agendas_automacao | empresa_id>empresas | empresa_integracao_id>empresa_integracoes | empresa_operadora_id>empresas_operadoras | portal_recurso_id>portal_recursos | solicitado_por_user_id>users;Separar por operadora e reconciliar dependências
+cache;InnoDB;144;sem atribuição;14;;;;;;Recriar vazio
+cache_locks;InnoDB;16;sem atribuição;0;;;;;;Recriar vazio
+certificados_digitais;InnoDB;64;empresa_operadora_id;8;8;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+conexoes_whatsapp;InnoDB;32;empresa_operadora_id;1;1;0;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+configuracoes_google;InnoDB;32;empresa_operadora_id;1;1;0;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+configuracoes_ia_documentos;InnoDB;32;empresa_operadora_id;1;1;0;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+configuracoes_plataforma;InnoDB;48;sem atribuição;5;;;;;atualizado_por>users;Classificar e revisar antes de replicar
+contas_google;InnoDB;32;empresa_operadora_id;1;1;0;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+conversoes_extrato;InnoDB;3680;empresa_operadora_id;199;168;31;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | user_id>users;Separar por operadora e reconciliar dependências
+documentos_fiscais;InnoDB;91056;empresa_operadora_id;77839;77839;0;0;0;automacao_artefato_id>automacao_artefatos | automacao_execucao_id>automacao_execucoes | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | portal_integracao_id>portais_integracao | portal_recurso_id>portal_recursos;Separar por operadora e reconciliar dependências
+documentos_fiscais_coletas;InnoDB;4944;empresa_operadora_id;2086;2086;0;0;0;automacao_artefato_id>automacao_artefatos | automacao_execucao_id>automacao_execucoes | empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+documentos_processo_logs;InnoDB;17920;empresa_operadora_id;28250;28250;0;0;0;conexao_whatsapp_id>conexoes_whatsapp | documento_recebido_id>documentos_recebidos | empresa_operadora_id>empresas_operadoras | grupo_whatsapp_id>grupos_whatsapp;Separar por operadora e reconciliar dependências
+documentos_recebidos;InnoDB;160;empresa_operadora_id;68;68;0;0;0;conexao_whatsapp_id>conexoes_whatsapp | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | grupo_whatsapp_id>grupos_whatsapp;Separar por operadora e reconciliar dependências
+emissor_virtual_atendimentos;InnoDB;64;empresa_operadora_id;4;4;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+emissor_virtual_canais;InnoDB;32;empresa_operadora_id;1;1;0;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+emissor_virtual_cancelamentos;InnoDB;112;empresa_operadora_id;0;0;0;0;0;canal_id>emissor_virtual_canais | decidido_por>users | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | nota_id>nfse_notas | remetente_id>emissor_virtual_remetentes;Separar por operadora e reconciliar dependências
+emissor_virtual_configuracoes;InnoDB;96;empresa_operadora_id;1;1;0;0;0;ativado_por>users | atualizado_por>users | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | responsavel_id>users;Separar por operadora e reconciliar dependências
+emissor_virtual_consumos_ia;InnoDB;48;empresa_operadora_id;28;28;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+emissor_virtual_conversas;InnoDB;112;empresa_operadora_id;2;2;0;0;0;empresa_operadora_id>empresas_operadoras | humano_empresa_id>empresas | ultima_nota_id>nfse_notas | ultima_solicitacao_id>emissor_virtual_solicitacoes;Separar por operadora e reconciliar dependências
+emissor_virtual_escritorios;InnoDB;48;empresa_operadora_id;1;1;0;0;0;atualizado_por>users | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+emissor_virtual_eventos;InnoDB;128;empresa_operadora_id;399;399;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+emissor_virtual_liberacoes;InnoDB;48;empresa_operadora_id;1;1;0;0;0;atualizado_por>users | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+emissor_virtual_mensagens;InnoDB;144;empresa_operadora_id;112;112;0;0;0;atendimento_id>emissor_virtual_atendimentos | empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+emissor_virtual_remetentes;InnoDB;96;empresa_operadora_id;3;3;0;0;0;criado_por>users | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | responsavel_id>users;Separar por operadora e reconciliar dependências
+emissor_virtual_solicitacoes;InnoDB;112;empresa_operadora_id;11;11;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+empresa_integracao_credenciais;InnoDB;48;empresa_operadora_id;0;0;0;0;0;empresa_integracao_id>empresa_integracoes | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+empresa_integracao_recursos;InnoDB;80;empresa_operadora_id;35;35;0;0;0;agenda_automacao_id>agendas_automacao | empresa_integracao_id>empresa_integracoes | empresa_operadora_id>empresas_operadoras | portal_recurso_id>portal_recursos;Separar por operadora e reconciliar dependências
+empresa_integracoes;InnoDB;96;empresa_operadora_id;23;23;0;0;0;certificado_digital_id>certificados_digitais | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | portal_integracao_id>portais_integracao;Separar por operadora e reconciliar dependências
+empresa_pastas_drive;InnoDB;48;empresa_operadora_id;37;37;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+empresas;InnoDB;48;empresa_operadora_id;25;24;1;0;0;empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+empresas_operadoras;InnoDB;32;id;2;1;1;0;0;;Separar por operadora e reconciliar dependências
+eventos_webhook_whatsapp;InnoDB;127632;empresa_operadora_id;6733;6733;0;0;0;conexao_whatsapp_id>conexoes_whatsapp | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+failed_jobs;InnoDB;32;sem atribuição;0;;;;;;Drenar e reconciliar histórico
+grupo_whatsapp_empresas;InnoDB;64;empresa_operadora_id;3;3;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | grupo_whatsapp_id>grupos_whatsapp;Separar por operadora e reconciliar dependências
+grupos_whatsapp;InnoDB;112;empresa_operadora_id;266;266;0;0;0;conexao_whatsapp_id>conexoes_whatsapp | empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+historicos_padrao_descricoes;InnoDB;32;via historicos_padrao_layout;148;0;148;0;0;historico_padrao_layout_id>historicos_padrao_layout;Separar por operadora e reconciliar dependências
+historicos_padrao_layout;InnoDB;64;empresa_operadora_id;3;0;3;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+importacao_empresa_itens;InnoDB;64;empresa_operadora_id;0;0;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | importacao_empresa_id>importacoes_empresas;Separar por operadora e reconciliar dependências
+importacoes;InnoDB;144;empresa_operadora_id;359;352;7;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | user_id>users;Separar por operadora e reconciliar dependências
+importacoes_empresas;InnoDB;48;empresa_operadora_id;0;0;0;0;0;empresa_operadora_id>empresas_operadoras | user_id>users;Separar por operadora e reconciliar dependências
+importacoes_plano_contas;InnoDB;64;empresa_operadora_id;1;1;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | user_id>users;Separar por operadora e reconciliar dependências
+job_batches;InnoDB;16;sem atribuição;24;;;;;;Drenar e reconciliar histórico
+jobs;InnoDB;32;sem atribuição;0;;;;;;Drenar e reconciliar histórico
+lancamentos;InnoDB;34912;empresa_operadora_id;81177;78965;2212;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | importacao_id>importacoes | terceiro_id>terceiros;Separar por operadora e reconciliar dependências
+layouts_colunas;InnoDB;32;via layouts_importacao;30;30;0;0;0;layout_importacao_id>layouts_importacao;Separar por operadora e reconciliar dependências
+layouts_importacao;InnoDB;112;empresa_operadora_id;220;219;1;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | user_id>users;Separar por operadora e reconciliar dependências
+migrations;InnoDB;16;sem atribuição;128;;;;;;Validar histórico duplicado
+nfse_acessos_emissao;InnoDB;80;empresa_operadora_id;6;6;0;0;0;certificado_digital_id>certificados_digitais | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_atividades;InnoDB;2000;empresa_operadora_id;4076;4076;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_catalogo_classificacoes;InnoDB;112;sem atribuição;173;;;;;versao_id>nfse_catalogo_versoes;Classificar e revisar antes de replicar
+nfse_catalogo_municipal;InnoDB;48;empresa_operadora_id;0;0;0;0;0;empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_catalogo_versoes;InnoDB;16;sem atribuição;1;;;;;;Classificar e revisar antes de replicar
+nfse_conferencia_eventos;InnoDB;2672;empresa_operadora_id;561;561;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | nota_id>nfse_notas | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_configuracoes;InnoDB;48;empresa_operadora_id;6;6;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+nfse_diagnosticos_acesso;InnoDB;96;empresa_operadora_id;0;0;0;0;0;acesso_id>nfse_acessos_emissao | certificado_id>certificados_digitais | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_dps_locais;InnoDB;368;empresa_operadora_id;16;16;0;0;0;certificado_id>certificados_digitais | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | lote_id>nfse_lotes | nota_id>nfse_notas | perfil_tributario_id>nfse_perfis_tributarios | sequencia_id>nfse_dps_sequencias | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_dps_sequencias;InnoDB;64;empresa_operadora_id;2;2;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_exportacoes;InnoDB;48;empresa_operadora_id;3;3;0;0;0;;Separar por operadora e reconciliar dependências
+nfse_filas_homologacao;InnoDB;64;empresa_operadora_id;0;0;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_ibpt_aliquotas;InnoDB;32;sem atribuição;0;;;;;versao_id>nfse_ibpt_versoes;Classificar e revisar antes de replicar
+nfse_ibpt_versoes;InnoDB;16;sem atribuição;0;;;;;;Classificar e revisar antes de replicar
+nfse_importacoes;InnoDB;1120;empresa_operadora_id;4;4;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | layout_id>nfse_layouts_importacao | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_indop_codigos;InnoDB;32;sem atribuição;26;;;;;versao_id>nfse_indop_versoes;Classificar e revisar antes de replicar
+nfse_indop_versoes;InnoDB;16;sem atribuição;1;;;;;;Classificar e revisar antes de replicar
+nfse_layouts_importacao;InnoDB;48;empresa_operadora_id;5;5;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+nfse_lotes;InnoDB;1616;empresa_operadora_id;49;49;0;0;0;desfeito_por>users | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_notas;InnoDB;3728;empresa_operadora_id;341;341;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | importacao_id>nfse_importacoes | lote_id>nfse_lotes | recorrencia_id>nfse_recorrencias | servico_id>nfse_servicos | tomador_id>nfse_tomadores | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_onboarding_leituras;InnoDB;32;empresa_operadora_id;5;5;0;0;0;;Separar por operadora e reconciliar dependências
+nfse_perfis_tributarios;InnoDB;112;empresa_operadora_id;13;13;0;0;0;classificacao_catalogo_id>nfse_catalogo_classificacoes | indop_catalogo_id>nfse_indop_codigos | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | servico_id>nfse_servicos | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_recorrencia_pausas;InnoDB;80;empresa_operadora_id;0;0;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | recorrencia_id>nfse_recorrencias | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_recorrencia_reajustes;InnoDB;80;empresa_operadora_id;1;1;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | recorrencia_id>nfse_recorrencias | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_recorrencias;InnoDB;96;empresa_operadora_id;1;1;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | servico_id>nfse_servicos | tomador_id>nfse_tomadores | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_regras_retencao;InnoDB;48;empresa_operadora_id;0;0;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+nfse_servicos;InnoDB;48;empresa_operadora_id;7;7;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+nfse_simulacao_itens;InnoDB;96;empresa_operadora_id;0;0;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | nota_id>nfse_notas | reconciliado_por>users | simulacao_id>nfse_simulacoes;Separar por operadora e reconciliar dependências
+nfse_simulacoes;InnoDB;80;empresa_operadora_id;0;0;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | lote_id>nfse_lotes | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_tomadores;InnoDB;112;empresa_operadora_id;287;287;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+nfse_transmissoes_restritas;InnoDB;112;empresa_operadora_id;0;0;0;0;0;aprovado_por>users | dps_local_id>nfse_dps_locais | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | fila_homologacao_id>nfse_filas_homologacao | nota_id>nfse_notas;Separar por operadora e reconciliar dependências
+nfse_transmissoes_restritas_eventos;InnoDB;80;empresa_operadora_id;0;0;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras | transmissao_id>nfse_transmissoes_restritas | usuario_id>users;Separar por operadora e reconciliar dependências
+nfse_validacoes_portal;InnoDB;80;empresa_operadora_id;11;11;0;0;0;acesso_id>nfse_acessos_emissao | empresa_id>empresas | empresa_operadora_id>empresas_operadoras | usuario_id>users;Separar por operadora e reconciliar dependências
+password_reset_tokens;InnoDB;16;sem atribuição;4;;;;;;Recriar vazio
+plano_contas;InnoDB;160;empresa_operadora_id;536;536;0;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+portais_integracao;InnoDB;32;sem atribuição;2;;;;;;Classificar e revisar antes de replicar
+portal_recursos;InnoDB;32;sem atribuição;6;;;;;portal_integracao_id>portais_integracao;Classificar e revisar antes de replicar
+readme_to_recover;InnoDB;16;sem atribuição;2;;;;;;Preservar para investigação. Excluir do pacote operacional
+regras_amarracao_importacao;InnoDB;80;via layouts_importacao;67;67;0;0;0;layout_importacao_id>layouts_importacao;Separar por operadora e reconciliar dependências
+regras_amarracoes_descricoes;InnoDB;48;empresa_operadora_id;75;0;75;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+sessions;InnoDB;3184;sem atribuição;451;;;;;;Recriar vazio
+terceiros;InnoDB;320;empresa_operadora_id;714;427;287;0;0;empresa_id>empresas | empresa_operadora_id>empresas_operadoras;Separar por operadora e reconciliar dependências
+users;InnoDB;48;empresa_operadora_id;15;12;2;1;0;empresa_operadora_id>empresas_operadoras;Separar por escritório e preservar autoria global sem login amplo
+usuario_empresa_acessos;InnoDB;32;empresas.empresa_operadora_id;20;20;0;0;0;empresa_id>empresas | user_id>users;Separar por operadora e reconciliar dependências
