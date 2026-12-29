@@ -4,6 +4,7 @@ namespace App\Services\Nfse;
 
 use App\Jobs\Nfse\GerarArquivoExportacaoJob;
 use App\Jobs\Nfse\GerarPdfExportacaoJob;
+use App\Jobs\Nfse\GerarXmlExportacaoJob;
 use App\Models\Empresa;
 use App\Models\EmpresasOperadora;
 use App\Models\Nfse\Exportacao;
@@ -20,16 +21,23 @@ use ZipArchive;
 
 class ExportacaoNotasNfse
 {
+    /** Cancelamento confirmado ou ainda sem confirmação: a nota não entra na exportação de XMLs. */
+    private const CANCELAMENTO_EXCLUI_XML = ['cancelada', 'enviando', 'incerto'];
+
     public function solicitar(Empresa $empresa, Builder $consulta, string $formato): Exportacao
     {
-        abort_unless(in_array($formato, ['xls', 'pdf'], true), 422);
+        abort_unless(in_array($formato, ['xls', 'pdf', 'xml'], true), 422);
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
         $empresa = app(PreparacaoNfse::class)->empresa($empresa->id);
         abort_unless((int) session('empresa_selecionada_id') === (int) $empresa->id, 403);
         $consulta = (clone $consulta)->where('nfse_notas.empresa_operadora_id', $empresa->empresa_operadora_id)
             ->where('nfse_notas.empresa_id', $empresa->id);
-        if ($formato === 'pdf') {
+        if ($formato !== 'xls') {
             $consulta->where('status', 'emitida');
+        }
+        if ($formato === 'xml') {
+            $consulta->where(fn (Builder $q) => $q->whereNull('nfse_notas.portal->cancelamento->estado')
+                ->orWhereNotIn('nfse_notas.portal->cancelamento->estado', self::CANCELAMENTO_EXCLUI_XML));
         }
         $limite = $formato === 'xls' ? 65530 : 5000;
         $ids = $consulta->limit($limite + 1)->pluck('nfse_notas.id')->map(fn ($id) => (int) $id)->all();
@@ -50,8 +58,9 @@ class ExportacaoNotasNfse
             if ($formato === 'xls') {
                 GerarArquivoExportacaoJob::dispatch($op, $id);
             } else {
-                $jobs = array_map(fn ($nota) => new GerarPdfExportacaoJob($op, $id, $nota), $ids);
-                $batch = Bus::batch($jobs)->name('Exportar PDFs NFS-e #'.$id)->allowFailures()
+                $jobs = array_map(fn ($nota) => $formato === 'xml'
+                    ? new GerarXmlExportacaoJob($op, $id, $nota) : new GerarPdfExportacaoJob($op, $id, $nota), $ids);
+                $batch = Bus::batch($jobs)->name('Exportar '.($formato === 'xml' ? 'XMLs' : 'PDFs').' NFS-e #'.$id)->allowFailures()
                     ->onConnection('database')->onQueue('default')
                     ->finally(static function () use ($op, $id) {
                         GerarArquivoExportacaoJob::dispatch($op, $id);
@@ -96,6 +105,25 @@ class ExportacaoNotasNfse
         if (! str_starts_with($pdf, '%PDF') || ! Storage::put($e->diretorio().'/'.$notaId.'.pdf', $pdf)
             || ! chmod(Storage::path($e->diretorio().'/'.$notaId.'.pdf'), 0660)) {
             throw new \RuntimeException('Não foi possível armazenar o PDF.');
+        }
+    }
+
+    public function gerarXml(int $op, int $id, int $notaId): void
+    {
+        $e = $this->registro($op, $id);
+        if (! $e || $e->formato !== 'xml' || ! in_array($e->status, ['pendente', 'processando'], true)
+            || $e->expira_em->isPast() || ! in_array($notaId, $e->notas, true)) return;
+        Exportacao::withoutGlobalScope('operadora')->where('empresa_operadora_id', $op)->whereKey($id)
+            ->where('status', 'pendente')->update(['status' => 'processando']);
+        $empresa = $this->empresaAutorizada($e);
+        $nota = Nota::withoutGlobalScope('operadora')->daEmpresa($empresa)->where('status', 'emitida')->findOrFail($notaId);
+        // A nota pode ter sido cancelada depois da solicitação.
+        if (in_array($nota->portal['cancelamento']['estado'] ?? null, self::CANCELAMENTO_EXCLUI_XML, true)) return;
+        $xml = app(DocumentosAutorizadosNfse::class)->xml($empresa, $nota, (int) $e->usuario_id);
+        $this->prepararDiretorio($e);
+        $arquivo = $e->diretorio().'/'.$notaId.'.xml';
+        if (! str_contains($xml, '<NFSe') || ! Storage::put($arquivo, $xml) || ! chmod(Storage::path($arquivo), 0660)) {
+            throw new \RuntimeException('Não foi possível armazenar o XML.');
         }
     }
 
@@ -178,16 +206,23 @@ class ExportacaoNotasNfse
         if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
             throw new \RuntimeException('Não foi possível criar o ZIP.');
         }
+        $extensao = $e->formato === 'xml' ? 'xml' : 'pdf';
+        $chaves = $extensao === 'xml' ? Nota::withoutGlobalScope('operadora')->where('empresa_operadora_id', $e->empresa_operadora_id)
+            ->where('empresa_id', $e->empresa_id)->whereIn('id', $e->notas)->get(['id', 'portal'])
+            ->mapWithKeys(fn ($n) => [(int) $n->id => (string) ($n->portal['chave'] ?? '')])->all() : [];
         $sucesso = 0;
         $falhas = [];
         foreach ($e->notas as $id) {
-            $pdf = $e->diretorio().'/'.$id.'.pdf';
-            if (Storage::exists($pdf) && $zip->addFile(Storage::path($pdf), 'nota-'.$id.'.pdf')) $sucesso++;
+            $origem = $e->diretorio().'/'.$id.'.'.$extensao;
+            $chave = $chaves[$id] ?? '';
+            $nome = $extensao === 'xml' && preg_match('/^[A-Za-z0-9]{50}$/D', $chave) ? $chave.'.xml' : 'nota-'.$id.'.'.$extensao;
+            if (Storage::exists($origem) && $zip->addFile(Storage::path($origem), $nome)) $sucesso++;
             else $falhas[] = $id;
         }
-        if ($falhas) $zip->addFromString('notas-nao-exportadas.txt', "Não foi possível obter o PDF dos registros abaixo. Confira a situação da nota, a chave e o acesso ao portal.\n".implode("\n", $falhas));
+        if ($falhas) $zip->addFromString('notas-nao-exportadas.txt', 'Não foi possível obter o '.strtoupper($extensao)
+            ." dos registros abaixo. Confira a situação da nota (inclusive se foi cancelada), a chave e o acesso ao portal.\n".implode("\n", $falhas));
         if (! $zip->close()) throw new \RuntimeException('Não foi possível finalizar o ZIP.');
-        foreach ($e->notas as $id) Storage::delete($e->diretorio().'/'.$id.'.pdf');
+        foreach ($e->notas as $id) Storage::delete($e->diretorio().'/'.$id.'.'.$extensao);
         if (! $sucesso) Storage::delete($e->arquivo());
 
         return $sucesso;

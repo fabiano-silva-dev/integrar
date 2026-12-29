@@ -27,7 +27,7 @@
                     @endforeach
                     @forelse($exportacoes as $e)
                         <div wire:key="exportacao-{{ $e->id }}" class="p-3 text-sm {{ !$e->lida_em && in_array($e->status, ['concluido', 'parcial', 'erro'], true) ? 'bg-blue-50' : '' }}">
-                            <p class="font-medium text-gray-900">{{ $e->formato === 'xls' ? 'Listagem Excel' : 'PDFs das NFS-e' }} · {{ $e->empresa_nome }}</p>
+                            <p class="font-medium text-gray-900">{{ match ($e->formato) { 'xls' => 'Listagem Excel', 'xml' => 'XMLs das NFS-e', default => 'PDFs das NFS-e' } }} · {{ $e->empresa_nome }}</p>
                             <p class="text-xs text-gray-500">{{ $e->created_at->format('d/m/Y H:i') }} · {{ $e->total }} nota(s)</p>
                             @if(in_array($e->status, ['pendente', 'processando'], true))
                                 <p class="mt-2 text-blue-700">{{ $e->status === 'pendente' ? 'Na fila' : 'Gerando arquivo' }} @if(isset($progresso[$e->id])) · {{ $progresso[$e->id] }}/{{ $e->total }} processadas @endif</p>

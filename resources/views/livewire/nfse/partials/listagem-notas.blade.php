@@ -103,6 +103,7 @@
             <div class="flex flex-wrap gap-2">
                 <button type="button" wire:click="exportarNotas('xls')" wire:loading.attr="disabled" @disabled(!$registros->total()) class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-gray-50 disabled:opacity-50">Exportar Excel</button>
                 <button type="button" wire:click="exportarNotas('pdf')" wire:confirm="Gerar um ZIP com os PDFs das notas emitidas que correspondem aos filtros atuais, em todas as páginas?" wire:loading.attr="disabled" @disabled(!$registros->total()) class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-gray-50 disabled:opacity-50">Exportar PDFs em ZIP</button>
+                <button type="button" wire:click="exportarNotas('xml')" wire:confirm="Gerar um ZIP com os XMLs das notas emitidas que correspondem aos filtros atuais, em todas as páginas? Notas canceladas ou com cancelamento pendente ficam de fora." wire:loading.attr="disabled" @disabled(!$registros->total()) class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-gray-50 disabled:opacity-50">Exportar XMLs em ZIP</button>
             </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm text-gray-600">

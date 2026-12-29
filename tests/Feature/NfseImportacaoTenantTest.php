@@ -376,6 +376,56 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSee('com pendências')->assertSee('Baixar ZIP');
     }
 
+    public function test_zip_de_xmls_exporta_apenas_emitidas_nao_canceladas(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $importacao = $this->importarPrimeiro();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->sole();
+        $nota->status = 'emitida';
+        $nota->portal = ['chave' => str_repeat('1', 50)];
+        $nota->save();
+        $clonar = function (array $atributos) use ($nota) {
+            $copia = $nota->replicate();
+            $copia->importacao_id = null;
+            $copia->linha_importacao = null;
+            $copia->intencao = (string) \Illuminate\Support\Str::uuid();
+            foreach ($atributos as $campo => $valor) $copia->{$campo} = $valor;
+            $copia->save();
+            return $copia;
+        };
+        $semXml = $clonar(['portal' => ['chave' => str_repeat('2', 50), 'cancelamento' => ['estado' => 'rejeitado']]]);
+        $cancelada = $clonar(['portal' => ['chave' => str_repeat('3', 50), 'cancelamento' => ['estado' => 'cancelada']]]);
+        $pendente = $clonar(['portal' => ['chave' => str_repeat('4', 50), 'cancelamento' => ['estado' => 'incerto']]]);
+        $rascunho = $clonar(['status' => 'rascunho', 'portal' => null]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)
+            ->call('selecionarPeriodoNotas', 'mensal')->set('competencia', '2026-11')->call('exportarNotas', 'xml')->assertHasNoErrors();
+        $e = \App\Models\Nfse\Exportacao::daEmpresa($this->empresa)->sole();
+        $this->assertSame('xml', $e->formato);
+        $this->assertEqualsCanonicalizing([$nota->id, $semXml->id], $e->notas);
+        \Illuminate\Support\Facades\Bus::assertBatched(fn ($batch) => count($batch->jobs) === 2
+            && $batch->jobs->every(fn ($job) => $job instanceof \App\Jobs\Nfse\GerarXmlExportacaoJob));
+        $this->mock(\App\Services\Nfse\DocumentosAutorizadosNfse::class, function ($mock) {
+            $mock->shouldReceive('xml')->once()->andReturn('<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"/>');
+        });
+        $service = app(\App\Services\Nfse\ExportacaoNotasNfse::class);
+        $service->gerarXml((int) $this->empresa->empresa_operadora_id, (int) $e->id, (int) $nota->id);
+        $service->gerarXml((int) $this->empresa->empresa_operadora_id, (int) $e->id, (int) $cancelada->id);
+        $service->finalizar((int) $this->empresa->empresa_operadora_id, (int) $e->id);
+        $e->refresh();
+        $this->assertSame('parcial', $e->status);
+        $this->assertSame(1, (int) $e->sucesso);
+        $this->assertPastasExportacaoCompartilhadas($e);
+        $zip = new \ZipArchive;
+        $this->assertTrue($zip->open(Storage::path($e->arquivo())));
+        $this->assertStringContainsString('<NFSe', $zip->getFromName(str_repeat('1', 50).'.xml'));
+        $this->assertStringContainsString((string) $semXml->id, $zip->getFromName('notas-nao-exportadas.txt'));
+        $zip->close();
+        $this->get(route('nfse.exportacoes.download', $e->id))->assertOk()->assertDownload('nfse-'.$e->empresa_id.'-'.$e->id.'.zip');
+        \Livewire\Livewire::test(\App\Livewire\Nfse\NotificacoesExportacao::class)->call('alternar')
+            ->assertSee('XMLs das NFS-e');
+    }
+
     private function assertPastasExportacaoCompartilhadas(\App\Models\Nfse\Exportacao $exportacao): void
     {
         $diretorio = '';

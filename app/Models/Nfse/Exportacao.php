@@ -15,6 +15,6 @@ class Exportacao extends RegistroNfse
 
     public function arquivo(): string
     {
-        return $this->diretorio().'/notas-'.($this->formato === 'xls' ? 'listagem.xls' : 'pdfs.zip');
+        return $this->diretorio().'/notas-'.match ($this->formato) { 'xls' => 'listagem.xls', 'xml' => 'xmls.zip', default => 'pdfs.zip' };
     }
 }
