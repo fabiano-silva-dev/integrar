@@ -20,13 +20,14 @@
             ['Serviços', route('nfse.central', ['aba' => 'servicos']), request()->routeIs('nfse.central') && $abaNfse === 'servicos'],
         ],
     ];
-    if ($podeConfigurarNfse && $empresaNfse) {
-        $itensNfse['Configurações'] = [
-            ['Preparação da empresa', route('nfse.preparacao'), request()->routeIs('nfse.preparacao')],
-            ['Configurações fiscais', route('nfse.empresas', ['empresa' => $empresaNfse->id, 'aba' => 'nfse']), request()->routeIs('nfse.empresas') && $abaNfse === 'nfse'],
+    if ($empresaNfse && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa()) {
+        // O operador mantém perfis tributários e acessos; preparação e configuração fiscal ficam com o gestor.
+        $itensNfse['Configurações'] = array_values(array_filter([
+            $podeConfigurarNfse ? ['Preparação da empresa', route('nfse.preparacao'), request()->routeIs('nfse.preparacao')] : null,
+            $podeConfigurarNfse ? ['Configurações fiscais', route('nfse.empresas', ['empresa' => $empresaNfse->id, 'aba' => 'nfse']), request()->routeIs('nfse.empresas') && $abaNfse === 'nfse'] : null,
             ['Perfis tributários', route('nfse.perfis-tributarios'), request()->routeIs('nfse.perfis-tributarios')],
             ['Certificados e acessos', route('nfse.acessos'), request()->routeIs('nfse.acessos')],
-        ];
+        ]));
     }
     // Mantém o acesso à visão geral já disponível para usuários operacionais.
     $itensNfse['Acompanhamento'] = [['Visão geral do escritório', route('nfse.painel'), request()->routeIs('nfse.painel')]];

@@ -213,13 +213,15 @@
                                     <button type="submit" class="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
                                     @endif
                                 </div>
-                                @if($podeGerenciar && \App\Models\Empresa::query()->emissorasNfse()->whereKey($empresa_id)->exists())
+                                @if(app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa() && \App\Models\Empresa::query()->emissorasNfse()->whereKey($empresa_id)->exists())
                                 <div class="border-t border-gray-200 pt-4 space-y-2">
                                     <h3 class="font-semibold text-gray-900">Acesso ao portal e tributação</h3>
                                     <p class="text-sm text-gray-500">Configure certificado próprio, certificado do escritório por procuração ou usuário e senha nas rotinas de emissão.</p>
                                     <div class="flex flex-wrap gap-2">
                                         <button type="button" wire:click="abrirConfiguracaoNfse('nfse.acessos')" class="px-4 py-2 rounded-lg border border-indigo-200 text-indigo-700 text-sm font-semibold">Configurar e validar acesso</button>
+                                        @if($podeGerenciar)
                                         <button type="button" wire:click="abrirConfiguracaoNfse('nfse.preparacao')" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold">Preparar perfil e serviços</button>
+                                        @endif
                                         <button type="button" wire:click="abrirConfiguracaoNfse('nfse.perfis-tributarios')" class="px-4 py-2 rounded-lg border border-indigo-200 text-indigo-700 text-sm font-semibold">Perfis tributários</button>
                                     </div>
                                 </div>

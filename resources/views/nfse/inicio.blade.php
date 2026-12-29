@@ -58,7 +58,6 @@
                         <a href="{{ route('nfse.preparacao') }}" class="bg-blue-600 rounded-md px-4 py-2 text-white text-sm font-semibold">Preparar perfil e serviços</a>
                     @endif
                 </div>
-                @php($rotasGestorNfse = [route('nfse.perfis-tributarios'), route('nfse.acessos')])
                 <p class="text-sm text-gray-600 mt-2">{{ $totalConcluidas }} de {{ count($inicioNfse['etapas']) }} etapas concluídas · competência {{ $mes }}</p>
                 <ol class="mt-3 space-y-2">
                     @foreach($inicioNfse['etapas'] as [$rotulo, $concluida, $url, $pendencias])
@@ -71,11 +70,7 @@
                                 @endif
                             </span>
                             <div>
-                                @if($gestorNfse || ! in_array($url, $rotasGestorNfse, true))
-                                    <a class="text-indigo-700 font-semibold" href="{{ $url }}">{{ $loop->iteration }}. {{ $rotulo }}</a>
-                                @else
-                                    <span class="font-semibold text-gray-900">{{ $loop->iteration }}. {{ $rotulo }}</span>
-                                @endif
+                                <a class="text-indigo-700 font-semibold" href="{{ $url }}">{{ $loop->iteration }}. {{ $rotulo }}</a>
                                 <span class="text-sm {{ $concluida ? 'text-green-700' : 'text-amber-900' }}"> · {{ $concluida ? 'Concluída' : 'Pendente' }}</span>
                                 @foreach(array_slice($pendencias, 0, 5) as $pendencia)
                                     <p class="text-sm text-gray-600 mt-2">{{ $pendencia }}</p>
@@ -99,6 +94,8 @@
                 @endforeach
                 @if (app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
                     <a href="{{ route('nfse.empresas', ['empresa' => $empresa->id, 'aba' => 'nfse']) }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">Configurações fiscais</a>
+                @endif
+                @if (app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
                     <a href="{{ route('nfse.acessos') }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">Certificados e acessos</a>
                 @endif
                 @if (\App\Services\EmissorVirtual\AutorizacaoEmissorVirtual::moduloHabilitado())

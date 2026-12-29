@@ -13,7 +13,7 @@
                 @endif
             </div>
         </header>
-        @if($empresa && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
+        @if($empresa && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
             <a href="{{ route('nfse.perfis-tributarios') }}" class="text-blue-600 text-sm">Perfis tributários da empresa e dos serviços</a>
         @endif
         @if (!$empresa)

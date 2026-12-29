@@ -552,9 +552,10 @@ class GerenciadorEmpresas extends Component
 
     public function abrirConfiguracaoNfse(string $destino)
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
-        $empresa = app(PreparacaoNfse::class)->empresaEmissora((int) $this->empresa_id);
         abort_unless(in_array($destino, ['nfse.acessos', 'nfse.perfis-tributarios', 'nfse.preparacao'], true), 422);
+        $preparo = app(PreparacaoNfse::class);
+        abort_unless($destino === 'nfse.preparacao' ? $preparo->podeConfigurar() : $preparo->podeConfigurarEmpresa(), 403);
+        $empresa = $preparo->empresaEmissora((int) $this->empresa_id);
         session(['empresa_selecionada_id' => $empresa->id]);
         return $this->redirectRoute($destino);
     }
