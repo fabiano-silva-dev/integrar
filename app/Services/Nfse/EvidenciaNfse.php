@@ -9,7 +9,7 @@ use InvalidArgumentException;
 
 class EvidenciaNfse
 {
-    public const VERSAO_PERFIL_FISCAL = 3;
+    public const VERSAO_PERFIL_FISCAL = 4;
 
     /** Recebe somente XML já conferido pelo XmlAcervoNfse. */
     public function extrair(string $xml): array
@@ -137,8 +137,18 @@ class EvidenciaNfse
         $retPis = ['0'=>'nao','1'=>'sim','2'=>'nao','3'=>'sim','4'=>'sim','5'=>'sim','6'=>'nao','7'=>'nao','8'=>'nao','9'=>'sim'];
         $retCofins = ['0'=>'nao','1'=>'sim','2'=>'nao','3'=>'sim','4'=>'sim','5'=>'nao','6'=>'sim','7'=>'sim','8'=>'nao','9'=>'nao'];
         $cstPis = $ler($pis.'CST');
-        $cst = $digitos($ler('IBSCBS/valores/trib/gIBSCBS/CST'), 3);
-        $classe = $digitos($ler('IBSCBS/valores/trib/gIBSCBS/cClassTrib'), 6);
+        // O Portal Nacional pode entregar o par diretamente em trib. O leiaute
+        // com gIBSCBS continua aceito, mas não se combinam campos dos dois caminhos.
+        $trib = 'IBSCBS/valores/trib/';
+        $direto = [$ler($trib.'CST'), $ler($trib.'cClassTrib')];
+        $agrupado = [$ler($trib.'gIBSCBS/CST'), $ler($trib.'gIBSCBS/cClassTrib')];
+        [$cstBruto, $classeBruta] = match (true) {
+            $direto === [null, null] => $agrupado,
+            $agrupado === [null, null] => $direto,
+            default => [null, null],
+        };
+        $cst = $digitos($cstBruto, 3);
+        $classe = $digitos($classeBruta, 6);
         $ibscbs = $cst && $classe && str_starts_with($classe, $cst);
         $dados = [
             'municipio_prestacao' => $digitos($ler('serv/locPrest/cLocPrestacao'), 7),

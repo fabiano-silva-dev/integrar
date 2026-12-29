@@ -38,6 +38,43 @@ class NfseOnboardingSugestaoFiscalTest extends TestCase
         $this->assertNull($campos['retencoes.cofins']);
     }
 
+    public function test_extrai_ibscbs_no_leiaute_direto_do_portal_e_no_agrupado(): void
+    {
+        $par = '<CST>000</CST><cClassTrib>000001</cClassTrib>';
+        foreach ([$par, '<gIBSCBS>'.$par.'</gIBSCBS>'] as $trib) {
+            $xml = str_replace('</infDPS>', '<IBSCBS><indFinal>0</indFinal><cIndOp>100301</cIndOp>'
+                .'<valores><trib>'.$trib.'</trib></valores></IBSCBS></infDPS>', $this->xmlFiscal());
+            $campos = $this->camposServico($xml);
+            $this->assertSame('exigido', $campos['ibscbs']);
+            $this->assertSame('000', $campos['cst']);
+            $this->assertSame('000001', $campos['cclass_trib']);
+            $this->assertSame('100301', $campos['ind_op']);
+        }
+    }
+
+    public function test_ibscbs_nao_combina_caminhos_nem_aceita_pares_invalidos(): void
+    {
+        foreach ([
+            '',
+            '<CST>000</CST>',
+            '<CST>000</CST><gIBSCBS><cClassTrib>000001</cClassTrib></gIBSCBS>',
+            '<CST/><gIBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></gIBSCBS>',
+            '<CST>000</CST><cClassTrib>200001</cClassTrib>',
+            '<CST>00</CST><cClassTrib>000001</cClassTrib>',
+            '<CST>000</CST><CST>000</CST><cClassTrib>000001</cClassTrib>',
+            '<CST>000</CST><cClassTrib>000001</cClassTrib>'
+                .'<gIBSCBS><CST>200</CST><cClassTrib>200001</cClassTrib></gIBSCBS>',
+        ] as $trib) {
+            $xml = str_replace('</infDPS>', '<IBSCBS><cIndOp>100301</cIndOp>'
+                .'<valores><trib>'.$trib.'</trib></valores></IBSCBS></infDPS>', $this->xmlFiscal());
+            $campos = $this->camposServico($xml);
+            $this->assertNull($campos['ibscbs'], $trib);
+            $this->assertNull($campos['cst'], $trib);
+            $this->assertNull($campos['cclass_trib'], $trib);
+            $this->assertSame('100301', $campos['ind_op']);
+        }
+    }
+
     public function test_extrai_so_campos_fiscais_e_nao_presume_retencao_ausente(): void
     {
         $analisador = new SugestaoFiscalOnboardingNfse($this->createMock(CredenciaisIaDocumentoService::class));
