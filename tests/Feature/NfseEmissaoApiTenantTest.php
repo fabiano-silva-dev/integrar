@@ -449,7 +449,7 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->app->instance(TransporteSefinRestrita::class, $mock);
         $api = app(EmissaoApiNfse::class);
 
-        $this->assertContains('Ative a emissão pela API na tela Acesso para emissão, informando a numeração da DPS.', $api->pendencias($this->empresa));
+        $this->assertContains(EmissaoApiNfse::PENDENCIA_LIBERACAO, $api->pendencias($this->empresa));
         $api->inicializarNumeracao($this->empresa->id, '0');
         $this->assertSame([], $api->pendencias($this->empresa));
         try {
@@ -465,40 +465,7 @@ class NfseEmissaoApiTenantTest extends TestCase
         app(EmissaoLoteNfse::class)->iniciar($this->empresa->id, $this->nota->lote_id, $this->nota->id, $this->nota->versao);
     }
 
-    public function test_ativacao_pela_tela_de_acesso_restrita_a_administrador(): void
-    {
-        $operador = User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]);
-        $admin = auth()->user();
-        $this->actingAs($operador);
-        try {
-            app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '0');
-            $this->fail('Operador ativou a emissão pela API.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
-            $this->assertSame(403, $e->getStatusCode());
-        }
-        $this->assertNull(app(EmissaoApiNfse::class)->numeracao($this->empresa));
-
-        $this->actingAs($operador);
-        try {
-            app(EmissaoApiNfse::class)->descobrirUltimoNumero($this->empresa->id);
-            $this->fail('Operador consultou a numeração para ativar.');
-        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
-            $this->assertSame(403, $e->getStatusCode());
-        }
-
-        // Sem permissão para consultar DPS na SEFIN: o administrador informa o número.
-        $mock = $this->createMock(TransporteSefinRestrita::class);
-        $mock->expects($this->once())->method('consultarDps')->willReturn(['http' => 403, 'body' => '']);
-        $this->app->instance(TransporteSefinRestrita::class, $mock);
-        $this->actingAs($admin);
-        \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->assertSee('Ativar emissão pela API')
-            ->call('consultarNumeracaoApi')->assertSet('numeracaoManual', true)->assertSee('Último número de DPS usado na série 1')
-            ->set('ultimoNumeroApi', '0')->call('inicializarNumeracaoApi')->assertHasNoErrors()
-            ->assertSee('Configuração pronta para emitir pela API.')->assertSee('último número usado 0');
-        $this->assertSame([], app(EmissaoApiNfse::class)->pendencias($this->empresa));
-    }
-
-    public function test_ativacao_descobre_na_sefin_o_ultimo_numero_mesmo_com_dps_rejeitadas(): void
+    public function test_salvar_o_acesso_libera_a_emissao_com_a_numeracao_da_sefin_mesmo_para_operador(): void
     {
         // DPS 20, 38 e 39 foram rejeitadas e não ficaram registradas na SEFIN.
         $usados = array_diff([...range(1, 37), 40], [20]);
@@ -514,15 +481,52 @@ class NfseEmissaoApiTenantTest extends TestCase
                 : ['http' => 404, 'body' => ''];
         });
         $this->app->instance(TransporteSefinRestrita::class, $mock);
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]));
 
-        $this->assertSame(40, app(EmissaoApiNfse::class)->descobrirUltimoNumero($this->empresa->id));
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->assertSee('Ainda não liberada')
+            ->call('salvar')->assertReturned('liberar')
+            ->call('liberarApi')->assertHasNoErrors()->assertSet('liberacao.situacao', 'liberada')
+            ->assertSee('Emissão pela API liberada')->assertSee('A próxima nota usará o número 41.')
+            ->call('fecharLiberacao')->assertSee('Liberada para emitir')
+            ->call('salvar')->assertReturned(true);
         $this->assertLessThan(30, count($consultados));
-        $this->assertNull(app(EmissaoApiNfse::class)->numeracao($this->empresa), 'A consulta não ativa a emissão.');
-
-        \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->call('consultarNumeracaoApi')
-            ->assertSee('A SEFIN registra a última DPS da série 1 com o número')->assertSee('A próxima nota usará o número 41.')
-            ->call('inicializarNumeracaoApi')->assertHasNoErrors()->assertSee('último número usado 40');
         $this->assertSame(40, app(EmissaoApiNfse::class)->numeracao($this->empresa)->ultimo_numero);
+        $this->assertSame([], app(EmissaoApiNfse::class)->pendencias($this->empresa));
+    }
+
+    public function test_sem_resposta_da_sefin_nada_e_gravado_e_somente_administrador_informa_o_numero(): void
+    {
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->method('consultarDps')->willReturn(['http' => 403, 'body' => '']);
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+        $admin = auth()->user();
+        $operador = User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]);
+
+        $this->actingAs($operador);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->call('liberarApi')
+            ->assertSet('liberacao.situacao', 'sem_resposta')->assertSee('Numeração não confirmada pela SEFIN')
+            ->assertDontSee('Liberar com este número')->set('ultimoNumeroApi', '0')->call('informarNumeracaoApi')->assertForbidden();
+        $this->assertNull(app(EmissaoApiNfse::class)->numeracao($this->empresa));
+
+        $this->actingAs($admin);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\Acessos::class)->call('liberarApi')
+            ->assertSee('Liberar com este número')->set('ultimoNumeroApi', '07')->call('informarNumeracaoApi')->assertHasErrors()
+            ->set('ultimoNumeroApi', '0')->call('informarNumeracaoApi')->assertHasNoErrors()
+            ->assertSet('liberacao.situacao', 'liberada')->assertSee('A próxima nota usará o número 1.');
+        $this->assertSame(0, app(EmissaoApiNfse::class)->numeracao($this->empresa)->ultimo_numero);
+    }
+
+    public function test_liberacao_sem_serie_mostra_a_pendencia_sem_consultar_a_sefin(): void
+    {
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->expects($this->never())->method('consultarDps');
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+        \App\Models\Nfse\Configuracao::daEmpresa($this->empresa)->update(['serie_dps' => null]);
+
+        $r = app(EmissaoApiNfse::class)->liberar($this->empresa->id);
+        $this->assertSame('pendente', $r['situacao']);
+        $this->assertSame(['Informe a série da DPS nas configurações da empresa.'], $r['mensagens']);
+        $this->assertNull(app(EmissaoApiNfse::class)->numeracao($this->empresa));
     }
 
     public function test_retencao_nao_suportada_nao_transmite_e_outro_escritorio_nao_consulta(): void

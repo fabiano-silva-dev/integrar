@@ -22,6 +22,7 @@ use DateTimeImmutable;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -36,6 +37,7 @@ class EmissaoApiNfse
 {
     public const AMBIENTE = 1;
     public const MAXIMO = 999999999999999;
+    public const PENDENCIA_LIBERACAO = 'Emissão pela API ainda não liberada para esta empresa. Em Acesso para emissão, clique em "Liberar emissão pela API".';
 
     /** Campos tributários que a DPS gerada ainda não representa; notas com eles seguem pelo Emissor Web. */
     private const CAMPOS_NAO_SUPORTADOS = ['irrf', 'csll', 'inss', 'bc_pis_cofins', 'aliquota_iss', 'aliquota_pis',
@@ -80,7 +82,7 @@ class EmissaoApiNfse
         if (! preg_match('/^[1-9]\d{0,4}$/D', $serie)) {
             $p[] = 'Informe a série da DPS nas configurações da empresa.';
         } elseif (! $this->sequencias($empresa, $acesso->documento_prestador, $serie)->exists()) {
-            $p[] = 'Ative a emissão pela API na tela Acesso para emissão, informando a numeração da DPS.';
+            $p[] = self::PENDENCIA_LIBERACAO;
         }
 
         return $p;
@@ -107,18 +109,56 @@ class EmissaoApiNfse
         return $serie === '' ? null : $this->sequencias($empresa, preg_replace('/\D/', '', (string) $empresa->cnpj), $serie)->first();
     }
 
-    /** O último número usado pela série na API precisa ser informado: zero apenas se a série nunca foi usada. */
+    /** Número informado à mão quando a SEFIN não permite descobrir: restrito a administradores e gerentes. */
     public function inicializarNumeracao(int $empresaId, string $ultimoNumero): DpsSequencia
     {
         abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
         $empresa = $this->acessos->empresaIndividual($empresaId, true);
         Validator::make(['ultimo_numero' => $ultimoNumero], ['ultimo_numero' => ['required', 'regex:/^(?:0|[1-9]\d{0,14})$/D']],
             ['regex' => 'Informe somente números, sem zeros à esquerda.'], ['ultimo_numero' => 'último número da DPS'])->validate();
-        if ((int) $ultimoNumero >= self::MAXIMO) {
+
+        return $this->registrarNumeracao($empresa, (int) $ultimoNumero, 'informado');
+    }
+
+    /**
+     * Liberação automática ao salvar o acesso. O último número vem da SEFIN, não é digitado, por isso quem configura
+     * a empresa pode liberar; informar o número à mão continua restrito (inicializarNumeracao).
+     *
+     * @return array{situacao: string, serie: string, ultimo: ?int, mensagens: list<string>}
+     */
+    public function liberar(int $empresaId): array
+    {
+        $empresa = $this->acessos->empresaIndividual($empresaId, true);
+        $serie = ltrim((string) Configuracao::withoutGlobalScope('operadora')->daEmpresa($empresa)->where('habilitado_preparo', true)->value('serie_dps'), '0');
+        $liberada = fn (DpsSequencia $s) => ['situacao' => 'liberada', 'serie' => (string) $s->serie, 'ultimo' => (int) $s->ultimo_numero, 'mensagens' => []];
+        if ($seq = $this->numeracao($empresa)) {
+            return $liberada($seq);
+        }
+        try {
+            $ultimo = $this->descobrir($empresa);
+            if ($ultimo === null) {
+                return ['situacao' => 'sem_resposta', 'serie' => $serie, 'ultimo' => null,
+                    'mensagens' => ['A SEFIN não respondeu de forma conclusiva qual foi a última DPS usada por este CNPJ.']];
+            }
+
+            return $liberada($this->registrarNumeracao($empresa, $ultimo, 'sefin'));
+        } catch (ValidationException $e) {
+            // Outra liberação simultânea pode ter gravado a numeração primeiro.
+            if ($seq = $this->numeracao($empresa)) {
+                return $liberada($seq);
+            }
+
+            return ['situacao' => 'pendente', 'serie' => $serie, 'ultimo' => null, 'mensagens' => collect($e->errors())->flatten()->all()];
+        }
+    }
+
+    private function registrarNumeracao(Empresa $empresa, int $ultimoNumero, string $origem): DpsSequencia
+    {
+        if ($ultimoNumero >= self::MAXIMO) {
             $this->falhar('Numeração da série esgotada.');
         }
 
-        return DB::transaction(function () use ($empresa, $ultimoNumero) {
+        return DB::transaction(function () use ($empresa, $ultimoNumero, $origem) {
             $empresa = $this->bloquear($empresa);
             $cfg = Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->lockForUpdate()->first();
             $serie = ltrim((string) $cfg?->serie_dps, '0');
@@ -130,12 +170,12 @@ class EmissaoApiNfse
                 $this->falhar('A numeração desta série já foi inicializada. Não é permitido reiniciar.');
             }
             $r = new DpsSequencia(['documento_prestador' => $documento, 'ambiente' => self::AMBIENTE, 'serie' => $serie,
-                'numero_inicial' => (int) $ultimoNumero, 'ultimo_numero' => (int) $ultimoNumero, 'usuario_id' => auth()->id()]);
+                'numero_inicial' => $ultimoNumero, 'ultimo_numero' => $ultimoNumero, 'usuario_id' => auth()->id()]);
             $r->empresa_id = $empresa->id;
             $r->empresa_operadora_id = $empresa->empresa_operadora_id;
             $r->save();
             app(HistoricoNfse::class)->registrar($empresa, 'inicializar_numeracao_api', 'dps_sequencia', $r->id,
-                ['serie' => $serie, 'ultimo_numero' => (int) $ultimoNumero]);
+                ['serie' => $serie, 'ultimo_numero' => $ultimoNumero, 'origem' => $origem]);
 
             return $r;
         });
@@ -146,10 +186,8 @@ class EmissaoApiNfse
      * Dobra o número até não encontrar, estreita a busca e confere os números seguintes, porque uma DPS
      * rejeitada não fica registrada e deixa lacuna. Retorna null quando a SEFIN não permite concluir.
      */
-    public function descobrirUltimoNumero(int $empresaId): ?int
+    private function descobrir(Empresa $empresa): ?int
     {
-        abort_unless(app(PreparacaoNfse::class)->podeConfigurar(), 403);
-        $empresa = $this->acessos->empresaIndividual($empresaId);
         [$acesso, $cert] = $this->resolverAcesso($empresa);
         $documento = $acesso->documento_prestador;
         $serie = ltrim((string) Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)->value('serie_dps'), '0');
@@ -178,7 +216,7 @@ class EmissaoApiNfse
             if ($res['http'] === 200 && is_string($chave) && RetornoSefinRestrita::chaveValida($chave)) {
                 return true;
             }
-            throw new RuntimeException('Resposta da SEFIN não permite concluir.');
+            throw new RuntimeException('Resposta da SEFIN não permite concluir (HTTP '.$res['http'].').');
         };
 
         try {
@@ -204,7 +242,10 @@ class EmissaoApiNfse
                 }
                 $usado = $adiante ?? $usado;
             } while ($adiante !== null);
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            Log::warning('nfse.api.numeracao_indeterminada', ['empresa_id' => $empresa->id, 'serie' => $serie,
+                'consultas' => $consultas, 'motivo' => mb_substr($e->getMessage(), 0, 300)]);
+
             return null;
         }
 
@@ -242,7 +283,7 @@ class EmissaoApiNfse
             $serie = ltrim((string) $cfg->serie_dps, '0');
             $seq = $this->sequencias($empresa, $documento, $serie)->lockForUpdate()->first();
             if (! $seq) {
-                $this->falhar('Ative a emissão pela API na tela Acesso para emissão, informando a numeração da DPS.');
+                $this->falhar(self::PENDENCIA_LIBERACAO);
             }
             if ($seq->ultimo_numero >= self::MAXIMO) {
                 $this->falhar('Numeração da série esgotada.');

@@ -14,7 +14,11 @@
             <div class="mt-4 border rounded-md p-3 text-sm space-y-2">
                 @if($status)
                     <p><strong>Configuração salva:</strong> {{ match($status->modo) {'senha_propria'=>'Usuário e senha do prestador','senha_representante'=>'Usuário e senha do representante','certificado_proprio'=>'Certificado da empresa','certificado_representante'=>'Certificado do escritório',default=>'Modalidade desconhecida'} }} · {{ $status->canal === 'portal' ? 'Emissor Web' : 'API nacional' }}</p>
-                    <p><strong>Validação:</strong> {{ $status->status_validacao === 'portal_confirmado' ? 'Acesso ao portal confirmado' : 'Acesso ainda não confirmado' }}.</p>
+                    @if($emissaoApi)
+                        <p><strong>Situação:</strong> @if($emissaoApi['numeracao'] && ! $emissaoApi['impedimentos'])<span class="text-green-700 font-medium">liberada para emitir pela API</span>@else<span class="text-amber-800 font-medium">emissão pela API ainda não liberada</span>@endif.</p>
+                    @else
+                        <p><strong>Validação:</strong> {{ $status->status_validacao === 'portal_confirmado' ? 'Acesso ao portal confirmado' : 'Acesso ainda não confirmado' }}.</p>
+                    @endif
                     @if($alterado)<p class="text-amber-800 font-medium">Há alterações na configuração que ainda não foram salvas.</p>@endif
                 @else
                     <p class="text-amber-800 font-medium">Nenhuma configuração cadastrada para este prestador.</p>
@@ -28,7 +32,7 @@
                     </form>
                 </details>
             @endif
-            <form wire:key="acesso-form-{{ $modo }}-{{ (int)$credenciaisSalvas }}" x-data="{ trocar: false }" x-on:submit.prevent="const u=$refs.login?.disabled ? '' : ($refs.login?.value || ''); const p=$refs.senha?.disabled ? '' : ($refs.senha?.value || ''); if($refs.login) $refs.login.value=''; if($refs.senha) $refs.senha.value=''; $wire.salvar(u,p).then(ok => { if(ok === true) trocar=false })" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4" autocomplete="off">
+            <form wire:key="acesso-form-{{ $modo }}-{{ (int)$credenciaisSalvas }}" x-data="{ trocar: false }" x-on:submit.prevent="const u=$refs.login?.disabled ? '' : ($refs.login?.value || ''); const p=$refs.senha?.disabled ? '' : ($refs.senha?.value || ''); if($refs.login) $refs.login.value=''; if($refs.senha) $refs.senha.value=''; $wire.salvar(u,p).then(r => { if(r) trocar=false; if(r === 'liberar') $wire.liberarApi() })" class="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4" autocomplete="off">
                 <label class="block text-sm">Modalidade de acesso<select wire:model.live="modo" class="w-full rounded-md border-gray-300"><option value="certificado_proprio">Certificado A1 da empresa</option><option value="certificado_representante">Certificado A1 do contador/escritório (representação)</option><option value="senha_propria">Usuário e senha do prestador</option><option value="senha_representante">Usuário e senha do representante</option></select></label>
                 <label class="block text-sm">Canal de acesso<select wire:model.live="canal" class="w-full rounded-md border-gray-300">@if(str_starts_with($modo,'certificado_'))<option value="api">API nacional</option>@endif<option value="portal">Emissor Web</option></select></label>
                 @if(str_starts_with($modo,'certificado_'))
@@ -67,50 +71,23 @@
             @if($emissaoApi)
                 <div class="mt-6 border-t pt-4">
                     <h2 class="text-lg font-bold">Emissão pela API nacional</h2>
-                    <p class="text-sm text-gray-600">As notas desta empresa são transmitidas diretamente à SEFIN Nacional, assinadas com o certificado configurado. Com certificado do escritório, a empresa precisa ter concedido procuração eletrônica para NFS-e.</p>
-                    @if($emissaoApi['pendencias'])
-                        <div class="mt-3 border border-amber-300 rounded-md p-3 text-sm text-amber-900" role="status">
-                            <strong>Pendências para emitir</strong>
-                            @foreach($emissaoApi['pendencias'] as $pendencia)<p>{{ $pendencia }}</p>@endforeach
+                    @if($emissaoApi['numeracao'] && ! $emissaoApi['impedimentos'])
+                        <div class="mt-3 flex items-start gap-3 rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-900" role="status">
+                            <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-green-600 text-white" aria-hidden="true">✓</span>
+                            <div>
+                                <p class="font-semibold">Liberada para emitir</p>
+                                <p>As notas desta empresa são transmitidas direto à SEFIN Nacional. Série {{ $emissaoApi['numeracao']->serie }} · última DPS usada {{ $emissaoApi['numeracao']->ultimo_numero }} · a próxima nota usará o número {{ $emissaoApi['numeracao']->ultimo_numero + 1 }}.</p>
+                            </div>
                         </div>
                     @else
-                        <p class="mt-3 text-sm text-green-700" role="status">Configuração pronta para emitir pela API.</p>
-                    @endif
-                    @if($emissaoApi['serie'] === '')
-                        <p class="mt-3 text-sm text-amber-900">Informe a série da DPS nas configurações da empresa para ativar a emissão pela API.</p>
-                    @elseif($emissaoApi['numeracao'])
-                        <p class="mt-3 text-sm"><strong>Numeração da DPS:</strong> série {{ $emissaoApi['numeracao']->serie }} · último número usado {{ $emissaoApi['numeracao']->ultimo_numero }}</p>
-                    @elseif($emissaoApi['serie'] !== '' && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurar())
-                        <div class="mt-3 space-y-3">
-                            <p class="text-sm"><strong>Ativação:</strong> o sistema consulta na SEFIN o último número de DPS usado na série {{ $emissaoApi['serie'] }} por este CNPJ, inclusive por outros sistemas, e continua a partir dele. Somente administradores e gerentes podem ativar.</p>
-                            @if($numeracaoSefin)
-                                <div class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm" role="status">
-                                    @if($numeracaoSefin['ultimo'] === 0)
-                                        <p>A SEFIN não registra nenhuma DPS na série {{ $numeracaoSefin['serie'] }} deste CNPJ. A primeira nota usará o número 1.</p>
-                                    @else
-                                        <p>A SEFIN registra a última DPS da série {{ $numeracaoSefin['serie'] }} com o número <strong>{{ $numeracaoSefin['ultimo'] }}</strong>. A próxima nota usará o número {{ $numeracaoSefin['ultimo'] + 1 }}.</p>
-                                    @endif
-                                </div>
-                                <div class="flex flex-wrap items-center gap-3">
-                                    <button type="button" wire:click="inicializarNumeracaoApi" wire:loading.attr="disabled"
-                                        wire:confirm="Ativar a emissão real pela API para esta empresa, começando pelo número {{ $numeracaoSefin['ultimo'] + 1 }} da DPS na série {{ $numeracaoSefin['serie'] }}? As próximas notas emitidas na Central serão transmitidas diretamente à SEFIN. A numeração não pode ser reiniciada depois. Nenhuma nota é emitida agora."
-                                        data-confirm-titulo="Ativar emissão pela API" data-confirm-rotulo="Ativar emissão pela API"
-                                        class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button>
-                                    <button type="button" wire:click="informarNumeracaoManual" class="text-blue-700 font-medium">Informar outro número</button>
-                                </div>
-                            @elseif($numeracaoManual)
-                                <form x-data="{}" x-on:submit.prevent="const n=String($wire.ultimoNumeroApi).trim(); if(await window.confirmarAcao({ titulo: 'Ativar emissão pela API', mensagem: 'Ativar a emissão real pela API para esta empresa com o último número de DPS usado ' + n + ' na série {{ $emissaoApi['serie'] }}? As próximas notas da Central serão transmitidas diretamente à SEFIN. A numeração não pode ser reiniciada depois.', rotulo: 'Ativar emissão pela API' })) $wire.inicializarNumeracaoApi()" class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                    <label class="block text-sm">Último número de DPS usado na série {{ $emissaoApi['serie'] }} pela API<input type="text" wire:model="ultimoNumeroApi" inputmode="numeric" required class="w-full rounded-md border-gray-300"></label>
-                                    <p class="text-sm text-gray-600 md:self-end">Informe 0 somente se esta série nunca foi usada por outro sistema emissor. O Emissor Web usa outra série e não conta aqui.</p>
-                                    <div class="flex flex-wrap items-center gap-3 md:col-span-2">
-                                        <button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button>
-                                        <button type="button" wire:click="consultarNumeracaoApi" wire:loading.attr="disabled" class="text-blue-700 font-medium">Consultar na SEFIN novamente</button>
-                                    </div>
-                                </form>
-                            @else
-                                <button type="button" wire:click="consultarNumeracaoApi" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Ativar emissão pela API</button>
+                        <div class="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+                            <p class="font-semibold">{{ $emissaoApi['numeracao'] ? 'Liberada, mas a emissão está impedida' : 'Ainda não liberada' }}</p>
+                            @foreach($emissaoApi['impedimentos'] as $impedimento)<p class="mt-1">{{ $impedimento }}</p>@endforeach
+                            @if(! $emissaoApi['numeracao'])
+                                <p class="mt-1">Ao liberar, o sistema consulta na SEFIN a última DPS usada por este CNPJ, inclusive por outros sistemas, e continua a numeração a partir dela.</p>
+                                <button type="button" wire:click="liberarApi" wire:loading.attr="disabled" @disabled($alterado) class="mt-3 bg-blue-600 text-white px-4 py-2 rounded-lg disabled:opacity-50">Liberar emissão pela API</button>
+                                @if($alterado)<p class="mt-2 text-gray-700">Salve a configuração: a liberação acontece em seguida, automaticamente.</p>@endif
                             @endif
-                            <p wire:loading wire:target="consultarNumeracaoApi" class="text-sm text-gray-700" role="status">Consultando a numeração na SEFIN. Pode levar alguns segundos.</p>
                         </div>
                     @endif
                 </div>
@@ -163,6 +140,7 @@
                     </div>
                 @empty<p class="text-sm mt-2">Nenhuma consulta registrada.</p>@endforelse
             </div>
+            @include('livewire.nfse.partials.modal-liberacao-api')
         @endif
     </div>
 </div>
