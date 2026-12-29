@@ -42,6 +42,8 @@
                 $mes = is_string($mes) && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes) ? $mes : now()->format('Y-m');
                 $inicioNfse = app(\App\Services\Nfse\InicioNfse::class)->dados($empresa->id, $mes);
             @endphp
+            @if(session('nfse_inicio_mensagem'))<p role="status" class="mt-4 rounded-md bg-green-50 p-3 text-sm text-green-800">{{ session('nfse_inicio_mensagem') }}</p>@endif
+            @error('servicos')<p role="alert" class="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-800">{{ $message }}</p>@enderror
             <form method="get" class="mt-4 flex items-end gap-3"><label class="text-sm font-semibold">Competência<input type="month" name="mes" value="{{ $mes }}" class="block rounded-md border-gray-300"></label><button class="bg-indigo-600 text-white rounded-lg px-4 py-2">Atualizar indicadores</button></form>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
                 @foreach($inicioNfse['indicadores'] as $rotulo => $quantidade)
@@ -60,7 +62,9 @@
                 </div>
                 <p class="text-sm text-gray-600 mt-2">{{ $totalConcluidas }} de {{ count($inicioNfse['etapas']) }} etapas concluídas · competência {{ $mes }}</p>
                 <ol class="mt-3 space-y-2">
-                    @foreach($inicioNfse['etapas'] as [$rotulo, $concluida, $url, $pendencias])
+                    @foreach($inicioNfse['etapas'] as $etapaChecklist)
+                        @php([$rotulo, $concluida, $url, $pendencias] = $etapaChecklist)
+                        @php($dispensa = $etapaChecklist[4] ?? [])
                         <li class="flex items-start gap-3 border-b border-gray-200 p-3" data-preparacao-etapa="{{ $loop->iteration }}" data-concluida="{{ $concluida ? 'true' : 'false' }}">
                             <span class="{{ $concluida ? 'text-green-700' : 'text-amber-900' }}" aria-hidden="true">
                                 @if($concluida)
@@ -77,6 +81,15 @@
                                 @endforeach
                                 @if(count($pendencias) > 5)
                                     <p class="text-sm text-gray-600 mt-2">Mais {{ count($pendencias) - 5 }} pendências. Acesse a etapa para revisar.</p>
+                                @endif
+                                @if(! $concluida && ($dispensa['dispensavel'] ?? false) && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
+                                    <form method="post" action="{{ route('nfse.inicio.servicos.revisar-depois') }}" class="mt-3 flex flex-wrap items-center gap-3">
+                                        @csrf
+                                        <input type="hidden" name="mes" value="{{ $mes }}">
+                                        <input type="hidden" name="assinatura" value="{{ $dispensa['assinatura'] }}">
+                                        <button class="rounded-md border border-blue-300 bg-white px-3 py-1.5 text-sm font-medium text-blue-700 hover:bg-blue-50">Revisar depois</button>
+                                        <span class="text-sm text-gray-600">A empresa já pode emitir: os tributos destes serviços são informados em cada nota.</span>
+                                    </form>
                                 @endif
                             </div>
                         </li>

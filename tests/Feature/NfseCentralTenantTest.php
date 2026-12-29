@@ -228,6 +228,51 @@ class NfseCentralTenantTest extends TestCase
         $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Preparação da empresa emissora')->assertSee('Emitidas no portal');
     }
 
+    public function test_pendencias_dos_servicos_podem_ficar_para_depois_e_voltam_quando_mudam(): void
+    {
+        $this->empresa->update(['codigo_municipio_ibge' => '4316907']);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'normal']);
+        $this->perfil($this->empresa);
+        $servicos = fn () => app(InicioNfse::class)->dados($this->empresa->id, '2026-11')['etapas'][4];
+
+        // Sem serviço ativo não há como emitir: a etapa não pode ficar para depois.
+        $this->assertFalse($servicos()[4]['dispensavel']);
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertDontSee('Revisar depois');
+
+        $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'ADIA1', 'nome' => 'Serviço sem tributação', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $etapa = $servicos();
+        $this->assertFalse($etapa[1]);
+        $this->assertTrue($etapa[4]['dispensavel']);
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Revisar depois')->assertSee('os tributos destes serviços são informados em cada nota');
+
+        $this->from('/nfse/inicio?mes=2026-11')->post('/nfse/inicio/servicos/revisar-depois', ['mes' => '2026-11', 'assinatura' => str_repeat('0', 64)])
+            ->assertRedirect('/nfse/inicio?mes=2026-11')->assertSessionHasErrors('servicos');
+        $this->assertFalse($servicos()[1]);
+
+        $this->actingAs($this->operador);
+        $this->post('/nfse/inicio/servicos/revisar-depois', ['mes' => '2026-11', 'assinatura' => $etapa[4]['assinatura']])
+            ->assertRedirect(route('nfse.inicio', ['mes' => '2026-11']))->assertSessionHas('nfse_inicio_mensagem');
+        $this->assertTrue($servicos()[1]);
+        $this->assertTrue($servicos()[4]['dispensada']);
+        $this->assertSame($etapa[3], $servicos()[3], 'As pendências continuam disponíveis para revisão.');
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="5" data-concluida="true"', false)->assertDontSee('Revisar depois');
+
+        // Um novo serviço sem tributação muda a lista: a etapa volta a ficar pendente.
+        $novo = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'ADIA2', 'nome' => 'Outro serviço', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $this->assertFalse($servicos()[1]);
+        $novo->update(['ativo' => false]);
+        $this->assertTrue($servicos()[1]);
+
+        $this->actingAs($this->admin);
+        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)->assertSee('Deixadas para depois')
+            ->call('retomarPendenciasServicos')->assertSee('As pendências dos serviços voltam a aparecer no Início.')
+            ->assertSee('No Início, a etapa Serviços pode ficar para depois.');
+        $this->assertFalse($servicos()[1]);
+        $this->assertSame(['dispensar_pendencias_servicos', 'retomar_pendencias_servicos'], Atividade::daEmpresa($this->empresa)
+            ->whereIn('acao', ['dispensar_pendencias_servicos', 'retomar_pendencias_servicos'])->orderBy('id')->pluck('acao')->all());
+    }
+
     public function test_checklist_reavalia_perfis_e_todos_os_servicos_ativos(): void
     {
         $this->empresa->update(['codigo_municipio_ibge' => '4316907']);

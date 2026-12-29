@@ -8,11 +8,14 @@ use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\PerfilTributario;
 use App\Models\Nfse\Servico;
 use App\Rules\CnpjOuCpfValido;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
 class ChecklistPreparacaoNfse
 {
+    private const SEM_SERVICO = 'Cadastre pelo menos um serviço ativo.';
+
     public function etapas(int $empresaId, string $competencia): array
     {
         $empresa = app(PreparacaoNfse::class)->empresa($empresaId);
@@ -46,19 +49,75 @@ class ChecklistPreparacaoNfse
 
         $perfil = $this->pendenciasPerfil($geral, $cfg);
         $servicos = $this->pendenciasServicos($empresa, $geral, $competencia, $perfis);
+        $etapaServicos = $this->etapa('Serviços', route('nfse.central', ['aba' => 'servicos']), $servicos);
+        $etapaServicos[4] = $this->situacaoDispensa($cfg, $servicos);
+        if ($etapaServicos[4]['dispensada']) {
+            $etapaServicos[1] = true;
+        }
 
         return [
             $this->etapa('Cadastro da empresa', route('nfse.empresas', ['empresa' => $empresa->id]), $cadastro),
             $this->etapa('Configurações fiscais', route('nfse.empresas', ['empresa' => $empresa->id, 'aba' => 'nfse']), $fiscal),
             $this->etapa('Perfil tributário da empresa', route('nfse.perfis-tributarios'), $perfil),
             $this->etapa('Certificados e acessos', route('nfse.acessos'), app(ValidacaoPortalNfse::class)->pendenciasPreparacao($empresa->id)),
-            $this->etapa('Serviços', route('nfse.central', ['aba' => 'servicos']), $servicos),
+            $etapaServicos,
         ];
     }
 
     private function etapa(string $rotulo, string $url, array $pendencias): array
     {
-        return [$rotulo, $pendencias === [], $url, $pendencias];
+        return [$rotulo, $pendencias === [], $url, $pendencias, ['dispensavel' => false, 'dispensada' => false, 'assinatura' => null]];
+    }
+
+    /**
+     * A empresa pode emitir com serviços ainda sem tributação: os tributos são informados em cada nota.
+     * O escritório pode deixar essas pendências para depois; elas voltam quando a lista muda.
+     * Sem nenhum serviço ativo não há como emitir, e a etapa não pode ser dispensada.
+     */
+    private function situacaoDispensa(?Configuracao $cfg, array $pendencias): array
+    {
+        $dispensavel = $cfg !== null && $pendencias !== [] && $pendencias !== [self::SEM_SERVICO];
+        $assinatura = $dispensavel ? hash('sha256', json_encode(array_values($pendencias), JSON_THROW_ON_ERROR)) : null;
+        $dispensa = $cfg?->checklist_dispensas['servicos'] ?? null;
+
+        return ['dispensavel' => $dispensavel, 'assinatura' => $assinatura,
+            'dispensada' => $dispensavel && is_array($dispensa) && hash_equals((string) ($dispensa['assinatura'] ?? ''), $assinatura),
+            'em' => $dispensa['em'] ?? null];
+    }
+
+    /** Deixa para depois as pendências da etapa Serviços exatamente como o usuário as viu. */
+    public function dispensarServicos(int $empresaId, string $competencia, string $assinatura): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $empresa = app(PreparacaoNfse::class)->empresa($empresaId);
+        DB::transaction(function () use ($empresa, $competencia, $assinatura) {
+            $cfg = Configuracao::daEmpresa($empresa)->lockForUpdate()->first();
+            $situacao = collect($this->etapas($empresa->id, $competencia))->firstWhere(0, 'Serviços')[4] ?? [];
+            if (! $cfg || ! ($situacao['dispensavel'] ?? false) || ! hash_equals((string) $situacao['assinatura'], $assinatura)) {
+                throw ValidationException::withMessages(['servicos' => 'As pendências dos serviços mudaram. Confira a lista antes de deixar para depois.']);
+            }
+            $cfg->checklist_dispensas = array_replace($cfg->checklist_dispensas ?? [],
+                ['servicos' => ['assinatura' => $assinatura, 'usuario_id' => auth()->id(), 'em' => now()->toIso8601String()]]);
+            $cfg->save();
+            app(HistoricoNfse::class)->registrar($empresa, 'dispensar_pendencias_servicos', 'nfse_configuracao', $cfg->id, ['competencia' => $competencia]);
+        });
+    }
+
+    public function retomarServicos(int $empresaId): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeConfigurarEmpresa(), 403);
+        $empresa = app(PreparacaoNfse::class)->empresa($empresaId);
+        DB::transaction(function () use ($empresa) {
+            $cfg = Configuracao::daEmpresa($empresa)->lockForUpdate()->first();
+            if (! isset($cfg?->checklist_dispensas['servicos'])) {
+                return;
+            }
+            $dispensas = $cfg->checklist_dispensas;
+            unset($dispensas['servicos']);
+            $cfg->checklist_dispensas = $dispensas ?: null;
+            $cfg->save();
+            app(HistoricoNfse::class)->registrar($empresa, 'retomar_pendencias_servicos', 'nfse_configuracao', $cfg->id);
+        });
     }
 
     public function pendenciasPerfil(?PerfilTributario $perfil, ?Configuracao $cfg): array
@@ -87,7 +146,7 @@ class ChecklistPreparacaoNfse
     {
         $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('id')->get();
         if ($servicos->isEmpty()) {
-            return ['Cadastre pelo menos um serviço ativo.'];
+            return [self::SEM_SERVICO];
         }
         $catalogo = app(CatalogoServicosNfse::class);
         $especificos = PerfilTributario::daEmpresa($empresa)->whereIn('servico_id', $servicos->modelKeys())

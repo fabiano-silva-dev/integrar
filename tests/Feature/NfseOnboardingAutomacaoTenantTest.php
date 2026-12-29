@@ -986,45 +986,6 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame(3, Servico::daEmpresa($this->empresa)->count());
     }
 
-    public function test_grupo_restante_pode_usar_servico_ja_cadastrado_sem_criar_outro(): void
-    {
-        $this->salvarSenha();
-        $consultoria = $this->analisarXml();
-        $outraNbs = $this->analisarXml(nbs: '<cNBS>106084000</cNBS>');
-        session(['empresa_selecionada_id' => $this->empresa->id]);
-        $this->mock(\App\Services\Documentos\CredenciaisIaDocumentoService::class)->shouldReceive('credenciais')->andReturn([]);
-        Livewire::test(\App\Livewire\Nfse\PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
-            ->set('form.regime', 'normal')->set('form.regime_especial', 'nao')->call('salvar')->assertHasNoErrors();
-        $cadastros = app(CadastrosAcervoNfse::class);
-        [$primeira, $segunda] = $cadastros->familias($this->empresa)->sortBy('nbs')->values()->all();
-
-        // Sem serviço cadastrado ainda: só a revisão completa é oferecida.
-        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)->assertDontSee('Usar serviço já cadastrado')
-            ->call('abrirVinculo', $segunda['chave'])->assertStatus(422);
-        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)->call('abrirServico', $primeira['chave'])->call('confirmarServico')->assertHasNoErrors();
-        $servico = Servico::daEmpresa($this->empresa)->sole();
-        $this->assertSame($servico->id, $consultoria->refresh()->nfse_servico_id);
-
-        try {
-            $cadastros->vincularFamilia($this->empresa, $segunda['chave'], 'versao-antiga', $servico->id);
-            $this->fail('Vinculou grupo com versão desatualizada.');
-        } catch (\Illuminate\Validation\ValidationException) {
-        }
-
-        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)->assertSee('Usar serviço já cadastrado')
-            ->call('abrirVinculo', $segunda['chave'])->assertSet('vinculoServicoId', (string) $servico->id)
-            ->assertSee('A nota deste grupo passa a pertencer')->assertSee('difere das notas')
-            ->call('confirmarVinculo')->assertHasNoErrors()->assertSet('vinculoFamilia', [])
-            ->assertSee('1 nota vinculada ao serviço '.$servico->codigo)->assertDontSee('Serviços encontrados nas notas');
-        $this->assertSame($servico->id, $outraNbs->refresh()->nfse_servico_id);
-        $this->assertSame(1, Servico::daEmpresa($this->empresa)->count());
-        $this->assertTrue($cadastros->familias($this->empresa)->isEmpty());
-
-        // Reprocessar o XML preserva o vínculo escolhido.
-        $cadastros->processar($this->empresa, $outraNbs->id);
-        $this->assertSame($servico->id, $outraNbs->refresh()->nfse_servico_id);
-    }
-
     public function test_onboarding_ia_separa_quatro_servicos_e_reutiliza_cadastro_existente(): void
     {
         $this->salvarSenha();

@@ -345,38 +345,6 @@ class CadastrosAcervoNfse
     }
 
     /** Com $familia, vincula também as notas de outras descrições com os mesmos códigos fiscais. */
-    /** Serviços ativos que podem receber as notas de uma família: mesmo código nacional, como na emissão. */
-    public function servicosParaVincular(Empresa $empresa, array $codigosNacionais): Collection
-    {
-        return Servico::daEmpresa($empresa)->where('ativo', true)->whereIn('codigo_tributacao_nacional', $codigosNacionais)
-            ->orderBy('nome')->orderBy('id')->get(['id', 'codigo', 'nome', 'codigo_tributacao_nacional', 'codigo_tributacao_municipal', 'nbs']);
-    }
-
-    /**
-     * Encerra a revisão de uma família sem criar cadastro: as notas passam a pertencer a um serviço já cadastrado.
-     * A família precisa estar como foi revisada, e o serviço, ativo e com o mesmo código nacional.
-     */
-    public function vincularFamilia(Empresa $empresa, string $chave, string $versao, int $servicoId): array
-    {
-        return DB::transaction(function () use ($empresa, $chave, $versao, $servicoId) {
-            $this->bloquear($empresa);
-            $familia = $this->familias($empresa)->firstWhere('chave', $chave);
-            if (! $familia || ! hash_equals($this->versaoFamilia($familia), $versao)) {
-                throw ValidationException::withMessages(['servico' => 'As notas deste grupo mudaram. Atualize a lista e revise novamente.']);
-            }
-            $servico = $this->servicosParaVincular($empresa, [$familia['codigo']])->firstWhere('id', $servicoId);
-            if (! $servico) {
-                throw ValidationException::withMessages(['servico' => 'Escolha um serviço ativo com o mesmo código nacional das notas.']);
-            }
-            $notas = $this->emitidas($empresa)->whereIn('nfse_grupo', $familia['grupos'])->whereNull('nfse_servico_id')
-                ->update(['nfse_servico_id' => $servico->id]);
-            app(HistoricoNfse::class)->registrar($empresa, 'vincular_servico', 'nfse_servicos', $servico->id,
-                ['notas' => $notas, 'grupos' => count($familia['grupos']), 'familia' => $chave, 'origem' => 'servico_existente']);
-
-            return ['servico' => $servico, 'notas' => $notas];
-        });
-    }
-
     public function confirmar(Empresa $empresa, int $id, array $edicao, bool $familia = false): Servico
     {
         return DB::transaction(function () use ($empresa, $id, $edicao, $familia) {

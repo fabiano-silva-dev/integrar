@@ -13,6 +13,15 @@ Route::get('/', function () {
 // Rotas protegidas por autenticação
 Route::middleware(['auth'])->group(function () {
     Route::view('/nfse/inicio', 'nfse.inicio')->name('nfse.inicio');
+    Route::post('/nfse/inicio/servicos/revisar-depois', function (\Illuminate\Http\Request $request) {
+        $dados = $request->validate(['mes' => 'required|date_format:Y-m', 'assinatura' => 'required|string|size:64']);
+        $empresa = (int) session('empresa_selecionada_id');
+        abort_unless($empresa > 0, 403);
+        app(\App\Services\Nfse\ChecklistPreparacaoNfse::class)->dispensarServicos($empresa, $dados['mes'].'-01', $dados['assinatura']);
+
+        return redirect()->route('nfse.inicio', ['mes' => $dados['mes']])
+            ->with('nfse_inicio_mensagem', 'Pendências dos serviços deixadas para depois. Elas continuam em Preparação e voltam aqui se surgir algo novo.');
+    })->name('nfse.inicio.servicos.revisar-depois');
     Route::get('/nfse/selecionar-empresa/{empresa}', function (int $empresa) {
         $emissora = app(\App\Services\Nfse\PreparacaoNfse::class)->empresaEmissora($empresa);
         session(['empresa_selecionada_id' => $emissora->id]);

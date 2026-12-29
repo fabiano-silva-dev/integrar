@@ -64,12 +64,6 @@ class OnboardingFiscal extends Component
     #[Locked]
     public string $avisoCadastro = '';
 
-    /** Grupo de notas sendo vinculado a um serviço já cadastrado: chave, versão e códigos da família. */
-    #[Locked]
-    public array $vinculoFamilia = [];
-
-    public string $vinculoServicoId = '';
-
     public function hydrate(): void
     {
         if ($this->empresaId) {
@@ -154,42 +148,6 @@ class OnboardingFiscal extends Component
             $this->servicoForm['nome'] = $nome;
             $this->nomeSugeridoIa = true;
         }
-    }
-
-    public function abrirVinculo(string $chave): void
-    {
-        $empresa = $this->empresa();
-        $this->exigirPerfil($empresa);
-        abort_unless(preg_match('/^[a-f0-9]{16}$/D', $chave), 404);
-        $cadastros = app(CadastrosAcervoNfse::class);
-        $familia = $cadastros->familias($empresa)->firstWhere('chave', $chave);
-        abort_unless($familia, 404);
-        $servicos = $cadastros->servicosParaVincular($empresa, [$familia['codigo']]);
-        abort_if($servicos->isEmpty(), 422, 'Nenhum serviço cadastrado com o mesmo código nacional.');
-        $this->resetValidation();
-        $this->reset('avisoCadastro');
-        $this->vinculoFamilia = ['chave' => $familia['chave'], 'versao' => $cadastros->versaoFamilia($familia), 'codigo' => $familia['codigo'],
-            'municipal' => $familia['municipal'], 'nbs' => $familia['nbs'], 'quantidade' => $familia['quantidade'],
-            'descricao' => $familia['descricoes'][0]['texto'] ?? ''];
-        $this->vinculoServicoId = $servicos->count() === 1 ? (string) $servicos->first()->id : '';
-    }
-
-    public function confirmarVinculo(): void
-    {
-        $empresa = $this->empresa();
-        $this->exigirPerfil($empresa);
-        abort_unless($this->vinculoFamilia, 422);
-        $this->validate(['vinculoServicoId' => 'required|integer|min:1'], ['required' => 'Escolha o serviço que recebe as notas.']);
-        $r = app(CadastrosAcervoNfse::class)->vincularFamilia($empresa, $this->vinculoFamilia['chave'], $this->vinculoFamilia['versao'], (int) $this->vinculoServicoId);
-        $this->fecharVinculo();
-        $this->avisoCadastro = $r['notas'].' '.($r['notas'] === 1 ? 'nota vinculada' : 'notas vinculadas').' ao serviço '.$r['servico']->codigo.' - '.$r['servico']->nome.'. Nenhum serviço novo foi cadastrado.';
-        $this->resetPage();
-    }
-
-    public function fecharVinculo(): void
-    {
-        $this->reset('vinculoFamilia', 'vinculoServicoId');
-        $this->resetValidation();
     }
 
     public function organizarDescricoes(): void
@@ -379,6 +337,13 @@ class OnboardingFiscal extends Component
         $this->servicoTributacao = Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($id)->id;
     }
 
+    /** Volta a mostrar no Início as pendências dos serviços que tinham ficado para depois. */
+    public function retomarPendenciasServicos(): void
+    {
+        app(\App\Services\Nfse\ChecklistPreparacaoNfse::class)->retomarServicos($this->empresa()->id);
+        $this->avisoCadastro = 'As pendências dos serviços voltam a aparecer no Início.';
+    }
+
     public function voltarServicos(): void
     {
         $this->empresa();
@@ -400,7 +365,8 @@ class OnboardingFiscal extends Component
         $empresa = $this->empresaId ? $this->empresa() : null;
         $situacao = app(SituacaoOnboardingFiscalNfse::class);
         $perfilPronto = $empresa && $situacao->perfilPronto($empresa);
-        $familias = $pendentes = $vinculaveis = $servicosVinculo = collect();
+        $familias = $pendentes = collect();
+        $pendenciasAdiadas = false;
         $resumos = $oficiais = [];
         $organizandoDescricoes = false;
         $totalDescricoes = 0;
@@ -421,12 +387,9 @@ class OnboardingFiscal extends Component
             }
             $organizandoDescricoes = ! in_array($pagina, $this->organizacaoSolicitada, true)
                 && collect($familias->items())->contains(fn ($f) => count($f['descricoes']) > 1 && ! isset($resumos[$f['chave']]));
-            $vinculaveis = $cadastros->servicosParaVincular($empresa, collect($familias->items())->pluck('codigo')->unique()->all())
-                ->groupBy('codigo_tributacao_nacional');
-            if ($this->vinculoFamilia) {
-                $servicosVinculo = $cadastros->servicosParaVincular($empresa, [$this->vinculoFamilia['codigo']]);
-            }
             $pendentes = $situacao->servicosPendentes($empresa);
+            $pendenciasAdiadas = $pendentes->isNotEmpty() && (collect(app(\App\Services\Nfse\ChecklistPreparacaoNfse::class)
+                ->etapas($empresa->id, now()->startOfMonth()->toDateString()))->firstWhere(0, 'Serviços')[4]['dispensada'] ?? false);
             $temServico = Servico::daEmpresa($empresa)->where('ativo', true)->exists();
         }
         $seletor = $empresa && $perfilPronto && $this->origemServico ? $this->seletorCodigos($empresa) : [];
@@ -434,6 +397,6 @@ class OnboardingFiscal extends Component
         $existentes = $empresa && $perfilPronto && ($this->familiaServico['descricoes'] ?? 0) > 1
             ? app(CadastrosAcervoNfse::class)->existentesFamilia($empresa, $this->servicoForm) : collect();
 
-        return view('livewire.nfse.onboarding-fiscal', ['seletor' => $seletor, 'existentes' => $existentes] + compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'temServico', 'revisarAcesso', 'vinculaveis', 'servicosVinculo'));
+        return view('livewire.nfse.onboarding-fiscal', ['seletor' => $seletor, 'existentes' => $existentes] + compact('empresa', 'perfilPronto', 'familias', 'resumos', 'oficiais', 'organizandoDescricoes', 'totalDescricoes', 'pendentes', 'temServico', 'revisarAcesso', 'pendenciasAdiadas'));
     }
 }
