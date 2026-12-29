@@ -72,6 +72,27 @@ class PreparacaoNfse
     public function salvarConfiguracao(int $empresaId, array $dados): Configuracao
     {
         abort_unless($this->podeConfigurar(), 403);
+
+        return $this->gravarConfiguracao($empresaId, $dados);
+    }
+
+    /**
+     * Ativar ou desativar a emissão e informar o regime, pela ficha da empresa. O operador também pode;
+     * a série da DPS continua definida só pelo gestor.
+     */
+    public function salvarEmissao(int $empresaId, array $dados): Configuracao
+    {
+        abort_unless($this->podeConfigurarEmpresa(), 403);
+        if (! $this->podeConfigurar()) {
+            $serie = Configuracao::daEmpresa($this->empresa($empresaId))->value('serie_dps');
+            $dados['serie_dps'] = filled($serie) ? (string) $serie : '1';
+        }
+
+        return $this->gravarConfiguracao($empresaId, $dados);
+    }
+
+    private function gravarConfiguracao(int $empresaId, array $dados): Configuracao
+    {
         $empresa = $this->empresa($empresaId);
         $validos = Validator::make($dados, [
             'habilitado_preparo' => 'required|boolean',

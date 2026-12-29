@@ -52,6 +52,22 @@ class AcessoEmpresas
         abort_if(self::restrito(), 403, 'Esta operação exige acesso a todas as empresas do escritório.');
     }
 
+    /**
+     * Libera ao autor a empresa que ele acabou de cadastrar. No modo "somente" a empresa entra na
+     * lista do usuário; nos modos "todas" e "exceto" ela já fica visível. Ampliar o acesso não muda
+     * a versão da política, para não encerrar a sessão de quem cadastrou.
+     */
+    public static function liberarEmpresaCriada(Empresa $empresa): void
+    {
+        $user = Auth::user();
+        if ($user === null || ! self::restrito() || $user->modoAcessoEmpresas() !== 'somente'
+            || (int) $empresa->empresa_operadora_id !== (int) $user->empresa_operadora_id) {
+            return;
+        }
+
+        $user->empresasAcesso()->syncWithoutDetaching([$empresa->id]);
+    }
+
     public static function registrarArquivoExportado(string $nome, array $empresas): void
     {
         if (! self::restrito()) {

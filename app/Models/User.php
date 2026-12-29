@@ -68,11 +68,21 @@ class User extends Authenticatable
             && $this->temAcessoIntegralEmpresas() && (bool) $this->gerencia_acesso_empresas);
     }
 
-    /** Cadastro, integrações e configuração de emissão das empresas; o operador apenas consulta. */
+    /** Integrações, automação, campos contábeis, situação e exclusão das empresas. */
     public function podeGerenciarEmpresas(): bool
     {
         return $this->podeAcessarSistema()
             && ($this->isSuperAdmin() || $this->isEscritorioAdmin() || $this->isGerente());
+    }
+
+    /**
+     * Incluir empresas (manual, certificado ou planilha), editar dados cadastrais, ativar a NFS-e
+     * e atualizar o certificado. O operador também pode; edição vale só para empresas a que tem acesso.
+     */
+    public function podeCadastrarEmpresas(): bool
+    {
+        return $this->podeAcessarSistema()
+            && in_array($this->role, ['operador', 'gerente', 'admin', 'super_admin'], true);
     }
 
     public function podeAdministrarUsuarios(): bool

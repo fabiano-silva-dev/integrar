@@ -13,6 +13,12 @@ class Empresa extends Model
 {
     use HasFactory, BelongsToOperadora;
 
+    protected static function booted(): void
+    {
+        // Quem tem acesso restrito e cadastra uma empresa passa a enxergá-la.
+        static::created(fn (Empresa $empresa) => \App\Services\AcessoEmpresas::liberarEmpresaCriada($empresa));
+    }
+
     protected $fillable = [
         'nome',
         'razao_social',

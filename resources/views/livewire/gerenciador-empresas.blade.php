@@ -7,7 +7,7 @@
                     {{ $contextoNfse ? 'Somente empresas habilitadas para emissão de NFS-e. Para incluir uma empresa, informe seu CNPJ/CPF ou cadastre por certificado.' : 'Clique em uma empresa para abrir a ficha. Cadastre manualmente, por certificado ou por planilha.' }}
                 </p>
             </div>
-            @if ($podeGerenciar && auth()->user()?->temAcessoIntegralEmpresas())
+            @if ($podeCadastrar)
             <div class="flex flex-wrap items-center gap-2">
                 <button type="button"
                         wire:click="abrirModalCadastro('certificado')"
@@ -15,10 +15,12 @@
                         class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-sm font-semibold hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed">
                     Por certificado
                 </button>
+                @if ($podeImportarPlanilha)
                 <a href="{{ route('empresas.importar') }}"
                    class="inline-flex items-center px-4 py-2 rounded-lg bg-white border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50">
                     Importar
                 </a>
+                @endif
                 <button type="button"
                         wire:click="novaEmpresa"
                         @disabled($precisaSelecionarEscritorio)
@@ -79,17 +81,17 @@
                     <div @if($precisaSelecionarEscritorio) class="opacity-50 pointer-events-none" @endif>
                         @if ($aba === 'cadastro')
                             <form wire:submit.prevent="salvar" class="space-y-4">
-                                @unless($podeGerenciar)
+                                @unless($podeCadastrar)
                                     <p class="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">Somente consulta. Para corrigir os dados cadastrais, fale com o gestor do escritório.</p>
                                 @endunless
-                                @if($podeGerenciar)
+                                @if($podeCadastrar)
                                     @include('livewire.partials.preencher-cadastro-ia')
                                 @endif
                                 @include('livewire.partials.empresa-consulta-cnpj')
                                 @php
                                     $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 disabled:bg-gray-50 disabled:text-gray-700';
                                 @endphp
-                                <fieldset @disabled(! $podeGerenciar) class="space-y-4">
+                                <fieldset @disabled(! $podeCadastrar) class="space-y-4">
                                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-x-4 gap-y-4">
                                     <div class="sm:col-span-2 lg:col-span-6">
                                         <label class="block text-sm font-medium text-gray-700">Razão social</label>
@@ -142,7 +144,7 @@
 
                                 @include('livewire.partials.empresa-dados-complementares')
                                 </fieldset>
-                                @if($podeGerenciar)
+                                @if($podeCadastrar)
                                 <div class="flex justify-end space-x-3">
                                     <button type="button" wire:click="cancelarEdicao"
                                             class="bg-gray-500 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded">
@@ -182,7 +184,7 @@
                                                 IM {{ $inscricao_municipal ?: 'não informada' }}
                                             </p>
                                         </div>
-                                        <button type="button" wire:click="setAba('cadastro')" class="shrink-0 text-sm text-indigo-600 hover:underline">{{ $podeGerenciar ? 'Editar dados cadastrais' : 'Ver dados cadastrais' }}</button>
+                                        <button type="button" wire:click="setAba('cadastro')" class="shrink-0 text-sm text-indigo-600 hover:underline">{{ $podeCadastrar ? 'Editar dados cadastrais' : 'Ver dados cadastrais' }}</button>
                                     </div>
                                     <p class="mt-3 text-sm text-gray-900">{{ $linhaEndereco !== '' ? $linhaEndereco : 'Endereço não informado' }}</p>
                                     @if($localidade !== '')
@@ -193,12 +195,12 @@
                                     <h3 class="font-semibold text-gray-900">Configurações de emissão</h3>
                                     <div class="mt-3 flex flex-wrap items-end gap-4">
                                         <label class="flex items-center gap-2 pb-2 text-sm text-gray-800">
-                                            <input type="checkbox" wire:model="nfseHabilitado" @disabled(! $podeGerenciar) class="rounded border-gray-300 text-indigo-600">
+                                            <input type="checkbox" wire:model="nfseHabilitado" @disabled(! $podeCadastrar) class="rounded border-gray-300 text-indigo-600">
                                             Habilitar emissão de NFS-e
                                         </label>
                                         <div class="w-full max-w-xs">
                                             <label class="block text-sm font-medium text-gray-700">Regime tributário</label>
-                                            <select wire:model="nfseRegime" @disabled(! $podeGerenciar) class="mt-1 w-full border-gray-300 rounded-md disabled:bg-gray-50 disabled:text-gray-700">
+                                            <select wire:model="nfseRegime" @disabled(! $podeCadastrar) class="mt-1 w-full border-gray-300 rounded-md disabled:bg-gray-50 disabled:text-gray-700">
                                                 <option value="">Selecione</option>
                                                 <option value="mei">MEI</option>
                                                 <option value="simples_nacional">Simples Nacional</option>
@@ -207,7 +209,7 @@
                                             @error('regime_tributario') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
                                         </div>
                                     </div>
-                                    @if($podeGerenciar)
+                                    @if($podeCadastrar)
                                     <button type="submit" class="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
                                     @endif
                                 </div>
@@ -608,7 +610,7 @@
                                                     <button type="button"
                                                             wire:click.stop="editar({{ $empresa->id }})"
                                                             class="inline-flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-indigo-700"
-                                                            aria-label="{{ $podeGerenciar ? 'Editar' : 'Abrir' }} {{ $empresa->nome }}">
+                                                            aria-label="{{ $podeCadastrar ? 'Editar' : 'Abrir' }} {{ $empresa->nome }}">
                                                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                                             <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125"/>
                                                         </svg>
@@ -679,11 +681,11 @@
                 </div>
 
                 <div class="flex flex-wrap gap-2 mb-6 border-b border-gray-200 pb-3">
-                    @foreach ([
+                    @foreach (array_filter([
                         'dados' => $contextoNfse ? 'Pelo CNPJ/CPF' : 'Pelo CNPJ',
                         'certificado' => 'Por certificado',
-                        'excel' => 'Por Excel',
-                    ] as $key => $label)
+                        'excel' => $podeImportarPlanilha ? 'Por Excel' : null,
+                    ]) as $key => $label)
                         <button type="button" wire:click="setModalAba('{{ $key }}')"
                                 class="px-3 py-2 text-sm rounded-lg {{ $modalAba === $key ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200' }}">
                             {{ $label }}
@@ -823,7 +825,7 @@
                             </div>
                         @endif
                     </div>
-                @else
+                @elseif($podeImportarPlanilha)
                     @livewire('automacao-fiscal.importador-empresas', ['embutido' => true], key('importador-empresas-modal'))
                 @endif
             </div>

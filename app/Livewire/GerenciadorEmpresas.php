@@ -254,17 +254,30 @@ class GerenciadorEmpresas extends Component
         abort_unless(Auth::user()?->podeGerenciarEmpresas(), 403);
     }
 
+    /** Inclusão e dados cadastrais: o operador também pode; a edição respeita o acesso por empresa. */
+    private function autorizarCadastro(): void
+    {
+        abort_unless(Auth::user()?->podeCadastrarEmpresas(), 403);
+    }
+
+    /** A planilha atualiza empresas existentes pelo CNPJ e suas integrações; exige acesso integral. */
+    private function podeImportarPlanilha(): bool
+    {
+        $user = Auth::user();
+
+        return (bool) $user?->podeCadastrarEmpresas() && $user->temAcessoIntegralEmpresas();
+    }
+
     public function abrirModalCadastro(string $aba = 'certificado'): void
     {
-        $this->autorizarGestao();
-        AcessoEmpresas::autorizarIntegral();
+        $this->autorizarCadastro();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar empresas.');
 
             return;
         }
 
-        if (! in_array($aba, ['dados', 'certificado', 'excel'], true)) {
+        if (! in_array($aba, ['dados', 'certificado', 'excel'], true) || ($aba === 'excel' && ! $this->podeImportarPlanilha())) {
             $aba = 'certificado';
         }
 
@@ -284,7 +297,7 @@ class GerenciadorEmpresas extends Component
 
     public function setModalAba(string $aba): void
     {
-        if (! in_array($aba, ['dados', 'certificado', 'excel'], true)) {
+        if (! in_array($aba, ['dados', 'certificado', 'excel'], true) || ($aba === 'excel' && ! $this->podeImportarPlanilha())) {
             return;
         }
 
@@ -316,8 +329,7 @@ class GerenciadorEmpresas extends Component
 
     public function cadastrarPorCertificado(CadastroEmpresaPorCertificadoService $service)
     {
-        $this->autorizarGestao();
-        AcessoEmpresas::autorizarIntegral();
+        $this->autorizarCadastro();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             $this->addError('certificadoArquivo', 'Selecione um escritório no menu superior.');
 
@@ -376,7 +388,7 @@ class GerenciadorEmpresas extends Component
 
     public function preencherCadastroIa(): void
     {
-        $this->autorizarGestao();
+        $this->autorizarCadastro();
         abort_unless(auth()->user()?->podeAcessarSistema()
             && (($this->modo_edicao && $this->aba === 'cadastro')
                 || ($this->modalCadastroAberto && $this->modalAba === 'dados')), 403);
@@ -480,7 +492,7 @@ class GerenciadorEmpresas extends Component
     public function consultarCadastro(): void
     {
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
-        $this->autorizarGestao();
+        $this->autorizarCadastro();
         $operadora = OperadoraContext::requireId();
         if ($this->modo_edicao) {
             $empresa = Empresa::query()->where('empresa_operadora_id', $operadora)->findOrFail($this->empresa_id);
@@ -549,11 +561,8 @@ class GerenciadorEmpresas extends Component
 
     public function salvar()
     {
-        if (! $this->modo_edicao) {
-            AcessoEmpresas::autorizarIntegral();
-        }
         abort_unless(auth()->user()?->podeAcessarSistema(), 403);
-        $this->autorizarGestao();
+        $this->autorizarCadastro();
         if (OperadoraContext::superAdminPrecisaSelecionarEscritorio()) {
             session()->flash('error', 'Selecione um escritório no menu superior para gerenciar empresas.');
 
@@ -609,6 +618,14 @@ class GerenciadorEmpresas extends Component
             'codigo_conta_banco' => $this->codigo_conta_banco,
             'ativo' => (bool) $this->ativo,
         ];
+
+        if (! Auth::user()->podeGerenciarEmpresas()) {
+            // Campos contábeis e situação seguem com o gestor; o operador não os altera.
+            $atual = $this->modo_edicao ? Empresa::findOrFail($this->empresa_id) : null;
+            $payload['codigo_sistema'] = $atual?->codigo_sistema;
+            $payload['codigo_conta_banco'] = $atual?->codigo_conta_banco;
+            $payload['ativo'] = $atual ? (bool) $atual->ativo : true;
+        }
 
         if ($this->modo_edicao) {
             $empresa = Empresa::findOrFail($this->empresa_id);
@@ -751,14 +768,14 @@ class GerenciadorEmpresas extends Component
 
     public function salvarNfse(): void
     {
-        $this->autorizarGestao();
+        $this->autorizarCadastro();
         abort_unless($this->modo_edicao && $this->empresa_id, 422);
         if ($this->contextoNfse) {
             abort_unless((int) session('empresa_selecionada_id') === (int) $this->empresa_id, 403, 'Seleção da empresa mudou. Reabra a tela.');
         }
         $empresa = Empresa::query()->findOrFail((int) $this->empresa_id);
         $serieAtual = (string) (NfseConfiguracao::daEmpresa($empresa)->value('serie_dps') ?? '');
-        app(PreparacaoNfse::class)->salvarConfiguracao((int) $this->empresa_id, [
+        app(PreparacaoNfse::class)->salvarEmissao((int) $this->empresa_id, [
             'habilitado_preparo' => $this->nfseHabilitado,
             'regime_tributario' => $this->nfseRegime !== '' ? $this->nfseRegime : null,
             'serie_dps' => $serieAtual !== '' ? $serieAtual : '1',
@@ -1072,6 +1089,8 @@ class GerenciadorEmpresas extends Component
             'empresas' => $empresas,
             'abas' => $abas,
             'podeGerenciar' => (bool) Auth::user()?->podeGerenciarEmpresas(),
+            'podeCadastrar' => (bool) Auth::user()?->podeCadastrarEmpresas(),
+            'podeImportarPlanilha' => $this->podeImportarPlanilha(),
             'usuariosAcesso' => $usuariosAcesso,
             'portais' => $portais,
             'agendas' => $agendas,

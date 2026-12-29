@@ -128,7 +128,9 @@ trait RestringeAcessoEmpresa
             abort(403, 'Esta operação exige acesso integral às empresas.');
         }
         if ($table === 'empresas') {
-            abort_unless($model->exists, 403, 'O cadastro de empresas exige acesso integral.');
+            // Quem pode cadastrar inclui empresas mesmo com acesso restrito; a nova empresa
+            // fica liberada para o autor (AcessoEmpresas::liberarEmpresaCriada).
+            abort_unless($model->exists || $user->podeCadastrarEmpresas(), 403, 'Sem permissão para cadastrar empresas.');
         } elseif (isset(self::VINCULOS_EMPRESA[$table])) {
             [$chave, $pai] = self::VINCULOS_EMPRESA[$table];
             if ($table === 'documentos_processo_logs' && empty($dados[$chave])) {

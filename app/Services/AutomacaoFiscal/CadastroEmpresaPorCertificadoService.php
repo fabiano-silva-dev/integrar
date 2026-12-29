@@ -38,31 +38,36 @@ class CadastroEmpresaPorCertificadoService
             $nomeCertificado = 'Certificado A1';
         }
 
-        return DB::transaction(function () use ($arquivo, $operadoraId, $senha, $nomeCertificado) {
-            $certificado = $this->certificadoService->armazenar(
-                $arquivo,
-                $senha,
-                $nomeCertificado,
-                $operadoraId,
-                null
+        $binario = file_get_contents($arquivo->getRealPath());
+        if ($binario === false || $binario === '') {
+            throw new RuntimeException('Não foi possível ler o arquivo do certificado.');
+        }
+        $metadados = $this->certificadoService->extrairMetadados($binario, trim($senha));
+        $documento = preg_replace('/\D/', '', (string) ($metadados['documento_titular'] ?? ''));
+
+        if (strlen($documento) !== 14 || ! CnpjValido::isValid($documento)) {
+            throw new RuntimeException(
+                'Não foi possível obter um CNPJ válido do certificado. Use um certificado A1 de pessoa jurídica.'
             );
+        }
 
-            $documento = preg_replace('/\D/', '', (string) ($certificado->documento_titular ?? ''));
-
-            if (strlen($documento) !== 14 || ! CnpjValido::isValid($documento)) {
-                throw new RuntimeException(
-                    'Não foi possível obter um CNPJ válido do certificado. Use um certificado A1 de pessoa jurídica.'
-                );
-            }
-
+        return DB::transaction(function () use ($arquivo, $operadoraId, $senha, $nomeCertificado, $metadados, $documento) {
             $cnpj = CnpjValido::format($documento);
-            $titular = trim((string) ($certificado->titular ?? ''));
+            $titular = trim((string) ($metadados['titular'] ?? ''));
             $nomeEmpresa = $titular !== '' ? $titular : $nomeCertificado;
 
-            $empresa = Empresa::query()
+            // Procura em todo o escritório: um usuário com acesso restrito não pode criar
+            // uma duplicata nem atualizar uma empresa que não lhe foi liberada.
+            $empresa = Empresa::query()->withoutGlobalScope('acesso_empresa')
                 ->where('empresa_operadora_id', $operadoraId)
                 ->whereRaw("REPLACE(REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', ''), ' ', '') = ?", [$documento])
                 ->first();
+
+            if ($empresa && ! Empresa::query()->whereKey($empresa->id)->exists()) {
+                throw new RuntimeException(
+                    'Este CNPJ já está cadastrado neste escritório, mas você não tem acesso a essa empresa. Peça a liberação ao gestor.'
+                );
+            }
 
             $criado = false;
 
@@ -85,9 +90,13 @@ class CadastroEmpresaPorCertificadoService
                 $criado = true;
             }
 
-            $certificado->update([
-                'empresa_id' => $empresa->id,
-            ]);
+            $this->certificadoService->armazenar(
+                $arquivo,
+                $senha,
+                $nomeCertificado,
+                $operadoraId,
+                $empresa->id
+            );
 
             return [
                 'empresa' => $empresa->fresh(),
