@@ -43,7 +43,10 @@
                     <div role="status" class="rounded-md bg-green-50 text-green-800 p-3 text-sm">{{ $avisoCadastro }}</div>
                 @endif
                 @if($pendentes->isNotEmpty())
-                    <h2 class="font-semibold">Serviços que precisam de tributação</h2>
+                    <div>
+                        <h2 class="font-semibold">Serviços que precisam de tributação</h2>
+                        <p class="text-sm text-gray-600">A etapa Serviços fica pendente até a tributação destes serviços estar configurada.</p>
+                    </div>
                     @foreach($pendentes as $servico)
                         <div wire:key="pendente-{{ $servico->id }}" class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-gray-200 p-3">
                             <div><strong>{{ $servico->nome }}</strong><p class="text-sm text-gray-600">{{ $servico->codigo_tributacao_nacional }}</p></div>
@@ -81,6 +84,9 @@
                                 </div>
                                 <div class="flex items-center gap-3">
                                     <span class="text-sm text-gray-600 whitespace-nowrap">{{ $familia['quantidade'] }} {{ $familia['quantidade'] === 1 ? 'nota' : 'notas' }}</span>
+                                    @if($vinculaveis->has($familia['codigo']))
+                                        <button type="button" wire:click="abrirVinculo('{{ $familia['chave'] }}')" wire:loading.attr="disabled" class="border border-blue-300 bg-white text-blue-700 rounded-md px-3 py-2 text-sm hover:bg-blue-50">Usar serviço já cadastrado</button>
+                                    @endif
                                     <button type="button" wire:click="abrirServico('{{ $familia['chave'] }}')" wire:loading.attr="disabled" class="bg-blue-600 text-white rounded-md px-3 py-2 text-sm">Revisar {{ ($resumo && count($resumo['itens']) > 1) ? count($resumo['itens']).' sugestões' : 'sugestão' }}</button>
                                 </div>
                             </div>
@@ -126,6 +132,31 @@
             @endif
         @endif
     </section>
+    @if($perfilPronto && $vinculoFamilia)
+        <x-nfse.modal-edicao titulo="Usar serviço já cadastrado" identificador="nfse-onboarding-vinculo" fechar="fecharVinculo" largura="max-w-xl">
+            <p class="text-sm text-gray-700">{{ $vinculoFamilia['quantidade'] === 1 ? 'A nota deste grupo passa' : 'As '.$vinculoFamilia['quantidade'].' notas deste grupo passam' }} a pertencer ao serviço escolhido e o grupo sai da lista. Nenhum serviço novo é cadastrado e nenhuma nota é alterada no Portal Nacional.</p>
+            <dl class="rounded-md border border-gray-200 bg-gray-50 p-3 text-sm space-y-1">
+                <div class="flex flex-wrap gap-x-3"><dt class="text-gray-500">Códigos das notas</dt><dd class="font-mono">Nacional {{ \App\Services\Nfse\CatalogoServicosNfse::pontuarNacional($vinculoFamilia['codigo']) }} · Municipal {{ $vinculoFamilia['municipal'] ?? '—' }} · NBS {{ $vinculoFamilia['nbs'] ?? '—' }}</dd></div>
+                @if($vinculoFamilia['descricao'] !== '')<div><dt class="text-gray-500">Descrição</dt><dd class="break-words">{{ \Illuminate\Support\Str::limit($vinculoFamilia['descricao'], 200) }}</dd></div>@endif
+            </dl>
+            <fieldset class="space-y-2">
+                <legend class="text-sm font-medium text-gray-900">Serviço que recebe as notas</legend>
+                @foreach($servicosVinculo as $servico)
+                    <label wire:key="vinculo-servico-{{ $servico->id }}" class="flex items-start gap-3 rounded-md border p-3 text-sm cursor-pointer {{ (string) $servico->id === $vinculoServicoId ? 'border-blue-400 bg-blue-50' : 'border-gray-200' }}">
+                        <input type="radio" wire:model.live="vinculoServicoId" value="{{ $servico->id }}" class="mt-1">
+                        <span><strong>{{ $servico->codigo }} - {{ $servico->nome }}</strong>
+                            <span class="block text-gray-600">Municipal {{ $servico->codigo_tributacao_municipal ?: '—' }} · NBS {{ $servico->nbs ?: '—' }}@if(($servico->nbs ?: null) !== $vinculoFamilia['nbs'] || ($servico->codigo_tributacao_municipal ?: null) !== $vinculoFamilia['municipal']) <span class="text-amber-800">· difere das notas</span>@endif</span></span>
+                    </label>
+                @endforeach
+                @error('vinculoServicoId')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
+                @error('servico')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
+            </fieldset>
+            <x-slot:rodape>
+                <button type="button" wire:click="fecharVinculo" class="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Cancelar</button>
+                <button type="button" wire:click="confirmarVinculo" wire:loading.attr="disabled" wire:target="confirmarVinculo" @disabled($vinculoServicoId === '') class="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Vincular {{ $vinculoFamilia['quantidade'] === 1 ? 'nota' : 'notas' }}</button>
+            </x-slot:rodape>
+        </x-nfse.modal-edicao>
+    @endif
     @if($perfilPronto && $origemServico)
         @php
             $camposFormulario = ['nome', 'codigo', 'descricao', 'codigo_tributacao_nacional', 'codigo_tributacao_municipal', 'nbs'];
