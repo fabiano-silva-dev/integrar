@@ -282,6 +282,15 @@ class Conferencia extends Component
         session()->flash('nfse_conferencia_mensagem', 'Nota liberada para correção nos rascunhos.');
     }
 
+    public function corrigirCepEReenviar(int $loteId, int $notaId, int $versao): void
+    {
+        app(\App\Services\Nfse\CepRejeitadoNfse::class)->corrigirEReenviar($this->empresaId, $loteId, $notaId, $versao);
+        $this->fecharNota();
+        $this->loteDetalhesId = $loteId;
+        $this->loteAndamentoId = $loteId;
+        session()->flash('nfse_conferencia_mensagem', 'CEP do tomador corrigido. Acompanhe o reenvio nesta tela.');
+    }
+
     public function visualizarNota(int $id, ?int $loteId = null): void
     {
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);

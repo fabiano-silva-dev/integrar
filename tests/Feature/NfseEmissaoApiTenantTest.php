@@ -8,9 +8,12 @@ use App\Models\EmpresasOperadora;
 use App\Models\Nfse\DpsLocal;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
+use App\Models\Nfse\Tomador;
 use App\Models\User;
 use App\Services\AutomacaoFiscal\CertificadoDigitalService;
+use App\Livewire\Nfse\Conferencia;
 use App\Services\Nfse\AcessoEmissaoNfse;
+use App\Services\Nfse\CepRejeitadoNfse;
 use App\Services\Nfse\ConferenciaNfse;
 use App\Services\Nfse\Dps\GeradorDps;
 use App\Services\Nfse\Dps\TransporteSefinRestrita;
@@ -19,8 +22,10 @@ use App\Services\Nfse\EmissaoLoteNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -567,5 +572,83 @@ class NfseEmissaoApiTenantTest extends TestCase
             ->call('salvarNota')->assertHasNoErrors()
             ->assertSet('formularioAberto', false)->assertSet('emissaoRascunhoId', $rascunho->id)
             ->assertSee('Emitir NFS-e');
+    }
+
+    /** CEP 97160-970 (sufixo de agência extinta): a SEFIN recusa e o CEP geral do distrito Santa Flora (Santa Maria/RS) é sugerido. */
+    private function rejeitarCep(array &$enviados): Nota
+    {
+        Http::fake([
+            'viacep.com.br/ws/97160970/json/' => Http::response(['erro' => 'true']),
+            'viacep.com.br/ws/97160000/json/' => Http::response(['cep' => '97160-000', 'logradouro' => '', 'bairro' => 'Santa Flora',
+                'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907']),
+            'viacep.com.br/ws/RS/*' => Http::response([]),
+            '*' => Http::response('', 404),
+        ]);
+        app(EmissaoApiNfse::class)->inicializarNumeracao($this->empresa->id, '0');
+        $mock = $this->createMock(TransporteSefinRestrita::class);
+        $mock->method('enviar')->willReturnCallback(function (string $xml) use (&$enviados) {
+            preg_match('~<CEP>(\d+)</CEP>~', $xml, $m);
+            $enviados[] = $m[1] ?? '';
+
+            return count($enviados) === 1
+                ? ['http' => 400, 'body' => json_encode(['erros' => [['codigo' => 'E0240', 'descricao' => 'O CEP informado para o endereço nacional do tomador do serviço não existe ou não pertence ao município do endereço do tomador.']]])]
+                : $this->retornoAutorizado($xml);
+        });
+        $this->app->instance(TransporteSefinRestrita::class, $mock);
+        Tomador::daEmpresa($this->empresa)->findOrFail($this->nota->tomador_id)->update(['cep' => '97160970', 'logradouro' => 'Est. Banhados',
+            'bairro' => 'Santa Flora', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS']);
+        $this->emitir($this->nota);
+
+        return $this->nota->refresh();
+    }
+
+    public function test_rejeicao_de_cep_mostra_diagnostico_e_corrige_o_tomador_ao_reenviar(): void
+    {
+        $enviados = [];
+        $nota = $this->rejeitarCep($enviados);
+        $item = Lote::find($nota->lote_id)->emissao['itens'][$nota->id];
+        $this->assertSame('erro', $item['status']);
+        $this->assertEquals(['enviado' => '97160970', 'ibge' => '4316907', 'situacao' => 'inexistente', 'ibge_cep' => null,
+            'sugestao' => '97160000', 'local_sugestao' => 'Santa Flora · Santa Maria/RS'], $item['cep']);
+        $this->assertSame('O CEP 97160-970 não existe nos Correios. CEP sugerido: 97160-000 (Santa Flora · Santa Maria/RS).', CepRejeitadoNfse::texto($item['cep']));
+
+        $tela = Livewire::test(Conferencia::class, ['empresaId' => $this->empresa->id])->set('mes', '2026-12')
+            ->call('visualizarLote', $nota->lote_id)->assertSee('CEP sugerido: 97160-000')->assertSee('Corrigir CEP e reenviar')
+            ->call('corrigirCepEReenviar', $nota->lote_id, $nota->id, $nota->versao)->assertHasNoErrors()
+            ->assertSet('loteAndamentoId', $nota->lote_id);
+        $this->assertSame('97160000', Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id)->cep);
+        $lote = Lote::find($nota->lote_id);
+        $this->assertSame('emitindo', $lote->status);
+        app(EmissaoLoteNfse::class)->processar($this->empresa->empresa_operadora_id, $this->empresa->id, $lote->id, $nota->id, $lote->emissao['token']);
+        $this->assertSame(['97160970', '97160000'], $enviados);
+        $this->assertSame('emitida', $nota->refresh()->status);
+        $tela->call('fecharAndamentoLote');
+    }
+
+    public function test_correcao_de_cep_nao_sobrescreve_cadastro_alterado_depois_da_rejeicao(): void
+    {
+        $enviados = [];
+        $nota = $this->rejeitarCep($enviados);
+        Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id)->update(['cep' => '97105000']);
+        try {
+            app(CepRejeitadoNfse::class)->corrigirEReenviar($this->empresa->id, $nota->lote_id, $nota->id, $nota->versao);
+            $this->fail('A correção deveria ser recusada.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('mudou depois da rejeição', $e->getMessage());
+        }
+        $this->assertSame('97105000', Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id)->cep);
+        $this->assertSame('com_pendencias', Lote::find($nota->lote_id)->status);
+        $this->assertSame(['97160970'], $enviados);
+    }
+
+    public function test_cep_consultado_sem_resposta_nao_sugere_nem_bloqueia_o_registro_da_rejeicao(): void
+    {
+        $nota = $this->nota;
+        $nota->snapshot = ['tomador' => ['cep' => '97160970', 'codigo_municipio_ibge' => '4316907']] + $nota->snapshot;
+        Http::fake(['*' => Http::response('', 500)]);
+        $this->assertNull(app(CepRejeitadoNfse::class)->diagnosticar($nota, 'A SEFIN rejeitou a DPS. E0718: outro motivo.'));
+        $diagnostico = app(CepRejeitadoNfse::class)->diagnosticar($nota, 'A SEFIN rejeitou a DPS. E0240: CEP inválido.');
+        $this->assertSame('indisponivel', $diagnostico['situacao']);
+        $this->assertNull($diagnostico['sugestao']);
     }
 }

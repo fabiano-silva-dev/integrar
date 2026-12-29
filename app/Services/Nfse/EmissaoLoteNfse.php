@@ -300,6 +300,17 @@ class EmissaoLoteNfse
             session($sessaoAnterior);
             $usuarioAnterior ? $guard->setUser($usuarioAnterior) : $guard->forgetUser();
         }
+        if ($nota && $resultado['status'] === 'erro') {
+            try {
+                // Fora da transação: a conferência do CEP consulta serviços externos.
+                $cep = app(CepRejeitadoNfse::class)->diagnosticar($nota, (string) ($resultado['mensagem'] ?? ''));
+                if ($cep) {
+                    $resultado['cep'] = $cep;
+                }
+            } catch (\Throwable) {
+                // O diagnóstico é auxiliar: a rejeição continua registrada sem ele.
+            }
+        }
         return DB::transaction(function () use ($operadoraId, $empresaId, $loteId, $notaId, $token, $resultado, $continuar) {
             $lote = $this->query($operadoraId, $empresaId, $loteId)->lockForUpdate()->first();
             $e = $lote?->emissao ?? [];

@@ -10,26 +10,38 @@ class ConsultaCepNfse
 {
     public function consultar(string $cep): ?array
     {
+        return $this->conferir($cep)['endereco'];
+    }
+
+    /**
+     * Distingue CEP inexistente (ViaCEP respondeu que não existe e nenhuma outra base o encontrou) de consulta indisponível.
+     *
+     * @return array{situacao: 'encontrado'|'inexistente'|'indisponivel', endereco: ?array}
+     */
+    public function conferir(string $cep): array
+    {
         $cep = preg_replace('/\D/', '', $cep) ?? '';
         if (! preg_match('/^\d{8}$/D', $cep)) {
-            return null;
+            return ['situacao' => 'inexistente', 'endereco' => null];
         }
         $chave = 'nfse:cep:form:v1:'.$cep;
         $cache = Cache::get($chave);
         if (is_array($cache)) {
-            return $cache;
+            return ['situacao' => 'encontrado', 'endereco' => $cache];
         }
-        $endereco = $this->viacep($cep) ?? $this->brasilApi($cep) ?? $this->openCep($cep);
+        $inexistente = false;
+        $endereco = $this->viacep($cep, $inexistente) ?? $this->brasilApi($cep) ?? $this->openCep($cep);
         if ($endereco) {
             Cache::put($chave, $endereco, now()->addDays(30));
         }
 
-        return $endereco;
+        return ['situacao' => $endereco ? 'encontrado' : ($inexistente ? 'inexistente' : 'indisponivel'), 'endereco' => $endereco];
     }
 
-    private function viacep(string $cep): ?array
+    private function viacep(string $cep, bool &$inexistente = false): ?array
     {
         $dados = $this->json('https://viacep.com.br/ws/'.$cep.'/json/');
+        $inexistente = is_array($dados) && ! empty($dados['erro']);
         if (! is_array($dados) || ! empty($dados['erro'])) {
             return null;
         }
