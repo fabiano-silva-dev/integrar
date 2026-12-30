@@ -42,3 +42,7 @@ scripts/**/__pycache__/
 !/docs/extratos/README.md
 !/docs/extratos/c6/
 !/docs/extratos/c6/extrato-anonimizado.pdf
+
+# Cópias do banco e códigos de recuperação (sigilosos)
+/backup-*.sql
+/Backup-codes-*.txt
