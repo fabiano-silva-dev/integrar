@@ -24,9 +24,12 @@ use Illuminate\Validation\ValidationException;
  */
 class AssistenteRecorrenciasNfse
 {
-    public const VERSAO = 'det-1';
+    public const VERSAO = 'det-2';
 
     public const MESES = 6;
+
+    private const PALAVRAS_DE_PERIODO = ['a', 'ao', 'aos', 'as', 'o', 'os', 'de', 'do', 'da', 'dos', 'das', 'e', 'em', 'no', 'na', 'para', 'pelo', 'pela',
+        'mes', 'mês', 'meses', 'referente', 'referentes', 'ref', 'refer', 'relativo', 'relativa', 'competencia', 'competência', 'periodo', 'período', 'ano'];
 
     /** Variação aceita em relação ao valor sugerido (10%); parâmetro de calibração, não regra legal. */
     public const TOLERANCIA = 0.10;
@@ -63,13 +66,17 @@ class AssistenteRecorrenciasNfse
             ->orWhereIn('documento', $notas->map($documento)->filter()->unique()))->get();
         $porDocumento = $tomadores->groupBy('documento')->filter(fn ($g) => $g->count() === 1)->map->first();
         $tomadores = $tomadores->keyBy('id');
-        // Um grupo fiscal do acervo aponta para um serviço quando todas as notas vinculadas concordam.
-        $servicoDoGrupo = $notas->whereNotNull('nfse_grupo')->whereNotNull('nfse_servico_id')->groupBy('nfse_grupo')
+        // O grupo fiscal do acervo (nfse_grupo) inclui a descrição inteira e muda todo mês quando ela traz a competência;
+        // a série usa a família do serviço: código de tributação mais a descrição sem números nem nomes de mês.
+        $familias = $notas->mapWithKeys(fn ($n) => [$n->id => self::familia($n->nfse_evidencia['servico'] ?? null)]);
+        // Uma família aponta para um serviço quando todas as notas vinculadas concordam.
+        $servicoDoGrupo = $notas->filter(fn ($n) => $n->nfse_servico_id && $familias[$n->id])->groupBy(fn ($n) => $familias[$n->id])
             ->map(fn ($g) => $g->pluck('nfse_servico_id')->unique())->filter(fn ($ids) => $ids->count() === 1)->map->first();
         $servicos = Servico::daEmpresa($empresa)->whereIn('id', $notas->pluck('nfse_servico_id')->merge($servicoDoGrupo->values())->filter()->unique())->get()->keyBy('id');
 
         $grupos = [];
         $semIdentificacao = 0;
+        $semXml = $notas->filter(fn ($n) => in_array($n->competencia, $meses, true) && ! $familias[$n->id])->count();
         foreach ($notas as $n) {
             $doc = $documento($n);
             $tomador = $n->nfse_tomador_id ? $tomadores->get($n->nfse_tomador_id) : $porDocumento->get($doc);
@@ -78,9 +85,26 @@ class AssistenteRecorrenciasNfse
                 $semIdentificacao++;
                 continue;
             }
-            $chaveServico = $n->nfse_grupo ? 'g:'.substr($n->nfse_grupo, 0, 40) : ($n->nfse_servico_id ? 's:'.$n->nfse_servico_id : 'x');
-            $grupos[$chaveTomador.'|'.$chaveServico][] = ['nota' => $n, 'tomador' => $tomador, 'servico_id' => $n->nfse_servico_id ?? $servicoDoGrupo->get($n->nfse_grupo)];
+            $familia = $familias[$n->id];
+            $chaveServico = $familia ?? ($n->nfse_servico_id ? 's:'.$n->nfse_servico_id : 'x');
+            $grupos[$chaveTomador.'|'.$chaveServico][] = ['nota' => $n, 'tomador' => $tomador, 'servico_id' => $n->nfse_servico_id ?? ($familia ? $servicoDoGrupo->get($familia) : null)];
         }
+        // Nota ainda sem XML conferido não tem família: entra na série do tomador quando ele tem uma única família conhecida.
+        foreach (array_keys($grupos) as $chave) {
+            [$tomadorChave, $servicoChave] = explode('|', $chave, 2);
+            if (str_starts_with($servicoChave, 'f:')) {
+                continue;
+            }
+            $outras = array_values(array_filter(array_keys($grupos), fn ($k) => str_starts_with($k, $tomadorChave.'|f:')));
+            if (count($outras) === 1) {
+                $grupos[$outras[0]] = array_merge($grupos[$outras[0]], $grupos[$chave]);
+                unset($grupos[$chave]);
+            }
+        }
+        foreach ($grupos as &$itensDoGrupo) {
+            usort($itensDoGrupo, fn ($a, $b) => [$a['nota']->competencia, $a['nota']->data_emissao, $a['nota']->id] <=> [$b['nota']->competencia, $b['nota']->data_emissao, $b['nota']->id]);
+        }
+        unset($itensDoGrupo);
 
         $contratos = Recorrencia::daEmpresa($empresa)->where(fn ($q) => $q->whereNull('fim')->orWhere('fim', '>=', $atual->toDateString()))->get();
         $precos = RecorrenciaReajuste::daEmpresa($empresa)->whereIn('recorrencia_id', $contratos->pluck('id'))->where('vigencia', '<=', $atual->toDateString())
@@ -132,7 +156,7 @@ class AssistenteRecorrenciasNfse
 
         return [
             'meses' => $meses, 'cobertos' => $cobertos, 'atual' => $atual->format('Y-m'), 'notas' => $notas->whereIn('competencia', $meses)->count(),
-            'sem_identificacao' => $semIdentificacao, 'limite_excedido' => $limiteExcedido, 'candidatos' => $candidatos,
+            'sem_identificacao' => $semIdentificacao, 'sem_xml' => $semXml, 'limite_excedido' => $limiteExcedido, 'candidatos' => $candidatos,
             'ia_pendentes' => count(array_filter($candidatos, fn ($c) => $c['ia']['elegivel'])),
         ];
     }
@@ -553,6 +577,26 @@ class AssistenteRecorrenciasNfse
         $registro->empresa_operadora_id = $empresa->empresa_operadora_id;
         $registro->usuario_id = auth()->id();
         $registro->save();
+    }
+
+    /**
+     * Família do serviço para formar a série mensal: código de tributação nacional e descrição sem números
+     * (competência, vencimento, valores) nem nomes de mês. Null quando a nota não tem XML conferido.
+     */
+    public static function familia(mixed $servico): ?string
+    {
+        $codigo = is_array($servico) ? preg_replace('/\D/', '', (string) ($servico['codigo_tributacao_nacional'] ?? '')) : '';
+        if (strlen($codigo) !== 6) {
+            return null;
+        }
+        $texto = mb_strtolower((string) ($servico['descricao'] ?? ''));
+        $texto = preg_replace('/\d+/u', ' ', $texto);
+        $texto = preg_replace('/\b(janeiro|fevereiro|mar[cç]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/u', ' ', $texto);
+        $texto = preg_replace('/\b(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\b(?=\s*[\/\-.])/u', ' ', $texto);
+        // Palavras de ligação e de referência ao período variam de mês a mês sem mudar o serviço.
+        $palavras = array_diff(preg_split('/[^\p{L}]+/u', $texto, -1, PREG_SPLIT_NO_EMPTY), self::PALAVRAS_DE_PERIODO);
+
+        return 'f:'.$codigo.':'.substr(sha1(implode(' ', $palavras)), 0, 16);
     }
 
     /** Descrição reutilizável: troca o mês/ano de cada nota por {mes}/{ano}; sem isso, usa o modelo do serviço cadastrado. */

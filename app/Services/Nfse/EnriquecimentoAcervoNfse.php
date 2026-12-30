@@ -45,6 +45,42 @@ class EnriquecimentoAcervoNfse
         DB::afterCommit(fn () => $this->tentarDespachar((int) $empresa->empresa_operadora_id));
     }
 
+    /**
+     * Confere de novo, sem portal nem API, o XML já guardado das notas que ficaram sem conferência (por exemplo,
+     * depois de passar a aceitar um formato de assinatura de prefeitura). Só promove para xml_confirmado e então
+     * vincula tomador, serviço e grupo fiscal; nota que continua sem conferência fica como estava.
+     *
+     * @return array{analisadas: int, confirmadas: int}
+     */
+    public function reconferirXmlGuardado(Empresa $empresa): array
+    {
+        $ids = $this->notas((int) $empresa->empresa_operadora_id)->where('empresa_id', $empresa->id)
+            ->whereIn('nfse_enriquecimento_status', ['detalhes_portal', 'falha'])
+            ->where('nfse_xml_validacao', XmlAcervoNfse::INCONCLUSIVO)->whereNotNull('xml_storage_path')->orderBy('id')->pluck('id');
+        $xmls = app(XmlAcervoNfse::class);
+        $confirmadas = 0;
+        foreach ($ids as $id) {
+            $confirmada = DB::transaction(function () use ($empresa, $id, $xmls) {
+                $nota = $this->notas((int) $empresa->empresa_operadora_id)->where('empresa_id', $empresa->id)->whereKey($id)
+                    ->whereIn('nfse_enriquecimento_status', ['detalhes_portal', 'falha'])->lockForUpdate()->first();
+                $xml = $nota ? $xmls->ler($empresa, $nota) : null;
+                if ($xml === null || $xmls->verificar($empresa, $nota, $xml) !== XmlAcervoNfse::CONFIRMADO) {
+                    return false;
+                }
+                $nota->update(['nfse_xml_validacao' => XmlAcervoNfse::CONFIRMADO]);
+                $this->concluir($nota, 'xml_confirmado');
+
+                return true;
+            }, 3);
+            if ($confirmada) {
+                app(CadastrosAcervoNfse::class)->processar($empresa, (int) $id);
+                $confirmadas++;
+            }
+        }
+
+        return ['analisadas' => $ids->count(), 'confirmadas' => $confirmadas];
+    }
+
     public function tentarDespachar(int $operadoraId, ?int $empresaId = null): bool
     {
         try {

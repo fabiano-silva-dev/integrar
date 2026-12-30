@@ -160,7 +160,7 @@ class NfseRecorrenciasIaTenantTest extends TestCase
         Livewire::test(AssistenteRecorrencias::class, ['empresaId' => $this->empresa->id])->assertSet('iaEstado', 'concluida')
             ->assertSee('Honorários iguais em todos os meses')->call('criar')->assertSee('1 contrato criado');
         $this->assertSame('Clínica Sorriso Ltda — Honorários mensais', Recorrencia::daEmpresa($this->empresa)->sole()->referencia);
-        $this->assertSame('det-1+ia-1', RecorrenciaSugestao::daEmpresa($this->empresa)->sole()->versao_analise);
+        $this->assertSame('det-2+ia-1', RecorrenciaSugestao::daEmpresa($this->empresa)->sole()->versao_analise);
     }
 
     public function test_ia_separa_dois_servicos_mensais_do_mesmo_tomador_sem_duplicar(): void

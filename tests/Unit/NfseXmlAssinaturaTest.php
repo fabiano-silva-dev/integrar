@@ -14,7 +14,7 @@ class NfseXmlAssinaturaTest extends TestCase
 
     private const EXC_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#WithComments';
 
-    private function xml(string $ambGer, string $assinatura, string $digestAlg, string $hash, int $openssl, string $c14n): \DOMXPath
+    private function xml(string $ambGer, string $assinatura, string $digestAlg, string $hash, int $openssl, string $c14n, bool $transformC14n = true): \DOMXPath
     {
         $ns = 'http://www.w3.org/2000/09/xmldsig#';
         $inclusivo = $c14n === self::C14N;
@@ -22,8 +22,9 @@ class NfseXmlAssinaturaTest extends TestCase
         $doc->loadXML('<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.00"><infNFSe Id="NFS'.self::CHAVE.'"><ambGer>'.$ambGer.'</ambGer><nNFSe>10</nNFSe><cStat>100</cStat></infNFSe></NFSe>');
         $inf = $doc->documentElement->firstChild;
         $digest = base64_encode(hash($hash, $inf->C14N(! $inclusivo, ! $inclusivo), true));
+        $transforms = '<Transform Algorithm="'.$ns.'enveloped-signature"/>'.($transformC14n ? '<Transform Algorithm="'.$c14n.'"/>' : '');
         $fragment = $doc->createDocumentFragment();
-        $fragment->appendXML('<Signature xmlns="'.$ns.'"><SignedInfo><CanonicalizationMethod Algorithm="'.$c14n.'"/><SignatureMethod Algorithm="'.$assinatura.'"/><Reference URI="#NFS'.self::CHAVE.'"><Transforms><Transform Algorithm="'.$ns.'enveloped-signature"/><Transform Algorithm="'.$c14n.'"/></Transforms><DigestMethod Algorithm="'.$digestAlg.'"/><DigestValue>'.$digest.'</DigestValue></Reference></SignedInfo><SignatureValue/><KeyInfo><X509Data><X509Certificate/></X509Data></KeyInfo></Signature>');
+        $fragment->appendXML('<Signature xmlns="'.$ns.'"><SignedInfo><CanonicalizationMethod Algorithm="'.$c14n.'"/><SignatureMethod Algorithm="'.$assinatura.'"/><Reference URI="#NFS'.self::CHAVE.'"><Transforms>'.$transforms.'</Transforms><DigestMethod Algorithm="'.$digestAlg.'"/><DigestValue>'.$digest.'</DigestValue></Reference></SignedInfo><SignatureValue/><KeyInfo><X509Data><X509Certificate/></X509Data></KeyInfo></Signature>');
         $doc->documentElement->appendChild($fragment);
         $xp = new \DOMXPath($doc);
         $xp->registerNamespace('s', $ns);
@@ -56,6 +57,15 @@ class NfseXmlAssinaturaTest extends TestCase
     public function test_aceita_rsa_sha1_de_nfse_gerada_pelo_sistema_da_prefeitura(): void
     {
         $this->assertNull($this->codigo($this->sha1('1')));
+    }
+
+    public function test_aceita_referencia_so_com_enveloped_signature_usando_c14n_inclusivo_padrao(): void
+    {
+        // Formato do ISSDIGITAL: a referência declara só enveloped-signature.
+        $xp = $this->xml('1', 'http://www.w3.org/2000/09/xmldsig#rsa-sha1', 'http://www.w3.org/2000/09/xmldsig#sha1', 'sha1', OPENSSL_ALGO_SHA1, self::C14N, false);
+        $this->assertNull($this->codigo($xp));
+        $xp->query('//*[local-name()="nNFSe"]')->item(0)->textContent = '11';
+        $this->assertSame('XML_INTEGRIDADE_INVALIDA', $this->codigo($xp), 'Sem a transformação declarada, a integridade continua conferida.');
     }
 
     public function test_rejeita_nfse_municipal_sha1_adulterada(): void

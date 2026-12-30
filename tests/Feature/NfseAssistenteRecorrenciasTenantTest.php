@@ -106,6 +106,41 @@ class NfseAssistenteRecorrenciasTenantTest extends TestCase
         $this->assertSame(0, Recorrencia::daEmpresa($this->empresa)->count());
     }
 
+    private function comXml(string $descricao, string $grupo): array
+    {
+        return ['nfse_evidencia' => ['servico' => ['codigo_tributacao_nacional' => '171901', 'descricao' => $descricao]], 'nfse_grupo' => hash('sha256', $grupo)];
+    }
+
+    public function test_mes_na_descricao_nao_quebra_a_serie_e_nota_sem_xml_conferido_entra_na_serie_do_tomador(): void
+    {
+        // Caso real: o grupo fiscal do acervo muda todo mês porque a descrição traz a competência, e as notas
+        // mais antigas ainda não tiveram o XML conferido.
+        $t = $this->tomador('52998224725', 'Acervo misto');
+        $this->serie($t, ['500', '500', '500', '500'], ['nfse_servico_id' => null]);
+        $this->serie($t, [4 => '500'], $this->comXml('HONORÁRIOS CONTÁBEIS REFERENTE A NOVEMBRO DE 2026.', 'nov'));
+        $this->serie($t, [5 => '500'], $this->comXml('Honorários contábeis referente ao mês de dezembro de 2026', 'dez'));
+
+        $analise = $this->assistente->analisar($this->empresa->id);
+        $s = collect($analise['candidatos'])->where('tomador', 'Acervo misto');
+        $this->assertCount(1, $s, 'Uma única série para o tomador.');
+        $this->assertSame([6, '500.00', 'alta'], [$s->first()['meses_cobrados'], $s->first()['valor'], $s->first()['confianca']]);
+        $this->assertSame(4, $analise['sem_xml']);
+    }
+
+    public function test_servicos_diferentes_do_mesmo_tomador_continuam_separados(): void
+    {
+        $t = $this->tomador('52998224725', 'Dois serviços');
+        foreach (self::MESES as $i => $mes) {
+            $this->serie($t, [$i => '300'], $this->comXml('Folha de pagamento '.substr($mes, 5).'/2026', 'folha'.$i));
+            $this->serie($t, [$i => '450'], $this->comXml('Escrita fiscal referente a '.substr($mes, 5).'/2026', 'fiscal'.$i));
+        }
+        $this->serie($t, ['999'], ['nfse_servico_id' => null]);
+
+        $s = collect($this->assistente->analisar($this->empresa->id)['candidatos'])->where('tomador', 'Dois serviços');
+        $series = $s->where('meses_cobrados', 6)->pluck('valor')->sort()->values()->all();
+        $this->assertSame(['300.00', '450.00'], $series, 'Cada serviço mensal vira uma série; a nota sem XML não é atribuída a nenhum deles.');
+    }
+
     public function test_cria_somente_as_selecionadas_sem_duplicar_e_sem_emitir(): void
     {
         $a = $this->tomador('52998224725', 'Cliente A');

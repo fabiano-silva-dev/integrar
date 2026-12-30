@@ -26,7 +26,13 @@ final class NfseXmlAssinatura
         ];
         $canonical = $methods[$get($base.'/s:CanonicalizationMethod/@Algorithm')] ?? null;
         $transforms = $xp->query($base.'/s:Reference/s:Transforms/s:Transform');
-        $digestCanonical = $transforms->length === 2 ? ($methods[$transforms->item(1)->getAttribute('Algorithm')] ?? null) : null;
+        // Sem transformação de canonicalização declarada, o XMLDSig aplica C14N inclusivo ao resultado do
+        // enveloped-signature; é como assinam sistemas de prefeitura (ex.: ISSDIGITAL).
+        $digestCanonical = match ($transforms->length) {
+            1 => $methods['http://www.w3.org/TR/2001/REC-xml-c14n-20010315'],
+            2 => $methods[$transforms->item(1)->getAttribute('Algorithm')] ?? null,
+            default => null,
+        };
         // A Sefin Nacional assina com RSA-SHA256. Sistemas próprios de prefeituras (ambGer 1)
         // ainda compartilham NFS-e assinadas com RSA-SHA1; o par SHA-1 vale só para elas.
         $algoritmos = [

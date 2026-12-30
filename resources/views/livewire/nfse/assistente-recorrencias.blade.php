@@ -21,6 +21,9 @@
                 @if(count($analise['cobertos']) < count($analise['meses']))
                     <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">O acervo tem notas em {{ count($analise['cobertos']) }} dos últimos {{ count($analise['meses']) }} meses. Sugestões ficam com confiança menor até o acervo ser completado.</p>
                 @endif
+                @if(($analise['sem_xml'] ?? 0) > 0)
+                    <p class="text-xs text-gray-500">{{ $analise['sem_xml'] }} {{ $analise['sem_xml'] === 1 ? 'nota do período ainda não teve' : 'notas do período ainda não tiveram' }} o XML conferido no acervo: entram na série do tomador quando ele tem um só serviço, e a descrição sugerida vem das notas conferidas.</p>
+                @endif
                 @if($analise['sem_identificacao'] > 0)
                     <p class="text-xs text-gray-500">{{ $analise['sem_identificacao'] }} {{ $analise['sem_identificacao'] === 1 ? 'nota ficou' : 'notas ficaram' }} fora por não ter CPF/CNPJ do tomador.</p>
                 @endif
