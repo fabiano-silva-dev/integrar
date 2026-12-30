@@ -135,15 +135,15 @@ try {
     await page.waitForURL(url => url.searchParams.get('aba') === 'importar');
     await page.goto(base + '/nfse?aba=importar&mes=2026-12');
     await page.locator('input[type="file"]').setInputFiles(path.join(dir, 'planilha.xlsx'));
-    await page.getByText('Mapeamento de colunas', { exact: true }).waitFor();
+    await page.getByText('Colunas da planilha', { exact: true }).waitFor();
     await ui(() => field('config.coluna_servico').selectOption('2'));
-    await field('nomeLayout').fill('Planilha de homologação');
-    await ui(() => page.getByRole('button', { name: 'Conferir dados', exact: true }).click());
-    await page.getByText('Conferência para gerar rascunhos', { exact: true }).waitFor();
+    await page.getByText('Prontas para gerar nota', { exact: true }).waitFor();
     await screen('importacao-conferida');
-    await ui(() => page.getByRole('button', { name: /^Gerar 1 rascunhos$/ }).click());
-    await page.getByText('1 rascunhos gerados. Nenhuma nota transmitida.', { exact: true }).waitFor();
+    await ui(() => page.getByRole('button', { name: 'Gerar 1 nota', exact: true }).click());
+    await ui(() => page.getByRole('dialog').getByRole('button', { name: 'Gerar 1 nota', exact: true }).click());
+    await page.getByText('Emitir NFS-e da planilha', { exact: true }).waitFor();
     await screen('importacao-parcial');
+    await ui(() => page.getByRole('button', { name: 'Deixar para depois', exact: true }).click());
 
     await page.locator('aside nav').getByRole('link', { name: 'Recorrências', exact: true }).click();
     await page.waitForURL(url => url.searchParams.get('aba') === 'recorrencias');
@@ -168,8 +168,7 @@ try {
     await screen('recorrencia-gerada');
     assert(await page.getByRole('button', { name: 'Gerar rascunhos aptos', exact: true }).isDisabled());
 
-    await page.locator('aside nav').getByRole('link', { name: 'Conferência e lotes', exact: true }).click();
-    await page.waitForURL(url => url.searchParams.get('aba') === 'conferencia');
+    // Conferência e lotes saiu do menu de Operação (ferramenta avançada); o endereço continua acessível.
     await page.goto(base + '/nfse?aba=conferencia&mes=2026-12');
     const selecaoGeral = page.getByRole('checkbox', { name: /^Selecionar todas \(\d+\)$/ });
     assert(!(await selecaoGeral.isChecked()));

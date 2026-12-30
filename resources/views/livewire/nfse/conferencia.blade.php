@@ -37,8 +37,9 @@
             </div>
         </div>
     @endif
-    <h2 class="text-xl font-bold text-gray-800">Conferência e lotes</h2>
+    <h2 class="text-xl font-bold text-gray-800">Conferência e lotes <span class="ml-1 align-middle rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600">Ferramenta avançada</span></h2>
     <p class="text-sm text-gray-600 mt-1">Revise rascunhos de todas as origens. Após preparar o lote, utilize Emitir notas do lote na lista abaixo para iniciar a emissão real.</p>
+    <p class="text-sm text-gray-600 mt-1">Para o dia a dia, emita pela <a href="{{ route('nfse.central', ['aba' => 'importar']) }}" class="font-medium text-blue-700 hover:underline">Importar planilha</a> (botão Emitir notas na lista de importações), pelas <a href="{{ route('nfse.central', ['aba' => 'recorrencias']) }}" class="font-medium text-blue-700 hover:underline">Recorrências</a> ou pela própria nota em Notas de serviço.</p>
     @if(session('nfse_conferencia_mensagem') && ! $errors->any())<p role="status" class="mt-3 text-gray-800">{{ session('nfse_conferencia_mensagem') }}</p>@endif
     @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">

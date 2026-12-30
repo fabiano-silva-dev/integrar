@@ -4,7 +4,7 @@
         $contexto = \App\Services\OperadoraContext::id();
         $empresasEmissoras = $contexto ? \App\Models\Empresa::query()->where('empresa_operadora_id', $contexto)->emissorasNfse()->orderBy('nome')->get() : collect();
         $empresa = $empresasEmissoras->firstWhere('id', session('empresa_selecionada_id'));
-        $atalhos = ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'conferencia' => 'Conferência e lotes', 'recorrencias' => 'Recorrências'];
+        $atalhos = ['notas' => 'Notas de serviço', 'tomadores' => 'Tomadores', 'servicos' => 'Serviços', 'importar' => 'Importar planilha', 'recorrencias' => 'Recorrências'];
     @endphp
     <div class="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto">
         <h1 class="text-2xl font-bold text-gray-900">Central de Emissão de NFS-e</h1>

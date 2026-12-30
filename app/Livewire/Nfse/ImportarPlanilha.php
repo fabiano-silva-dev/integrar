@@ -5,13 +5,16 @@ namespace App\Livewire\Nfse;
 use App\Jobs\Nfse\CompletarEnderecoTomadorJob;
 use App\Models\Nfse\Importacao;
 use App\Models\Nfse\LayoutImportacao;
+use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Servico;
 use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
 use App\Models\Nfse\Tomador;
 use App\Rules\CnpjOuCpfValido;
+use App\Services\AutomacaoFiscal\FilaAutomacoesStatus;
 use App\Services\Nfse\CompletarEnderecoTomadorNfse;
 use App\Services\Nfse\DescricaoNfse;
+use App\Services\Nfse\EmissaoImportacaoNfse;
 use App\Services\Nfse\EnderecoImportacaoNfse;
 use App\Services\Nfse\AndamentoNfse;
 use App\Services\Nfse\ImportacaoPlanilha;
@@ -68,6 +71,9 @@ class ImportarPlanilha extends Component
     #[Locked]
     public array $camposMapeadosIa = [];
 
+    /** Mostra a escolha de colunas aberta, em vez do resumo, quando o usuário pede para alterá-las. */
+    public bool $mapeamentoAberto = false;
+
     #[Locked]
     public array $ignoradas = [];
 
@@ -87,7 +93,6 @@ class ImportarPlanilha extends Component
 
     public array $edicaoEndereco = [];
 
-    public bool $confirmarEndereco = false;
 
     #[Locked]
     public array $opcoesCepEdicao = [];
@@ -103,6 +108,11 @@ class ImportarPlanilha extends Component
 
     #[Locked]
     public array $previa = [];
+    /** Motivo pelo qual a conferência automática não pôde ser feita; limpo quando a planilha muda. */
+    #[Locked]
+    public string $erroConferencia = '';
+    /** Filtro da grade: todas as linhas ou somente as que impedem a geração da nota. */
+    public string $filtroGrade = 'todas';
 
     #[Locked]
     public ?int $historicoId = null;
@@ -129,6 +139,16 @@ class ImportarPlanilha extends Component
 
     #[Locked]
     public bool $modalEnderecosAberto = false;
+
+    /** A busca de endereços em notas emitidas já foi disparada sozinha para a leitura atual da planilha. */
+    #[Locked]
+    public bool $buscaNfseAutomatica = false;
+    /** Resumo da emissão de uma importação, exibido antes da confirmação. */
+    #[Locked]
+    public array $emissao = [];
+    /** Notas transmitidas a partir do modal de emissão, acompanhadas até o resultado. */
+    #[Locked]
+    public array $acompanhamento = [];
 
     public function hydrate(): void
     {
@@ -243,10 +263,9 @@ class ImportarPlanilha extends Component
 
     public function updated(string $nome): void
     {
-        if ($nome === 'filtroRevisao') return;
+        if (in_array($nome, ['filtroRevisao', 'filtroGrade'], true)) return;
         if (str_starts_with($nome, 'edicaoEndereco.')) {
             $this->opcoesCepEdicao = [];
-            $this->confirmarEndereco = false;
         }
         if ($nome === 'edicaoEndereco.codigo_municipio_ibge') {
             $this->aplicarMunicipioEdicao();
@@ -254,10 +273,10 @@ class ImportarPlanilha extends Component
             $this->edicaoEndereco['codigo_municipio_ibge'] = '';
             $this->edicaoEndereco = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($this->edicaoEndereco);
         }
-        if (in_array($nome, ['nomeLayout', 'edicao', 'edicaoEndereco', 'confirmarEndereco'], true) || str_starts_with($nome, 'edicao.') || str_starts_with($nome, 'edicaoEndereco.')) {
+        if (in_array($nome, ['nomeLayout', 'edicao', 'edicaoEndereco'], true) || str_starts_with($nome, 'edicao.') || str_starts_with($nome, 'edicaoEndereco.')) {
             return;
         }
-        $this->previa = [];
+        $this->invalidarConferencia();
         if (str_starts_with($nome, 'config.coluna_')) {
             $this->camposMapeadosIa = array_values(array_diff($this->camposMapeadosIa, [substr($nome, 7)]));
         }
@@ -298,12 +317,15 @@ class ImportarPlanilha extends Component
     private function limparLeitura(bool $metadados = true): void
     {
         $this->colunas = $this->amostra = $this->ignoradas = $this->ajustes = $this->previa = [];
+        $this->erroConferencia = '';
+        $this->filtroGrade = 'todas';
         $this->leitura = $this->origemMapeamento = $this->avisoMapeamento = '';
         $this->camposMapeadosIa = [];
+        $this->mapeamentoAberto = false;
         $this->celulasNumericas = [];
         $this->enderecos = $this->enderecosProcessados = [];
         $this->buscaEnderecosNfse = $this->progressoEnderecos = [];
-        $this->modalEnderecosAberto = false;
+        $this->modalEnderecosAberto = $this->buscaNfseAutomatica = false;
         $this->fecharEdicao();
         if ($metadados) {
             $this->abas = [];
@@ -324,16 +346,63 @@ class ImportarPlanilha extends Component
             return;
         }
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
-        $layout = LayoutImportacao::daEmpresa($empresa)->findOrFail($this->layoutId);
+        if (! $this->carregarLayout(LayoutImportacao::daEmpresa($empresa)->findOrFail($this->layoutId))) {
+            $this->addError('arquivo', 'O arquivo não tem as mesmas colunas da importação escolhida. Escolha "Reconhecer automaticamente" em Opções avançadas.');
+        }
+    }
+
+    /** Lê o arquivo com as colunas de uma importação anterior; falso quando o cabeçalho ou o tipo não conferem. */
+    private function carregarLayout(LayoutImportacao $layout): bool
+    {
         $this->reset('config');
         $this->config = array_replace($this->config, $layout->configuracao);
         $this->config['cadastrar_tomadores'] = $this->config['identificacao'] === 'documento';
-        $r = $svc->ler($this->empresaId, $this->arquivo, $this->configNormalizada());
+        try {
+            $r = app(ImportacaoPlanilha::class)->ler($this->empresaId, $this->arquivo, $this->configNormalizada());
+        } catch (ValidationException) {
+            return false;
+        }
         if ($layout->assinatura !== $r['assinatura'] || ($this->config['tipo'] ?? '') !== $this->tipoArquivo) {
-            $this->addError('arquivo', 'O arquivo não corresponde ao layout salvo. Escolha Novo layout para configurar.');
-            return;
+            return false;
         }
         $this->exibirLeitura($r, false);
+
+        return true;
+    }
+
+    /**
+     * Planilha com o mesmo cabeçalho de uma importação anterior reaproveita a escolha de colunas, sem perguntar.
+     * Vale a versão mais recente com a mesma assinatura e o mesmo tipo de arquivo.
+     */
+    private function reaproveitarLayout(array $r): bool
+    {
+        if ($this->reprocessamentoId !== null || blank($r['assinatura'] ?? null)) {
+            return false;
+        }
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        $layout = LayoutImportacao::daEmpresa($empresa)->where('assinatura', $r['assinatura'])->orderByDesc('id')->get()
+            ->first(fn ($l) => ($l->configuracao['tipo'] ?? '') === $this->tipoArquivo);
+        if (! $layout) {
+            return false;
+        }
+        $this->layoutId = $layout->id;
+        if ($this->carregarLayout($layout)) {
+            return true;
+        }
+        $this->layoutId = null;
+        $this->limparLeitura(false);
+
+        return false;
+    }
+
+    /** "Alterar colunas": numa planilha reconhecida por importação anterior, a alteração gera uma nova versão. */
+    public function abrirMapeamento(): void
+    {
+        abort_unless(! $this->revisaoCadastral && ! $this->buscaNfseAtiva() && $this->reprocessamentoId === null, 422);
+        if ($this->layoutId) {
+            $this->ajustarLayout();
+        }
+        $this->mapeamentoAberto = true;
     }
 
     public function cancelar(): void
@@ -353,7 +422,7 @@ class ImportarPlanilha extends Component
         $layout = LayoutImportacao::daEmpresa($empresa)->findOrFail($this->layoutId);
         $this->layoutId = null;
         $this->nomeLayout = $layout->nome;
-        $this->previa = [];
+        $this->invalidarConferencia();
         $this->resetValidation();
     }
 
@@ -375,6 +444,9 @@ class ImportarPlanilha extends Component
             $svc = app(ImportacaoPlanilha::class);
             $this->abas = $svc->abas($this->empresaId, $this->arquivo);
             $r = $svc->detectar($this->empresaId, $this->arquivo, $aba);
+            if ($aba === null && $this->reaproveitarLayout($r)) {
+                return;
+            }
             $this->config['cabecalho'] = $r['cabecalho'];
             $this->config['aba'] = $r['aba'];
             $this->config['delimitador'] = match ($r['delimitador']) { ',' => 'virgula', "\t" => 'tab', default => 'ponto_virgula' };
@@ -411,7 +483,7 @@ class ImportarPlanilha extends Component
         }
         $r = $this->planilhaOriginal();
         if ($this->aplicarMapeamento($r, true)) {
-            $this->previa = [];
+            $this->invalidarConferencia();
             $this->reconhecerEnderecos($r);
         }
     }
@@ -424,7 +496,7 @@ class ImportarPlanilha extends Component
         $resultado = app(MapeamentoIaPlanilhaNfse::class)->sugerir((int) $empresa->empresa_operadora_id, $r, $refazer);
         $this->avisoMapeamento = $resultado['aviso'] ?? '';
         if ($refazer && ($resultado['origem'] !== 'ia' || ! $resultado['campos_ia'])) {
-            $this->avisoMapeamento = $resultado['aviso'] ?? 'A IA não encontrou novas correspondências. O mapeamento atual foi mantido.';
+            $this->avisoMapeamento = $resultado['aviso'] ?? 'A IA não encontrou outra sugestão. As colunas escolhidas foram mantidas.';
             return false;
         }
         $this->origemMapeamento = $resultado['origem'];
@@ -576,7 +648,7 @@ class ImportarPlanilha extends Component
             $this->enderecos[$numero] = $e;
             $this->enderecosProcessados[$numero] = true;
         }
-        $this->previa = [];
+        $this->invalidarConferencia();
     }
 
     private function atualizarGrade(array $planilha): void
@@ -639,7 +711,6 @@ class ImportarPlanilha extends Component
         $this->limparCadastroIa();
         $this->linhaEdicao = $linha;
         $this->opcoesCepEdicao = [];
-        $this->confirmarEndereco = false;
         $this->edicao = $r['linhas'][$linha];
         $this->edicaoEndereco = array_intersect_key($this->enderecos[$linha] ?? $this->entradaEndereco($r['linhas'][$linha])['campos'], array_flip(EnderecoImportacaoNfse::CAMPOS));
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
@@ -711,7 +782,6 @@ class ImportarPlanilha extends Component
             ) ?? '';
         }
         $this->opcoesCepEdicao = [];
-        $this->confirmarEndereco = false;
     }
 
     public function localizarCepEdicao(): void
@@ -746,7 +816,6 @@ class ImportarPlanilha extends Component
         $e = app(EnderecoImportacaoNfse::class)->aplicarCepEncontrado($this->edicaoEndereco, $opcao);
         $this->edicaoEndereco = array_intersect_key($e, array_flip(EnderecoImportacaoNfse::CAMPOS));
         $this->opcoesCepEdicao = [];
-        $this->confirmarEndereco = true;
         $this->resetValidation('endereco.cep');
     }
 
@@ -771,40 +840,17 @@ class ImportarPlanilha extends Component
                 $this->edicaoEndereco[$campo] = $r[$campo];
             }
         }
-        $this->confirmarEndereco = true;
         $this->resetValidation('endereco.cep');
     }
 
-    public function completarCadastroTomador(?bool $confirmadoNoFormulario = null): void
+    /**
+     * Salvar é a confirmação: grava os ajustes da linha, aceita o endereço exibido no editor e completa os
+     * campos vazios do endereço do cliente já cadastrado, sem sobrescrever o que existe.
+     */
+    public function salvarEdicao(): void
     {
         if ($this->revisaoCadastral) {
-            $this->salvarEnderecoRevisao($confirmadoNoFormulario);
-            return;
-        }
-        $r = $this->planilhaOriginal();
-        $linha = $this->linhaEdicao;
-        abort_unless($linha !== null && isset($r['linhas'][$linha]) && ! in_array($linha, $this->linhasProtegidas, true), 404);
-        app(ImportacaoPlanilha::class)->aplicarAjustes($r, $this->ajustes);
-        $preparo = app(PreparacaoNfse::class);
-        $empresa = $preparo->empresaEmissora($this->empresaId);
-        $tomador = $this->tomadorDaLinha($empresa, $r['linhas'][$linha]);
-        $identificado = $this->tomadorDaLinha($empresa, $this->edicao);
-        abort_unless($tomador && $identificado?->id === $tomador->id, 422, 'Salve a linha antes de alterar a identificação do tomador.');
-        $this->confirmarEndereco = $confirmadoNoFormulario ?? $this->confirmarEndereco;
-        if (! $this->confirmarEndereco) {
-            $this->addError('endereco.cep', 'Confira e confirme o endereço antes de completar o cadastro.');
-            return;
-        }
-        $preparo->completarLocalizacaoTomador($empresa->id, $tomador->id, $this->edicaoEndereco);
-        $this->previa = [];
-        $this->resetValidation('endereco.cep');
-        session()->flash('nfse_importacao_mensagem', 'Localização do tomador atualizada. Os dados já preenchidos foram preservados.');
-    }
-
-    public function salvarEdicao(?bool $confirmadoNoFormulario = null): void
-    {
-        if ($this->revisaoCadastral) {
-            $this->salvarEnderecoRevisao($confirmadoNoFormulario);
+            $this->salvarEnderecoRevisao();
             return;
         }
         $r = $this->planilhaOriginal();
@@ -829,9 +875,6 @@ class ImportarPlanilha extends Component
             'endereco.complemento' => 'nullable|string|max:156',
             'endereco.bairro' => 'nullable|string|max:60',
         ])->validate()['endereco'];
-        // Os hooks dos campos adiados podem desmarcar a confirmação na mesma
-        // requisição. O formulário envia a decisão final junto com a ação.
-        $this->confirmarEndereco = $confirmadoNoFormulario ?? $this->confirmarEndereco;
         $manual = [];
         foreach ($validos as $campo => $valor) {
             $valor = trim((string) $valor);
@@ -849,17 +892,16 @@ class ImportarPlanilha extends Component
         $this->atualizarGrade($r);
         $entradaAntiga = $this->entradaEndereco($antes['linhas'][$linha]);
         $entradaNova = $this->entradaEndereco($r['linhas'][$linha]);
-        if ($entradaAntiga !== $entradaNova || $manual || $this->confirmarEndereco) {
+        // Endereço corrigido no editor ou já reconhecido e exibido: salvar confirma. Se só o texto original do
+        // endereço mudou, o sistema o reconhece de novo em vez de aceitar o texto sem separação.
+        $confirmar = $manual !== [] || ($entradaAntiga === $entradaNova && isset($this->enderecosProcessados[$linha]));
+        if ($entradaAntiga !== $entradaNova || $confirmar) {
             $e = $entradaAntiga !== $entradaNova ? $entradaNova['campos'] : $anterior;
             $e = array_replace($e, $manual);
             $e = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($e);
-            if ($manual || $this->confirmarEndereco) {
+            if ($confirmar) {
                 $e['origem'] = 'ajuste manual';
-                if ($this->confirmarEndereco) {
-                    $e['aviso'] = '';
-                } elseif (array_intersect_key($manual, array_flip(['cep', 'municipio', 'uf', 'codigo_municipio_ibge']))) {
-                    $e['aviso'] = 'CEP ou município alterado. Consulte o CEP ou confirme os dados revisados.';
-                }
+                $e['aviso'] = '';
                 $this->enderecosProcessados[$linha] = true;
             } else {
                 unset($this->enderecosProcessados[$linha]);
@@ -870,9 +912,43 @@ class ImportarPlanilha extends Component
                 unset($this->enderecos[$linha], $this->enderecosProcessados[$linha]);
             }
         }
-        $this->previa = [];
+        $this->invalidarConferencia();
+        if (($falha = $this->completarCadastroDaLinha($linha, $r['linhas'][$linha])) !== null) {
+            // A linha já foi salva; o editor continua aberto para o usuário corrigir o endereço do cadastro.
+            $this->resetValidation();
+            $this->addError('endereco.cep', $falha);
+            return;
+        }
         $this->fecharEdicao();
         $this->resetValidation();
+    }
+
+    /**
+     * Completa os campos vazios do endereço do cliente já cadastrado com o endereço confirmado na linha.
+     * Devolve o motivo quando o cadastro não pôde ser atualizado.
+     */
+    private function completarCadastroDaLinha(int $numero, array $linha): ?string
+    {
+        $preparo = app(PreparacaoNfse::class);
+        $e = $this->enderecos[$numero] ?? null;
+        if (! $preparo->podeConfigurarEmpresa() || ! $e || ($e['origem'] ?? '') !== 'ajuste manual'
+            || array_filter(['cep', 'logradouro', 'bairro', 'codigo_municipio_ibge', 'uf'], fn ($c) => blank($e[$c] ?? null))) {
+            return null;
+        }
+        $empresa = $preparo->empresaEmissora($this->empresaId);
+        $tomador = $this->tomadorDaLinha($empresa, $linha);
+        if (! $tomador || ! $tomador->ativo || ! $tomador->enderecoIncompleto()) {
+            return null;
+        }
+        try {
+            $preparo->completarLocalizacaoTomador($empresa->id, $tomador->id, array_intersect_key($e, array_flip(EnderecoImportacaoNfse::CAMPOS)));
+        } catch (ValidationException $ex) {
+            return 'Os ajustes da linha foram salvos, mas o endereço não foi gravado no cadastro de '.$tomador->nome.': '
+                .collect($ex->errors())->flatten()->first();
+        }
+        session()->flash('nfse_importacao_mensagem', 'Linha salva. O endereço de '.$tomador->nome.' foi completado no cadastro, sem apagar os dados que já existiam.');
+
+        return null;
     }
 
     public function desfazerLinha(int $linha): void
@@ -887,7 +963,7 @@ class ImportarPlanilha extends Component
             $this->enderecos[$linha] = $entrada['campos'];
         }
         $this->atualizarGrade($r);
-        $this->previa = [];
+        $this->invalidarConferencia();
         $this->fecharEdicao();
         $this->resetValidation();
     }
@@ -898,7 +974,6 @@ class ImportarPlanilha extends Component
         $this->linhaEdicao = null;
         $this->opcoesCepEdicao = [];
         $this->edicao = $this->edicaoEndereco = [];
-        $this->confirmarEndereco = false;
         $this->resetValidation();
     }
 
@@ -913,6 +988,35 @@ class ImportarPlanilha extends Component
         $this->exibirLeitura(app(ImportacaoPlanilha::class)->ler($this->empresaId, $this->arquivo, $this->configNormalizada()));
     }
 
+    private function invalidarConferencia(): void
+    {
+        $this->previa = [];
+        $this->erroConferencia = '';
+    }
+
+    /**
+     * Confere a planilha sozinha assim que ela está pronta: endereços reconhecidos, nenhuma linha em edição e
+     * nenhuma busca em andamento. Substitui o antigo botão "Conferir dados".
+     */
+    private function conferirSePronto(): void
+    {
+        if ($this->previa !== [] || $this->erroConferencia !== '' || ! $this->colunas || $this->revisaoCadastral || $this->linhaEdicao !== null
+            || (! $this->arquivo && $this->reprocessamentoId === null) || count($this->enderecosProcessados) < count($this->enderecos)
+            || $this->getErrorBag()->has('arquivo') || $this->buscaNfseAtiva()) {
+            return;
+        }
+        if (! $this->layoutId && (! filled($this->config['coluna_tomador'] ?? null) || ! filled($this->config['coluna_valor'] ?? null))) {
+            $this->erroConferencia = 'Escolha as colunas do CPF/CNPJ e do valor do serviço para conferir a planilha.';
+            return;
+        }
+        try {
+            $this->conferir();
+        } catch (ValidationException $e) {
+            $this->previa = [];
+            $this->erroConferencia = (string) collect($e->errors())->flatten()->first();
+        }
+    }
+
     public function conferir(): void
     {
         abort_unless(! $this->revisaoCadastral && ! $this->buscaNfseAtiva(), 422, 'Operação indisponível durante a revisão cadastral ou busca de endereços.');
@@ -924,6 +1028,7 @@ class ImportarPlanilha extends Component
             return;
         }
         $this->previa = [];
+        $this->erroConferencia = '';
         $resultado = app(ImportacaoPlanilha::class)->previa($this->empresaId, $arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->ajustes, $this->enderecos, $this->reprocessamentoId);
         $this->previa = array_intersect_key($resultado, array_flip(['conferencia', 'aptas', 'pendentes', 'total', 'ignoradas', 'novos_tomadores', 'tomadores_existentes', 'tomadores_pendentes', 'total_tomadores', 'ja_geradas']));
         $this->previa['linhas'] = array_map(function ($linha) {
@@ -937,21 +1042,6 @@ class ImportarPlanilha extends Component
             $visivel['endereco_integral'] = \Illuminate\Support\Str::limit($linha['cadastro']['endereco_integral'] ?? '', 500);
             return $visivel;
         }, $resultado['linhas']);
-    }
-
-    public function cadastrarTomadores(): void
-    {
-        abort_unless(! $this->revisaoCadastral && ! $this->buscaNfseAtiva(), 422, 'Operação indisponível durante a revisão cadastral ou busca de endereços.');
-        $this->informarAndamento('Cadastrando os novos clientes');
-        $arquivo = $this->arquivoEmUso();
-        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
-        if ($this->linhaEdicao !== null || ! isset($this->previa['conferencia'])) {
-            $this->addError('arquivo', 'Faça a pré-conferência primeiro.');
-            return;
-        }
-        $quantidade = app(ImportacaoPlanilha::class)->cadastrarTomadores($this->empresaId, $arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->previa['conferencia'], $this->ajustes, $this->enderecos, $this->reprocessamentoId);
-        $this->conferir();
-        session()->flash('nfse_importacao_mensagem', "{$quantidade} novos tomadores cadastrados. Nenhuma nota foi gerada.");
     }
 
     public function importar(): void
@@ -970,12 +1060,16 @@ class ImportarPlanilha extends Component
         $aptas = $this->previa['aptas'];
         $registro = $reprocessando
             ? $svc->reprocessar($this->empresaId, $this->reprocessamentoId, $this->competencia, $this->previa['conferencia'], $this->ajustes, $this->enderecos)
-            : $svc->importar($this->empresaId, $arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), $this->nomeLayout, $this->previa['conferencia'], $this->ajustes, $this->enderecos);
+            : $svc->importar($this->empresaId, $arquivo, $this->competencia, $this->layoutId, $this->configNormalizada(), trim($this->nomeLayout) ?: 'Planilha de serviços', $this->previa['conferencia'], $this->ajustes, $this->enderecos);
         $this->reset('arquivo', 'nomeLayout', 'reprocessamentoId', 'linhasProtegidas');
         $this->limparLeitura();
         $this->uploadVersao++;
         $this->layoutId = $registro->layout_id;
-        $this->historicoId = $registro->id;
+        $this->historicoId = null;
+        // Depois de gerar as notas, o próximo passo é emiti-las: o modal de emissão já abre com o resumo.
+        if ($aptas > 0 && app(PreparacaoNfse::class)->podeEmitir()) {
+            $this->abrirEmissao($registro->id);
+        }
         session()->flash('nfse_importacao_mensagem', $reprocessando ? "Reprocessamento concluído: {$aptas} novos rascunhos, {$registro->quantidade_pendente} pendências restantes. Notas anteriores preservadas. Nenhuma nota transmitida." : "{$novos} novos tomadores cadastrados. {$registro->quantidade_gerada} rascunhos gerados. Nenhuma nota transmitida.");
     }
 
@@ -998,6 +1092,39 @@ class ImportarPlanilha extends Component
     {
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $this->historicoId = Importacao::daEmpresa($empresa)->findOrFail($id)->id;
+    }
+
+    public function abrirEmissao(int $id): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir() && $this->acompanhamento === [], 403);
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
+        $this->resetValidation('emissao');
+        $this->historicoId = null;
+        $this->emissao = app(EmissaoImportacaoNfse::class)->preparar($this->empresaId, $id);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        if ($this->emissao['itens'] !== [] && Lote::daEmpresa($empresa)->where('status', 'emitindo')->exists()) {
+            $this->addError('emissao', 'Já existe uma emissão em andamento nesta empresa. Aguarde a conclusão para emitir estas notas.');
+        }
+    }
+
+    public function confirmarEmissao(): void
+    {
+        abort_unless(($this->emissao['itens'] ?? []) !== [] && $this->acompanhamento === [], 422);
+        abort_unless((int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
+        $this->resetValidation('emissao');
+        try {
+            app(EmissaoImportacaoNfse::class)->emitir($this->empresaId, $this->emissao['importacao_id'], $this->emissao['itens']);
+        } catch (ValidationException $e) {
+            $this->addError('emissao', (string) collect($e->errors())->flatten()->first());
+            return;
+        }
+        $this->acompanhamento = array_column($this->emissao['itens'], 'nota_id');
+    }
+
+    public function fecharEmissao(): void
+    {
+        $this->emissao = $this->acompanhamento = [];
+        $this->resetValidation('emissao');
     }
 
     public function fecharHistorico(): void
@@ -1030,7 +1157,7 @@ class ImportarPlanilha extends Component
         return $preparo->empresaEmissora($this->empresaId);
     }
 
-    public function salvarEnderecoRevisao(?bool $confirmadoNoFormulario = null): void
+    public function salvarEnderecoRevisao(): void
     {
         $empresa = $this->empresaRevisao();
         $r = $this->planilhaOriginal();
@@ -1040,11 +1167,6 @@ class ImportarPlanilha extends Component
         $tomador = $this->tomadorRevisao($empresa, $numero, $r['linhas'][$numero]);
         abort_unless($tomador, 422, 'A identidade do tomador não confere com a planilha e a nota.');
         $this->resetValidation();
-        $this->confirmarEndereco = $confirmadoNoFormulario ?? $this->confirmarEndereco;
-        if (! $this->confirmarEndereco) {
-            $this->addError('endereco.cep', 'Confira e confirme o endereço antes de salvar.');
-            return;
-        }
         $this->edicaoEndereco = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($this->edicaoEndereco);
         try {
             app(PreparacaoNfse::class)->completarLocalizacaoTomador($empresa->id, $tomador->id, $this->edicaoEndereco, true);
@@ -1212,11 +1334,55 @@ class ImportarPlanilha extends Component
         abort_unless($preparo->podeConfigurarEmpresa() && (int) session('empresa_selecionada_id', $this->empresaId) === $this->empresaId, 403);
         abort_unless($this->colunas && $this->linhaEdicao === null && ! $this->buscaNfseAtiva()
             && count($this->enderecosProcessados) >= count($this->enderecos), 422, 'Conclua a leitura e a edição da planilha.');
+        $this->iniciarBuscaEnderecosNfse(true);
+    }
+
+    /**
+     * Fila de processamento capaz de executar a busca: há fila assíncrona e, no desenvolvimento, um worker ouvindo
+     * as automações. Sem ela, a busca ficaria parada na fila e a conferência da planilha esperaria sem terminar.
+     */
+    private function filaProcessamentoDisponivel(): bool
+    {
+        $fila = app(FilaAutomacoesStatus::class);
+
+        return (string) config('queue.default') !== 'sync'
+            && (! $fila->ambienteDesenvolvimento() || $fila->workerCobreFila('automacoes'));
+    }
+
+    /**
+     * Assim que os endereços da planilha foram lidos, procura sozinha, uma vez por leitura, o endereço dos clientes
+     * incompletos em notas emitidas para eles. O andamento aparece no modal da busca.
+     */
+    private function buscarEnderecosSePronto(): void
+    {
+        if ($this->buscaNfseAutomatica || $this->buscaEnderecosNfse !== [] || $this->revisaoCadastral || ! $this->colunas
+            || $this->linhaEdicao !== null || (! $this->arquivo && $this->reprocessamentoId === null)
+            || count($this->enderecosProcessados) < count($this->enderecos) || $this->getErrorBag()->has('arquivo')) {
+            return;
+        }
+        $preparo = app(PreparacaoNfse::class);
+        if (! $preparo->podeConfigurarEmpresa() || (int) session('empresa_selecionada_id', $this->empresaId) !== $this->empresaId
+            || ! $this->filaProcessamentoDisponivel()) {
+            return;
+        }
+        $this->buscaNfseAutomatica = true;
+        try {
+            $this->iniciarBuscaEnderecosNfse(false);
+        } catch (ValidationException) {
+            // A planilha não pôde ser relida: a conferência mostra o motivo e o botão manual continua disponível.
+        }
+    }
+
+    private function iniciarBuscaEnderecosNfse(bool $avisarSemCandidatos): void
+    {
+        $preparo = app(PreparacaoNfse::class);
         $this->planilhaOriginal();
         $empresa = $preparo->empresaEmissora($this->empresaId);
         $candidatos = $this->candidatosEnderecosNfse($this->gradeFiscal($empresa, Servico::daEmpresa($empresa)->where('ativo', true)->get()));
         if ($candidatos === []) {
-            session()->flash('nfse_importacao_mensagem', 'Nenhum tomador válido com endereço incompleto na planilha.');
+            if ($avisarSemCandidatos) {
+                session()->flash('nfse_importacao_mensagem', 'Nenhum cliente válido com endereço incompleto na planilha.');
+            }
             return;
         }
         $chave = 'nfse:planilha:enderecos:'.$empresa->empresa_operadora_id.':'.$empresa->id.':'.auth()->id().':'.$this->getId();
@@ -1234,7 +1400,7 @@ class ImportarPlanilha extends Component
             Cache::put($chave, $batch->id, now()->addDays(2));
             $this->buscaEnderecosNfse = ['batch' => $batch->id, 'candidatos' => $candidatos,
                 'assinatura' => $this->assinaturaBuscaNfse(), 'reconferir' => isset($this->previa['conferencia'])];
-            $this->previa = [];
+            $this->invalidarConferencia();
             $this->progressoEnderecos = [];
             $this->modalEnderecosAberto = true;
             $this->atualizarProgressoEnderecos();
@@ -1304,18 +1470,24 @@ class ImportarPlanilha extends Component
             'finalizado' => $finalizado, 'contagem' => $contagem, 'falhas' => $batch?->failedJobs ?? 0,
             'ativos' => count($etapas), 'etapas' => array_slice($etapas, 0, 10), 'cancelado' => ! $batch || $batch->cancelled()];
         if ($finalizado && $mesmaPlanilha) {
-            $this->previa = [];
-            if ($dados['reconferir'] && $this->linhaEdicao === null) $this->conferir();
+            $this->invalidarConferencia();
         }
     }
 
     public function render()
     {
+        $this->buscarEnderecosSePronto();
+        $this->conferirSePronto();
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $layouts = LayoutImportacao::daEmpresa($empresa)->orderBy('nome')->orderByDesc('versao')->get();
         $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get();
         $historico = Importacao::daEmpresa($empresa)->latest('id')->limit(20)->get();
         $detalhe = $this->historicoId ? Importacao::daEmpresa($empresa)->findOrFail($this->historicoId) : null;
+        $emissaoImportacao = app(EmissaoImportacaoNfse::class);
+        $resumos = $emissaoImportacao->resumos($empresa, $historico);
+        $linhasDetalhe = $detalhe ? $emissaoImportacao->linhas($empresa->id, $detalhe->id) : [];
+        $andamento = $this->acompanhamento !== [] ? $emissaoImportacao->situacaoNotas($empresa->id, (int) $this->emissao['importacao_id'], $this->acompanhamento) : [];
+        $podeEmitir = app(PreparacaoNfse::class)->podeEmitir();
         $gradeFiscal = $this->gradeFiscal($empresa, $servicos);
         $ia = ['claude' => false, 'gemini' => false, 'groq' => false];
         if ($this->enderecos) {
@@ -1327,6 +1499,9 @@ class ImportarPlanilha extends Component
         }
         $quantidadeBuscaNfse = count($this->candidatosEnderecosNfse($gradeFiscal));
         $buscaNfseAtiva = $this->buscaNfseAtiva();
+        // A busca roda sozinha; o botão manual fica para a revisão cadastral ou quando a fila de processamento está parada.
+        $buscaNfseManual = $quantidadeBuscaNfse > 0 && ! $this->buscaNfseAutomatica
+            && ($this->revisaoCadastral || ! $this->filaProcessamentoDisponivel());
         $gradeVisivel = $gradeFiscal;
         $quantidadeEnderecosAptos = 0;
         if ($this->revisaoCadastral) {
@@ -1338,6 +1513,6 @@ class ImportarPlanilha extends Component
                 default => true,
             });
         }
-        return view('livewire.nfse.importar-planilha', compact('empresa', 'layouts', 'servicos', 'historico', 'detalhe', 'gradeFiscal', 'gradeVisivel', 'ia', 'quantidadeBuscaNfse', 'buscaNfseAtiva', 'quantidadeEnderecosAptos'));
+        return view('livewire.nfse.importar-planilha', compact('empresa', 'layouts', 'servicos', 'historico', 'detalhe', 'gradeFiscal', 'gradeVisivel', 'ia', 'quantidadeBuscaNfse', 'buscaNfseAtiva', 'buscaNfseManual', 'quantidadeEnderecosAptos', 'resumos', 'linhasDetalhe', 'andamento', 'podeEmitir'));
     }
 }

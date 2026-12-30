@@ -125,7 +125,7 @@ class NfseImportacaoTenantTest extends TestCase
         $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
             ->set('arquivo', $arquivo)->set('config.coluna_tomador', 0)->set('config.coluna_valor', 1)
             ->set('config.coluna_servico', 2)->set('config.coluna_nome', 3);
-        $tela->assertSee('Buscar endereços via NFS-e (2)')->call('buscarEnderecosNfse');
+        $tela->assertSee('2 clientes estão sem endereço completo')->assertSee('Procurar endereços')->call('buscarEnderecosNfse');
         \Illuminate\Support\Facades\Bus::assertBatched(function ($batch) {
             $jobs = $batch->jobs;
             return $jobs->count() === 2 && $jobs->every(fn ($job) => $job->empresaId === $this->empresa->id)
@@ -534,7 +534,8 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSet('colunas', ['Nome completo', 'CPF', 'Valor pago'])
             ->assertSet('config.coluna_nome', 0)->assertSet('config.coluna_tomador', 1)
             ->assertSet('config.coluna_valor', 2)->assertSet('config.servico_fixo', 'S1')
-            ->assertSee('Colunas reconhecidas')->assertSee('Linhas de totalização identificadas');
+            ->assertSee('Colunas da planilha')->assertSee('Alterar colunas')->assertSee('Linhas de total ignoradas')
+            ->assertDontSee('Mapeamento de colunas')->assertDontSee('Geoapify')->assertDontSee('Completar próximos endereços agora');
     }
 
     public function test_planilha_localiza_tomador_pelos_zeros_iniciais_exibidos_no_excel(): void
@@ -636,13 +637,61 @@ class NfseImportacaoTenantTest extends TestCase
             ->set('arquivo', $this->arquivo($csv))
             ->assertSet('amostra.11.1', '10,00')
             ->assertSee('10 linhas')
-            ->call('conferir')->assertSet('previa.total', '55.00')
+            // A conferência é automática: sem botão "Conferir dados", refeita a cada linha salva ou desfeita.
+            ->assertSet('previa.total', '55.00')->assertDontSee('Conferir dados')->assertSee('Gerar 10 notas')
             ->call('editarLinha', 11)->assertSet('edicao.1', '10,00')
             ->set('edicao.1', '20,50')->call('salvarEdicao')
-            ->assertSet('amostra.11.1', '20,50')->assertSet('previa', [])
-            ->call('conferir')->assertSet('previa.total', '65.50')
+            ->assertSet('amostra.11.1', '20,50')->assertSet('previa.total', '65.50')
             ->call('desfazerLinha', 11)->assertSet('amostra.11.1', '10,00')
-            ->assertSet('previa', [])->assertSet('ajustes', []);
+            ->assertSet('previa.total', '55.00')->assertSet('ajustes', []);
+    }
+
+    public function test_emite_notas_da_planilha_pela_listagem_com_lote_interno(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $registro = $this->importarPrimeiro();
+        $iniciado = null;
+        $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, function ($mock) use (&$iniciado) {
+            $mock->shouldReceive('iniciar')->once()->andReturnUsing(function ($empresaId, $loteId) use (&$iniciado) {
+                $iniciado = [$empresaId, $loteId];
+            });
+        });
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->assertSee('1 a emitir')->assertSeeHtml('abrirEmissao('.$registro->id.')')
+            // Depois de gerar as notas, o modal de emissão abre sozinho com o resumo.
+            ->set('competencia', '2026-12-01')->set('layoutId', $registro->layout_id)->set('arquivo', $this->arquivo())
+            ->call('conferir')->call('importar')->assertHasNoErrors()
+            ->assertSee('Emitir NFS-e da planilha')->assertSee('R$ 123,45')->assertSee('1 linha da planilha ainda não virou nota')
+            ->assertSee('Emitir 1 nota')->call('fecharEmissao')->assertSet('emissao', []);
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->where('status', '!=', 'rascunho')->count(), 'Nada é transmitido antes da confirmação.');
+
+        $tela->call('abrirEmissao', $registro->id)->assertHasNoErrors()->assertSee('Emitir 1 nota')
+            ->call('confirmarEmissao')->assertHasNoErrors()->assertSee('Emitindo NFS-e da planilha')->assertSeeHtml('wire:poll.2s');
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
+        $this->assertSame('em_lote', $nota->status);
+        $this->assertSame([$this->empresa->id, $nota->lote_id], $iniciado);
+        $this->assertSame(1, Nota::daEmpresa($this->empresa)->whereDate('competencia', '2026-12-01')->where('status', 'rascunho')->count(), 'A outra planilha não é emitida.');
+
+        $nota->forceFill(['status' => 'emitida', 'portal' => ['estado' => 'emitida', 'numero_nfse' => '77']])->saveQuietly();
+        $tela->call('$refresh')->assertSee('NFS-e emitidas')->assertSee('1 de 1 emitidas')->assertDontSeeHtml('wire:poll.2s')
+            ->call('fecharEmissao')->assertDontSeeHtml('abrirEmissao('.$registro->id.')')
+            ->call('abrirHistorico', $registro->id)->assertSee('Notas da planilha')->assertSee('NFS-e nº 77')->assertSee('Não gerou nota');
+    }
+
+    public function test_emissao_da_planilha_revalida_notas_e_respeita_empresa(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $registro = $this->importarPrimeiro();
+        $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, fn ($mock) => $mock->shouldNotReceive('iniciar'));
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->call('abrirEmissao', $registro->id)->assertHasNoErrors();
+        $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
+        $nota->forceFill(['versao' => $nota->versao + 1])->saveQuietly();
+        $tela->call('confirmarEmissao')->assertHasErrors('emissao')->assertSee('mudaram desde a confirmação')->assertSet('acompanhamento', []);
+        $this->assertSame('rascunho', $nota->fresh()->status);
+
+        $this->expectException(ModelNotFoundException::class);
+        app(\App\Services\Nfse\EmissaoImportacaoNfse::class)->preparar($this->outra->id, $registro->id);
     }
 
     public function test_layout_salvo_exibe_grade_editavel_sem_modificar_configuracao(): void
@@ -676,7 +725,7 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSet('enderecos.2.codigo_municipio_ibge', '4316907')
             ->assertSet('enderecos.2.numero', '120')
             ->assertSet('enderecos.2.bairro', 'Centro')
-            ->assertSee('Município / UF / IBGE')
+            ->assertSee('Município / UF')
             ->assertSee('Rua das Flores')
             ->set('config.cadastrar_tomadores', true)
             ->call('editarLinha', 2)->set('edicaoEndereco.numero', '125')->call('salvarEdicao')
@@ -803,19 +852,23 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
     }
 
-    public function test_interface_cadastra_tomadores_e_atualiza_conferencia_sem_importar(): void
+    public function test_interface_gera_notas_e_cadastra_clientes_numa_unica_confirmacao(): void
     {
-        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
             ->set('competencia', '2026-11-01')
-            ->set('arquivo', $this->arquivo("Nome completo;CPF;Valor pago\nNovo cliente;11144477735;20,00\n"))
-            ->call('conferir')->assertSet('previa.novos_tomadores', 1)
-            ->assertSee('Cadastrar todos os tomadores válidos (1)')
-            ->call('cadastrarTomadores')->assertHasNoErrors()
-            ->assertSet('previa.novos_tomadores', 0)
-            ->assertSet('previa.tomadores_existentes', 1)
-            ->assertSet('previa.aptas', 1);
-        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
+            ->set('arquivo', $this->arquivo("Nome completo;CPF;Valor pago\nNovo cliente;11144477735;20,00\nSem documento;;30,00\n"))
+            ->assertSet('previa.novos_tomadores', 1)->assertSet('previa.aptas', 1)->assertSet('previa.pendentes', 1)
+            ->assertDontSee('Cadastrar todos os tomadores válidos')->assertDontSee('Salvar layout como')
+            ->assertSee('Conferência da planilha')->assertSee('Cliente novo, cadastrado ao gerar')->assertDontSee('Conferência para gerar rascunhos')
+            ->assertSee('Gerar 1 nota de 11/2026, no total de R$ 20,00? 1 cliente novo será cadastrado. 1 linha com pendência fica salva')
+            ->set('filtroGrade', 'pendencias')->assertDontSee('Novo cliente')->assertSee('Sem documento')->assertSet('previa.aptas', 1);
+        $this->assertSame(0, \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->count(), 'Nada é cadastrado antes da confirmação.');
+
+        $tela->call('importar')->assertHasNoErrors()->assertSee('Emitir NFS-e da planilha');
+        $this->assertSame(1, Nota::daEmpresa($this->empresa)->where('status', 'rascunho')->count());
         $this->assertSame(1, \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->count());
+        $this->assertSame('Planilha de serviços', \App\Models\Nfse\LayoutImportacao::daEmpresa($this->empresa)->sole()->nome);
     }
 
     public function test_upload_aplica_mapeamento_ia_e_preserva_ajustes_se_refazer_falhar(): void
@@ -831,10 +884,10 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSet('origemMapeamento', 'ia')
             ->assertSet('config.coluna_tomador', 1)
             ->assertSet('config.coluna_valor', 2)
-            ->assertSee('Refazer mapeamento com IA')
+            ->assertSee('Sugerir colunas novamente com IA')
             ->call('refazerMapeamentoIa')
             ->assertSet('config.coluna_tomador', 1)
-            ->assertSee('O mapeamento atual foi mantido')
+            ->assertSee('As colunas escolhidas foram mantidas')
             ->call('conferir')->assertSet('previa.aptas', 1);
     }
 
@@ -943,7 +996,7 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSet('enderecosOriginais.2', 'Rua das Flores, 120 - SANTA MARIA/RS - CEP 97010000')
             ->assertSet('enderecos.2.cep', '97010000')
             ->assertSee('Endereço original da planilha')->assertSee('Rua das Flores')
-            ->assertDontSee('Confirmar reprocessamento')->assertDontSee('Confirmar importação');
+            ->assertDontSeeHtml('wire:click="importar"');
         $tela->call('salvarEnderecosRevisao')->assertHasNoErrors();
         $this->assertSame('97010000', $tomador->fresh()->cep);
         $this->assertSame('120', $tomador->fresh()->numero);
@@ -969,7 +1022,7 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertSame(1, Nota::daEmpresa($this->empresa)->count());
     }
 
-    public function test_revisao_individual_exige_confirmacao_e_bloqueia_conferencia_fiscal(): void
+    public function test_revisao_individual_salva_endereco_e_bloqueia_conferencia_fiscal(): void
     {
         $registro = $this->importarPrimeiro();
         $nota = Nota::daEmpresa($this->empresa)->where('importacao_id', $registro->id)->sole();
@@ -977,7 +1030,7 @@ class NfseImportacaoTenantTest extends TestCase
         session(['empresa_selecionada_id' => $this->empresa->id]);
         $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
             ->call('revisarPlanilha', $registro->id)->assertSee('Nota já gerada')
-            ->call('editarLinha', 2)->call('salvarEnderecoRevisao', false)->assertHasErrors('endereco.cep');
+            ->call('editarLinha', 2);
         \Illuminate\Support\Facades\Cache::forget('nfse:cep:v1:97010000');
         \Illuminate\Support\Facades\Http::preventStrayRequests();
         \Illuminate\Support\Facades\Http::fake(['https://viacep.com.br/ws/97010000/json/' => \Illuminate\Support\Facades\Http::response([
@@ -991,7 +1044,7 @@ class NfseImportacaoTenantTest extends TestCase
             ->set('edicaoEndereco.bairro', 'Bairro incorreto')
             ->set('edicaoEndereco.codigo_municipio_ibge', '4316907')
             ->set('edicaoEndereco.uf', 'RS')
-            ->call('salvarEnderecoRevisao', true)->assertHasErrors('endereco.cep')
+            ->call('salvarEnderecoRevisao')->assertHasErrors('endereco.cep')
             ->assertSet('linhaEdicao', 2)
             ->assertSet('edicaoEndereco.logradouro', 'Rua das Flores')
             ->assertSet('edicaoEndereco.numero', '120')
@@ -1008,7 +1061,7 @@ class NfseImportacaoTenantTest extends TestCase
             ->set('edicaoEndereco.bairro', 'Centro')
             ->set('edicaoEndereco.codigo_municipio_ibge', '4316907')
             ->set('edicaoEndereco.uf', 'RS')
-            ->call('salvarEnderecoRevisao', true)->assertHasNoErrors()
+            ->call('salvarEnderecoRevisao')->assertHasNoErrors()
             ->assertSet('linhaEdicao', null);
         $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->findOrFail($nota->tomador_id);
         $this->assertSame('52998224725', $tomador->documento);
@@ -1037,36 +1090,102 @@ class NfseImportacaoTenantTest extends TestCase
         $this->service->arquivoHistorico($this->outra->id, $registro->id);
     }
 
-    public function test_salvar_edicao_respeita_confirmacao_final_mesmo_apos_hooks_dos_campos(): void
+    public function test_salvar_confirma_endereco_e_completa_cadastro_do_cliente_existente(): void
     {
         config(['documentos.ia.gemini_api_key' => '', 'documentos.ia.groq_api_key' => '']);
-        \Illuminate\Support\Facades\Http::fake();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Illuminate\Support\Facades\Cache::forget('nfse:cep:v1:97010000');
+        \Illuminate\Support\Facades\Cache::forget('nfse:cep:form:v1:97010000');
+        \Illuminate\Support\Facades\Http::fake([
+            'https://viacep.com.br/ws/97010000/json/' => \Illuminate\Support\Facades\Http::response([
+                'cep' => '97010-000', 'logradouro' => 'Rua das Flores', 'bairro' => 'Centro', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907',
+            ]),
+            '*' => \Illuminate\Support\Facades\Http::response([], 404),
+        ]);
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '52998224725')->sole();
+        $this->assertTrue($tomador->enderecoIncompleto());
         $editor = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
             ->set('competencia', '2026-11-01')
             ->set('arquivo', $this->arquivo("CPF;Valor;Serviço\n52998224725;123,45;S1\n"))
             ->call('editarLinha', 2)
-            ->set('confirmarEndereco', true)
+            ->assertDontSee('Conferi o CEP')->assertDontSee('Completar endereço no cadastro do tomador')
             ->set('edicaoEndereco.cep', '97010000')
             ->set('edicaoEndereco.codigo_municipio_ibge', '4316907')
+            ->set('edicaoEndereco.uf', 'RS')
             ->set('edicaoEndereco.logradouro', 'Rua das Flores')
-            ->set('edicaoEndereco.bairro', 'Centro')
+            ->set('edicaoEndereco.bairro', 'Bairro incorreto')
             ->set('edicaoEndereco.numero', '120')
-            ->assertSet('confirmarEndereco', false)
-            ->call('salvarEdicao', true)
-            ->assertHasNoErrors()
+            // O CEP não confirma o bairro: a linha é salva, mas o cadastro não muda e o editor continua aberto.
+            ->call('salvarEdicao')->assertHasErrors('endereco.cep')->assertSee('Os ajustes da linha foram salvos')
+            ->assertSet('linhaEdicao', 2)->assertSet('enderecos.2.bairro', 'Bairro incorreto');
+        $this->assertNull($tomador->fresh()->cep);
+
+        // Salvar é a confirmação: sem caixa de seleção e sem botão separado para o cadastro.
+        $editor->set('edicaoEndereco.bairro', 'Centro')->call('salvarEdicao')->assertHasNoErrors()
             ->assertSet('linhaEdicao', null)
             ->assertSet('enderecos.2.cep', '97010000')
-            ->assertSet('enderecos.2.codigo_municipio_ibge', '4316907')
             ->assertSet('enderecos.2.aviso', '')
             ->assertSet('enderecos.2.origem', 'ajuste manual')
-            ->assertSet('enderecosProcessados.2', true);
+            ->assertSet('enderecosProcessados.2', true)
+            ->assertSee('foi completado no cadastro');
+        $tomador->refresh();
+        $this->assertSame(['97010000', 'Rua das Flores', 'Centro', '120', '4316907', 'RS'],
+            [$tomador->cep, $tomador->logradouro, $tomador->bairro, $tomador->numero, $tomador->codigo_municipio_ibge, $tomador->uf]);
 
-        // Uma nova alteração sem confirmação deve continuar exigindo conferência.
-        $editor->call('editarLinha', 2)
-            ->set('edicaoEndereco.cep', '97020000')
-            ->call('salvarEdicao', false)
-            ->assertHasNoErrors()
-            ->assertSet('enderecos.2.cep', '97020000')
-            ->assertSet('enderecos.2.aviso', 'CEP ou município alterado. Consulte o CEP ou confirme os dados revisados.');
+        // Com o cadastro completo, um endereço diferente na linha não sobrescreve o cliente.
+        $editor->call('editarLinha', 2)->set('edicaoEndereco.numero', '999')->call('salvarEdicao')->assertHasNoErrors()
+            ->assertSet('enderecos.2.numero', '999');
+        $this->assertSame('120', $tomador->fresh()->numero);
+    }
+
+    public function test_planilha_com_as_mesmas_colunas_reaproveita_a_importacao_anterior(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $registro = $this->importarPrimeiro();
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-12-01')->set('arquivo', $this->arquivo())
+            ->assertHasNoErrors()->assertSet('layoutId', $registro->layout_id)->assertSet('origemMapeamento', 'layout')
+            ->assertSee('Mesmas colunas da planilha "Cliente" importada antes.', false)->assertSee('Alterar colunas');
+        $this->assertNotEmpty($tela->get('previa'), 'A conferência roda sozinha com as colunas reaproveitadas.');
+
+        // Alterar as colunas desvincula a importação anterior; a confirmação grava uma nova versão.
+        $tela->call('abrirMapeamento')->assertSet('layoutId', null)->assertSet('mapeamentoAberto', true)
+            ->assertSee('Escolha as colunas que faltam para continuar.')->assertSee('Selecione a coluna do nome');
+
+        // Um cabeçalho diferente não reaproveita nada.
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('arquivo', $this->arquivo("Documento;Total;Serviço\n52998224725;10,00;S1\n"))
+            ->assertSet('layoutId', null)->assertDontSee('Mesmas colunas da planilha');
+    }
+
+    public function test_busca_de_enderecos_em_notas_emitidas_comeca_sozinha_com_fila_ativa(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        config(['queue.default' => 'database']);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $csv = "Nome;CPF;Valor;Serviço\nTomador fictício;52998224725;10,00;S1\nNovo cliente;11144477735;30,00;S1\n";
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('arquivo', $this->arquivo($csv))
+            ->assertSet('buscaNfseAutomatica', true)->assertSet('modalEnderecosAberto', true)
+            ->assertSee('Procurando endereços em notas emitidas')
+            ->assertDontSee('A procura não começou sozinha');
+        \Illuminate\Support\Facades\Bus::assertBatchCount(1);
+        \Illuminate\Support\Facades\Bus::assertBatched(fn ($batch) => count($batch->jobs) === 2);
+
+        // Novas atualizações da tela não repetem a procura para a mesma leitura.
+        $tela->call('fecharModalEnderecos')->call('$refresh');
+        \Illuminate\Support\Facades\Bus::assertBatchCount(1);
+    }
+
+    public function test_sem_fila_de_processamento_a_busca_de_enderecos_fica_manual(): void
+    {
+        \Illuminate\Support\Facades\Bus::fake();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('arquivo', $this->arquivo("Nome;CPF;Valor;Serviço\nTomador fictício;52998224725;10,00;S1\n"))
+            ->assertSet('buscaNfseAutomatica', false)->assertSet('modalEnderecosAberto', false)
+            ->assertSee('A procura não começou sozinha porque a fila de processamento está parada.')
+            ->assertSee('Procurar endereços');
+        \Illuminate\Support\Facades\Bus::assertNothingBatched();
     }
 }

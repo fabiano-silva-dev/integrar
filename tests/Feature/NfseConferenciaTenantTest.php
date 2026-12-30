@@ -260,4 +260,18 @@ class NfseConferenciaTenantTest extends TestCase
             ->call('selecionarTodas')->assertSet('selecionadas', [$a->id => 1, $b->id => 1])
             ->call('limparSelecao')->assertSet('selecionadas', []);
     }
+
+    public function test_conferencia_e_lotes_fica_no_menu_somente_dos_perfis_avancados(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $item = '>Conferência e lotes</a>';
+        $this->get(route('nfse.central', ['aba' => 'importar']))->assertOk()->assertSee($item, false);
+
+        $operador = User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador', 'ativo' => true]);
+        $this->actingAs($operador);
+        $this->get(route('nfse.central', ['aba' => 'importar']))->assertOk()->assertDontSee($item, false);
+        $this->get(route('nfse.inicio'))->assertOk()->assertDontSee('Conferência e lotes');
+        // O endereço continua aberto para os links de correção de lote que partem das notas.
+        $this->get(route('nfse.central', ['aba' => 'conferencia']))->assertOk()->assertSee('Ferramenta avançada');
+    }
 }

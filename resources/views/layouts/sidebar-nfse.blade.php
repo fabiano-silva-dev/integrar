@@ -12,7 +12,6 @@
             ['Acervo de notas', route('nfse.central', ['aba' => 'acervo']), request()->routeIs('nfse.central') && $abaNfse === 'acervo'],
             ['Recorrências', route('nfse.central', ['aba' => 'recorrencias']), request()->routeIs('nfse.central') && $abaNfse === 'recorrencias'],
             ['Importar planilha', route('nfse.central', ['aba' => 'importar']), request()->routeIs('nfse.central') && $abaNfse === 'importar'],
-            ['Conferência e lotes', route('nfse.central', ['aba' => 'conferencia']), request()->routeIs('nfse.central') && $abaNfse === 'conferencia'],
         ],
         'Cadastros' => [
             ['Empresas emissoras', route('nfse.empresas'), request()->routeIs('nfse.empresas') && $abaNfse !== 'nfse'],
@@ -35,7 +34,10 @@
         $itensNfse['Gestão'] = [['Gerenciamento de perfis', route('nfse.gestao-perfis'), request()->routeIs('nfse.gestao-perfis')], ['Histórico de atividades', route('nfse.historico'), request()->routeIs('nfse.historico')]];
     }
     if ($adminNfse) {
+        // Conferência e lotes é ferramenta avançada: o usuário comum emite pela planilha, pelas recorrências ou pela nota.
+        // O endereço continua aberto para os links de correção de lote que partem das notas.
         $itensNfse['Administração'] = [
+            ['Conferência e lotes', route('nfse.central', ['aba' => 'conferencia']), request()->routeIs('nfse.central') && $abaNfse === 'conferencia'],
             ['Fila de processamento', route('nfse.fila-processamento'), request()->routeIs('nfse.fila-processamento')],
             ['Permissões de usuários', route('nfse.usuarios'), request()->routeIs('nfse.usuarios')],
             ['Simulações', route('nfse.simulacoes'), request()->routeIs('nfse.simulacoes')],

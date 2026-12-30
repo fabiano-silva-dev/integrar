@@ -80,7 +80,8 @@
                 </div>
             </div>
         @endif
-        @if(in_array($situacaoNota, ['rascunhos', 'pendencias'], true))
+        {{-- Conferência e lotes é ferramenta avançada: nos rascunhos, só os perfis avançados recebem o atalho; as pendências de lote mantêm o caminho de correção. --}}
+        @if($situacaoNota === 'pendencias' || ($situacaoNota === 'rascunhos' && (auth()->user()?->isEscritorioAdmin() || auth()->user()?->isGerente() || auth()->user()?->isSuperAdmin())))
             <div class="border-b border-gray-200 bg-gray-50 p-3 text-sm text-gray-700">Confira ou corrija os dados em <a href="{{ route('nfse.central', ['aba' => 'conferencia', 'mes' => $competencia, 'situacao' => $situacaoNota === 'pendencias' ? 'em_lote' : 'rascunho']) }}" class="font-medium text-blue-700 hover:underline">Conferência e lotes</a>.</div>
         @endif
         <div class="flex flex-wrap items-end gap-3 border-b border-gray-200 p-4">
