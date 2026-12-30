@@ -2,11 +2,14 @@
 
 namespace App\Services\Nfse;
 
+use App\Models\DocumentoFiscal;
+use App\Models\DocumentoFiscalColeta;
 use App\Models\Empresa;
 use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Recorrencia;
+use App\Models\Nfse\RecorrenciaConciliacao;
 use App\Models\Nfse\RecorrenciaPausa;
 use App\Models\Nfse\RecorrenciaReajuste;
 use App\Models\Nfse\Servico;
@@ -27,7 +30,7 @@ class RecorrenciasNfse
 
     private const GRUPO_DA_SITUACAO = [
         'pendente' => 'emitir', 'rascunho' => 'emitir', 'preparada' => 'emitir',
-        'emitindo' => 'andamento', 'faturada' => 'faturado',
+        'emitindo' => 'andamento', 'faturada' => 'faturado', 'faturada_fora' => 'faturado',
         'incerta' => 'atencao', 'erro' => 'atencao', 'cadastro' => 'atencao', 'duplicidade' => 'atencao',
         'pausada' => 'fora', 'descartada' => 'fora', 'cancelada' => 'fora',
     ];
@@ -230,7 +233,10 @@ class RecorrenciasNfse
             $notas = Nota::daEmpresa($empresa)->whereIn('id', $ids)->whereNotNull('recorrencia_id')
                 ->where('recorrencia_competencia', $inicio->toDateString())->lockForUpdate()->get();
             $conferencia = app(ConferenciaNfse::class);
-            if ($notas->count() !== count($ids) || $notas->contains(fn ($n) => $n->status === 'rascunho' && $conferencia->alertas($empresa, $n, true) !== [])) {
+            // A lista é refeita sob lock: pausa, nota do acervo ou outra mudança desde a confirmação impede a emissão.
+            $aptas = collect($this->montarPrevia($empresa, $inicio, true)['linhas'])->where('grupo', 'emitir')->pluck('nota_id')->filter()->flip();
+            if ($notas->count() !== count($ids) || $notas->contains(fn ($n) => ! $aptas->has($n->id))
+                || $notas->contains(fn ($n) => $n->status === 'rascunho' && $conferencia->alertas($empresa, $n, true) !== [])) {
                 $this->falhar('As notas mudaram desde a confirmação. Confira a lista atualizada e emita novamente.');
             }
             $lote = $rascunhos === [] ? null : $conferencia->prepararLote($empresa->id, $inicio->format('Y-m'), $rascunhos, '');
@@ -247,6 +253,123 @@ class RecorrenciasNfse
 
             return $lote->id;
         });
+    }
+
+    /**
+     * Ajusta a nota do contrato no mês. Somente nesta competência: cria ou altera o rascunho da ocorrência, sem
+     * tocar no contrato. Daqui em diante: registra nova condição de preço e atualiza o rascunho do mês, se houver.
+     */
+    public function ajustarMes(int $empresaId, string $mes, int $id, string $hash, array $dados, bool $daquiEmDiante): void
+    {
+        abort_unless($this->preparo->podeEmitir(), 403);
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        $inicio = $this->mes($mes);
+        $regras = $this->regrasPreco() + ($daquiEmDiante ? [] : ['data' => ['required', 'date_format:Y-m-d',
+            'after_or_equal:'.$inicio->toDateString(), 'before_or_equal:'.$inicio->endOfMonth()->toDateString()]]);
+        $v = Validator::make($dados, $regras, [
+            'data.after_or_equal' => 'A data precisa estar dentro de '.$inicio->format('m/Y').'.',
+            'data.before_or_equal' => 'A data precisa estar dentro de '.$inicio->format('m/Y').'.',
+            'valor.regex' => 'Informe o valor com até duas casas decimais.', 'valor.gt' => 'O valor precisa ser maior que zero.',
+        ])->validate();
+
+        DB::transaction(function () use ($empresa, $inicio, $id, $hash, $v, $daquiEmDiante) {
+            $empresa = $this->bloquear($empresa);
+            $linha = collect($this->montarPrevia($empresa, $inicio, true)['linhas'])->firstWhere('id', $id);
+            if (! $linha || ! hash_equals($linha['hash'], $hash)) {
+                $this->falhar('A situação deste contrato mudou. Feche e abra o ajuste novamente.');
+            }
+            $nota = $linha['nota_id'] ? Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($linha['nota_id']) : null;
+            if ($linha['grupo'] !== 'emitir' || ($nota && ($nota->status !== 'rascunho' || $nota->lote_id !== null))) {
+                $this->falhar('Só é possível ajustar notas que ainda não foram conferidas ou emitidas.');
+            }
+            $data = $daquiEmDiante ? $linha['data'] : $v['data'];
+            if ($daquiEmDiante) {
+                $r = Recorrencia::daEmpresa($empresa)->lockForUpdate()->findOrFail($id);
+                if (RecorrenciaReajuste::daEmpresa($empresa)->where('recorrencia_id', $id)->where('vigencia', $inicio->toDateString())->lockForUpdate()->first()) {
+                    $this->falhar('O contrato já tem uma condição de preço começando em '.$inicio->format('m/Y').'. Para mudar só este mês, escolha "Somente neste mês".');
+                }
+                $this->novoPreco($empresa, $r, $inicio->toDateString(), $v);
+            }
+            $dadosNota = ['tomador_id' => $linha['tomador_id'], 'servico_id' => $linha['servico_id'], 'competencia' => $data,
+                'descricao' => DescricaoNfse::renderizar($v['descricao'], $data), 'valor' => $v['valor']];
+            if ($nota) {
+                $this->preparo->salvarRascunho($empresa->id, $nota->intencao, $dadosNota, $nota->id, (int) $nota->versao);
+            } elseif (! $daquiEmDiante) {
+                $this->notaDaOcorrencia($empresa, $inicio, ['nota_id' => null, 'id' => $id, 'dados' => $dadosNota]);
+            }
+        });
+    }
+
+    /**
+     * Registra a decisão do usuário sobre notas do acervo parecidas com a do contrato: "faturada" vincula a nota
+     * do acervo (e descarta o rascunho interno, se houver); "liberada" confirma que são outras cobranças.
+     */
+    public function conciliar(int $empresaId, string $mes, int $id, string $hash, string $decisao, ?int $documentoId = null): void
+    {
+        abort_unless($this->preparo->podeEmitir(), 403);
+        abort_unless(in_array($decisao, [RecorrenciaConciliacao::FATURADA, RecorrenciaConciliacao::LIBERADA], true), 422);
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        $inicio = $this->mes($mes);
+        DB::transaction(function () use ($empresa, $inicio, $id, $hash, $decisao, $documentoId) {
+            $empresa = $this->bloquear($empresa);
+            $linha = collect($this->montarPrevia($empresa, $inicio, true)['linhas'])->firstWhere('id', $id);
+            if (! $linha || ! hash_equals($linha['hash'], $hash) || $linha['acervo'] === [] || $linha['conciliacao'] !== null) {
+                $this->falhar('A situação deste contrato mudou. Confira a lista atualizada.');
+            }
+            $candidatos = collect($linha['acervo'])->pluck('id')->map(fn ($v) => (int) $v)->sort()->values()->all();
+            if ($decisao === RecorrenciaConciliacao::FATURADA) {
+                if (! in_array((int) $documentoId, $candidatos, true)) {
+                    $this->falhar('Escolha uma das notas do acervo listadas.');
+                }
+                $nota = $linha['nota_id'] ? Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($linha['nota_id']) : null;
+                if ($nota && $nota->status !== 'descartada') {
+                    $conferencia = app(ConferenciaNfse::class);
+                    if (! $conferencia->podeDescartar($nota)) {
+                        $this->falhar('A nota deste contrato já foi conferida ou enviada. Abra a nota para resolver.');
+                    }
+                    $conferencia->descartar($empresa->id, $inicio->format('Y-m'), [$nota->id => (int) $nota->versao]);
+                }
+            }
+            // Uma liberação anterior é revista quando surge nota nova no acervo: a decisão do mês é atualizada, não duplicada.
+            $registro = RecorrenciaConciliacao::daEmpresa($empresa)->where('recorrencia_id', $id)->where('competencia', $inicio->toDateString())->lockForUpdate()->first()
+                ?? new RecorrenciaConciliacao(['recorrencia_id' => $id, 'competencia' => $inicio->toDateString()]);
+            if ($registro->exists && $registro->decisao !== RecorrenciaConciliacao::LIBERADA) {
+                $this->falhar('A situação deste contrato mudou. Confira a lista atualizada.');
+            }
+            $registro->fill(['decisao' => $decisao, 'documento_fiscal_id' => $decisao === RecorrenciaConciliacao::FATURADA ? (int) $documentoId : null,
+                'documentos_revisados' => $candidatos]);
+            $this->gravar($empresa, $registro);
+        });
+    }
+
+    /** Desfaz a decisão sobre o acervo. Não é permitido quando o rascunho interno já foi descartado por ela. */
+    public function desfazerConciliacao(int $empresaId, string $mes, int $id): void
+    {
+        abort_unless($this->preparo->podeEmitir(), 403);
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        $competencia = $this->mes($mes)->toDateString();
+        DB::transaction(function () use ($empresa, $id, $competencia) {
+            $empresa = $this->bloquear($empresa);
+            $conciliacao = RecorrenciaConciliacao::daEmpresa($empresa)->where('recorrencia_id', $id)->where('competencia', $competencia)->lockForUpdate()->first();
+            if (! $conciliacao) {
+                return;
+            }
+            if (Nota::daEmpresa($empresa)->where('recorrencia_id', $id)->where('recorrencia_competencia', $competencia)->lockForUpdate()->exists()
+                && $conciliacao->decisao === RecorrenciaConciliacao::FATURADA) {
+                $this->falhar('O rascunho deste mês foi descartado quando a nota do acervo foi vinculada. Não é possível desfazer.');
+            }
+            $conciliacao->delete();
+        });
+    }
+
+    /** Data da última leitura do acervo de NFS-e da empresa (as notas emitidas fora depois disso ainda não aparecem). */
+    public function acervoAtualizadoEm(int $empresaId): ?CarbonImmutable
+    {
+        $empresa = $this->preparo->empresa($empresaId);
+        $ultima = DocumentoFiscalColeta::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('empresa_id', $empresa->id)->where('origem', 'like', 'nfse%')->max('created_at');
+
+        return $ultima ? CarbonImmutable::parse($ultima) : null;
     }
 
     /** Situação atual de notas de recorrência, para o acompanhamento da emissão. */
@@ -300,6 +423,8 @@ class RecorrenciasNfse
             ->whereIn('tomador_id', $contratos->pluck('tomador_id')->unique())
             ->whereBetween('competencia', [$mes, $inicio->endOfMonth()->toDateString()]))->get(['id', 'tomador_id', 'servico_id'])
             ->map(fn ($n) => $n->tomador_id.':'.$n->servico_id)->flip();
+        $conciliacoes = $bloquear(RecorrenciaConciliacao::daEmpresa($empresa)->whereIn('recorrencia_id', $ids)->where('competencia', $mes))->get()->keyBy('recorrencia_id');
+        $acervo = $this->acervoDoMes($empresa, $inicio, $tomadores);
         $linhas = [];
         foreach ($contratos as $r) {
             $tomador = $tomadores->get($r->tomador_id);
@@ -334,6 +459,10 @@ class RecorrenciasNfse
                 $impedimento !== null => ['cadastro', $impedimento],
                 default => ['pendente', null],
             };
+            if (in_array($situacao, ['rascunho', 'preparada'], true) && $preco
+                && (bccomp((string) $existente->valor, (string) $preco->valor, 2) !== 0 || $existente->descricao !== $descricao)) {
+                $detalhe = 'Ajustado só neste mês (contrato: R$ '.number_format((float) $preco->valor, 2, ',', '.').')';
+            }
             if ($duplicidade !== null && in_array($situacao, ['pendente', 'rascunho', 'preparada'], true)) {
                 [$situacao, $detalhe, $correcao] = ['duplicidade', $duplicidade, 'notas'];
             }
@@ -347,16 +476,112 @@ class RecorrenciasNfse
                 'nota_id' => $existente?->id, 'nota_status' => $existente?->status, 'nota_versao' => $existente ? (int) $existente->versao : null,
                 'dados' => $status === 'apta' ? ['tomador_id' => $r->tomador_id, 'servico_id' => $r->servico_id, 'competencia' => $data, 'descricao' => $descricao, 'valor' => $preco->valor] : null,
                 'cadastro_hash' => hash('sha256', json_encode([$tomador?->getAttributes(), $servico?->getAttributes()], JSON_THROW_ON_ERROR)),
+                'acervo' => [], 'conciliacao' => $conciliacoes->get($r->id)?->decisao, 'acervo_documento_id' => $conciliacoes->get($r->id)?->documento_fiscal_id,
+                'acervo_revisados' => $conciliacoes->get($r->id)?->documentos_revisados ?? [],
             ];
-            $linha['hash'] = hash('sha256', json_encode(array_intersect_key($linha, array_flip(['situacao', 'valor', 'descricao', 'data', 'nota_id', 'nota_versao', 'cadastro_hash', 'tomador_id', 'servico_id'])), JSON_THROW_ON_ERROR));
             $linhas[] = $linha;
         }
+        $linhas = $this->conciliarAcervo($linhas, $acervo);
         $linhas = $this->marcarContratosRepetidos($linhas);
+        foreach ($linhas as &$linha) {
+            $linha['hash'] = hash('sha256', json_encode(array_intersect_key($linha, array_flip(['situacao', 'valor', 'descricao', 'data', 'nota_id', 'nota_versao',
+                'cadastro_hash', 'tomador_id', 'servico_id', 'acervo', 'conciliacao'])), JSON_THROW_ON_ERROR));
+            unset($linha['acervo_revisados']);
+        }
+        unset($linha);
         $aptas = array_filter($linhas, fn ($l) => $l['status'] === 'apta');
         $total = ConferenciaNfse::total(array_map(fn ($l) => (object) ['valor' => $l['valor']], $aptas));
         $resultado = ['mes' => $mes, 'linhas' => $linhas, 'aptas' => count($aptas), 'total' => $total];
         $resultado['conferencia'] = hash('sha256', json_encode($resultado, JSON_THROW_ON_ERROR));
         return $resultado;
+    }
+
+    /**
+     * Notas autorizadas no acervo (emitidas pelo portal ou outro sistema) dos tomadores dos contratos, na competência.
+     * As emitidas pelo próprio IntegraExpert são reconhecidas pela chave e ficam de fora para não contar duas vezes.
+     */
+    private function acervoDoMes(Empresa $empresa, CarbonImmutable $inicio, $tomadores): \Illuminate\Support\Collection
+    {
+        $documentos = $tomadores->pluck('documento')->filter()->values()->all();
+        if ($tomadores->isEmpty()) {
+            return collect();
+        }
+        $chavesInternas = Nota::daEmpresa($empresa)->where('status', 'emitida')
+            ->whereBetween('competencia', [$inicio->toDateString(), $inicio->endOfMonth()->toDateString()])->get(['id', 'portal'])
+            ->map(fn ($n) => $n->portal['chave'] ?? null)->filter()->flip();
+        $porDocumento = $tomadores->filter(fn ($t) => filled($t->documento))->mapWithKeys(fn ($t) => [$t->documento => $t->id]);
+
+        return DocumentoFiscal::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)->where('empresa_id', $empresa->id)
+            ->where('tipo_documento', 'nfse')->where('entrada_saida', 'S')->where('competencia', $inicio->format('Y-m'))
+            ->where('situacao', 'P100_GERADA')->whereNull('cancelado_em')
+            ->where(fn ($q) => $q->whereIn('nfse_tomador_id', $tomadores->keys())
+                ->orWhereIn(DB::raw("replace(replace(replace(cnpj_destinatario, '.', ''), '/', ''), '-', '')"), $documentos))
+            ->orderBy('data_emissao')->orderBy('id')
+            ->get(['id', 'numero', 'valor_total', 'data_emissao', 'nfse_tomador_id', 'nfse_servico_id', 'cnpj_destinatario', 'chave_acesso'])
+            ->reject(fn ($d) => filled($d->chave_acesso) && $chavesInternas->has($d->chave_acesso))
+            ->map(fn ($d) => ['id' => $d->id, 'numero' => (string) $d->numero, 'valor' => (string) $d->valor_total,
+                'data' => $d->data_emissao?->format('Y-m-d'), 'servico_id' => $d->nfse_servico_id,
+                'tomador_id' => $d->nfse_tomador_id ?? $porDocumento->get(preg_replace('/\D/', '', (string) $d->cnpj_destinatario))])
+            ->values();
+    }
+
+    /**
+     * Cruza cada contrato com as notas do acervo do mesmo tomador. Uma única nota, de mesmo valor, que só serve a
+     * este contrato é tratada como faturada fora; qualquer outro caso parecido bloqueia a emissão até o usuário decidir.
+     */
+    private function conciliarAcervo(array $linhas, \Illuminate\Support\Collection $acervo): array
+    {
+        $elegiveis = ['pendente', 'rascunho', 'preparada', 'descartada', 'cadastro'];
+        $vinculados = collect($linhas)->where('conciliacao', RecorrenciaConciliacao::FATURADA)->pluck('acervo_documento_id')->filter()->flip();
+        $candidatos = [];
+        foreach ($linhas as $i => $l) {
+            $candidatos[$i] = $acervo->filter(fn ($d) => (int) $d['tomador_id'] === (int) $l['tomador_id']
+                && ($d['servico_id'] === null || (int) $d['servico_id'] === (int) $l['servico_id'])
+                && ! $vinculados->has($d['id']))->values();
+        }
+        $disputados = collect($candidatos)->filter(fn ($c, $i) => in_array($linhas[$i]['situacao'], $elegiveis, true))
+            ->flatMap(fn ($c) => $c->pluck('id'))->countBy();
+        $moeda = fn ($v) => 'R$ '.number_format((float) $v, 2, ',', '.');
+        foreach ($linhas as $i => &$l) {
+            if (! in_array($l['situacao'], $elegiveis, true)) {
+                continue;
+            }
+            if ($l['conciliacao'] === RecorrenciaConciliacao::FATURADA) {
+                $doc = $acervo->firstWhere('id', $l['acervo_documento_id']);
+                [$l['situacao'], $l['detalhe'], $l['correcao']] = $doc
+                    ? ['faturada_fora', 'NFS-e nº '.$doc['numero'].' emitida fora do IntegraExpert', 'acervo']
+                    : ['duplicidade', 'A nota do acervo vinculada a este mês foi cancelada ou não está mais disponível. Desfaça o vínculo para emitir.', 'acervo'];
+                $l['acervo'] = $doc ? [$doc] : [];
+            } else {
+                $c = $candidatos[$i];
+                if ($l['conciliacao'] === RecorrenciaConciliacao::LIBERADA && $c->pluck('id')->diff($l['acervo_revisados'])->isEmpty()) {
+                    $c = collect();
+                }
+                if ($c->isEmpty()) {
+                    continue;
+                }
+                $l['acervo'] = $c->all();
+                $l['conciliacao'] = null;
+                $unica = $c->count() === 1 ? $c->first() : null;
+                if ($unica && $disputados->get($unica['id']) === 1 && in_array($l['situacao'], ['pendente', 'descartada', 'cadastro'], true)
+                    && $l['valor'] !== null && bccomp((string) $unica['valor'], (string) $l['valor'], 2) === 0) {
+                    [$l['situacao'], $l['detalhe'], $l['correcao']] = ['faturada_fora', 'NFS-e nº '.$unica['numero'].' emitida fora do IntegraExpert', 'acervo'];
+                } else {
+                    $l['situacao'] = 'duplicidade';
+                    $l['correcao'] = 'acervo';
+                    $l['detalhe'] = $unica
+                        ? 'Já existe a NFS-e nº '.$unica['numero'].' de '.$moeda($unica['valor']).' para este tomador no mês, emitida fora do IntegraExpert. Confira se é esta cobrança.'
+                        : 'Já existem '.$c->count().' NFS-e deste tomador no mês emitidas fora do IntegraExpert. Confira se alguma é esta cobrança.';
+                }
+            }
+            $l['grupo'] = self::GRUPO_DA_SITUACAO[$l['situacao']];
+            if ($l['status'] === 'apta') {
+                $l['status'] = 'outra_origem';
+                $l['dados'] = null;
+            }
+        }
+
+        return $linhas;
     }
 
     /** Dois contratos que gerariam a mesma nota no mês (tomador, serviço, valor e descrição) não são emitidos sem revisão. */

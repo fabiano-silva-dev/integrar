@@ -23,7 +23,7 @@
     </div>
 
     @if(session('nfse_rec_mensagem') && ! $errors->any())<p role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{{ session('nfse_rec_mensagem') }}</p>@endif
-    @if($errors->any() && ! $formularioAberto && ! $reajustando && $confirmacao === [])
+    @if($errors->any() && ! $formularioAberto && ! $reajustando && ! $ajustando && ! $conferindoAcervo && $confirmacao === [])
         <div role="alert" class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>
     @endif
 
@@ -214,6 +214,84 @@
         </x-nfse.modal-edicao>
     @endif
 
+    @if($ajustando && $linhaModal)
+        <x-nfse.modal-edicao :titulo="'Ajustar nota de '.$mesExibicao.' · '.$linhaModal['tomador']" identificador="rec-ajuste" fechar="voltarListagem" largura="max-w-xl">
+            @if($errors->any())<div role="alert" class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
+            <form id="form-rec-ajuste" wire:submit="salvarAjuste" class="grid grid-cols-1 gap-4 text-sm">
+                <fieldset class="space-y-2">
+                    <legend class="font-medium text-gray-900">O que você quer mudar?</legend>
+                    <label class="flex cursor-pointer gap-3 rounded-lg border p-3 {{ ($ajuste['escopo'] ?? 'mes') === 'mes' ? 'border-blue-300 bg-blue-50' : 'border-gray-200' }}">
+                        <input type="radio" wire:model.live="ajuste.escopo" value="mes" class="mt-0.5">
+                        <span><span class="block font-medium text-gray-900">Somente a nota de {{ $mesExibicao }}</span><span class="block text-xs text-gray-600">O contrato continua igual nos outros meses.</span></span>
+                    </label>
+                    <label class="flex cursor-pointer gap-3 rounded-lg border p-3 {{ ($ajuste['escopo'] ?? 'mes') === 'contrato' ? 'border-blue-300 bg-blue-50' : 'border-gray-200' }}">
+                        <input type="radio" wire:model.live="ajuste.escopo" value="contrato" class="mt-0.5">
+                        <span><span class="block font-medium text-gray-900">O contrato, de {{ $mesExibicao }} em diante</span><span class="block text-xs text-gray-600">Os meses anteriores e as notas já emitidas não mudam.</span></span>
+                    </label>
+                </fieldset>
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <label class="block">Valor (R$)<x-nfse.input-moeda wire:model="ajuste.valor" required class="w-full rounded-md border-gray-300" /></label>
+                    @if(($ajuste['escopo'] ?? 'mes') === 'mes')
+                        @php $inicioMes = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $mes); @endphp
+                        <label class="block">Data da nota<input type="date" wire:model="ajuste.data" min="{{ $inicioMes->toDateString() }}" max="{{ $inicioMes->endOfMonth()->toDateString() }}" required class="w-full rounded-md border-gray-300"></label>
+                    @endif
+                </div>
+                <label class="block">Descrição da nota<textarea wire:model="ajuste.descricao" rows="3" required maxlength="2000" class="w-full rounded-md border-gray-300"></textarea>
+                    @if(($ajuste['escopo'] ?? 'mes') === 'contrato')<span class="text-xs text-gray-500">Use {mes} e {ano} para que cada mês mostre a própria data.</span>@endif</label>
+            </form>
+            <x-slot:rodape>
+                <button type="button" wire:click="voltarListagem" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">Cancelar</button>
+                <button type="submit" form="form-rec-ajuste" wire:loading.attr="disabled" wire:target="salvarAjuste" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">{{ ($ajuste['escopo'] ?? 'mes') === 'mes' ? 'Ajustar nota do mês' : 'Alterar contrato' }}</button>
+            </x-slot:rodape>
+        </x-nfse.modal-edicao>
+    @endif
+
+    @if($conferindoAcervo && $linhaModal)
+        @php
+            $vinculada = $linhaModal['conciliacao'] === \App\Models\Nfse\RecorrenciaConciliacao::FATURADA;
+            $automatica = $linhaModal['situacao'] === 'faturada_fora' && ! $vinculada;
+            $temRascunho = $linhaModal['nota_id'] !== null && $linhaModal['nota_status'] === 'rascunho';
+            $umaNota = count($linhaModal['acervo']) === 1;
+        @endphp
+        <x-nfse.modal-edicao titulo="Nota emitida fora do IntegraExpert" identificador="rec-acervo" fechar="voltarListagem" largura="max-w-2xl">
+            <div class="space-y-4 text-sm">
+                <div class="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                    <p class="font-medium text-gray-900">{{ $linhaModal['tomador'] }} · {{ $linhaModal['servico'] }}</p>
+                    <p class="text-gray-600">Contrato em {{ $mesExibicao }}: {{ $moeda($linhaModal['valor']) }}</p>
+                </div>
+                @if($vinculada)
+                    <p class="text-gray-700">Este contrato está marcado como faturado em {{ $mesExibicao }} pela nota abaixo, emitida fora do IntegraExpert.</p>
+                @elseif($automatica)
+                    <p class="text-gray-700">Encontramos no acervo uma nota deste tomador com o mesmo valor. Por isso o contrato aparece como faturado e nenhuma nota será emitida para ele neste mês.</p>
+                @else
+                    <p class="text-gray-700">O acervo tem {{ $umaNota ? 'uma nota' : count($linhaModal['acervo']).' notas' }} deste tomador em {{ $mesExibicao }}, {{ $umaNota ? 'emitida' : 'emitidas' }} pelo portal ou por outro sistema. Confira se {{ $umaNota ? 'é' : 'alguma é' }} a cobrança deste contrato.</p>
+                @endif
+                <ul class="divide-y divide-gray-100 rounded-lg border border-gray-200">
+                    @foreach($linhaModal['acervo'] as $doc)
+                        <li class="flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                            <span><span class="font-medium text-gray-900">NFS-e nº {{ $doc['numero'] }}</span>
+                                <span class="block text-xs text-gray-600">Emitida em {{ $doc['data'] ? \Carbon\Carbon::parse($doc['data'])->format('d/m/Y') : '—' }} · <span class="whitespace-nowrap tabular-nums">{{ $moeda($doc['valor']) }}</span></span></span>
+                            @if(! $vinculada)
+                                <button type="button" wire:click="decidirAcervo('faturada', {{ $doc['id'] }})" wire:confirm="Marcar {{ $linhaModal['tomador'] }} como faturado em {{ $mesExibicao }} pela NFS-e nº {{ $doc['numero'] }}? Nenhuma nota será emitida para este contrato neste mês.{{ $temRascunho ? ' O rascunho criado para este mês será descartado.' : '' }}" data-confirm-rotulo="Marcar como faturado" class="ie-list-action ie-list-action-primary shrink-0">{{ $automatica ? 'Confirmar' : 'É esta cobrança' }}</button>
+                            @endif
+                        </li>
+                    @endforeach
+                </ul>
+                @error('acervo')<p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{{ $message }}</p>@enderror
+            </div>
+            <x-slot:rodape>
+                @if($vinculada)
+                    @if($linhaModal['nota_id'] === null)
+                        <button type="button" wire:click="desfazerAcervo" wire:confirm="Desfazer o vínculo de {{ $linhaModal['tomador'] }} com a nota do acervo? O contrato volta a ser comparado com o acervo em {{ $mesExibicao }}." data-confirm-rotulo="Desfazer vínculo" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">Desfazer vínculo</button>
+                    @endif
+                @else
+                    <button type="button" wire:click="decidirAcervo('liberada')" wire:confirm="Emitir a nota de {{ $linhaModal['tomador'] }} em {{ $mesExibicao }} mesmo assim? Confirme que {{ $umaNota ? 'a nota listada é de outra cobrança' : 'as notas listadas são de outras cobranças' }}." data-confirm-rotulo="Liberar para emitir" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">{{ $umaNota ? 'Não é esta cobrança' : 'Nenhuma é esta cobrança' }}</button>
+                @endif
+                <button type="button" wire:click="voltarListagem" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">Fechar</button>
+            </x-slot:rodape>
+        </x-nfse.modal-edicao>
+    @endif
+
     @if($confirmacao !== [])
         @php
             $viaApi = \App\Services\Nfse\EmissaoApiNfse::canalApi($empresa);
@@ -250,7 +328,11 @@
                     @endif
                     @if($itensConfirmacao !== [])
                         <p class="text-gray-600">As notas serão transmitidas {{ $viaApi ? 'à SEFIN Nacional' : 'ao Portal Nacional' }}. Depois de autorizada, uma NFS-e não pode ser editada, somente cancelada.</p>
-                        <p class="text-xs text-gray-500">Notas emitidas fora do IntegraExpert (direto no portal ou em outro sistema) ainda não são verificadas aqui. Se algum destes clientes já foi faturado por fora neste mês, desmarque-o antes de emitir.</p>
+                        @if($acervoAtualizadoEm ?? null)
+                            <p class="text-xs text-gray-500">Conferido com o acervo de notas da empresa, atualizado em {{ $acervoAtualizadoEm->format('d/m/Y \à\s H:i') }}. Notas emitidas fora do IntegraExpert depois disso ainda não aparecem aqui.</p>
+                        @else
+                            <p class="text-xs text-amber-800">O acervo de notas desta empresa ainda não foi consultado, então notas emitidas fora do IntegraExpert não puderam ser conferidas. Se algum destes clientes já foi faturado por fora neste mês, desmarque-o antes de emitir.</p>
+                        @endif
                     @endif
                     @error('confirmacao')<p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{{ $message }}</p>@enderror
                 @else

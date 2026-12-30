@@ -3,11 +3,13 @@
 namespace App\Livewire\Nfse;
 
 use App\Models\Nfse\Lote;
+use App\Models\Nfse\Nota;
 use App\Models\Nfse\Recorrencia;
 use App\Models\Nfse\RecorrenciaReajuste;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Services\Nfse\ComboboxNfse;
+use App\Services\Nfse\EmissaoLoteNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\RecorrenciasNfse;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -43,6 +45,15 @@ class Recorrencias extends Component
     public array $confirmacao = [];
     #[Locked]
     public array $acompanhamento = [];
+    /** Ajuste da nota do mês: contrato em edição e o hash da linha quando o modal foi aberto. */
+    #[Locked]
+    public ?int $ajustando = null;
+    #[Locked]
+    public string $ajusteHash = '';
+    public array $ajuste = [];
+    /** Contrato cuja comparação com o acervo de notas está aberta. */
+    #[Locked]
+    public ?int $conferindoAcervo = null;
 
     public function hydrate(): void
     {
@@ -75,8 +86,7 @@ class Recorrencias extends Component
         if (! $this->mesValido($this->mes)) {
             $this->mes = now()->format('Y-m');
         }
-        $this->reajustando = null;
-        $this->resetValidation();
+        $this->voltarListagem();
         $this->resetPage('paginaFaturamento');
         $this->preSelecionar();
     }
@@ -86,6 +96,7 @@ class Recorrencias extends Component
         $this->mes = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $this->mes)->addMonthsNoOverflow($direcao <=> 0)->format('Y-m');
         $this->updatedMes();
     }
+
 
     public function updatedGrupo(): void
     {
@@ -174,6 +185,133 @@ class Recorrencias extends Component
         session()->flash('nfse_rec_mensagem', $pausada ? 'Contrato pausado nesta competência.' : 'Contrato retomado nesta competência.');
     }
 
+    private function linha(int $id): array
+    {
+        $linha = collect($this->linhas())->firstWhere('id', $id);
+        abort_unless($linha !== null, 404);
+
+        return $linha;
+    }
+
+    /** Depois de uma correção, o contrato que estava marcado continua marcado com a situação nova. */
+    private function manterMarcacao(int $id, bool $marcar = false): void
+    {
+        $linha = collect($this->linhas())->firstWhere('id', $id);
+        $estava = $marcar || array_key_exists($id, $this->selecionados);
+        $this->reconciliarSelecao();
+        if ($estava && $linha && $linha['grupo'] === 'emitir') {
+            $this->selecionados[$id] = $linha['hash'];
+        }
+    }
+
+    public function abrirAjuste(int $id): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $linha = $this->linha($id);
+        abort_unless($linha['grupo'] === 'emitir' && in_array($linha['situacao'], ['pendente', 'rascunho'], true), 422);
+        $this->voltarListagem();
+        $this->ajustando = $id;
+        $this->ajusteHash = $linha['hash'];
+        $this->ajuste = ['escopo' => 'mes', 'valor' => (string) $linha['valor'], 'descricao' => (string) $linha['descricao'], 'data' => $linha['data']];
+    }
+
+    public function salvarAjuste(): void
+    {
+        abort_unless($this->ajustando, 422);
+        $daquiEmDiante = ($this->ajuste['escopo'] ?? 'mes') === 'contrato';
+        app(RecorrenciasNfse::class)->ajustarMes($this->empresaId, $this->mes, $this->ajustando, $this->ajusteHash,
+            ['valor' => $this->ajuste['valor'] ?? '', 'descricao' => $this->ajuste['descricao'] ?? '', 'data' => $this->ajuste['data'] ?? ''], $daquiEmDiante);
+        $id = $this->ajustando;
+        $this->voltarListagem();
+        $this->manterMarcacao($id);
+        session()->flash('nfse_rec_mensagem', $daquiEmDiante ? 'Valor do contrato alterado a partir de '.$this->mesExibicao().'.' : 'Nota de '.$this->mesExibicao().' ajustada. O contrato não mudou.');
+    }
+
+    public function abrirAcervo(int $id): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir() && $this->linha($id)['acervo'] !== [], 422);
+        $this->voltarListagem();
+        $this->conferindoAcervo = $id;
+    }
+
+    public function decidirAcervo(string $decisao, ?int $documentoId = null): void
+    {
+        abort_unless($this->conferindoAcervo, 422);
+        $id = $this->conferindoAcervo;
+        try {
+            app(RecorrenciasNfse::class)->conciliar($this->empresaId, $this->mes, $id, $this->linha($id)['hash'], $decisao, $documentoId);
+        } catch (ValidationException $e) {
+            $this->addError('acervo', (string) collect($e->errors())->flatten()->first());
+            return;
+        }
+        $this->voltarListagem();
+        $this->manterMarcacao($id, $decisao === \App\Models\Nfse\RecorrenciaConciliacao::LIBERADA);
+        session()->flash('nfse_rec_mensagem', $decisao === \App\Models\Nfse\RecorrenciaConciliacao::LIBERADA
+            ? 'Contrato liberado para emitir neste mês.' : 'Contrato marcado como faturado neste mês pela nota do acervo.');
+    }
+
+    public function desfazerAcervo(): void
+    {
+        abort_unless($this->conferindoAcervo, 422);
+        $id = $this->conferindoAcervo;
+        try {
+            app(RecorrenciasNfse::class)->desfazerConciliacao($this->empresaId, $this->mes, $id);
+        } catch (ValidationException $e) {
+            $this->addError('acervo', (string) collect($e->errors())->flatten()->first());
+            return;
+        }
+        $this->voltarListagem();
+        $this->reconciliarSelecao();
+        session()->flash('nfse_rec_mensagem', 'Decisão desfeita. O contrato voltou a ser comparado com o acervo.');
+    }
+
+    /** Reativa o tomador ou o serviço inativo que impede a emissão do contrato. */
+    public function reativarCadastro(int $id): void
+    {
+        $linha = $this->linha($id);
+        abort_unless(in_array($linha['correcao'], ['tomador', 'servico'], true), 422);
+        $preparo = app(PreparacaoNfse::class);
+        $empresa = $preparo->empresaEmissora($this->empresaId);
+        try {
+            if ($linha['correcao'] === 'tomador') {
+                $t = Tomador::daEmpresa($empresa)->findOrFail($linha['tomador_id']);
+                $preparo->salvarTomador($empresa->id, $t->id, ['ativo' => true] + $t->only($t->getFillable()));
+            } else {
+                $sv = Servico::daEmpresa($empresa)->findOrFail($linha['servico_id']);
+                $preparo->salvarServico($empresa->id, $sv->id, ['ativo' => true] + $sv->only($sv->getFillable()));
+            }
+        } catch (ValidationException $e) {
+            $this->addError('faturamento', 'Não foi possível reativar: '.collect($e->errors())->flatten()->first().' Corrija o cadastro em '.($linha['correcao'] === 'tomador' ? 'Tomadores' : 'Serviços').'.');
+            return;
+        }
+        $this->manterMarcacao($id, true);
+        session()->flash('nfse_rec_mensagem', ($linha['correcao'] === 'tomador' ? 'Tomador ' : 'Serviço ').'reativado. O contrato pode ser emitido.');
+    }
+
+    /** Devolve ao rascunho a nota que falhou com segurança, para corrigir e emitir de novo junto com as demais. */
+    public function liberarParaCorrecao(int $id): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $linha = $this->linha($id);
+        abort_unless($linha['situacao'] === 'erro' && $linha['nota_id'], 422);
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        $nota = Nota::daEmpresa($empresa)->findOrFail($linha['nota_id']);
+        try {
+            abort_unless($nota->lote_id, 422);
+            app(EmissaoLoteNfse::class)->liberarParaCorrecao($empresa->id, $nota->lote_id, $nota->id);
+        } catch (ValidationException $e) {
+            $this->addError('faturamento', (string) collect($e->errors())->flatten()->first().' Abra a nota para ver o que aconteceu.');
+            return;
+        }
+        $this->manterMarcacao($id, true);
+        session()->flash('nfse_rec_mensagem', 'Nota liberada. Ajuste o que for preciso e emita novamente.');
+    }
+
+    private function mesExibicao(): string
+    {
+        return \Carbon\CarbonImmutable::createFromFormat('!Y-m', $this->mes)->format('m/Y');
+    }
+
     public function verContratosDoTomador(int $id): void
     {
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
@@ -240,7 +378,9 @@ class Recorrencias extends Component
         $this->formularioAberto = false;
         $this->form = $this->reajuste = [];
         $this->buscaTomador = $this->buscaServico = '';
-        $this->reajustando = null;
+        $this->reajustando = $this->ajustando = $this->conferindoAcervo = null;
+        $this->ajusteHash = '';
+        $this->ajuste = [];
         $this->resetValidation();
     }
 
@@ -350,6 +490,9 @@ class Recorrencias extends Component
         if ($this->reajustando) {
             $dados['contratoReajuste'] = Recorrencia::daEmpresa($empresa)->find($this->reajustando);
         }
+        if ($this->ajustando || $this->conferindoAcervo) {
+            $dados['linhaModal'] = collect($this->linhas())->firstWhere('id', $this->ajustando ?? $this->conferindoAcervo);
+        }
         if ($this->acompanhamento !== []) {
             $dados['andamento'] = app(RecorrenciasNfse::class)->situacaoNotas($this->empresaId, $this->acompanhamento);
         }
@@ -387,6 +530,7 @@ class Recorrencias extends Component
             'totalSelecionado' => \App\Services\Nfse\ConferenciaNfse::total(array_map(fn ($l) => (object) ['valor' => $l['valor']], $marcadas)),
             'selecionadasForaDaPagina' => count(array_diff(array_column($marcadas, 'id'), $idsPagina)),
             'emissaoEmAndamento' => $this->emissaoEmAndamento(),
+            'acervoAtualizadoEm' => app(RecorrenciasNfse::class)->acervoAtualizadoEm($this->empresaId),
         ];
     }
 

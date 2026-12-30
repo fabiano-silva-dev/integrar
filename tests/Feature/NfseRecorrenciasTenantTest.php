@@ -170,7 +170,7 @@ class NfseRecorrenciasTenantTest extends TestCase
 
         $this->tela()->assertSet('selecionados', [$apto->id => $linhas[$apto->id]['hash']])
             ->assertSee('Para emitir')->assertSee('Precisa de atenção')->assertSee('Emitir 1 nota · R$ 100,00')
-            ->assertSee('Abrir tomadores')->assertDontSeeHtml('onclick="return confirm');
+            ->assertSee('Reativar tomador')->assertDontSeeHtml('onclick="return confirm');
     }
 
     public function test_emite_somente_os_selecionados_com_uma_confirmacao(): void
@@ -270,5 +270,163 @@ class NfseRecorrenciasTenantTest extends TestCase
         } catch (ValidationException) {
             $this->assertSame(0, Nota::query()->where('recorrencia_id', $alheio->id)->count());
         }
+    }
+
+    private function notaAcervo(string $valor, array $extra = []): \App\Models\DocumentoFiscal
+    {
+        static $n = 100;
+        $n++;
+
+        return \App\Models\DocumentoFiscal::create($extra + [
+            'empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'empresa_id' => $this->empresa->id,
+            'tipo_documento' => 'nfse', 'entrada_saida' => 'S', 'origem' => 'nfse_nacional_extrato_txt',
+            'chave_acesso' => str_pad((string) $n, 50, '4', STR_PAD_LEFT), 'numero' => (string) $n, 'competencia' => '2026-12',
+            'data_emissao' => '2026-12-05', 'cnpj_destinatario' => '529.982.247-25', 'valor_total' => $valor, 'situacao' => 'P100_GERADA',
+        ]);
+    }
+
+    private function linhaDe(int $id, string $mes = '2026-12'): array
+    {
+        return collect($this->service->previa($this->empresa->id, $mes)['linhas'])->firstWhere('id', $id);
+    }
+
+    public function test_nota_do_acervo_de_mesmo_valor_marca_contrato_como_faturado_fora(): void
+    {
+        $c = $this->contrato('A', '100.00');
+        $outro = $this->contrato('B', '300.00', $this->preparo->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'Outro', 'ativo' => true])->id);
+        $doc = $this->notaAcervo('100.00');
+        $this->notaAcervo('100.00', ['situacao' => 'P104_NFSE_CANCELADA']);
+        $novembro = $this->notaAcervo('100.00', ['competencia' => '2026-11']);
+
+        $linha = $this->linhaDe($c->id);
+        $this->assertSame(['faturada_fora', 'faturado', 'NFS-e nº '.$doc->numero.' emitida fora do IntegraExpert'], [$linha['situacao'], $linha['grupo'], $linha['detalhe']]);
+        $this->assertSame('pendente', $this->linhaDe($outro->id)['situacao'], 'Nota de outro tomador não interfere.');
+        $this->assertSame([$doc->id], array_column($linha['acervo'], 'id'), 'Nota cancelada ou de outro mês não conta.');
+        $this->assertSame([$novembro->id], array_column($this->linhaDe($c->id, '2026-11')['acervo'], 'id'), 'Cada mês usa a própria competência.');
+        $tela = $this->tela()->assertDontSee('Ver nota do acervo')->set('grupo', 'faturado')->assertSee('Ver nota do acervo');
+        $this->assertSame([$outro->id], array_keys($tela->get('selecionados')), 'Contrato faturado fora não vem marcado.');
+        $this->expectException(ValidationException::class);
+        $this->service->prepararFaturamento($this->empresa->id, '2026-12', [$c->id => $linha['hash']]);
+    }
+
+    public function test_nota_do_acervo_diferente_bloqueia_ate_o_usuario_decidir(): void
+    {
+        $c = $this->contrato('A', '100.00');
+        $doc = $this->notaAcervo('80.00');
+        $linha = $this->linhaDe($c->id);
+        $this->assertSame(['duplicidade', 'atencao', 'acervo'], [$linha['situacao'], $linha['grupo'], $linha['correcao']]);
+        $this->assertStringContainsString('R$ 80,00', $linha['detalhe']);
+
+        $tela = $this->tela()->assertSet('selecionados', [])->call('abrirAcervo', $c->id)
+            ->assertSee('Nota emitida fora do IntegraExpert')->assertSee('NFS-e nº '.$doc->numero)->assertSee('Não é esta cobrança')
+            ->call('decidirAcervo', 'liberada')->assertHasNoErrors()->assertSet('conferindoAcervo', null);
+        $this->assertSame('pendente', $this->linhaDe($c->id)['situacao']);
+        $this->assertSame([$c->id], array_keys($tela->get('selecionados')), 'Liberado, o contrato volta marcado para emitir.');
+
+        $novo = $this->notaAcervo('100.00');
+        $this->assertSame('duplicidade', $this->linhaDe($c->id)['situacao'], 'Uma nota nova no acervo volta a bloquear.');
+        $this->assertCount(2, $this->linhaDe($c->id)['acervo']);
+
+        $this->service->conciliar($this->empresa->id, '2026-12', $c->id, $this->linhaDe($c->id)['hash'], 'faturada', $novo->id);
+        $linha = $this->linhaDe($c->id);
+        $this->assertSame(['faturada_fora', 'faturado'], [$linha['situacao'], $linha['grupo']]);
+        $this->assertSame($novo->id, $linha['acervo'][0]['id']);
+
+        $novo->forceFill(['cancelado_em' => now()])->save();
+        $this->assertSame('duplicidade', $this->linhaDe($c->id)['situacao'], 'Nota vinculada cancelada depois volta a exigir atenção.');
+        $this->service->desfazerConciliacao($this->empresa->id, '2026-12', $c->id);
+        $this->assertNull($this->linhaDe($c->id)['conciliacao']);
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count(), 'Nenhuma nota foi criada nas decisões.');
+    }
+
+    public function test_vincular_nota_do_acervo_descarta_o_rascunho_do_mes(): void
+    {
+        $c = $this->contrato('A', '100.00');
+        $this->service->prepararFaturamento($this->empresa->id, '2026-12', [$c->id => $this->linhaDe($c->id)['hash']]);
+        $this->assertSame('rascunho', $this->linhaDe($c->id)['situacao']);
+        $doc = $this->notaAcervo('100.00');
+        $linha = $this->linhaDe($c->id);
+        $this->assertSame('duplicidade', $linha['situacao'], 'Com rascunho interno, a nota do acervo não é vinculada sozinha.');
+
+        $this->tela()->call('abrirAcervo', $c->id)->assertSee('O rascunho criado para este mês será descartado')
+            ->call('decidirAcervo', 'faturada', $doc->id)->assertHasNoErrors();
+        $this->assertSame('descartada', Nota::daEmpresa($this->empresa)->sole()->status);
+        $this->assertSame('faturada_fora', $this->linhaDe($c->id)['situacao']);
+        $this->expectException(ValidationException::class);
+        $this->service->desfazerConciliacao($this->empresa->id, '2026-12', $c->id);
+    }
+
+    public function test_nota_emitida_pelo_integraexpert_nao_e_contada_de_novo_pelo_acervo(): void
+    {
+        $c = $this->contrato('A', '100.00');
+        $s2 = $this->preparo->salvarServico($this->empresa->id, null, ['codigo' => 'S2', 'nome' => 'Outro serviço', 'descricao' => 'Outro', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
+        $avulsa = $this->preparo->salvarRascunho($this->empresa->id, (string) Str::uuid(), ['tomador_id' => $this->dados['tomador_id'], 'servico_id' => $s2->id,
+            'competencia' => '2026-12-10', 'descricao' => 'Avulsa', 'valor' => '100.00']);
+        $doc = $this->notaAcervo('100.00');
+        $avulsa->forceFill(['status' => 'emitida', 'portal' => ['estado' => 'emitida', 'chave' => $doc->chave_acesso]])->saveQuietly();
+
+        $this->assertSame('pendente', $this->linhaDe($c->id)['situacao']);
+    }
+
+    public function test_ajuste_somente_do_mes_nao_altera_o_contrato(): void
+    {
+        $c = $this->contrato('A', '100.00');
+        $tela = $this->tela()->call('abrirAjuste', $c->id)->assertSee('Somente a nota de 12/2026')
+            ->set('ajuste.valor', '150.00')->set('ajuste.descricao', 'Mensalidade com extra')->set('ajuste.data', '2027-01-02')
+            ->call('salvarAjuste')->assertHasErrors('data');
+        $tela->set('ajuste.data', '2026-12-10')->call('salvarAjuste')->assertHasNoErrors()->assertSet('ajustando', null);
+
+        $nota = Nota::daEmpresa($this->empresa)->sole();
+        $this->assertSame(['150.00', 'Mensalidade com extra', '2026-12-10', $c->id], [(string) $nota->valor, $nota->descricao, $nota->competencia->toDateString(), $nota->recorrencia_id]);
+        $linha = $this->linhaDe($c->id);
+        $this->assertSame(['rascunho', 'emitir', 'Ajustado só neste mês (contrato: R$ 100,00)'], [$linha['situacao'], $linha['grupo'], $linha['detalhe']]);
+        $this->assertSame([$c->id => $linha['hash']], $tela->get('selecionados'), 'O contrato continua marcado depois do ajuste.');
+        $this->assertSame('100.00', (string) $this->linhaDe($c->id, '2027-01')['valor'], 'O mês seguinte mantém o valor do contrato.');
+
+        $this->service->ajustarMes($this->empresa->id, '2026-12', $c->id, $linha['hash'], ['valor' => '160.00', 'descricao' => 'Outra', 'data' => '2026-12-11'], false);
+        $this->assertSame(['160.00', 1], [(string) $nota->fresh()->valor, Nota::daEmpresa($this->empresa)->count()], 'Novo ajuste altera o mesmo rascunho.');
+    }
+
+    public function test_ajuste_daqui_em_diante_altera_o_contrato_a_partir_do_mes(): void
+    {
+        $c = $this->contrato('A', '100.00');
+        $this->tela()->call('abrirAjuste', $c->id)->set('ajuste.escopo', 'contrato')->assertSee('Alterar contrato')
+            ->set('ajuste.valor', '120.00')->set('ajuste.descricao', 'Nova mensalidade {mes}/{ano}')->call('salvarAjuste')->assertHasNoErrors();
+
+        $this->assertSame(['100.00', '120.00', '120.00'], [(string) $this->linhaDe($c->id, '2026-11')['valor'],
+            (string) $this->linhaDe($c->id)['valor'], (string) $this->linhaDe($c->id, '2027-01')['valor']]);
+        $this->assertSame('Nova mensalidade 01/2027', $this->linhaDe($c->id, '2027-01')['descricao']);
+        $this->assertSame(0, Nota::daEmpresa($this->empresa)->count());
+
+        $this->expectException(ValidationException::class);
+        $this->service->ajustarMes($this->empresa->id, '2026-12', $c->id, $this->linhaDe($c->id)['hash'], ['valor' => '130.00', 'descricao' => 'X'], true);
+    }
+
+    public function test_reativa_tomador_inativo_pela_lista(): void
+    {
+        $inativo = $this->preparo->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'Inativo', 'ativo' => true]);
+        $c = $this->contrato('A', '100.00', $inativo->id);
+        $this->preparo->salvarTomador($this->empresa->id, $inativo->id, ['documento' => '11144477735', 'nome' => 'Inativo', 'ativo' => false]);
+        $this->assertSame('tomador', $this->linhaDe($c->id)['correcao']);
+
+        $tela = $this->tela()->assertSee('Reativar tomador')->call('reativarCadastro', $c->id)->assertHasNoErrors();
+        $this->assertTrue($inativo->fresh()->ativo);
+        $this->assertSame([$c->id], array_keys($tela->get('selecionados')));
+    }
+
+    public function test_emissao_reconfere_o_acervo_depois_da_confirmacao(): void
+    {
+        $c = $this->contrato('A', '100.00');
+        $this->partialMock(\App\Services\Nfse\EmissaoLoteNfse::class, fn ($mock) => $mock->shouldNotReceive('iniciar'));
+        $resumo = $this->service->prepararFaturamento($this->empresa->id, '2026-12', [$c->id => $this->linhaDe($c->id)['hash']]);
+        $this->notaAcervo('100.00');
+        try {
+            session(['empresa_selecionada_id' => $this->empresa->id]);
+            $this->service->emitirFaturamento($this->empresa->id, '2026-12', $resumo['itens']);
+            $this->fail('Emitiu apesar de nota no acervo.');
+        } catch (ValidationException) {
+        }
+        $this->assertSame(0, \App\Models\Nfse\Lote::daEmpresa($this->empresa)->count());
+        $this->assertSame('rascunho', Nota::daEmpresa($this->empresa)->sole()->status);
     }
 }
