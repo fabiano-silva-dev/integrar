@@ -10,9 +10,9 @@ class Remetente extends RegistroNfse
 {
     protected $table = 'emissor_virtual_remetentes';
 
-    protected $fillable = ['numero', 'nome', 'responsavel_id', 'ativo', 'revogado_em', 'criado_por'];
+    protected $fillable = ['numero', 'nome', 'responsavel_id', 'ativo', 'pode_cancelar_nfse', 'revogado_em', 'criado_por'];
 
-    protected $casts = ['ativo' => 'boolean', 'revogado_em' => 'datetime'];
+    protected $casts = ['ativo' => 'boolean', 'pode_cancelar_nfse' => 'boolean', 'revogado_em' => 'datetime'];
 
     public function responsavel(): BelongsTo
     {

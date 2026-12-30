@@ -61,6 +61,12 @@ class EmissorVirtual extends Component
         abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
     }
 
+    /** Link da tela de conversas: abre o painel já no pedido, se o usuário tiver acesso a ele. */
+    public function mount(): void
+    {
+        $this->detalheId = $this->consulta()->find(request()->integer('solicitacao'))?->id;
+    }
+
     public function updated(string $propriedade): void
     {
         if (str_starts_with($propriedade, 'filtro')) {

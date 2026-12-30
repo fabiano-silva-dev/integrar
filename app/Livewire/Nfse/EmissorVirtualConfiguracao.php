@@ -297,6 +297,15 @@ class EmissorVirtualConfiguracao extends Component
         session()->flash('ev_config_mensagem', 'Número autorizado.');
     }
 
+    public function definirCancelamentoRemetente(int $id, bool $permitir): void
+    {
+        $this->resetErrorBag('cancelamentoRemetente');
+        app(ConfiguracaoEmissorVirtual::class)->definirCancelamentoRemetente($this->empresaId, $id, $permitir);
+        session()->flash('ev_config_mensagem', $permitir
+            ? 'Cancelamento pelo WhatsApp liberado para este número.'
+            : 'Cancelamento pelo WhatsApp retirado deste número.');
+    }
+
     public function revogarRemetente(int $id): void
     {
         app(ConfiguracaoEmissorVirtual::class)->revogarRemetente($this->empresaId, $id);

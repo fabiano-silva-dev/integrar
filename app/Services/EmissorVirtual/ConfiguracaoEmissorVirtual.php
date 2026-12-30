@@ -5,10 +5,12 @@ namespace App\Services\EmissorVirtual;
 use App\Models\Empresa;
 use App\Models\EmissorVirtual\Canal;
 use App\Models\EmissorVirtual\Configuracao;
+use App\Models\EmissorVirtual\PedidoCancelamento;
 use App\Models\EmissorVirtual\Remetente;
 use App\Models\Nfse\Servico;
 use App\Models\User;
 use App\Services\Nfse\AcessoEmissaoNfse;
+use App\Services\Nfse\DescricaoNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\Nfse\ValidacaoPortalNfse;
 use Illuminate\Support\Facades\DB;
@@ -84,7 +86,7 @@ class ConfiguracaoEmissorVirtual
             'aliases_servicos' => 'array|max:50',
             'aliases_servicos.*.alias' => 'string|min:2|max:40',
             'aliases_servicos.*.servico_id' => ['integer', Rule::in($dados['servicos_permitidos'])],
-            'descricao_padrao' => 'nullable|string|max:2000',
+            'descricao_padrao' => ['nullable', 'string', 'max:2000', DescricaoNfse::validarModelo(...)],
             'complemento_descricao' => 'required|in:nao,opcional,obrigatorio',
             'permite_cadastro_tomador' => 'boolean', 'enviar_pdf_whatsapp' => 'boolean', 'enviar_email_tomador' => 'boolean',
             'aceita_audio' => 'boolean', 'aceita_imagem' => 'boolean', 'aceita_pdf' => 'boolean',
@@ -231,7 +233,7 @@ class ConfiguracaoEmissorVirtual
                 throw ValidationException::withMessages(['numero' => 'Este número já está autorizado para a empresa.']);
             }
             $remetente = $existente ?? new Remetente;
-            $remetente->fill([...$validos, 'ativo' => true, 'revogado_em' => null, 'criado_por' => auth()->id()]);
+            $remetente->fill([...$validos, 'ativo' => true, 'pode_cancelar_nfse' => false, 'revogado_em' => null, 'criado_por' => auth()->id()]);
             $remetente->empresa_id = $empresa->id;
             $remetente->empresa_operadora_id = $empresa->empresa_operadora_id;
             $remetente->save();
@@ -243,15 +245,41 @@ class ConfiguracaoEmissorVirtual
         });
     }
 
+    public function definirCancelamentoRemetente(int $empresaId, int $remetenteId, bool $permitir): void
+    {
+        $empresa = $this->empresa($empresaId);
+        DB::transaction(function () use ($empresa, $remetenteId, $permitir) {
+            $remetente = Remetente::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($remetenteId);
+            $responsavel = $remetente->responsavel;
+            if ($permitir && (! $this->autorizacao->responsavelValido((int) $remetente->responsavel_id, $empresa)
+                || ! in_array($responsavel?->role, ['admin', 'gerente'], true))) {
+                throw ValidationException::withMessages(['cancelamentoRemetente' => 'Para liberar o cancelamento, o responsável do número precisa ser administrador ou gerente com acesso à empresa.']);
+            }
+            $remetente->update(['pode_cancelar_nfse' => $permitir]);
+            if (! $permitir) {
+                $this->encaminharCancelamentos($empresa, $remetenteId);
+            }
+            $this->eventos->registrar((int) $empresa->empresa_operadora_id, (int) $empresa->id, 'remetente_cancelamento_alterado',
+                ['remetente_id' => $remetenteId, 'permitido' => $permitir], null, auth()->id());
+        });
+    }
+
     public function revogarRemetente(int $empresaId, int $remetenteId): void
     {
         $empresa = $this->empresa($empresaId);
         DB::transaction(function () use ($empresa, $remetenteId) {
             $remetente = Remetente::daEmpresa($empresa)->lockForUpdate()->findOrFail($remetenteId);
-            $remetente->forceFill(['ativo' => false, 'revogado_em' => now()])->save();
+            $remetente->forceFill(['ativo' => false, 'pode_cancelar_nfse' => false, 'revogado_em' => now()])->save();
+            $this->encaminharCancelamentos($empresa, $remetenteId);
             $this->eventos->registrar((int) $empresa->empresa_operadora_id, (int) $empresa->id, 'remetente_revogado', [
                 'remetente_id' => $remetente->id, 'numero' => NumeroWhatsapp::mascarar($remetente->numero),
             ]);
         });
+    }
+
+    private function encaminharCancelamentos(Empresa $empresa, int $remetenteId): void
+    {
+        PedidoCancelamento::daEmpresa($empresa)->where('remetente_id', $remetenteId)->where('estado', 'aguardando_confirmacao')
+            ->update(['estado' => 'aguardando_escritorio', 'expira_em' => null, 'codigo_confirmacao' => null]);
     }
 }

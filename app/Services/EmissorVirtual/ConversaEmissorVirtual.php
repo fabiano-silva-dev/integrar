@@ -8,12 +8,14 @@ use App\Models\EmissorVirtual\Configuracao;
 use App\Models\EmissorVirtual\Atendimento;
 use App\Models\EmissorVirtual\Conversa;
 use App\Models\EmissorVirtual\Mensagem;
+use App\Models\EmissorVirtual\PedidoCancelamento;
 use App\Models\EmissorVirtual\Remetente;
 use App\Models\EmissorVirtual\Solicitacao;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
 use App\Rules\CnpjOuCpfValido;
 use App\Services\Nfse\ConsultaCepNfse;
+use App\Services\Nfse\DescricaoNfse;
 use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
 use App\Services\Nfse\MunicipiosIbge;
 use Illuminate\Support\Collection;
@@ -71,6 +73,9 @@ class ConversaEmissorVirtual
 
     /** Pedido em andamento a lembrar na próxima resposta de uma consulta. */
     private ?Solicitacao $lembrarPedido = null;
+
+    /** Respostas sem pedido aberto que terminam pedindo os dados da nota: a IA precisa saber para ler um nome solto. */
+    private const ROTULOS_PEDIU_DADOS = ['[cumprimentou e pediu os dados da nota]', '[pediu os dados da nota]', '[não entendeu a mensagem]', '[mostrou o que o atendimento faz]'];
 
     /** Dados do pedido que não dependem da empresa e continuam quando o solicitante troca de empresa. */
     private const DADOS_SEM_EMPRESA = ['documento', 'nome', 'nome_busca', 'nome_ia', 'valor', 'email', 'complemento', 'referencia', 'endereco'];
@@ -309,14 +314,41 @@ class ConversaEmissorVirtual
             'imagem', 'pdf' => trim('[documento enviado] '.$texto),
             default => $texto,
         };
+        if ($tipo === 'texto' && preg_match('/^(confirmar|desistir) cancelamento(?:\s|$)/i', trim($texto))) {
+            $this->intencaoAtual = 'confirmacao_cancelamento';
+            $this->recebido = '[resposta à confirmação de cancelamento]';
+            if ($ctx->simulacao) {
+                $resposta = 'Simulação: nenhuma nota foi cancelada.';
+            } elseif (preg_match('/^confirmar cancelamento ([a-z0-9]{8}) ([129])$/iD', trim($texto), $partes)
+                || preg_match('/^desistir cancelamento ([a-z0-9]{8})$/iD', trim($texto), $partes)) {
+                $resposta = app(CancelamentoEmissorVirtual::class)->responderConfirmacao($ctx,
+                    isset($partes[2]) ? 'confirmar' : 'desistir', Str::upper($partes[1]), $partes[2] ?? null);
+            } else {
+                $resposta = 'Copie o comando completo da mensagem de confirmação, com o código e a opção de motivo.';
+            }
+            $this->responder($ctx, null, $resposta);
+
+            return $solicitacao;
+        }
         $intencao = $anexo === null && $extras === [] ? $this->interpretador->intencao($texto) : null;
         $this->diagnostico['intencao_regra'] = $intencao;
         $this->intencaoAtual = $intencao ?? 'emissao';
-        if ($anexo === null && $extras === [] && ! in_array($intencao, ['cancelar_nota', 'consulta_notas', 'pdf'], true)
-            && ! $ctx->simulacao && ($pedido = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero))) {
-            $this->intencaoAtual = 'motivo_cancelamento';
-            $this->rotulo = '[tratou o motivo do cancelamento de nota]';
-            $this->motivoCancelamento($ctx, $pedido, $texto, $intencao);
+        if ($intencao === 'cancelar_ambiguo') {
+            $this->diagnostico['ia_decisao'] = 'atalho';
+            $this->responder($ctx, null, $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao, $texto));
+
+            return $solicitacao;
+        }
+        $cancelamento = null;
+        if (! $ctx->simulacao && $anexo === null && $extras === [] && in_array($intencao, [null, 'cancelar'], true)) {
+            $cancelamento = app(CancelamentoEmissorVirtual::class)->aguardandoMotivo($ctx->operadoraId, $ctx->numero);
+        }
+        if ($cancelamento && ! $vinculos->contains('empresa_id', (int) $cancelamento->empresa_id)) {
+            $cancelamento = null;
+        }
+        $motivoExplicito = preg_match('/^\s*motivo\s*:\s*(.+)$/isu', $texto, $trechos) ? $trechos[1] : null;
+        if ($cancelamento && ($intencao === 'cancelar' || $motivoExplicito !== null || $this->modoIa !== 'ligada')) {
+            $this->motivoCancelamento($ctx, $cancelamento, $motivoExplicito ?? $texto, $intencao);
 
             return $solicitacao;
         }
@@ -325,7 +357,31 @@ class ConversaEmissorVirtual
             $this->prepararSombra($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao);
             $decisao = null;
         } else {
-            $decisao = $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao, $anexo);
+            $decisao = $this->decidirComIa($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao, $anexo, $cancelamento !== null);
+        }
+        if ($decisao === null && $intencao === null && $anexo === null
+            && ($this->diagnostico['caminho_ia'] ?? null) === 'cancelar_nota') {
+            $this->intencaoAtual = 'cancelar_ambiguo';
+            $this->responder($ctx, null, $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao, ''));
+
+            return $solicitacao;
+        }
+        if ($cancelamento && $decisao === null) {
+            $this->intencaoAtual = 'motivo_cancelamento';
+            $this->responder($ctx, null, 'O cancelamento ainda aguarda o motivo. Envie *Motivo:* seguido da razão. Exemplo: Motivo: valor errado.');
+
+            return $solicitacao;
+        }
+        if ($decisao && $decisao['caminho'] === 'motivo_cancelamento' && $anexo === null) {
+            if ($cancelamento && $decisao['confianca'] === 'alta') {
+                $this->motivoCancelamento($ctx, $cancelamento, $texto, null);
+            } elseif ($cancelamento) {
+                $this->responder($ctx, null, 'Envie *Motivo:* seguido da razão do cancelamento. Exemplo: Motivo: valor errado.');
+            } else {
+                $this->responder($ctx, null, 'Para pedir o cancelamento, envie *cancelar nota* e o número da nota.');
+            }
+
+            return $solicitacao;
         }
         if ($anexo !== null) {
             // Anexo alimenta apenas o rascunho: nem a legenda nem a decisão executam ações.
@@ -345,9 +401,13 @@ class ConversaEmissorVirtual
             [$intencao, $texto, $pedidoIa] = $this->rotaDaDecisao($decisao, $solicitacao, $texto);
             $this->intencaoAtual = $intencao ?? 'emissao';
         }
+        if ($intencao === 'cancelar_ambiguo') {
+            $this->responder($ctx, null, $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao, '', $pedidoIa['ultima'] ?? false));
+
+            return $solicitacao;
+        }
         if ($intencao === 'fora_do_assunto') {
-            $this->rotulo = '[não entendeu a mensagem]';
-            $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".EscritorioEmissorVirtual::DICA_AJUDA);
+            $this->naoEntendi($ctx, $vinculos);
 
             return null;
         }
@@ -378,7 +438,7 @@ class ConversaEmissorVirtual
             return $this->trocarEmpresa($ctx, $vinculos, $solicitacao);
         }
 
-        if (in_array($intencao, ['despedida', 'ajuda', 'humano', 'situacao', 'cancelar_ambiguo', 'consulta_periodo'], true)) {
+        if (in_array($intencao, ['despedida', 'ajuda', 'humano', 'situacao', 'consulta_periodo'], true)) {
             // Conversa, não pedido: responde e mantém o pedido em andamento como está.
             $this->responderConversa($ctx, $vinculos, $solicitacao, $intencao, $texto);
 
@@ -398,6 +458,13 @@ class ConversaEmissorVirtual
 
                 return null;
             }
+            if ($intencao === 'cancelar' && str_starts_with(InterpretadorMensagem::normalizar($texto), 'cancel')
+                && ($resposta = $this->textoCancelarSemPedido($ctx, $vinculos)) !== null) {
+                $this->intencaoAtual = 'cancelar_ambiguo';
+                $this->responder($ctx, null, $resposta);
+
+                return null;
+            }
             if (in_array($intencao, ['confirmar', 'confirmacao_informal', 'cancelar', 'saudacao'], true) || ($texto === '' && $extras === [])) {
                 // Quem escreve já conhece o atendimento: apresentação só no início da conversa e nenhuma lista de funções.
                 if ($this->conversaEmAndamento) {
@@ -410,11 +477,9 @@ class ConversaEmissorVirtual
 
                 return null;
             }
-            if ($extras === [] && $this->caminhoIa !== 'nova_nota' && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
+            if ($extras === [] && ! $this->pedidoPelaIa() && ! $this->pareceEmissao($ctx, $vinculos, $texto)) {
                 // Sem intenção de emitir nem dado fiscal: não abre pedido.
-                $this->intencaoAtual = 'fora_do_assunto';
-                $this->rotulo = '[não entendeu a mensagem]';
-                $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))."\n\n".EscritorioEmissorVirtual::DICA_AJUDA);
+                $this->naoEntendi($ctx, $vinculos);
 
                 return null;
             }
@@ -454,6 +519,16 @@ class ConversaEmissorVirtual
             if ($escolhida['resto'] !== '' && $escolhida['resto'] !== $recebido) {
                 $texto = trim($texto."\n".$escolhida['resto']);
             }
+        } elseif ($extras === [] && ! empty($solicitacao->dados['sugestao']) && ($solicitacao->dados['aguardando'] ?? null) === 'tomador'
+            && in_array(InterpretadorMensagem::normalizar($texto), ['nao', 'n'], true)) {
+            // "Não" ao nome parecido recusa a sugestão, não o pedido.
+            $dados = (array) $solicitacao->dados;
+            unset($dados['aguardando'], $dados['opcoes'], $dados['sugestao']);
+            $solicitacao->forceFill(['dados' => ['sugestao_recusada' => true] + $dados])->save();
+            $this->intencaoAtual = 'emissao';
+            $this->avaliar($ctx, $solicitacao);
+
+            return $solicitacao;
         } elseif ($extras === [] && $intencao === 'cancelar') {
             return $this->cancelar($ctx, $solicitacao);
         } elseif ($extras === [] && $intencao === 'confirmar' && $solicitacao->estado === 'aguardando_confirmacao') {
@@ -472,8 +547,9 @@ class ConversaEmissorVirtual
         }
 
         if ($extras === [] && in_array($intencao, ['confirmar', 'confirmacao_informal'], true)) {
-            // "Sim" sem resumo válido não autoriza nada: segue pedindo o que falta.
-            $texto = '';
+            // "Sim" sem resumo válido não autoriza nada: segue pedindo o que falta. Com um só nome parecido, aceita o cliente.
+            $texto = ! empty($solicitacao->dados['sugestao']) && ($solicitacao->dados['aguardando'] ?? null) === 'tomador'
+                && count((array) ($solicitacao->dados['opcoes'] ?? [])) === 1 ? '1' : '';
         }
         $this->incorporar($ctx, $solicitacao, $texto, $extras);
         $this->avaliar($ctx, $solicitacao);
@@ -727,6 +803,12 @@ class ConversaEmissorVirtual
 
         $escolhida = in_array($aguardando, ['tomador', 'servico'], true)
             ? $this->interpretador->escolhaOpcao($texto, $this->rotulosOpcoes($solicitacao, $aguardando, (array) ($dados['opcoes'] ?? []))) : null;
+        if ($escolhida !== null && ! empty($dados['sugestao']) && $escolhida['resto'] === trim($texto)
+            && ! $this->mesmoCliente(['tomador_id' => $dados['opcoes'][$escolhida['indice'] - 1] ?? null], (string) $this->interpretador->nomeSolto($texto))) {
+            // "Valdecir Souza" não aceita a sugestão "Valdecir Dal Ongaro" só por ter uma palavra igual.
+            $escolhida = null;
+        }
+        unset($dados['sugestao']);
         if ($escolhida !== null) {
             $campo = $aguardando === 'tomador' ? 'tomador_id' : 'servico_id';
             $dados[$campo] = (int) $dados['opcoes'][$escolhida['indice'] - 1];
@@ -751,12 +833,17 @@ class ConversaEmissorVirtual
             $this->origem($dados, 'endereco', 'mensagem');
         } elseif ($aguardando === 'cep' && $e['cep'] === null && preg_match('/^\D*(\d{5})-?(\d{3})\D*$/', trim($texto), $m)) {
             $e['cep'] = $m[1].$m[2];
-        } elseif ($aguardando === 'referencia' && ($referencia = ReferenciaDescricao::escolher($texto, (array) ($dados['opcoes'] ?? []), $escolha)) !== null) {
-            $dados['referencia'] = $referencia;
-            $this->origem($dados, 'referencia', 'escolha');
-            $e['valores'] = []; // "1" ou "2" é a opção do mês, nunca o valor da nota.
         } elseif ($aguardando === 'valor' && $e['valores'] === [] && ($v = $this->interpretador->canonico(trim(str_ireplace(['r$', 'reais'], '', $texto)))) !== null) {
             $e['valores'] = [$v];
+        }
+        if ($aguardando === 'referencia') {
+            $dados['referencia'] = ReferenciaDescricao::escolher($texto, (array) ($dados['opcoes'] ?? []), $escolha);
+            $this->origem($dados, 'referencia', 'escolha');
+            // Mesmo uma opção inválida não pode substituir o valor já coletado.
+            $e['valores'] = [];
+        } elseif (ReferenciaDescricao::mencoes($texto) !== [] && ! in_array($aguardando, ['nome', 'cep', 'numero_endereco', 'complemento'], true)) {
+            $dados['referencia'] = ReferenciaDescricao::escolher($texto, ReferenciaDescricao::opcoes(now()), null);
+            $this->origem($dados, 'referencia', 'mensagem');
         }
         if (in_array($aguardando, ['tomador', 'servico', 'referencia'], true)) {
             unset($dados['opcoes']);
@@ -788,6 +875,7 @@ class ConversaEmissorVirtual
         }
         if ($e['nome'] && empty($dados['documento']) && empty($dados['tomador_id'])) {
             $dados['nome_busca'] = $e['nome'];
+            unset($dados['nome'], $dados['nome_ia'], $dados['sugestao_recusada']);
         }
         if ($e['complemento'] && $config->complemento_descricao !== 'nao') {
             $dados['complemento'] = $e['complemento'];
@@ -799,6 +887,12 @@ class ConversaEmissorVirtual
         if (count($citados) === 1) {
             $dados['servico_id'] = $citados[0];
             $this->origem($dados, 'servico_id', 'mensagem');
+        }
+        $solto = $this->caminhoIa === null && $extras === [] && $escolhida === null && ! $e['nome'] && empty($dados['tomador_id'])
+            ? $this->interpretador->nomeSolto($texto, [...$servicos->pluck('nome')->all(), ...array_column((array) $config->aliases_servicos, 'alias')]) : null;
+        if ($solto !== null && in_array($aguardando, ['documento', 'tomador'], true)) {
+            // Resposta à pergunta sobre o cliente: o nome vale mesmo junto do CPF/CNPJ.
+            $this->nomeInformado($dados, $solto);
         }
         if ($this->dadosIa !== null) {
             $this->aplicarDadosIa($dados, $config, $servicos, $escolhida !== null, count($e['documentos']) === 1, $citados !== []);
@@ -827,6 +921,14 @@ class ConversaEmissorVirtual
                 $dados['alertas'][] = 'ia_limite';
             }
         }
+        if ($solto !== null && empty($dados['documento']) && empty($dados['nome'])
+            && (empty($dados['nome_busca']) ? $this->diagnostico['ia_extracao'] !== 'retornou_dados' : $dados['nome_busca'] === $solto)) {
+            // Sem a leitura da IA, o nome escrito sem "para" não se perde.
+            $this->nomeInformado($dados, $solto);
+            if (! empty($dados['valor'])) {
+                $dados['alertas'] = array_values(array_diff((array) ($dados['alertas'] ?? []), ['ia_limite']));
+            }
+        }
 
         if ($this->relevantes($dados) != $this->relevantes($antes)) {
             $solicitacao->versao = (int) $solicitacao->versao + 1;
@@ -837,6 +939,18 @@ class ConversaEmissorVirtual
         $solicitacao->dados = $dados;
         $solicitacao->expira_em = now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'));
         $solicitacao->save();
+    }
+
+    /** Nome escrito pelo solicitante: serve para a busca e, se completo, para o cadastro de um cliente novo. */
+    private function nomeInformado(array &$dados, string $nome): void
+    {
+        unset($dados['nome'], $dados['nome_ia'], $dados['sugestao_recusada']);
+        $dados['nome_busca'] = $nome;
+        $this->origem($dados, 'nome_busca', 'mensagem');
+        if (InterpretadorMensagem::nomeCompleto($nome)) {
+            $dados['nome'] = $nome;
+            $this->origem($dados, 'nome', 'mensagem');
+        }
     }
 
     /**
@@ -862,7 +976,7 @@ class ConversaEmissorVirtual
      *
      * @param  array<string, mixed>  $extras
      */
-    private function decidirComIa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao, ?array $anexo = null): ?array
+    private function decidirComIa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, array $extras, ?string $intencao, ?array $anexo = null, bool $aguardandoMotivo = false): ?array
     {
         $motivo = match (true) {
             $this->modoIa === 'desligada' => 'desligada',
@@ -882,7 +996,7 @@ class ConversaEmissorVirtual
         $rotulos = in_array($aguardando, ['tomador', 'servico'], true)
             ? $this->rotulosOpcoes($solicitacao, $aguardando, (array) ($solicitacao->dados['opcoes'] ?? [])) : [];
         $motivo = match (true) {
-            $anexo === null && $this->interpretador->atalho($texto, $intencao, $aguardando, $rotulos) => 'atalho',
+            $anexo === null && ! $aguardandoMotivo && $this->interpretador->atalho($texto, $intencao, $aguardando, $rotulos) => 'atalho',
             mb_strlen($texto) > (int) config('emissor_virtual.ia.tamanho_mensagem_decisao') => 'mensagem_longa',
             (int) $this->atendimento->chamadas_ia >= (int) config('emissor_virtual.ia.decisoes_por_atendimento') => 'limite_atendimento',
             default => null,
@@ -902,7 +1016,8 @@ class ConversaEmissorVirtual
                 'hoje' => now()->format('Y-m-d').' ('.now()->locale('pt_BR')->dayName.')',
                 'contexto' => (string) ($config?->contexto ?? ''),
                 'servicos' => $servicos,
-                'estado' => $this->estadoParaIa($solicitacao, $vinculos),
+                'estado' => $this->estadoParaIa($solicitacao, $vinculos)
+                    .($aguardandoMotivo ? "\nHá um cancelamento de NFS-e aguardando o motivo." : ''),
                 'historico' => HistoricoAtendimento::paraIa($this->atendimento),
             ],
             'anexo' => $anexo,
@@ -1042,11 +1157,32 @@ class ConversaEmissorVirtual
             // "Pode mandar", "fechado": nunca emite. Com o resumo na tela, repete o pedido de SIM; sem ele, segue o pedido.
             return match (true) {
                 $solicitacao?->estado === 'aguardando_confirmacao' => ['confirmacao_informal', $texto, null],
+                // "É esse mesmo" ao nome parecido: aceita o cliente sugerido, nunca a emissão.
+                $solicitacao?->estado === 'coletando' && ! empty($solicitacao->dados['sugestao']) && $d['confianca'] === 'alta' => ['confirmar', $texto, null],
                 $solicitacao !== null => [null, '', null],
                 default => ['continuar', $texto, null],
             };
         }
         $this->dadosIa = in_array($caminho, ['continuar', 'corrigir', 'nova_nota'], true) ? $dados : null;
+        if ($caminho === 'cancelar_nota') {
+            $numero = $dados['numero_nota'] !== null && preg_match('/^\d{1,13}$/D', $dados['numero_nota'])
+                && preg_match('/(?<!\d)'.preg_quote($dados['numero_nota'], '/').'(?!\d)/', $texto)
+                ? $dados['numero_nota'] : null;
+            $nome = $dados['nome_cliente'];
+            if ($nome !== null && (mb_strlen($nome) < 3
+                || ! str_contains(InterpretadorMensagem::normalizar($texto), InterpretadorMensagem::normalizar($nome)))) {
+                $nome = null;
+            }
+            if ($numero === null && $documento === null && $nome === null) {
+                return ['cancelar_ambiguo', $texto, ['ultima' => $d['ultima_nota'] ?? false]];
+            }
+
+            return ['cancelar_nota', $texto, [
+                'numero' => $numero, 'documento' => $numero === null ? $documento : null,
+                'nome' => $numero === null && $documento === null ? $nome : null,
+                'motivo' => $this->interpretador->pedidoCancelamento($texto)['motivo'] ?? null,
+            ]];
+        }
 
         return match ($caminho) {
             'continuar', 'corrigir', 'nova_nota' => [null, $texto, null],
@@ -1059,9 +1195,6 @@ class ConversaEmissorVirtual
                 ? ['pdf', $texto, ['numero' => $numero, 'documento' => $numero === null ? $documento : null,
                     'nome' => $numero === null && $documento === null ? $dados['nome_cliente'] : null, 'ultima' => (bool) preg_match('/\bultima\b/', InterpretadorMensagem::normalizar($texto))]]
                 : ['reenviar', $texto, null],
-            'cancelar_nota' => ['cancelar_nota', $texto, ['numero' => $numero = $noTexto($dados['numero_nota']), 'documento' => $numero === null ? $documento : null,
-                'nome' => $numero === null && $documento === null ? $dados['nome_cliente'] : null,
-                'motivo' => $this->interpretador->pedidoCancelamento($texto)['motivo'] ?? null]],
             'situacao', 'ajuda', 'humano', 'trocar_empresa' => [$caminho, $texto, null],
             'encerrar', 'agradecimento' => ['despedida', $texto, null],
             // Sem pedido aberto, "desistir" avisa que não há pedido em andamento.
@@ -1070,6 +1203,13 @@ class ConversaEmissorVirtual
             'cumprimento' => $solicitacao ? [null, '', null] : ['saudacao', $texto, null],
             default => $solicitacao ? [null, '', null] : ['fora_do_assunto', $texto, null],
         };
+    }
+
+    /** A IA leu a mensagem como pedido de nota; "continuar" sem pedido aberto só vale se trouxe cliente ou valor. */
+    private function pedidoPelaIa(): bool
+    {
+        return $this->caminhoIa === 'nova_nota' || (in_array($this->caminhoIa, ['continuar', 'corrigir'], true)
+            && array_filter(array_intersect_key((array) $this->dadosIa, array_flip(['documento', 'nome_cliente', 'valor']))) !== []);
     }
 
     /** Dados que a IA trouxe na decisão, com as mesmas travas da leitura por IA de antes (3.2). */
@@ -1094,21 +1234,27 @@ class ConversaEmissorVirtual
             $semCliente = empty($dados['documento']) && empty($dados['tomador_id']);
             // Com cliente já definido, só a correção ou um pedido novo trocam o cliente, e só se o nome for outro.
             if ($semCliente || (in_array($this->caminhoIa, ['corrigir', 'nova_nota'], true) && ! $this->mesmoCliente($dados, $nome))) {
-                unset($dados['documento'], $dados['tomador_id'], $dados['nome'], $dados['nome_ia'], $dados['email'], $dados['endereco']);
+                unset($dados['documento'], $dados['tomador_id'], $dados['nome'], $dados['nome_ia'], $dados['email'], $dados['endereco'], $dados['sugestao_recusada']);
                 $dados['nome_busca'] = $nome;
                 $this->origem($dados, 'nome_busca', 'ia');
             }
         }
+        if (! $escolheuOpcao && empty($dados['tomador_id']) && InterpretadorMensagem::nomeCompleto($nome)
+            && str_contains(InterpretadorMensagem::normalizar($texto), InterpretadorMensagem::normalizar($nome))) {
+            // Nome completo escrito na mensagem: serve ao cadastro do cliente novo, sem perguntar de novo.
+            $dados['nome'] = $nome;
+            $this->origem($dados, 'nome', 'ia');
+        }
         $valor = $ia['valor'] !== null ? $this->interpretador->canonico((string) $ia['valor']) : null;
         // O valor também precisa vir da mensagem: em algarismos que aparecem nela ou por extenso.
-        if ($valor !== null && (str_contains($digitos, (string) (int) $valor)
-            || preg_match('/\b(cem|cento|duzent\w*|trezent\w*|quatrocent\w*|quinhent\w*|seiscent\w*|setecent\w*|oitocent\w*|novecent\w*|mil|dez|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)\b/', InterpretadorMensagem::normalizar($texto)))) {
+        if ($valor !== null && ! in_array('valores', $dados['alertas'] ?? [], true)
+            && (in_array($valor, $this->interpretador->extrair($texto)['valores'], true)
+                || preg_match('/\b(cem|cento|duzent\w*|trezent\w*|quatrocent\w*|quinhent\w*|seiscent\w*|setecent\w*|oitocent\w*|novecent\w*|mil|dez|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa)\b/', InterpretadorMensagem::normalizar($texto)))) {
             $dados['valor'] = $valor;
             $this->origem($dados, 'valor', 'ia');
-            $dados['alertas'] = array_values(array_diff((array) ($dados['alertas'] ?? []), ['valores']));
-            unset($dados['valores_encontrados']);
         }
-        if (! $servicoNaMensagem && $ia['servico'] !== null) {
+        // Se há mais de uma modalidade, só uma escolha, nome ou apelido explícito resolve a dúvida.
+        if (! $servicoNaMensagem && $ia['servico'] !== null && $servicos->count() === 1) {
             $alvo = InterpretadorMensagem::normalizar($ia['servico']);
             $servico = $servicos->first(fn ($s) => InterpretadorMensagem::normalizar($s->nome) === $alvo);
             if ($servico) {
@@ -1154,7 +1300,7 @@ class ConversaEmissorVirtual
     {
         $dados = (array) ($solicitacao->dados ?? []);
         $remover = match ($campo) {
-            'cliente' => ['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'email', 'endereco'],
+            'cliente' => ['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'email', 'endereco', 'sugestao', 'sugestao_recusada'],
             'valor' => ['valor', 'valores_encontrados'],
             'servico' => ['servico_id'],
             'complemento' => ['complemento'],
@@ -1162,6 +1308,9 @@ class ConversaEmissorVirtual
         };
         foreach ($remover as $chave) {
             unset($dados[$chave], $dados['origens'][$chave]);
+        }
+        if ($campo === 'referencia') {
+            $dados['referencia'] = null;
         }
         unset($dados['aguardando'], $dados['alertas'], $dados['opcoes']);
         $solicitacao->forceFill([
@@ -1179,6 +1328,10 @@ class ConversaEmissorVirtual
         $linhas = $vinculos->count() > 1 ? ['O solicitante pede notas por '.$vinculos->count().' empresas.'] : [];
         if (! $solicitacao) {
             $linhas[] = 'Nenhum pedido de nota em andamento.';
+            $historico = (array) ($this->atendimento?->historico ?? []);
+            if (in_array(end($historico)['atendimento'] ?? null, self::ROTULOS_PEDIU_DADOS, true)) {
+                $linhas[] = 'Última pergunta do atendimento: os dados da nota (nome ou CPF/CNPJ do cliente e valor).';
+            }
 
             return implode("\n", $linhas);
         }
@@ -1189,7 +1342,7 @@ class ConversaEmissorVirtual
             default => 'coletando os dados',
         }.'.';
         if ($solicitacao->estado === 'coletando' && ($falta = self::falta($dados['aguardando'] ?? null)) !== null) {
-            $linhas[] = 'Última pergunta do atendimento: '.$falta.'.';
+            $linhas[] = 'Última pergunta do atendimento: '.(empty($dados['sugestao']) ? $falta : 'se o cliente é o de nome parecido que foi sugerido').'.';
         }
         $conhecidos = [];
         if (! empty($dados['tomador_id'])) {
@@ -1317,8 +1470,18 @@ class ConversaEmissorVirtual
 
                 return;
             } else {
-                $nome = $dados['nome_busca'];
-                $this->perguntar($ctx, $solicitacao, 'documento', "Não encontrei \"{$nome}\" no cadastro. Qual é o CPF ou CNPJ do cliente?", null, $dados);
+                $nome = (string) $dados['nome_busca'];
+                $parecidos = empty($dados['sugestao_recusada']) ? $this->nomesParecidos($empresa, $nome) : collect();
+                if ($parecidos->isNotEmpty()) {
+                    // Nome parecido é só sugestão: o cliente só entra no pedido quando o solicitante escolhe.
+                    $linhas = $parecidos->map(fn ($t, $i) => ($i + 1).' - '.$t->nome.' ('.self::mascararDocumento($t->documento).')')->implode("\n");
+                    $this->perguntar($ctx, $solicitacao, 'tomador', "Não encontrei \"{$nome}\" no cadastro. ".($parecidos->count() === 1 ? 'Seria este cliente?' : 'Seria um destes clientes?')
+                        ."\n{$linhas}\nResponda com o número. Se não for, envie o nome completo e o CPF ou CNPJ.", $parecidos->pluck('id')->all(), ['sugestao' => true] + $dados);
+
+                    return;
+                }
+                $this->perguntar($ctx, $solicitacao, 'documento', "Não encontrei \"{$nome}\" no cadastro. ".(InterpretadorMensagem::nomeCompleto($nome)
+                    ? 'Qual é o CPF ou CNPJ do cliente?' : 'Envie o nome completo e o CPF ou CNPJ do cliente.'), null, $dados);
 
                 return;
             }
@@ -1377,7 +1540,7 @@ class ConversaEmissorVirtual
             }
             $opcoes = $servicos->take(9)->values();
             $linhas = $opcoes->map(fn ($s, $i) => ($i + 1).' - '.$s->nome)->implode("\n");
-            $this->perguntar($ctx, $solicitacao, 'servico', "Qual serviço?\n{$linhas}", $opcoes->pluck('id')->all(), $dados);
+            $this->perguntar($ctx, $solicitacao, 'servico', "Qual serviço?\n{$linhas}\nSe nenhum corresponder, escreva *falar com alguém*.", $opcoes->pluck('id')->all(), $dados);
 
             return;
         }
@@ -1399,23 +1562,31 @@ class ConversaEmissorVirtual
         // A competência é a data do pedido; {mes}/{ano} da descrição seguem o mês de referência (ReferenciaDescricao).
         $competencia = now()->toDateString();
         $modelo = trim((string) ($config->descricao_padrao ?: ($servico->descricao ?: $servico->nome)));
+        if (! DescricaoNfse::temConteudo($modelo)) {
+            $this->pendente($ctx, $solicitacao, 'descricao_invalida', 'O escritório precisa revisar a descrição deste serviço antes da emissão.', $dados);
+
+            return;
+        }
         if (ReferenciaDescricao::usaReferencia($modelo)) {
             $opcoes = ReferenciaDescricao::opcoes(now());
-            $referencia = ReferenciaDescricao::sugerida(now());
-            if ($referencia === null && in_array($dados['referencia'] ?? null, $opcoes, true)) {
-                $referencia = $dados['referencia'];
-            }
-            if ($referencia === null) {
+            $referencia = array_key_exists('referencia', $dados) ? $dados['referencia'] : ReferenciaDescricao::sugerida(now());
+            if (! in_array($referencia, $opcoes, true)) {
+                $dados['referencia'] = null;
                 $linhas = collect($opcoes)->map(fn ($o, $i) => ($i + 1).' - '.ReferenciaDescricao::rotulo($o))->implode("\n");
                 $this->perguntar($ctx, $solicitacao, 'referencia', "A nota é referente a qual mês?\n{$linhas}", $opcoes, $dados);
 
                 return;
             }
-            $modelo = \App\Services\Nfse\DescricaoNfse::renderizar($modelo, $referencia.'-01');
+            $modelo = DescricaoNfse::renderizar($modelo, $referencia.'-01');
         }
         $descricao = $modelo;
         if (! empty($dados['complemento']) && $config->complemento_descricao !== 'nao') {
-            $descricao .= ' - '.$dados['complemento'];
+            $complemento = InterpretadorMensagem::normalizar($dados['complemento']);
+            $jaDescrito = ($dados['origens']['complemento'] ?? null) === 'ia'
+                && str_contains(' '.InterpretadorMensagem::normalizar($modelo).' ', ' '.$complemento.' ');
+            if (! $jaDescrito) {
+                $descricao .= ' - '.$dados['complemento'];
+            }
         }
 
         $resumo = [
@@ -1610,10 +1781,10 @@ class ConversaEmissorVirtual
             ."• *Cancelar uma nota emitida*: cancelar nota 123 (o escritório aprova)";
     }
 
-    /** Pedido de nota: termo de emissão, dado fiscal, serviço citado ou cliente cadastrado com esse nome. */
+    /** Pedido de nota: termo de emissão, dado fiscal, nome solto, serviço citado ou cliente cadastrado com esse nome. */
     private function pareceEmissao(ContextoConversa $ctx, Collection $vinculos, string $texto): bool
     {
-        if ($this->interpretador->pareceEmissao($texto)) {
+        if ($this->interpretador->pareceEmissao($texto) || $this->interpretador->nomeSolto($texto) !== null) {
             return true;
         }
         $nome = trim((string) preg_replace('/[^\pL\s]/u', ' ', $texto));
@@ -1635,6 +1806,18 @@ class ConversaEmissorVirtual
         return $this->buscarPorNome($empresa, $nome)->isNotEmpty();
     }
 
+    /** Diz o que enviar em vez de só recusar; na segunda vez seguida, oferece uma pessoa do escritório. */
+    private function naoEntendi(ContextoConversa $ctx, Collection $vinculos): void
+    {
+        $repetida = $this->conversaEmAndamento && $this->conversa->ultima_intencao === 'fora_do_assunto';
+        $this->intencaoAtual = 'fora_do_assunto';
+        $this->rotulo = '[não entendeu a mensagem]';
+        $this->responder($ctx, null, EscritorioEmissorVirtual::texto($ctx->operadoraId, 'nao_entendi', $this->nomeSolicitante($ctx, $vinculos))
+            ."\n\n".EscritorioEmissorVirtual::DICA_AJUDA.($repetida
+                ? ' Se preferir, escreva *falar com alguém* e eu aviso a equipe do escritório.'
+                : ' Para emitir uma nota, envie o nome completo ou o CPF/CNPJ do cliente e o valor.'));
+    }
+
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int}> $vinculos */
     private function responderConversa(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $intencao, string $recebido = ''): void
     {
@@ -1653,9 +1836,8 @@ class ConversaEmissorVirtual
             'ajuda' => self::textoAjuda(),
             'situacao' => $this->situacao($ctx, $vinculos, $solicitacao),
             'consulta_periodo' => 'Não entendi o período. Exemplos: *notas de ontem*, *notas da semana*, *quanto faturei em novembro*, *notas de 01/12 a 15/12*. Consigo consultar até '.InterpretadorMensagem::MESES_CONSULTA.' meses.',
-            'cancelar_ambiguo' => $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao),
         };
-        if ($intencao === 'situacao' || $intencao === 'cancelar_ambiguo') {
+        if ($intencao === 'situacao') {
             $lembrete = '';
         }
         $this->responder($ctx, null, $texto.$lembrete);
@@ -1693,13 +1875,17 @@ class ConversaEmissorVirtual
         $this->responder($ctx, null, $texto."\n\nAté lá, não respondo automaticamente neste número (no máximo até ".$this->conversa->humano_ate->format('d/m \à\s H:i').').');
     }
 
-    /**
-     * "Cancelar aquela nota": nada é cancelado sem dizer qual. Aponta, nesta ordem, o pedido em andamento,
-     * a nota citada nesta conversa e a última nota emitida para o número.
-     */
-    private function textoCancelamentoAmbiguo(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao): string
+    /** Sugere uma identificação para o cancelamento sem abrir um pedido. */
+    private function textoCancelamentoAmbiguo(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $texto, bool $ultima = false): string
     {
-        $nota = $this->notaCitada($ctx, $vinculos) ?? $this->ultimaEmitida($ctx, $vinculos);
+        $mensagem = InterpretadorMensagem::normalizar($texto);
+        $nota = match (true) {
+            $ultima || preg_match('/\bultima (?:nota|nfs-?e)(?: emitida)?(?:,? por favor)?$/', $mensagem) => app(ConsultaNotasEmissorVirtual::class)
+                ->ultima($ctx->operadoraId, $vinculos->pluck('empresa_id')->all()),
+            // Um alvo incompleto ou uma última nota com qualificadores exige identificação.
+            $mensagem === '' || preg_match('/\bultima (?:nota|nfs-?e)\b|\b(?:nota|nfs-?e)\s+(?:d[aoe]s?|para|pra)$/', $mensagem) => null,
+            default => $this->notaCitada($ctx, $vinculos) ?? $this->ultimaEmitida($ctx, $vinculos),
+        };
         $referencia = 'Para cancelar uma nota já emitida, envie *cancelar nota* e o número (exemplo: cancelar nota 123) ou o nome do cliente (exemplo: cancelar nota da Maria).';
         if ($nota) {
             $numero = ConsultaNotasEmissorVirtual::numero($nota);
@@ -1710,7 +1896,39 @@ class ConversaEmissorVirtual
         }
 
         return ($solicitacao ? "Você quer desistir do pedido em andamento? Responda *CANCELAR*.\n" : '')
-            .$referencia.' O escritório aprova o cancelamento.';
+            .$referencia.' Depois eu informo como concluir o pedido.';
+    }
+
+    /** "Cancelar" sem pedido aberto, logo depois de uma nota: explica como cancelar a nota. Null se não há nota recente. */
+    private function textoCancelarSemPedido(ContextoConversa $ctx, Collection $vinculos): ?string
+    {
+        if (! $this->conversaEmAndamento) {
+            return null;
+        }
+        $nota = $this->notaCitada($ctx, $vinculos);
+        if (! $nota) {
+            $s = Solicitacao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('remetente_numero', $ctx->numero)
+                ->where('simulacao', $ctx->simulacao)->whereIn('empresa_id', $vinculos->pluck('empresa_id'))->latest('id')->first();
+            if (! $s || $s->updated_at->lt(now()->subMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos')))) {
+                return null;
+            }
+            if (in_array($s->estado, ['confirmada', 'emitindo', 'incerta'], true)) {
+                return 'A nota já foi confirmada e está sendo emitida, então não consigo mais interromper. Quando ela sair, envie *cancelar nota* e o número.';
+            }
+            if ($s->estado === 'rascunho_criado') {
+                return 'O pedido já foi encaminhado ao escritório para emissão. Para desistir dele, escreva *falar com alguém* e eu aviso a equipe.';
+            }
+            $nota = $s->estado === 'emitida' && $s->nota_id ? app(ConsultaNotasEmissorVirtual::class)
+                ->emitida($ctx->operadoraId, $vinculos->pluck('empresa_id')->all(), (int) $s->nota_id) : null;
+        }
+        if (! $nota || \App\Services\Nfse\CancelamentoApiNfse::estado($nota) === 'cancelada') {
+            return null;
+        }
+        $numero = ConsultaNotasEmissorVirtual::numero($nota);
+        $cliente = ConsultaNotasEmissorVirtual::tomador($nota);
+
+        return 'Não há pedido em andamento. A nota'.($numero ? ' nº '.$numero : '').' ('.$cliente.', R$ '.self::moeda($nota->valor).') já foi emitida. '
+            .'Se quer cancelar essa nota, envie *cancelar nota '.($numero ?: 'da '.$cliente).'*.';
     }
 
     private function citarNota(\App\Models\Nfse\Nota $nota): void
@@ -2035,7 +2253,9 @@ class ConversaEmissorVirtual
 
             return;
         }
-        $this->responder($ctx, null, self::textoPedidoEnviado($descricao));
+        if (! $cancelamentos->oferecerConfirmacao($ctx, $novo, $nota)) {
+            $this->responder($ctx, null, self::textoPedidoEnviado($descricao));
+        }
     }
 
     private static function textoPedidoEnviado(string $descricao): string
@@ -2043,8 +2263,10 @@ class ConversaEmissorVirtual
         return 'Pedido de cancelamento da '.$descricao.' enviado ao escritório. A nota continua válida até o escritório cancelar; você será avisado aqui.';
     }
 
-    private function motivoCancelamento(ContextoConversa $ctx, \App\Models\EmissorVirtual\PedidoCancelamento $pedido, string $texto, ?string $intencao): void
+    private function motivoCancelamento(ContextoConversa $ctx, PedidoCancelamento $pedido, string $texto, ?string $intencao): void
     {
+        $this->intencaoAtual = 'motivo_cancelamento';
+        $this->rotulo = '[tratou o motivo do cancelamento de nota]';
         $cancelamentos = app(CancelamentoEmissorVirtual::class);
         $nota = \App\Models\Nfse\Nota::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->find($pedido->nota_id);
         $descricao = $nota ? CancelamentoEmissorVirtual::descricaoNota($nota) : 'nota';
@@ -2060,7 +2282,9 @@ class ConversaEmissorVirtual
             return;
         }
         $cancelamentos->registrarMotivo($pedido, $texto);
-        $this->responder($ctx, null, self::textoPedidoEnviado($descricao));
+        if (! $nota || ! $cancelamentos->oferecerConfirmacao($ctx, $pedido, $nota)) {
+            $this->responder($ctx, null, self::textoPedidoEnviado($descricao));
+        }
     }
 
     private function despacharPdf(ContextoConversa $ctx, Collection $vinculos, \App\Models\Nfse\Nota $nota): void
@@ -2204,6 +2428,14 @@ class ConversaEmissorVirtual
             })->values();
     }
 
+    /** Clientes ativos da empresa com nome parecido, para sugerir quando a busca não encontra ninguém. */
+    private function nomesParecidos(Empresa $empresa, string $nome): Collection
+    {
+        return Tomador::withoutGlobalScopes()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+            ->where('empresa_id', $empresa->id)->where('ativo', true)->orderBy('nome')->limit(5000)->get(['id', 'nome', 'documento'])
+            ->filter(fn (Tomador $t) => InterpretadorMensagem::nomeParecido($nome, (string) $t->nome))->take(5)->values();
+    }
+
     private function origem(array &$dados, string $campo, string $origem): void
     {
         $dados['origens'][$campo] = $origem;
@@ -2211,7 +2443,7 @@ class ConversaEmissorVirtual
 
     private function relevantes(array $dados): array
     {
-        return array_intersect_key($dados, array_flip(['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'valor', 'servico_id', 'complemento', 'email', 'endereco']));
+        return array_intersect_key($dados, array_flip(['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'valor', 'servico_id', 'complemento', 'referencia', 'email', 'endereco']));
     }
 
     private function documentoValido(string $documento): bool

@@ -12,7 +12,7 @@ class PedidoCancelamento extends RegistroNfse
     public const ABERTOS = ['aguardando_escritorio', 'em_confirmacao'];
 
     public const ROTULOS = [
-        'aguardando_motivo' => 'Aguardando o motivo', 'aguardando_escritorio' => 'Aguardando o escritório',
+        'aguardando_motivo' => 'Aguardando o motivo', 'aguardando_confirmacao' => 'Aguardando confirmação no WhatsApp', 'aguardando_escritorio' => 'Aguardando o escritório',
         'em_confirmacao' => 'Cancelamento a confirmar na SEFIN', 'cancelada' => 'Nota cancelada', 'recusado' => 'Recusado pelo escritório',
         'desistiu' => 'Desistência do solicitante', 'expirado' => 'Expirado sem motivo',
     ];

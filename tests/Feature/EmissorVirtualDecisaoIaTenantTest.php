@@ -495,6 +495,55 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         $this->assertSame('350.00', $dados['valor']);
     }
 
+    public function test_complemento_da_ia_nao_repete_texto_ja_presente_na_descricao(): void
+    {
+        $this->ia($this->decisao('nova_nota', ['complemento' => 'consulta médica']));
+        $this->enviar('Quero uma nota de consulta médica para CPF 529.982.247-25 por R$ 220');
+        $this->assertSame('ia', $this->solicitacao()->dados['origens']['complemento']);
+        $this->assertSame('Consulta médica', $this->solicitacao()->resumo['descricao']);
+    }
+
+    public function test_ia_nao_escolhe_modalidade_de_retencao_omitida_pelo_solicitante(): void
+    {
+        $primeiro = Servico::daEmpresa($this->empresa)->firstOrFail();
+        $primeiro->update(['nome' => 'Com retenção']);
+        $segundo = app(PreparacaoNfse::class)->salvarServico($this->empresa->id, null, [
+            'codigo' => 'S2', 'nome' => 'Sem retenção', 'descricao' => 'Comissão', 'codigo_tributacao_nacional' => '100201', 'ativo' => true,
+        ]);
+        Configuracao::daEmpresa($this->empresa)->firstOrFail()->update([
+            'servico_padrao_id' => null, 'servicos_permitidos' => [$primeiro->id, $segundo->id],
+        ]);
+        $this->ia($this->decisao('nova_nota', ['servico' => 'Sem retenção']));
+        $this->enviar('Preciso emitir uma comissão para CPF 529.982.247-25 por R$ 500');
+        $this->assertSame('servico', $this->solicitacao()->dados['aguardando']);
+        $this->assertStringContainsString('falar com alguém', end($this->whatsapp->enviadas)[1]);
+        $this->enviar('Com retenção');
+        $this->assertSame(1, $this->decisoes(), 'A opção exata dispensa nova decisão da IA.');
+        $this->assertSame($primeiro->id, $this->solicitacao()->resumo['servico_id']);
+    }
+
+    public function test_ia_nao_escolhe_entre_bruto_e_liquido_sem_confirmacao(): void
+    {
+        $this->ia($this->decisao('nova_nota', ['valor' => '1000']));
+        $this->enviar('Emite para CPF 529.982.247-25. Bruto R$ 1.000 e líquido R$ 979,90');
+        $this->assertSame(1, $this->decisoes());
+        $this->assertSame('valor', $this->solicitacao()->dados['aguardando']);
+        $this->assertNull($this->solicitacao()->resumo_hash);
+        $this->enviar('R$ 1.000');
+        $this->assertSame('1000.00', $this->solicitacao()->resumo['valor']);
+    }
+
+    public function test_esquemas_de_texto_e_midia_respeitam_limite_de_unioes_do_claude(): void
+    {
+        foreach ([false, true] as $anexo) {
+            $esquema = ClienteIaEmissorVirtual::esquemaDecisao($anexo);
+            $this->assertLessThanOrEqual(16, substr_count(json_encode($esquema, JSON_THROW_ON_ERROR), '"anyOf"'));
+        }
+        $d = ClienteIaEmissorVirtual::validarDecisao($this->decisao('nova_nota', ['endereco' => ['cep' => '', 'numero' => '0']]));
+        $this->assertNull($d['dados']['endereco']['cep']);
+        $this->assertSame('0', $d['dados']['endereco']['numero']);
+    }
+
     public function test_valor_que_nao_esta_no_texto_e_descartado(): void
     {
         $this->ia($this->decisao('nova_nota', ['nome_cliente' => 'Maria Oliveira', 'valor' => '780']));
@@ -593,5 +642,47 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         $this->assertSame('15', $d['dados']['numero_nota']);
         $this->assertSame('baixa', $d['confianca']);
         $this->assertFalse($d['parece_confirmacao']);
+    }
+
+    public function test_nome_solto_apos_o_convite_abre_pedido_mesmo_lido_como_continuar(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->ia($this->decisao('continuar', ['nome_cliente' => 'osmar']),
+            $this->decisao('continuar', ['nome_cliente' => 'Osmar da Silveira', 'documento' => '11222333000181']));
+        $this->enviar('oi');
+        $this->enviar('osmar');
+        Http::assertSent(fn (Request $r) => str_contains(json_encode($r->data(), JSON_UNESCAPED_UNICODE), 'Última pergunta do atendimento: os dados da nota'));
+        $this->assertStringContainsString('Não encontrei "osmar" no cadastro. Envie o nome completo', $this->ultimaResposta());
+        $this->enviar('Osmar da Silveira, CNPJ 11.222.333/0001-81');
+        $s = $this->solicitacao();
+        $this->assertSame('Osmar da Silveira', $s->dados['nome']);
+        $this->assertSame('11222333000181', $s->dados['documento']);
+        $this->assertNotSame('nome', $s->dados['aguardando'], 'O nome completo não é pedido de novo.');
+        $this->assertSame(1, Solicitacao::query()->where('empresa_operadora_id', $this->operadora->id)->count());
+    }
+
+    public function test_continuar_sem_dados_e_sem_pedido_nao_abre_solicitacao(): void
+    {
+        $this->ia($this->decisao('continuar'));
+        $this->enviar('então, aquilo que falamos antes');
+        $this->assertStringContainsString('Não entendi', $this->ultimaResposta());
+        $this->assertSame(0, Solicitacao::query()->where('empresa_operadora_id', $this->operadora->id)->count());
+    }
+
+    public function test_ia_aceita_nome_sugerido_so_com_confianca_alta_e_nunca_emite(): void
+    {
+        $this->ia($this->decisao('nova_nota', ['nome_cliente' => 'Maria Olivera', 'valor' => '350']),
+            $this->decisao('continuar', [], 'media', true), $this->decisao('continuar', [], 'alta', true));
+        $this->enviar('Maria Olivera 350');
+        $this->assertStringContainsString('Seria este cliente?', $this->ultimaResposta());
+        $this->enviar('acho que é essa aí');
+        $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
+        $this->assertStringContainsString('Seria este cliente?', $this->ultimaResposta());
+        $this->enviar('é essa mesma, a do centro');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertSame('Maria Oliveira', $s->resumo['tomador']);
+        $this->assertNull($s->confirmada_em);
+        $this->assertSame(0, Nota::query()->count());
     }
 }

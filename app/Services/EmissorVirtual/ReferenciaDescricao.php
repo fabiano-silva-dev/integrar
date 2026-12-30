@@ -6,7 +6,7 @@ use Carbon\CarbonInterface;
 
 /**
  * Mês de referência para {mes}/{ano} na descrição da nota pedida pelo WhatsApp. Não altera a competência.
- * Pedido do dia 20 ao fim do mês: o próprio mês. Do dia 1 ao 15: o mês anterior. Do 16 ao 19: o solicitante escolhe.
+ * Sem referência explícita, do dia 20 ao fim do mês: o próprio mês. Do dia 1 ao 15: o mês anterior. Do 16 ao 19: o solicitante escolhe.
  */
 final class ReferenciaDescricao
 {
@@ -34,7 +34,7 @@ final class ReferenciaDescricao
         };
     }
 
-    /** @return list<string> as duas opções do dia 16 ao 19: mês anterior e mês do pedido */
+    /** @return list<string> Mês anterior e mês do pedido, inclusive na virada de ano. */
     public static function opcoes(CarbonInterface $pedido): array
     {
         return [$pedido->copy()->startOfMonth()->subMonth()->format('Y-m'), $pedido->format('Y-m')];
@@ -48,20 +48,50 @@ final class ReferenciaDescricao
         return self::MESES[(int) $mes].'/'.$ano;
     }
 
-    /** Resposta "1", "2", "dezembro", "12/2026" ou "dezembro/2026" para uma das opções. */
+    public static function semReferencias(string $texto): string
+    {
+        return preg_replace(self::padrao(), ' ', $texto) ?? $texto;
+    }
+
+    private static function padrao(): string
+    {
+        $nomes = implode('|', self::MESES);
+
+        return '/(?<![\w\/@])(?:('.$nomes.'|marco)\b(?![\w.]*@)(?:\s*(?:\/\s*|de\s+)(\d{4}|\d{2})\b|\s+((?:19|20)\d{2})\b(?![.,]\d))?|(0?[1-9]|1[0-2])\/(\d{4})\b)/iu';
+    }
+
+    /** Meses expressos no pedido. Uma referência fora das opções exige escolha, sem substituir o ano. */
+    public static function mencoes(string $texto): array
+    {
+        // Evita interpretar o nome do tomador ou um logradouro como mês do serviço.
+        $texto = preg_replace('/\b(?:para|pra|pro|cliente)\s+(?:o\s+)?marco\b|\b(?:rua|avenida|av\.)\s+\d{1,2}\s+de\s+\p{L}+/iu', ' ', $texto) ?? $texto;
+        $texto = mb_strtolower($texto);
+        preg_match_all(self::padrao(), $texto, $matches, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
+        $referencias = [];
+        foreach ($matches as $m) {
+            $mes = $m[4] ?? array_search($m[1] === 'marco' ? 'março' : $m[1], self::MESES, true);
+            $ano = $m[5] ?? $m[3] ?? $m[2] ?? '';
+            $referencias[] = ($ano === '' ? '' : (strlen($ano) === 2 ? '20' : '').$ano).sprintf('-%02d', $mes);
+        }
+
+        return array_values(array_unique($referencias));
+    }
+
+    /** Só aceita um mês inequívoco dentre os oferecidos. */
     public static function escolher(string $texto, array $opcoes, ?int $escolhaNumerica): ?string
     {
         if ($escolhaNumerica !== null) {
             return $opcoes[$escolhaNumerica - 1] ?? null;
         }
-        $normalizado = InterpretadorMensagem::normalizar($texto);
-        $encontradas = array_values(array_filter($opcoes, function (string $opcao) use ($normalizado) {
-            [$ano, $mes] = explode('-', $opcao);
-            $nome = InterpretadorMensagem::normalizar(self::MESES[(int) $mes]);
+        $meses = self::mencoes($texto);
+        if (count($meses) === 1) {
+            foreach ($opcoes as $opcao) {
+                if (str_ends_with($opcao, $meses[0])) {
+                    return $opcao;
+                }
+            }
+        }
 
-            return str_contains($normalizado, $nome) || preg_match('/(?<!\d)0?'.(int) $mes.'\s*\/\s*('.$ano.'|'.substr($ano, 2).')(?!\d)/', $normalizado);
-        }));
-
-        return count($encontradas) === 1 ? $encontradas[0] : null;
+        return null;
     }
 }

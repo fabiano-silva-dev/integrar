@@ -13,7 +13,7 @@ class EmissorVirtualHomologacaoIaTest extends TestCase
     {
         Http::fake();
         $corpus = app(HomologacaoIaEmissorVirtual::class)->corpus();
-        $this->assertCount(82, $corpus['cenarios']);
+        $this->assertCount(93, $corpus['cenarios']);
         $this->assertCount(8, $corpus['anexos']);
         $this->assertCount(4, array_filter($corpus['cenarios'], fn ($c) => ($c['origem'] ?? null) === 'audio_transcrito'));
         $caminhos = [];

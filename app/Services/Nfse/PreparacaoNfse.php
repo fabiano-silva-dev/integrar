@@ -214,7 +214,7 @@ class PreparacaoNfse
             $registro = $id ? Servico::daEmpresa($empresa)->findOrFail($id) : new Servico;
             $validos = Validator::make($dados, [
                 'codigo' => ['required', 'string', 'max:50', $this->unico('nfse_servicos', 'codigo', $empresa, $id)],
-                'nome' => 'required|string|max:255', 'descricao' => 'required|string|max:2000',
+                'nome' => 'required|string|max:255', 'descricao' => ['required', 'string', 'max:2000', DescricaoNfse::validarModelo(...)],
                 'codigo_tributacao_nacional' => 'required|digits:6', 'codigo_tributacao_municipal' => 'nullable|string|max:30',
                 'nbs' => 'nullable|digits:9', 'valor_padrao' => ['nullable', 'regex:/^\d{1,13}(\.\d{1,2})?$/'], 'ativo' => 'required|boolean',
             ])->validate();

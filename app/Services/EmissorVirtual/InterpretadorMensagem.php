@@ -289,7 +289,9 @@ class InterpretadorMensagem
             'documento' => (bool) preg_match('/^[\d.\/\-\s]+$/', $bruto) && in_array(strlen((string) preg_replace('/\D/', '', $bruto)), [11, 14], true),
             'cep' => (bool) preg_match('/^\d{5}-?\d{3}$/', $bruto),
             'numero_endereco' => (bool) preg_match('/^(\d{1,6}[a-z]?|s\/?n)$/', $n),
-            'tomador', 'servico' => (bool) preg_match('/^\d{1,2}$/', $n) || ($rotulosOpcoes !== [] && ($this->escolhaOpcao($texto, $rotulosOpcoes)['resto'] ?? null) === ''),
+            'tomador', 'servico' => (bool) preg_match('/^\d{1,2}$/', $n)
+                || ($rotulosOpcoes !== [] && ($this->escolhaOpcao($texto, $rotulosOpcoes)['resto'] ?? null) === '')
+                || count(array_keys(array_map(self::normalizar(...), $rotulosOpcoes), $n, true)) === 1,
             'referencia' => (bool) preg_match('/^\d{1,2}$/', $n),
             default => false,
         };
@@ -419,7 +421,7 @@ class InterpretadorMensagem
         return [
             'documentos' => array_values(array_unique($documentos)),
             'documentos_invalidos' => array_values(array_unique($invalidos)),
-            'valores' => $this->valores($resto),
+            'valores' => $this->valores(ReferenciaDescricao::semReferencias($resto)),
             'email' => $email,
             'cep' => $cep,
             'nome' => $this->nome($texto),
@@ -481,6 +483,90 @@ class InterpretadorMensagem
         $nome = trim($nome, " \t-.");
 
         return mb_strlen($nome) >= 2 && preg_match('/\pL/u', $nome) ? mb_substr($nome, 0, 80) : null;
+    }
+
+    /** Palavras que não aparecem em nome de cliente: com uma delas, o texto solto é conversa. */
+    private const FORA_DE_NOME = '/\b(?:oi+|ola|opa|alo|dia|tarde|noite|sim|nao|ok|certo|beleza|blz|obrigad[oa]|valeu|teste|testando|k{2,}|(?:ha){2,}|(?:rs){2,}|hm+|'
+        .'eu|voce|vc|voces|vcs|ele|ela|eles|elas|isso|isto|aquilo|esse|essa|este|esta|aquele|aquela|meu|minha|nosso|nossa|me|mim|te|lhe|nos|'
+        .'que|qual|quais|quem|quando|onde|como|quanto|quantos|quantas|porque|pois|mas|se|sem|com|em|no|na|nas|por|pelo|pela|ate|sobre|'
+        .'sei|sabe|sabem|tenho|tem|temos|ter|tinha|foi|era|ser|sou|estou|esta|estao|to|ta|vou|vai|vamos|ir|pode|posso|podem|poderia|consegue|consigo|'
+        .'quero|queria|quer|preciso|precisa|gostaria|faz|fazer|faca|fiz|manda|mandar|mande|envia|enviar|envie|enviei|mandei|ver|vi|veja|olha|espera|aguarda|aguarde|'
+        .'emit\w*|cancel\w*|troca\w*|muda\w*|corrig\w*|errad[oa]|errei|erro|igual|mesm[oa]|ultim[oa]|outr[oa]s?|nenhum|nenhuma|nada|tudo|algo|alguem|algum|alguma|'
+        .'ainda|agora|hoje|ontem|amanha|depois|antes|ja|aqui|ali|la|muito|mais|menos|so|tambem|entao|talvez|semana|mes|ano|'
+        .'janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro|'
+        .'rua|avenida|av|bairro|apto|apartamento|telefone|celular|email|endereco|notas?|boletos?|guias?|impostos?|foto|audio|pdf|pix|'
+        .'um|uma|dois|duas|tres|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil)\b/';
+
+    /**
+     * Nome de cliente escrito sem "para": "Valdecir", "Valdecir Dal Ongaro 350", "nota Valdecir". Só vale quando, tirados
+     * os dados reconhecidos e os termos do pedido, sobra apenas o nome; na dúvida, null.
+     *
+     * @param  list<string>  $ignorar  nomes e apelidos de serviços, que não fazem parte do nome
+     */
+    public function nomeSolto(string $texto, array $ignorar = []): ?string
+    {
+        if (str_contains($texto, '?')) {
+            return null;
+        }
+        $t = preg_replace('/[^\s,;]+@[^\s,;]+/u', ' ', $texto) ?? $texto;
+        $t = preg_replace('/r\$/iu', ' ', $t) ?? $t;
+        $t = preg_replace('/\(?\d[\d.,\/()-]*(?:\s*(?:reais|real|rs)\b)?/iu', ' ', $t) ?? $t;
+        foreach ($ignorar as $termo) {
+            if (trim($termo) !== '') {
+                $t = preg_replace('/(?<!\pL)'.preg_quote(trim($termo), '/').'(?!\pL)/iu', ' ', $t) ?? $t;
+            }
+        }
+        $t = preg_replace('/(?<!\pL)(?:(?:emite|emita|emitir|faz|fazer|faça|gera|gerar)\s+)?(?:(?:a|uma)\s+)?(?:nota(?:\s+fiscal)?|nfs-?e|nf)(?!\pL)|(?<!\pL)(?:cpf|cnpj|cep|valor|reais|por favor|pfv?)(?!\pL)/iu', ' ', $t) ?? $t;
+        foreach (preg_split('/[,;:\n]|\s-\s/', $t) ?: [] as $parte) {
+            $parte = trim(preg_replace('/\s+/u', ' ', $parte) ?? '', " \t.!-");
+            $parte = preg_replace('/^(?:(?:é|eh|o|a|os|as|nome|cliente|tomador|tomadora|sr|sra|dr|dra|dona|seu)\.?\s+)+/iu', '', $parte) ?? $parte;
+            if ($parte === '') {
+                continue;
+            }
+            $n = self::normalizar($parte);
+            $valido = mb_strlen($parte) >= 3 && mb_strlen($parte) <= 80 && preg_match("/^\pL[\pL\s.&'-]*$/u", $parte)
+                && count(explode(' ', $n)) <= 8 && ! preg_match('/^(?:d[aeo]s?|e|para|pra|cliente|tomador|nome)\b/', $n) && ! preg_match(self::FORA_DE_NOME, $n);
+
+            return $valido ? $parte : null;
+        }
+
+        return null;
+    }
+
+    /** Nome e sobrenome, ou razão social: ao menos duas palavras além de "da", "de", "dos". */
+    public static function nomeCompleto(string $nome): bool
+    {
+        return count(array_filter(explode(' ', self::normalizar($nome)), fn ($p) => strlen($p) >= 2 && ! in_array($p, ['da', 'de', 'do', 'das', 'dos'], true))) >= 2;
+    }
+
+    /** O nome cadastrado é parecido com o digitado ("Valdeci Dalongaro" e "Valdecir Dal Ongaro")? Serve só para sugerir. */
+    public static function nomeParecido(string $digitado, string $cadastrado): bool
+    {
+        $palavras = fn (string $s) => array_values(array_filter(explode(' ', trim(preg_replace('/[^a-z0-9]+/', ' ', self::normalizar($s)) ?? '')),
+            fn ($p) => strlen($p) >= 2 && ! in_array($p, ['da', 'de', 'do', 'das', 'dos'], true)));
+        $a = $palavras($digitado);
+        $b = $palavras($cadastrado);
+        $perto = fn (string $x, string $y) => str_starts_with($y, $x)
+            || levenshtein($x, $y) <= match (true) { strlen($x) >= 8 => 2, strlen($x) >= 4 => 1, default => 0 };
+        if ($a === [] || $b === []) {
+            return false;
+        }
+        // "Dal Ongaro" e "Dalongaro": compara também as palavras vizinhas juntas.
+        $junto = implode('', $a);
+        if (strlen($junto) >= 6 && $perto($junto, substr(implode('', $b), 0, max(strlen($junto), 1)))) {
+            return true;
+        }
+        $alvos = $b;
+        for ($i = 0; $i < count($b) - 1; $i++) {
+            $alvos[] = $b[$i].$b[$i + 1];
+        }
+        foreach ($a as $palavra) {
+            if (array_filter($alvos, fn ($alvo) => $perto($palavra, $alvo)) === []) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function complemento(string $texto): ?string

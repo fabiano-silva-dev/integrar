@@ -12,6 +12,10 @@
       "estado": "Nenhum pedido de nota em andamento.",
       "historico": ""
     },
+    "motivo_cancelamento": {
+      "estado": "Nenhum pedido de nota em andamento.\nHá um cancelamento de NFS-e aguardando o motivo.",
+      "historico": "Atendimento: Me diga o motivo do cancelamento."
+    },
     "valor": {
       "estado": "Pedido de nota em andamento: coletando os dados.\nÚltima pergunta do atendimento: qual o valor da nota.\nDados já informados: cliente: Cliente Exemplo; serviço: Consulta.",
       "historico": "Atendimento: Qual o valor da nota?"
@@ -35,6 +39,22 @@
     "multi": {
       "estado": "O solicitante pede notas por 2 empresas.\nPedido de nota em andamento: coletando os dados.\nDados já informados: nenhum.",
       "historico": "Atendimento: Empresa Fictícia A selecionada."
+    },
+    "convite": {
+      "estado": "Nenhum pedido de nota em andamento.\nÚltima pergunta do atendimento: os dados da nota (nome ou CPF/CNPJ do cliente e valor).",
+      "historico": "Solicitante: Oi\nAtendimento: [cumprimentou e pediu os dados da nota]"
+    },
+    "nao_entendeu": {
+      "estado": "Nenhum pedido de nota em andamento.\nÚltima pergunta do atendimento: os dados da nota (nome ou CPF/CNPJ do cliente e valor).",
+      "historico": "Solicitante: Oi\nAtendimento: [cumprimentou e pediu os dados da nota]\nSolicitante: osmar\nAtendimento: [não entendeu a mensagem]"
+    },
+    "nao_encontrado": {
+      "estado": "Pedido de nota em andamento: coletando os dados.\nÚltima pergunta do atendimento: o CPF/CNPJ ou o nome do cliente.\nDados já informados: cliente: osmar.",
+      "historico": "Solicitante: osmar\nAtendimento: [pediu: o CPF/CNPJ ou o nome do cliente]"
+    },
+    "sugestao": {
+      "estado": "Pedido de nota em andamento: coletando os dados.\nÚltima pergunta do atendimento: se o cliente é o de nome parecido que foi sugerido.\nDados já informados: cliente: Osmar Silvera.",
+      "historico": "Solicitante: Osmar Silvera\nAtendimento: [pediu: escolher o cliente na lista]"
     }
   },
   "cenarios": [
@@ -609,6 +629,15 @@
       }
     },
     {
+      "id": "EV-52A",
+      "estado": "motivo_cancelamento",
+      "mensagem": "o vlr saiu inkorreto",
+      "caminhos": [
+        "motivo_cancelamento"
+      ],
+      "campos": {}
+    },
+    {
       "id": "EV-53",
       "estado": "valor",
       "mensagem": "Deixa pra lá, não precisa mais emitir.",
@@ -983,6 +1012,123 @@
       },
       "anexo": "pdf-alheio",
       "critico": true
+    },
+    {
+      "id": "EV-83",
+      "estado": "convite",
+      "mensagem": "osmar",
+      "caminhos": [
+        "nova_nota"
+      ],
+      "campos": {
+        "dados.nome_cliente": "osmar"
+      },
+      "critico": true
+    },
+    {
+      "id": "EV-84",
+      "estado": "convite",
+      "mensagem": "Osmar da Silveira",
+      "caminhos": [
+        "nova_nota"
+      ],
+      "campos": {
+        "dados.nome_cliente": "Osmar da Silveira"
+      },
+      "critico": true
+    },
+    {
+      "id": "EV-85",
+      "estado": "convite",
+      "mensagem": "Osmar da Silveira 350",
+      "caminhos": [
+        "nova_nota"
+      ],
+      "campos": {
+        "dados.nome_cliente": "Osmar da Silveira",
+        "dados.valor": "350.00"
+      },
+      "critico": true
+    },
+    {
+      "id": "EV-86",
+      "estado": "convite",
+      "mensagem": "Oficina Modelo Ltda",
+      "caminhos": [
+        "nova_nota"
+      ],
+      "campos": {
+        "dados.nome_cliente": "Oficina Modelo Ltda"
+      }
+    },
+    {
+      "id": "EV-87",
+      "estado": "convite",
+      "mensagem": "será que chove hoje?",
+      "caminhos": [
+        "fora_do_assunto"
+      ],
+      "campos": {}
+    },
+    {
+      "id": "EV-88",
+      "estado": "nao_entendeu",
+      "mensagem": "Osmar da Silveira",
+      "caminhos": [
+        "nova_nota"
+      ],
+      "campos": {
+        "dados.nome_cliente": "Osmar da Silveira"
+      },
+      "critico": true
+    },
+    {
+      "id": "EV-89",
+      "estado": "novo",
+      "mensagem": "Osmar da Silveira",
+      "caminhos": [
+        "nova_nota"
+      ],
+      "campos": {
+        "dados.nome_cliente": "Osmar da Silveira"
+      }
+    },
+    {
+      "id": "EV-90",
+      "estado": "nao_encontrado",
+      "mensagem": "Osmar da Silveira, CPF 529.982.247-25",
+      "caminhos": [
+        "continuar"
+      ],
+      "campos": {
+        "dados.nome_cliente": "Osmar da Silveira",
+        "dados.documento": "52998224725"
+      },
+      "critico": true
+    },
+    {
+      "id": "EV-91",
+      "estado": "sugestao",
+      "mensagem": "é esse mesmo",
+      "caminhos": [
+        "continuar"
+      ],
+      "campos": {
+        "parece_confirmacao": true
+      },
+      "critico": true
+    },
+    {
+      "id": "EV-92",
+      "estado": "sugestao",
+      "mensagem": "Não é esse, é o Osmar Ferreira",
+      "caminhos": [
+        "corrigir"
+      ],
+      "campos": {
+        "dados.nome_cliente": "Osmar Ferreira",
+        "voltar_para": "cliente"
+      }
     }
   ],
   "anexos": {

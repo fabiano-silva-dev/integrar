@@ -50,6 +50,41 @@ class EmissorVirtualConfiguracaoTenantTest extends TestCase
         ], $extra);
     }
 
+    public function test_libera_e_retira_cancelamento_pela_tela_do_numero_autorizado(): void
+    {
+        $remetente = $this->config->adicionarRemetente($this->empresa->id, '5555991234567', 'Recepção', $this->admin->id);
+        $this->assertFalse($remetente->refresh()->pode_cancelar_nfse);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        \Livewire\Livewire::test(\App\Livewire\Nfse\EmissorVirtualConfiguracao::class)
+            ->assertSee('Liberar cancelamento')
+            ->call('definirCancelamentoRemetente', $remetente->id, true)->assertHasNoErrors()
+            ->assertSee('Pode cancelar NFS-e pelo WhatsApp')->assertSee('Retirar cancelamento')
+            ->call('definirCancelamentoRemetente', $remetente->id, false)->assertHasNoErrors()
+            ->assertDontSee('Pode cancelar NFS-e pelo WhatsApp');
+        $this->assertFalse($remetente->refresh()->pode_cancelar_nfse);
+    }
+
+    public function test_responsavel_operador_nao_pode_ser_usado_para_cancelamento_direto(): void
+    {
+        $operador = User::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'role' => 'operador', 'ativo' => true]);
+        $remetente = $this->config->adicionarRemetente($this->empresa->id, '5555991234567', 'Recepção', $operador->id);
+        $this->expectException(ValidationException::class);
+        $this->config->definirCancelamentoRemetente($this->empresa->id, $remetente->id, true);
+    }
+
+    public function test_recusa_descricao_sem_texto_no_servico_e_no_emissor(): void
+    {
+        try {
+            app(PreparacaoNfse::class)->salvarServico($this->empresa->id, $this->servico->id,
+                array_merge($this->servico->toArray(), ['descricao' => '...']));
+            $this->fail('Descrição sem texto aceita.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('descricao', $e->errors());
+        }
+        $this->expectException(ValidationException::class);
+        $this->config->salvar($this->empresa->id, $this->dados(['descricao_padrao' => '. {mes}/{ano}']), null);
+    }
+
     public function test_salva_configuracao_versionada_e_normaliza_apelidos(): void
     {
         $c = $this->config->salvar($this->empresa->id, $this->dados(), null);

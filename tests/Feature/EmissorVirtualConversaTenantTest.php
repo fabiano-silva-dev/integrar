@@ -8,6 +8,7 @@ use App\Models\EmissorVirtual\Canal;
 use App\Models\EmissorVirtual\Configuracao;
 use App\Models\EmissorVirtual\ConsumoIa;
 use App\Models\EmissorVirtual\Mensagem;
+use App\Models\EmissorVirtual\PedidoCancelamento;
 use App\Models\EmissorVirtual\Solicitacao;
 use App\Models\EmpresasOperadora;
 use App\Models\Nfse\Servico;
@@ -29,6 +30,7 @@ use App\Models\Nfse\Nota;
 use App\Services\Nfse\NotaPortalNfse;
 use Illuminate\Support\Facades\Queue;
 use App\Services\EmissorVirtual\TransporteWhatsapp;
+use App\Services\Nfse\CancelamentoApiNfse;
 use App\Services\Nfse\ConsultaCepNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -656,6 +658,55 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $acesso->save();
     }
 
+    public function test_referencia_explicita_prevalece_e_correcao_invalida_resumo_sem_mudar_valor(): void
+    {
+        $this->travelTo(now()->setDate(2027, 1, 29));
+        $this->servico->update(['descricao' => 'Mensalidade de {mes}/{ano}']);
+        $this->enviar('Nota de dezembro para CPF 529.982.247-25, R$ 500');
+        $antes = $this->solicitacao();
+        $this->assertSame('Mensalidade de 12/2026', $antes->resumo['descricao']);
+        $this->assertSame('2027-01-29', $antes->resumo['competencia']);
+
+        $this->enviar('Corrige para janeiro de 2027');
+        $atual = $this->solicitacao();
+        $this->assertSame('Mensalidade de 01/2027', $atual->resumo['descricao']);
+        $this->assertSame('500.00', $atual->resumo['valor']);
+        $this->assertGreaterThan($antes->versao, $atual->versao);
+        $this->assertNotSame($antes->resumo_hash, $atual->resumo_hash);
+
+        $this->enviar('É de dezembro/2025');
+        $this->assertSame('referencia', $this->solicitacao()->dados['aguardando']);
+        $this->assertNull($this->solicitacao()->resumo_hash);
+        $this->enviar('3');
+        $this->assertSame('referencia', $this->solicitacao()->dados['aguardando']);
+        $this->enviar('12/2026');
+        $this->assertSame('Mensalidade de 12/2026', $this->solicitacao()->resumo['descricao']);
+        $this->assertSame('500.00', $this->solicitacao()->resumo['valor']);
+    }
+
+    public function test_mes_ambiguo_exige_escolha_e_ano_nao_vira_preco(): void
+    {
+        $this->travelTo(now()->setDate(2027, 4, 28));
+        $this->servico->update(['descricao' => 'Comissão de {mes}/{ano}']);
+        $this->enviar('Nota de março de 2027 para CPF 529.982.247-25');
+        $this->assertSame('valor', $this->solicitacao()->dados['aguardando']);
+        $this->enviar('R$ 400');
+        $this->assertSame('Comissão de 03/2027', $this->solicitacao()->resumo['descricao']);
+        $this->enviar('É de março ou abril');
+        $this->assertSame('referencia', $this->solicitacao()->dados['aguardando']);
+        $this->enviar('2');
+        $this->assertSame('Comissão de 04/2027', $this->solicitacao()->resumo['descricao']);
+    }
+
+    public function test_descricao_antiga_so_com_pontuacao_bloqueia_resumo(): void
+    {
+        $this->servico->update(['descricao' => '.']);
+        $this->enviar('CPF 529.982.247-25, R$ 400');
+        $this->assertSame('pendente', $this->solicitacao()->estado);
+        $this->assertSame('descricao_invalida', $this->solicitacao()->erro);
+        $this->assertNull($this->solicitacao()->resumo_hash);
+    }
+
     public function test_mes_de_referencia_da_descricao_segue_o_dia_do_pedido_sem_mudar_a_competencia(): void
     {
         $r = \App\Services\EmissorVirtual\ReferenciaDescricao::class;
@@ -885,6 +936,213 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('consulta_notas', $i->intencao('resumo do dia'));
     }
 
+    private function liberarCancelamentoParaRecepcao(): Remetente
+    {
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'emissao_real', null, $this->admin->id);
+        $remetente = Remetente::daEmpresa($this->empresa)->firstOrFail();
+        app(ConfiguracaoEmissorVirtual::class)->definirCancelamentoRemetente($this->empresa->id, $remetente->id, true);
+
+        return $remetente->refresh();
+    }
+
+    public function test_funcionario_liberado_cancela_uma_vez_apos_confirmar_o_resumo(): void
+    {
+        $remetente = $this->liberarCancelamentoParaRecepcao();
+        $nota = $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', ['canal' => 'api']);
+        $api = \Mockery::mock(CancelamentoApiNfse::class);
+        $api->shouldReceive('cancelar')->once()->with($this->empresa->id, $nota->id, '1', 'Cancelamento solicitado pelo prestador: valor da consulta incorreto')
+            ->andReturnUsing(function () use ($nota) {
+                $this->assertSame($this->admin->id, auth()->id());
+                $nota->portal = [...$nota->portal, 'cancelamento' => ['estado' => 'cancelada']];
+                $nota->save();
+
+                return $nota;
+            });
+        $this->app->instance(CancelamentoApiNfse::class, $api);
+
+        $this->enviar('Cancelar nota 15')->assertOk();
+        $this->enviar('valor da consulta incorreto')->assertOk();
+        $pedido = PedidoCancelamento::daEmpresa($this->empresa)->firstOrFail();
+        $comando = "CONFIRMAR CANCELAMENTO {$pedido->codigo_confirmacao} 1";
+        $this->assertSame('aguardando_confirmacao', $pedido->estado);
+        $this->assertStringContainsString($comando, $this->ultimaResposta());
+        $this->assertStringContainsString('nota nº 15 (Maria Oliveira, R$ 350,00)', $this->ultimaResposta());
+
+        $this->enviar('SIM')->assertOk();
+        $this->enviar('CONFIRMAR CANCELAMENTO EXEMPLO9 1')->assertOk();
+        $simulado = app(ConversaEmissorVirtual::class)->simular($this->empresa, $this->admin->id, $comando);
+        $this->assertStringContainsString('Simulação', implode(' ', $simulado['respostas']));
+        $this->assertSame('aguardando_confirmacao', $pedido->refresh()->estado);
+        $this->assertNull(CancelamentoApiNfse::estado($nota->refresh()));
+
+        $this->enviar($comando)->assertOk();
+        $this->assertSame('cancelada', $pedido->refresh()->estado);
+        $this->assertSame($remetente->id, (int) $pedido->remetente_id);
+        $this->assertStringContainsString('foi cancelada na SEFIN', $this->ultimaResposta());
+        $this->enviar($comando)->assertOk();
+        $this->assertStringContainsString('inválida ou vencida', $this->ultimaResposta());
+    }
+
+    public function test_confirmacao_de_cancelamento_fica_vinculada_ao_numero_e_perde_validade_ao_revogar(): void
+    {
+        $remetente = $this->liberarCancelamentoParaRecepcao();
+        $configuracao = app(ConfiguracaoEmissorVirtual::class);
+        $configuracao->adicionarRemetente($this->empresa->id, '5555988877666', 'Outra pessoa', $this->admin->id);
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', ['canal' => 'api']);
+
+        $api = \Mockery::mock(CancelamentoApiNfse::class);
+        $api->shouldNotReceive('cancelar');
+        $this->app->instance(CancelamentoApiNfse::class, $api);
+        $this->enviar('Cancelar nota 15 porque o valor está errado')->assertOk();
+        $pedido = PedidoCancelamento::daEmpresa($this->empresa)->firstOrFail();
+        $comando = "CONFIRMAR CANCELAMENTO {$pedido->codigo_confirmacao} 1";
+        $this->enviar($comando, '5555988877666')->assertOk();
+        $this->assertSame('aguardando_confirmacao', $pedido->refresh()->estado);
+        $configuracao->definirCancelamentoRemetente($this->empresa->id, $remetente->id, false);
+        $this->enviar($comando)->assertOk();
+        $this->assertSame('aguardando_escritorio', $pedido->refresh()->estado);
+        $this->assertStringContainsString('inválida ou vencida', $this->ultimaResposta());
+    }
+
+    public function test_cancelamento_com_codigo_vencido_ou_nota_do_portal_nao_transmite(): void
+    {
+        $this->liberarCancelamentoParaRecepcao();
+        $notaApi = $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', ['canal' => 'api']);
+        $notaPortal = $this->notaEmitida($this->empresa, $this->maria, '250.00', '16', ['canal' => 'portal']);
+        $api = \Mockery::mock(CancelamentoApiNfse::class);
+        $api->shouldNotReceive('cancelar');
+        $this->app->instance(CancelamentoApiNfse::class, $api);
+
+        $this->enviar('Cancelar nota 15 porque o valor está errado')->assertOk();
+        $pedido = PedidoCancelamento::daEmpresa($this->empresa)->where('nota_id', $notaApi->id)->firstOrFail();
+        $pedido->update(['expira_em' => now()->subMinute()]);
+        $this->enviar("CONFIRMAR CANCELAMENTO {$pedido->codigo_confirmacao} 1")->assertOk();
+        $this->assertStringContainsString('inválida ou vencida', $this->ultimaResposta());
+
+        $this->enviar('Cancelar nota 16 porque o valor está errado')->assertOk();
+        $this->assertSame('aguardando_escritorio', PedidoCancelamento::daEmpresa($this->empresa)->where('nota_id', $notaPortal->id)->value('estado'));
+    }
+
+    public function test_resultado_incerto_fica_no_painel_para_consulta_sem_novo_envio(): void
+    {
+        $this->liberarCancelamentoParaRecepcao();
+        $nota = $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', ['canal' => 'api']);
+        $api = \Mockery::mock(CancelamentoApiNfse::class);
+        $api->shouldReceive('cancelar')->once()->andReturnUsing(function () use ($nota) {
+            $nota->portal = [...$nota->portal, 'cancelamento' => ['estado' => 'incerto']];
+            $nota->save();
+
+            return $nota;
+        });
+        $api->shouldReceive('consultar')->once()->with($this->empresa->id, $nota->id)->andReturnUsing(function () use ($nota) {
+            $nota->portal = [...$nota->portal, 'cancelamento' => ['estado' => 'cancelada']];
+            $nota->save();
+
+            return $nota;
+        });
+        $this->app->instance(CancelamentoApiNfse::class, $api);
+
+        $this->enviar('Cancelar nota 15 porque o valor está errado')->assertOk();
+        $pedido = PedidoCancelamento::daEmpresa($this->empresa)->firstOrFail();
+        $this->enviar("CONFIRMAR CANCELAMENTO {$pedido->codigo_confirmacao} 1")->assertOk();
+        $this->assertSame('em_confirmacao', $pedido->refresh()->estado);
+        $this->assertStringContainsString('SEFIN ainda não confirmou', $this->ultimaResposta());
+        $this->enviar('Cancelar nota 15 porque o valor está errado')->assertOk();
+        Livewire::test(PainelEmissorVirtual::class)->call('abrirCancelamento', $pedido->id)
+            ->call('consultarCancelamento')->assertHasNoErrors();
+        $this->assertSame('cancelada', $pedido->refresh()->estado);
+    }
+
+    public function test_cancelar_ultima_nota_sugere_a_mais_recente_das_empresas_autorizadas(): void
+    {
+        $danfse = \Mockery::mock(DanfseNotaNfse::class);
+        $danfse->shouldReceive('gerar')->once()->andReturn('%PDF-1.4 teste');
+        $this->app->instance(DanfseNotaNfse::class, $danfse);
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', [], now()->subHour()->toDateTimeString());
+        $this->notaEmitida($this->empresa, $this->maria, '120.00', '16');
+        $empresaSemVinculo = $this->empresaEmissora('Outra empresa');
+        [, $tomador] = $this->cadastros($empresaSemVinculo);
+        $this->notaEmitida($empresaSemVinculo, $tomador, '900.00', '17');
+
+        $this->enviar('PDF da nota 15')->assertOk();
+        $this->enviar('Cancela a última nota')->assertOk();
+        $this->assertStringContainsString('envie *cancelar nota 16*', $this->ultimaResposta());
+        $this->assertStringNotContainsString('nota nº 17', $this->ultimaResposta());
+        $this->assertSame(0, PedidoCancelamento::daEmpresa($this->empresa)->count());
+
+        $this->enviar('Cancela aquela nota')->assertOk();
+        $this->assertStringContainsString('envie *cancelar nota 15*', $this->ultimaResposta());
+    }
+
+    public function test_pedido_incompleto_nao_vira_motivo_de_cancelamento_anterior(): void
+    {
+        $this->liberarCancelamentoParaRecepcao();
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', ['canal' => 'api']);
+        $api = \Mockery::mock(CancelamentoApiNfse::class);
+        $api->shouldNotReceive('cancelar');
+        $this->app->instance(CancelamentoApiNfse::class, $api);
+
+        $this->enviar('Cancela a nota 15')->assertOk();
+        $pedido = PedidoCancelamento::daEmpresa($this->empresa)->sole();
+        $this->enviar('Cancela a nota de')->assertOk();
+        $this->assertStringContainsString('o número', $this->ultimaResposta());
+        $this->assertStringNotContainsString('CONFIRMAR CANCELAMENTO', $this->ultimaResposta());
+        $this->assertSame(['aguardando_motivo', null, null], [
+            $pedido->refresh()->estado, $pedido->motivo, $pedido->codigo_confirmacao,
+        ]);
+        $this->assertSame(1, PedidoCancelamento::daEmpresa($this->empresa)->count());
+
+        $this->enviar('O valor saiu incorreto')->assertOk();
+        $this->assertSame(['aguardando_confirmacao', 'O valor saiu incorreto'], [$pedido->refresh()->estado, $pedido->motivo]);
+        $this->assertStringContainsString('CONFIRMAR CANCELAMENTO', $this->ultimaResposta());
+    }
+
+    public function test_ia_distingue_consulta_e_cancelamento_incompleto_do_motivo_pendente(): void
+    {
+        $this->liberarCancelamentoParaRecepcao();
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definirIaCaminho($this->operadora->id, 'ligada', $this->admin->id);
+        app(CredenciaisPlataforma::class)->definir(CredenciaisPlataforma::IA_CLAUDE, 'chave-teste', null);
+        $nota = $this->notaEmitida($this->empresa, $this->maria, '350.00', '15', ['canal' => 'api']);
+        $this->notaEmitida($this->empresa, $this->maria, '120.00', '16', ['canal' => 'api']);
+        $respostas = [
+            'lsta as nta d hj' => ['caminho' => 'consultar_notas', 'dados' => ['periodo' => ['inicio' => now()->toDateString()]]],
+            'Cansela a nta de...' => ['caminho' => 'cancelar_nota', 'confianca' => 'baixa'],
+            'Cansela a ultma nta q saiu' => ['caminho' => 'cancelar_nota', 'ultima_nota' => true],
+            'o vlr saiu inkorreto' => ['caminho' => 'motivo_cancelamento'],
+        ];
+        Http::fake(['api.anthropic.com/*' => function (\Illuminate\Http\Client\Request $request) use ($respostas) {
+            $prompt = $request['messages'][0]['content'];
+            $this->assertStringContainsString('Há um cancelamento de NFS-e aguardando o motivo.', $prompt);
+            preg_match('~<mensagem>([^<]+)</mensagem>$~sD', $prompt, $mensagem);
+
+            return Http::response([
+                'content' => [['type' => 'text', 'text' => json_encode($respostas[$mensagem[1]] + ['confianca' => 'alta'])]],
+                'stop_reason' => 'end_turn',
+            ]);
+        }]);
+        $api = \Mockery::mock(CancelamentoApiNfse::class);
+        $api->shouldNotReceive('cancelar');
+        $this->app->instance(CancelamentoApiNfse::class, $api);
+
+        $this->enviar('Cancela a nota 15')->assertOk();
+        $pedido = PedidoCancelamento::daEmpresa($this->empresa)->sole();
+        $this->enviar('lsta as nta d hj')->assertOk();
+        $this->assertStringContainsString('2 notas', $this->ultimaResposta());
+        $this->enviar('Cansela a nta de...')->assertOk();
+        $this->assertStringContainsString('o número', $this->ultimaResposta());
+        $this->enviar('Cansela a ultma nta q saiu')->assertOk();
+        $this->assertStringContainsString('envie *cancelar nota 16*', $this->ultimaResposta());
+        $this->assertSame(['aguardando_motivo', null, null], [
+            $pedido->refresh()->estado, $pedido->motivo, $pedido->codigo_confirmacao,
+        ]);
+        $this->assertSame(1, PedidoCancelamento::daEmpresa($this->empresa)->count());
+
+        $this->enviar('o vlr saiu inkorreto')->assertOk();
+        $this->assertSame(['aguardando_confirmacao', 'o vlr saiu inkorreto'], [$pedido->refresh()->estado, $pedido->motivo]);
+        $this->assertNull(CancelamentoApiNfse::estado($nota->refresh()));
+        Http::assertSentCount(4);
+    }
+
     public function test_cancelamento_pedido_pelo_whatsapp_e_decidido_pelo_escritorio(): void
     {
         $joao = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'João Pereira', 'ativo' => true]);
@@ -1043,11 +1301,11 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('oi, tudo bem?');
         $this->assertSame('Bom dia! '.EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
 
-        // A lista de funções só vai quando pedem ajuda; a mensagem não entendida leva só a dica.
+        // A lista de funções só vai quando pedem ajuda; a mensagem não entendida leva só a dica e como emitir.
         $this->enviar('como funciona?');
         $this->assertStringStartsWith('Posso ajudar com:', $this->ultimaResposta());
         $this->enviar('qual a previsão do tempo?');
-        $this->assertStringEndsWith(EscritorioEmissorVirtual::DICA_AJUDA, $this->ultimaResposta());
+        $this->assertStringContainsString(EscritorioEmissorVirtual::DICA_AJUDA, $this->ultimaResposta());
         $this->assertStringNotContainsString('Posso ajudar com:', $this->ultimaResposta());
 
         // Pedido depois do cumprimento: vai direto ao resumo.
@@ -1196,7 +1454,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('manda o pdf dela de novo');
         $this->assertSame('PDF:NFS-e 16.pdf', $this->ultimaResposta(), '"Dela" é a nota citada por último.');
         $this->enviar('quero cancelar aquela nota');
-        $this->assertSame('Se for a nota nº 16 (João Pereira, R$ 120,00), envie *cancelar nota 16*. O escritório aprova o cancelamento.', $this->ultimaResposta());
+        $this->assertSame('Se for a nota nº 16 (João Pereira, R$ 120,00), envie *cancelar nota 16*. Depois eu informo como concluir o pedido.', $this->ultimaResposta());
         $this->assertSame(0, \App\Models\EmissorVirtual\PedidoCancelamento::query()->count(), 'Nada é cancelado sem dizer qual nota.');
 
         // Passadas 2 horas, a nota citada não vale mais.
@@ -1618,5 +1876,128 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame($h::TAMANHO, mb_strlen($longo));
         $this->assertStringEndsWith('…', $longo);
         $this->assertSame('', $h::paraIa(null));
+    }
+
+    public function test_nome_solto_abre_o_pedido_e_pede_o_nome_completo(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->enviar('Oi');
+        $this->enviar('valdecir');
+        $this->assertStringContainsString('Não encontrei "valdecir" no cadastro. Envie o nome completo e o CPF ou CNPJ', $this->ultimaResposta());
+        $this->enviar('Valdecir Dal Ongaro');
+        $this->assertStringContainsString('Não encontrei "Valdecir Dal Ongaro" no cadastro. Qual é o CPF ou CNPJ', $this->ultimaResposta());
+        $this->enviar('11.222.333/0001-81');
+        $s = $this->solicitacao();
+        $this->assertSame('Valdecir Dal Ongaro', $s->dados['nome'], 'O nome completo já informado não é pedido de novo.');
+        $this->assertNotSame('nome', $s->dados['aguardando']);
+        $this->assertSame(1, Solicitacao::query()->count());
+        $this->enviar('cancelar');
+
+        // Nome e documento na mesma resposta.
+        $this->enviar('valdecir');
+        $this->enviar('Valdecir Dal Ongaro, 11.222.333/0001-81');
+        $this->assertSame('Valdecir Dal Ongaro', $this->solicitacao()->dados['nome']);
+        $this->assertSame('11222333000181', $this->solicitacao()->dados['documento']);
+        $this->enviar('cancelar');
+
+        // Cliente cadastrado: segue para o valor, sem pergunta a mais; com o valor, vai ao resumo.
+        $this->enviar('maria');
+        $this->assertSame('Qual é o valor da nota?', $this->ultimaResposta());
+        $this->enviar('cancelar');
+        $this->enviar('Maria Oliveira 350');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertSame($this->maria->id, $this->solicitacao()->resumo['tomador_id']);
+        $this->assertSame('350.00', $this->solicitacao()->resumo['valor']);
+    }
+
+    public function test_nome_solto_com_duas_empresas_pergunta_a_empresa_e_mantem_o_nome(): void
+    {
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+        $this->enviar('Maria Oliveira');
+        $this->assertStringContainsString('Para qual empresa é a nota?', $this->ultimaResposta());
+        $this->enviar('1');
+        $this->assertSame('Qual é o valor da nota?', $this->ultimaResposta());
+    }
+
+    public function test_nome_parecido_e_sugerido_e_so_vale_com_a_escolha(): void
+    {
+        $valdecir = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '11222333000181', 'nome' => 'Valdecir Dal Ongaro', 'ativo' => true]);
+        $outra = $this->empresaEmissora('Sem vínculo');
+        app(PreparacaoNfse::class)->salvarTomador($outra->id, null, ['documento' => '11222333000181', 'nome' => 'Valdemir Dalongaro', 'ativo' => true]);
+
+        $this->enviar('Valdeci Dalongaro 350');
+        $this->assertStringContainsString("Seria este cliente?\n1 - Valdecir Dal Ongaro", $this->ultimaResposta());
+        $this->assertStringNotContainsString('Valdemir', $this->ultimaResposta(), 'Clientes de outra empresa nunca aparecem.');
+        $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
+        $this->enviar('sim');
+        $this->assertSame($valdecir->id, $this->solicitacao()->dados['tomador_id']);
+        $this->assertNull($this->solicitacao()->confirmada_em, 'O sim aceita o cliente, não emite.');
+        $this->enviar('cancelar');
+
+        // "Não" recusa a sugestão e mantém o pedido.
+        $this->enviar('Valdeci Dalongaro 350');
+        $this->enviar('não');
+        $this->assertSame('coletando', $this->solicitacao()->estado);
+        $this->assertSame('350.00', $this->solicitacao()->dados['valor']);
+        $this->assertStringContainsString('Qual é o CPF ou CNPJ', $this->ultimaResposta());
+        $this->enviar('cancelar');
+
+        // Outro sobrenome não aceita a sugestão.
+        $this->enviar('Valdeci Dalongaro');
+        $this->enviar('Valdecir Souza');
+        $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
+        $this->assertStringContainsString('Não encontrei "Valdecir Souza"', $this->ultimaResposta());
+    }
+
+    public function test_mensagem_nao_entendida_orienta_e_na_segunda_oferece_o_escritorio(): void
+    {
+        $this->enviar('vocês sabem se vai chover amanhã');
+        $this->assertStringContainsString('envie o nome completo ou o CPF/CNPJ do cliente e o valor', $this->ultimaResposta());
+        $this->assertStringNotContainsString('falar com alguém', $this->ultimaResposta());
+        $this->enviar('mas será que vai chover');
+        $this->assertStringContainsString('escreva *falar com alguém*', $this->ultimaResposta());
+        $this->enviar('ajuda');
+        $this->enviar('mas será que vai chover');
+        $this->assertStringNotContainsString('falar com alguém', $this->ultimaResposta(), 'Só na segunda vez seguida.');
+        $this->assertSame(0, Solicitacao::query()->count());
+    }
+
+    public function test_cancelar_logo_apos_emitir_explica_como_cancelar_a_nota(): void
+    {
+        $nota = $this->notaEmitida($this->empresa, $this->maria, '350.00', '15');
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->enviar('sim');
+        $this->enviar('cancelar');
+        $this->assertStringContainsString('já foi encaminhado ao escritório', $this->ultimaResposta());
+
+        $this->solicitacao()->forceFill(['estado' => 'emitindo'])->save();
+        $this->enviar('cancelar');
+        $this->assertStringContainsString('está sendo emitida', $this->ultimaResposta());
+
+        Solicitacao::query()->whereKey($this->solicitacao()->id)->update(['estado' => 'emitida', 'nota_id' => $nota->id]);
+        $this->enviar('cancelar');
+        $this->assertStringContainsString('A nota nº 15 (Maria Oliveira, R$ 350,00) já foi emitida.', $this->ultimaResposta());
+        $this->assertStringContainsString('envie *cancelar nota 15*', $this->ultimaResposta());
+        $this->assertSame(0, PedidoCancelamento::daEmpresa($this->empresa)->count(), 'Só orienta: nada é cancelado.');
+        $this->enviar('não');
+        $this->assertSame(EscritorioEmissorVirtual::CONVITE, $this->ultimaResposta());
+    }
+
+    public function test_leitura_do_nome_solto(): void
+    {
+        $i = new \App\Services\EmissorVirtual\InterpretadorMensagem;
+        foreach (['valdecir' => 'valdecir', 'Valdecir Dal Ongaro 350' => 'Valdecir Dal Ongaro', 'nota Valdecir R$ 350,00' => 'Valdecir', 'é a Maria' => 'Maria',
+            'São José Materiais Ltda, 1.200,00' => 'São José Materiais Ltda', 'João da Silva, CPF 529.982.247-25' => 'João da Silva'] as $texto => $nome) {
+            $this->assertSame($nome, $i->nomeSolto($texto), $texto);
+        }
+        foreach (['350', 'CPF 529.982.247-25', 'não sei', 'kkkk', 'valdecir?', 'manda o boleto', 'consulta de rotina 350', 'boa tarde pessoal', 'trezentos reais', 'mensalidade de dezembro'] as $texto) {
+            $this->assertNull($i->nomeSolto($texto, ['consulta']), $texto);
+        }
+        $this->assertTrue($i::nomeParecido('Valdeci Dalongaro', 'VALDECIR DAL ONGARO'));
+        $this->assertTrue($i::nomeParecido('Jose Pereria', 'José Pereira'));
+        $this->assertFalse($i::nomeParecido('Valdecir Souza', 'Valdecir Dal Ongaro'));
+        $this->assertFalse($i::nomeParecido('Ana', 'Ivo Santos'));
     }
 }

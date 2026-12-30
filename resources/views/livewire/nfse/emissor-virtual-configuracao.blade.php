@@ -182,8 +182,20 @@
                                     <td class="p-3">{{ $r->nome }}</td>
                                     <td class="p-3">{{ $formatarNumero($r->numero) }}</td>
                                     <td class="p-3">{{ $r->responsavel?->name }}</td>
-                                    <td class="p-3">{{ $r->ativo ? 'Autorizado' : 'Revogado em '.$r->revogado_em?->format('d/m/Y H:i') }}</td>
-                                    <td class="p-3 whitespace-nowrap">@if($r->ativo)<button type="button" wire:click="enviarTeste({{ $r->id }})" wire:loading.attr="disabled" wire:target="enviarTeste({{ $r->id }})" class="ie-list-action mr-1">Enviar teste</button><button type="button" wire:click="revogarRemetente({{ $r->id }})" wire:confirm="Revogar a autorização deste número? Solicitações abertas dele não serão emitidas." class="ie-list-action ie-list-action-danger">Revogar</button>@endif</td>
+                                    <td class="p-3">{{ $r->ativo ? ($r->pode_cancelar_nfse ? 'Pode cancelar NFS-e pelo WhatsApp' : 'Autorizado') : 'Revogado em '.$r->revogado_em?->format('d/m/Y H:i') }}</td>
+                                    <td class="p-3">@if($r->ativo)
+                                        <div class="flex flex-wrap gap-2">
+                                        @if($r->pode_cancelar_nfse)
+                                            <button type="button" wire:click="definirCancelamentoRemetente({{ $r->id }}, false)" wire:loading.attr="disabled" class="ie-list-action"
+                                                wire:confirm="Retirar de {{ $r->nome }} ({{ $formatarNumero($r->numero) }}) a permissão de concluir cancelamentos de NFS-e pelo WhatsApp?" data-confirm-rotulo="Retirar permissão">Retirar cancelamento</button>
+                                        @else
+                                            <button type="button" wire:click="definirCancelamentoRemetente({{ $r->id }}, true)" wire:loading.attr="disabled" class="ie-list-action"
+                                                wire:confirm="Permitir que {{ $r->nome }} ({{ $formatarNumero($r->numero) }}) cancele pelo WhatsApp as NFS-e elegíveis desta empresa? O cancelamento é definitivo após a confirmação da SEFIN." data-confirm-rotulo="Liberar cancelamento">Liberar cancelamento</button>
+                                        @endif
+                                            <button type="button" wire:click="enviarTeste({{ $r->id }})" wire:loading.attr="disabled" wire:target="enviarTeste({{ $r->id }})" class="ie-list-action">Enviar teste</button>
+                                            <button type="button" wire:click="revogarRemetente({{ $r->id }})" wire:confirm="Revogar a autorização de {{ $r->nome }} ({{ $formatarNumero($r->numero) }})? O número perde o acesso à emissão e ao cancelamento pelo WhatsApp." class="ie-list-action ie-list-action-danger">Revogar</button>
+                                        </div>
+                                    @endif</td>
                                 </tr>
                             @empty
                                 <tr><td colspan="5" class="p-3 text-gray-600">Nenhum número autorizado.</td></tr>

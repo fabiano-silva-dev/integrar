@@ -594,7 +594,7 @@ Decisões D-01 a D-22 fechadas pelo responsável do produto em 21/12/2026. "Apro
 - Consultas ampliadas de histórico de notas pelo WhatsApp (ontem, semana, mês, período, totais, última nota): etapa 3 do plano de evolução do atendimento. Já implementados: notas de hoje, PDF pelo número ou pelo cliente e reenvio da última nota.
 - Emissão de notas recorrentes com regras e confirmação apropriadas.
 - Emissão em lote e automações adicionais mediante planejamento específico.
-- Substituição fiscal com controles próprios. O cancelamento já existe: o solicitante pede pelo WhatsApp e o escritório aprova e cancela pela API nacional ou registra o cancelamento feito no Emissor Nacional.
+- Substituição fiscal com controles próprios. O solicitante pode pedir cancelamento pelo WhatsApp. Em **Configurar empresa cliente → Números autorizados**, o administrador ou gerente pode liberar cada número para cancelar as notas elegíveis emitidas pela API nacional. A liberação exige um responsável interno administrador ou gerente com acesso à empresa e o escritório em modo de emissão real. O funcionário confirma a nota e o motivo com o código enviado pelo Emissor, válido por dez minutos. Os demais pedidos vão para análise do escritório. Se a SEFIN não confirmar o envio, o escritório consulta o resultado no painel.
 - Cobrança comercial de consumo, planos tarifários e indicadores comerciais avançados. Controle operacional de consumo IA e indicadores básicos de produtividade estão no MVP.
 - Ampliação do assistente para outras rotinas fiscais, sem comprometer segurança.
 

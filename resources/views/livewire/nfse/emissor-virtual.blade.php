@@ -2,7 +2,10 @@
     <div class="bg-white rounded-lg shadow-md p-4 sm:p-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <h1 class="text-2xl font-bold">Emissor Virtual</h1>
-            @if($configura)<a href="{{ route('nfse.emissor-virtual.configuracao') }}" class="ie-list-action ie-list-action-primary">Configurar empresa cliente</a>@endif
+            <div class="flex flex-wrap gap-2">
+                <a href="{{ route('nfse.emissor-virtual.conversas') }}" class="ie-list-action">Conversas</a>
+                @if($configura)<a href="{{ route('nfse.emissor-virtual.configuracao') }}" class="ie-list-action ie-list-action-primary">Configurar empresa cliente</a>@endif
+            </div>
         </div>
         <p class="text-gray-600 mt-2">Notas que as empresas clientes pedem pelo WhatsApp do escritório para os clientes delas, com confirmação de quem pediu antes da emissão.</p>
         @if(session('ev_mensagem') && ! $errors->any())<p role="status" class="mt-3 rounded-md bg-green-50 p-3 text-green-800">{{ session('ev_mensagem') }}</p>@endif
@@ -187,9 +190,11 @@
             @endif
             <x-slot:rodape>
                 @if($aberto && $configura)
-                    <button type="button" wire:click="recusarCancelamento" wire:loading.attr="disabled"
-                            wire:confirm="Recusar o pedido de cancelamento da {{ $descricaoPc }}? A nota continua válida e o solicitante é avisado pelo WhatsApp." data-confirm-rotulo="Recusar pedido"
-                            class="ie-list-action">Recusar pedido</button>
+                    @if($pedidoCancelamento->estado === 'aguardando_escritorio')
+                        <button type="button" wire:click="recusarCancelamento" wire:loading.attr="disabled"
+                                wire:confirm="Recusar o pedido de cancelamento da {{ $descricaoPc }}? A nota continua válida e o solicitante é avisado pelo WhatsApp." data-confirm-rotulo="Recusar pedido"
+                                class="ie-list-action">Recusar pedido</button>
+                    @endif
                     @if($pedidoCancelamento->estado === 'em_confirmacao')
                         <button type="button" wire:click="consultarCancelamento" wire:loading.attr="disabled" class="ie-list-action ie-list-action-primary">Consultar na SEFIN</button>
                     @elseif($pelaApi)
