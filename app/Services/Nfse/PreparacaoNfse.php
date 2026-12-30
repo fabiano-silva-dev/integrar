@@ -85,7 +85,7 @@ class PreparacaoNfse
         abort_unless($this->podeConfigurarEmpresa(), 403);
         if (! $this->podeConfigurar()) {
             $serie = Configuracao::daEmpresa($this->empresa($empresaId))->value('serie_dps');
-            $dados['serie_dps'] = filled($serie) ? (string) $serie : '1';
+            $dados['serie_dps'] = filled($serie) ? (string) $serie : Configuracao::SERIE_DPS_PADRAO;
         }
 
         return $this->gravarConfiguracao($empresaId, $dados);

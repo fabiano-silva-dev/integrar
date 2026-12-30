@@ -5,6 +5,7 @@ namespace App\Services\Nfse;
 use App\Models\CertificadoDigital;
 use App\Models\Empresa;
 use App\Models\Nfse\AcessoEmissao;
+use App\Models\Nfse\Configuracao;
 use App\Models\EmpresasOperadora;
 use App\Rules\CnpjOuCpfValido;
 use Illuminate\Database\Eloquent\Builder;
@@ -110,6 +111,11 @@ class AcessoEmissaoNfse
             $acessoAlterado = ! $r->exists || $r->isDirty(['modo', 'canal', 'documento_prestador',
                 'certificado_digital_id', 'usuario_criptografado', 'senha_criptografada', 'procuracao_ate', 'usuario_id']);
             $r->save();
+            if ($r->canal === 'api') {
+                Configuracao::daEmpresa($empresa)->where('habilitado_preparo', true)
+                    ->where(fn (Builder $q) => $q->whereNull('serie_dps')->orWhere('serie_dps', ''))
+                    ->update(['serie_dps' => Configuracao::SERIE_DPS_PADRAO]);
+            }
             app(OnboardingAutomacaoNfse::class)->provisionar($empresa, $r, $acessoAlterado);
             app(HistoricoNfse::class)->registrar($empresa, 'salvar_acesso', 'acesso_emissao', $r->id, $r->only(['modo', 'canal', 'certificado_digital_id', 'procuracao_ate', 'status_validacao']));
             return $r;

@@ -779,7 +779,7 @@ class GerenciadorEmpresas extends Component
         app(PreparacaoNfse::class)->salvarEmissao((int) $this->empresa_id, [
             'habilitado_preparo' => $this->nfseHabilitado,
             'regime_tributario' => $this->nfseRegime !== '' ? $this->nfseRegime : null,
-            'serie_dps' => $serieAtual !== '' ? $serieAtual : '1',
+            'serie_dps' => $serieAtual !== '' ? $serieAtual : NfseConfiguracao::SERIE_DPS_PADRAO,
         ]);
         $this->aba = 'nfse';
         session()->flash('message', 'Emissão de NFS-e atualizada.');

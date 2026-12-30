@@ -53,7 +53,7 @@
                 @else
                     <div role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
                         @foreach($liberacao['mensagens'] as $mensagem)<p>{{ $mensagem }}</p>@endforeach
-                        <p class="mt-2">{{ $situacaoLiberacao === 'sem_resposta' ? 'Nada foi gravado e nenhuma nota foi emitida. Tente novamente em alguns minutos.' : 'Corrija o item acima e salve a configuração novamente: a liberação é refeita automaticamente.' }}</p>
+                        <p class="mt-2">{{ $situacaoLiberacao === 'sem_resposta' ? 'A numeração da DPS ainda não foi inicializada. Tente novamente em alguns minutos.' : 'Corrija o item acima e salve a configuração novamente: a liberação é refeita automaticamente.' }}</p>
                     </div>
                     @if($situacaoLiberacao === 'sem_resposta')
                         @if($podeInformarNumero)
