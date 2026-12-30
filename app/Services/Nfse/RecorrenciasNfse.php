@@ -4,6 +4,7 @@ namespace App\Services\Nfse;
 
 use App\Models\Empresa;
 use App\Models\Nfse\Configuracao;
+use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Recorrencia;
 use App\Models\Nfse\RecorrenciaPausa;
@@ -21,6 +22,16 @@ class RecorrenciasNfse
 {
     public const LIMITE = 200;
 
+    /** Grupos que o usuário vê na lista de faturamento; a situação detalhada aparece como texto da linha. */
+    public const GRUPOS = ['emitir' => 'Para emitir', 'atencao' => 'Precisa de atenção', 'andamento' => 'Em andamento', 'faturado' => 'Faturado', 'fora' => 'Fora deste mês'];
+
+    private const GRUPO_DA_SITUACAO = [
+        'pendente' => 'emitir', 'rascunho' => 'emitir', 'preparada' => 'emitir',
+        'emitindo' => 'andamento', 'faturada' => 'faturado',
+        'incerta' => 'atencao', 'erro' => 'atencao', 'cadastro' => 'atencao', 'duplicidade' => 'atencao',
+        'pausada' => 'fora', 'descartada' => 'fora', 'cancelada' => 'fora',
+    ];
+
     public function __construct(private PreparacaoNfse $preparo) {}
 
     public function cadastrar(int $empresaId, array $dados): Recorrencia
@@ -28,7 +39,7 @@ class RecorrenciasNfse
         $empresa = $this->preparo->empresa($empresaId);
         $dados['referencia'] = trim((string) ($dados['referencia'] ?? ''));
         $v = Validator::make($dados, [
-            'referencia' => 'required|string|max:100',
+            'referencia' => 'nullable|string|max:100',
             'tomador_id' => 'required|integer|min:1',
             'servico_id' => 'required|integer|min:1',
             'inicio' => 'required|date_format:Y-m',
@@ -40,19 +51,33 @@ class RecorrenciasNfse
         $fim = filled($v['fim'] ?? null) ? $this->mes($v['fim'])->toDateString() : null;
         return DB::transaction(function () use ($empresa, $v, $inicio, $fim) {
             $empresa = $this->bloquear($empresa);
-            Tomador::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($v['tomador_id']);
-            Servico::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($v['servico_id']);
-            if (Recorrencia::daEmpresa($empresa)->where('referencia', $v['referencia'])->lockForUpdate()->first()) {
+            $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($v['tomador_id']);
+            $servico = Servico::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($v['servico_id']);
+            $referencia = filled($v['referencia'] ?? null) ? $v['referencia'] : $this->referenciaLivre($empresa, $tomador->nome.' — '.$servico->nome);
+            if (Recorrencia::daEmpresa($empresa)->where('referencia', $referencia)->lockForUpdate()->first()) {
                 $this->falhar('Já existe um contrato com esta referência.');
             }
             $r = new Recorrencia([
-                'referencia' => $v['referencia'], 'tomador_id' => $v['tomador_id'], 'servico_id' => $v['servico_id'],
+                'referencia' => $referencia, 'tomador_id' => $v['tomador_id'], 'servico_id' => $v['servico_id'],
                 'inicio' => $inicio, 'fim' => $fim, 'dia' => $v['dia'],
             ]);
             $this->gravar($empresa, $r);
             $this->novoPreco($empresa, $r, $inicio, $v);
             return $r;
         });
+    }
+
+    private function referenciaLivre(Empresa $empresa, string $base): string
+    {
+        $base = Str::limit(trim($base), 90, '');
+        $existentes = Recorrencia::daEmpresa($empresa)->where('referencia', 'like', str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $base).'%')
+            ->lockForUpdate()->pluck('referencia')->map(fn ($r) => mb_strtolower($r))->all();
+        $referencia = $base;
+        for ($n = 2; in_array(mb_strtolower($referencia), $existentes, true); $n++) {
+            $referencia = $base.' ('.$n.')';
+        }
+
+        return $referencia;
     }
 
     public function reajustar(int $empresaId, int $id, string $mes, array $dados): void
@@ -121,66 +146,259 @@ class RecorrenciasNfse
                 $this->falhar('A previsão mudou ou não há itens aptos. Confira novamente.');
             }
             foreach ($previa['linhas'] as $linha) {
-                if ($linha['status'] !== 'apta') {
-                    continue;
+                if ($linha['status'] === 'apta') {
+                    $this->notaDaOcorrencia($empresa, $inicio, $linha);
                 }
-                $nota = $this->preparo->salvarRascunho($empresa->id, (string) Str::uuid(), $linha['dados']);
-                $nota->recorrencia_id = $linha['id'];
-                $nota->recorrencia_competencia = $inicio->toDateString();
-                $nota->save();
             }
             return $previa['aptas'];
         });
     }
 
+    /**
+     * Garante a nota de cada contrato selecionado (cria o rascunho quando ainda não existe) e separa o que
+     * pode ser emitido do que precisa de atenção. Não transmite nada: devolve o resumo para a confirmação.
+     *
+     * @param  array<int, string>  $selecao  ID do contrato => hash da linha exibida ao usuário
+     */
+    public function prepararFaturamento(int $empresaId, string $mes, array $selecao): array
+    {
+        abort_unless($this->preparo->podeEmitir(), 403);
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        $inicio = $this->mes($mes);
+        Validator::make(['ids' => array_keys($selecao), 'hashes' => array_values($selecao)], [
+            'ids' => 'required|array|min:1|max:'.self::LIMITE, 'ids.*' => 'integer|min:1', 'hashes.*' => 'required|string|size:64',
+        ], ['ids.required' => 'Selecione ao menos um contrato para emitir.'])->validate();
+
+        return DB::transaction(function () use ($empresa, $inicio, $selecao) {
+            $empresa = $this->bloquear($empresa);
+            $linhas = collect($this->montarPrevia($empresa, $inicio, true)['linhas'])->keyBy('id');
+            $mudaram = collect($selecao)->filter(fn ($hash, $id) => ! $linhas->has($id)
+                || ! hash_equals($linhas->get($id)['hash'], (string) $hash) || $linhas->get($id)['grupo'] !== 'emitir');
+            if ($mudaram->isNotEmpty()) {
+                $referencias = $mudaram->keys()->map(fn ($id) => $linhas->get($id)['referencia'] ?? 'contrato #'.$id)->take(5)->implode(', ');
+                $this->falhar('A situação de '.$referencias.($mudaram->count() > 5 ? ' e outros' : '').' mudou desde que a lista foi aberta. Confira a lista atualizada e emita novamente.');
+            }
+            $conferencia = app(ConferenciaNfse::class);
+            $itens = $pendencias = [];
+            foreach (array_keys($selecao) as $id) {
+                $linha = $linhas->get($id);
+                $resumo = ['recorrencia_id' => $linha['id'], 'referencia' => $linha['referencia'], 'tomador' => $linha['tomador'], 'servico' => $linha['servico']];
+                try {
+                    $nota = DB::transaction(fn () => $this->notaDaOcorrencia($empresa, $inicio, $linha));
+                } catch (ValidationException $e) {
+                    $pendencias[] = $resumo + ['motivo' => (string) collect($e->errors())->flatten()->first()];
+                    continue;
+                }
+                $alertas = $nota->status === 'rascunho' ? $conferencia->alertas($empresa, $nota, true) : [];
+                if ($alertas !== []) {
+                    $pendencias[] = $resumo + ['motivo' => implode('; ', $alertas).'. Revise a nota antes de emitir.'];
+                    continue;
+                }
+                $itens[] = $resumo + ['nota_id' => $nota->id, 'versao' => (int) $nota->versao, 'preparada' => $nota->status === 'em_lote', 'valor' => (string) $nota->valor];
+            }
+
+            return ['mes' => $inicio->format('Y-m'), 'itens' => $itens, 'pendencias' => $pendencias,
+                'total' => ConferenciaNfse::total(array_map(fn ($i) => (object) $i, $itens))];
+        });
+    }
+
+    /**
+     * Emite exatamente as notas confirmadas: prepara o lote interno (ou reúne as já conferidas) e inicia a
+     * transmissão na mesma transação. Qualquer alteração desde a confirmação cancela a operação inteira.
+     *
+     * @param  array<int, array{nota_id: int, versao: int, preparada: bool}>  $itens
+     */
+    public function emitirFaturamento(int $empresaId, string $mes, array $itens): int
+    {
+        abort_unless($this->preparo->podeEmitir(), 403);
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        $inicio = $this->mes($mes);
+        Validator::make(['itens' => $itens], [
+            'itens' => 'required|array|min:1|max:'.self::LIMITE, 'itens.*.nota_id' => 'required|integer|min:1',
+            'itens.*.versao' => 'required|integer|min:1', 'itens.*.preparada' => 'required|boolean',
+        ])->validate();
+        $versoes = fn (bool $preparada) => collect($itens)->where('preparada', $preparada)->mapWithKeys(fn ($i) => [(int) $i['nota_id'] => (int) $i['versao']])->all();
+        $rascunhos = $versoes(false);
+        $preparadas = $versoes(true);
+
+        return DB::transaction(function () use ($empresa, $inicio, $rascunhos, $preparadas) {
+            $empresa = $this->bloquear($empresa);
+            if (Lote::daEmpresa($empresa)->where('status', 'emitindo')->lockForUpdate()->exists()) {
+                $this->falhar('Já existe uma emissão em andamento nesta empresa. Aguarde a conclusão para emitir novas notas.');
+            }
+            $ids = [...array_keys($rascunhos), ...array_keys($preparadas)];
+            $notas = Nota::daEmpresa($empresa)->whereIn('id', $ids)->whereNotNull('recorrencia_id')
+                ->where('recorrencia_competencia', $inicio->toDateString())->lockForUpdate()->get();
+            $conferencia = app(ConferenciaNfse::class);
+            if ($notas->count() !== count($ids) || $notas->contains(fn ($n) => $n->status === 'rascunho' && $conferencia->alertas($empresa, $n, true) !== [])) {
+                $this->falhar('As notas mudaram desde a confirmação. Confira a lista atualizada e emita novamente.');
+            }
+            $lote = $rascunhos === [] ? null : $conferencia->prepararLote($empresa->id, $inicio->format('Y-m'), $rascunhos, '');
+            if ($preparadas !== []) {
+                $todas = $preparadas;
+                if ($lote) {
+                    foreach (Nota::daEmpresa($empresa)->where('lote_id', $lote->id)->get(['id', 'versao']) as $nota) {
+                        $todas[$nota->id] = (int) $nota->versao;
+                    }
+                }
+                $lote = $conferencia->reunirPreparadas($empresa->id, $todas);
+            }
+            app(EmissaoLoteNfse::class)->iniciar($empresa->id, $lote->id);
+
+            return $lote->id;
+        });
+    }
+
+    /** Situação atual de notas de recorrência, para o acompanhamento da emissão. */
+    public function situacaoNotas(int $empresaId, array $ids): array
+    {
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        $notas = Nota::daEmpresa($empresa)->whereIn('id', $ids)->whereNotNull('recorrencia_id')->get();
+        $lotes = Lote::daEmpresa($empresa)->whereIn('id', $notas->pluck('lote_id')->filter()->unique())->get()->keyBy('id');
+
+        return $notas->mapWithKeys(function (Nota $nota) use ($lotes) {
+            [$situacao, $detalhe] = $this->situacaoDaNota($nota, $lotes->get($nota->lote_id));
+
+            return [$nota->id => ['situacao' => $situacao, 'grupo' => self::GRUPO_DA_SITUACAO[$situacao], 'detalhe' => $detalhe,
+                'tomador' => data_get($nota->snapshot, 'tomador.nome'), 'valor' => (string) $nota->valor,
+                'chave' => is_string($nota->portal['chave'] ?? null) ? $nota->portal['chave'] : null]];
+        })->all();
+    }
+
+    private function notaDaOcorrencia(Empresa $empresa, CarbonImmutable $inicio, array $linha): Nota
+    {
+        if ($linha['nota_id']) {
+            return Nota::daEmpresa($empresa)->lockForUpdate()->findOrFail($linha['nota_id']);
+        }
+        $nota = $this->preparo->salvarRascunho($empresa->id, (string) Str::uuid(), $linha['dados']);
+        $nota->recorrencia_id = $linha['id'];
+        $nota->recorrencia_competencia = $inicio->toDateString();
+        $nota->save();
+
+        return $nota;
+    }
+
     private function montarPrevia(Empresa $empresa, CarbonImmutable $inicio, bool $lock): array
     {
         $mes = $inicio->toDateString();
-        $q = Recorrencia::daEmpresa($empresa)->where('inicio', '<=', $mes)
-            ->where(fn ($q) => $q->whereNull('fim')->orWhere('fim', '>=', $mes))->orderBy('id')->limit(self::LIMITE + 1);
-        $contratos = ($lock ? $q->lockForUpdate() : $q)->get();
+        $bloquear = fn ($q) => $lock ? $q->lockForUpdate() : $q;
+        $contratos = $bloquear(Recorrencia::daEmpresa($empresa)->where('inicio', '<=', $mes)
+            ->where(fn ($q) => $q->whereNull('fim')->orWhere('fim', '>=', $mes))->orderBy('id')->limit(self::LIMITE + 1))->get();
         if ($contratos->count() > self::LIMITE) {
             $this->falhar('Mais de 200 contratos vigentes. A geração em volumes maiores ainda não está habilitada.');
         }
+        // Consultas agrupadas: o custo não cresce com o número de contratos.
+        $ids = $contratos->pluck('id');
+        $tomadores = $bloquear(Tomador::daEmpresa($empresa)->whereIn('id', $contratos->pluck('tomador_id')->unique()))->get()->keyBy('id');
+        $servicos = $bloquear(Servico::daEmpresa($empresa)->whereIn('id', $contratos->pluck('servico_id')->unique()))->get()->keyBy('id');
+        $precos = $bloquear(RecorrenciaReajuste::daEmpresa($empresa)->whereIn('recorrencia_id', $ids)->where('vigencia', '<=', $mes)
+            ->orderByDesc('vigencia'))->get()->unique('recorrencia_id')->keyBy('recorrencia_id');
+        $pausas = $bloquear(RecorrenciaPausa::daEmpresa($empresa)->whereIn('recorrencia_id', $ids)->where('competencia', $mes))->get()->keyBy('recorrencia_id');
+        $notas = $bloquear(Nota::daEmpresa($empresa)->whereIn('recorrencia_id', $ids)->where('recorrencia_competencia', $mes))->get()->keyBy('recorrencia_id');
+        $lotes = $bloquear(Lote::daEmpresa($empresa)->whereIn('id', $notas->pluck('lote_id')->filter()->unique()))->get()->keyBy('id');
+        $outraOrigem = $bloquear(Nota::daEmpresa($empresa)->whereNull('recorrencia_id')->where('status', '!=', 'descartada')
+            ->whereIn('tomador_id', $contratos->pluck('tomador_id')->unique())
+            ->whereBetween('competencia', [$mes, $inicio->endOfMonth()->toDateString()]))->get(['id', 'tomador_id', 'servico_id'])
+            ->map(fn ($n) => $n->tomador_id.':'.$n->servico_id)->flip();
         $linhas = [];
         foreach ($contratos as $r) {
-            $t = Tomador::daEmpresa($empresa)->where('id', $r->tomador_id);
-            $s = Servico::daEmpresa($empresa)->where('id', $r->servico_id);
-            $p = RecorrenciaReajuste::daEmpresa($empresa)->where('recorrencia_id', $r->id)->where('vigencia', '<=', $mes)->orderByDesc('vigencia');
-            $pausa = RecorrenciaPausa::daEmpresa($empresa)->where('recorrencia_id', $r->id)->where('competencia', $mes);
-            $nota = Nota::daEmpresa($empresa)->where('recorrencia_id', $r->id)->where('recorrencia_competencia', $mes);
-            $externa = Nota::daEmpresa($empresa)->whereNull('recorrencia_id')->where('status', '!=', 'descartada')
-                ->where('tomador_id', $r->tomador_id)->where('servico_id', $r->servico_id)
-                ->whereBetween('competencia', [$mes, $inicio->endOfMonth()->toDateString()]);
-            $tomador = ($lock ? $t->lockForUpdate() : $t)->first();
-            $servico = ($lock ? $s->lockForUpdate() : $s)->first();
-            $preco = ($lock ? $p->lockForUpdate() : $p)->first();
-            $pausada = ($lock ? $pausa->lockForUpdate() : $pausa)->first()?->pausada;
-            $existente = ($lock ? $nota->lockForUpdate() : $nota)->first();
-            $outraOrigem = ($lock ? $externa->lockForUpdate() : $externa)->first(['id']);
+            $tomador = $tomadores->get($r->tomador_id);
+            $servico = $servicos->get($r->servico_id);
+            $preco = $precos->get($r->id);
+            $pausada = (bool) $pausas->get($r->id)?->pausada;
+            $existente = $notas->get($r->id);
             $data = $inicio->day(min($r->dia, $inicio->daysInMonth))->toDateString();
             $descricao = DescricaoNfse::renderizar($preco?->descricao ?? '', $data);
+            [$impedimento, $correcao] = match (true) {
+                ! $tomador => ['Tomador indisponível. Confira o contrato.', null],
+                ! $tomador->ativo => ['Tomador inativo. Reative o cadastro do tomador para emitir.', 'tomador'],
+                ! $servico => ['Serviço indisponível. Confira o contrato.', null],
+                ! $servico->ativo => ['Serviço inativo. Reative o cadastro do serviço para emitir.', 'servico'],
+                ! $preco => ['Contrato sem valor para esta competência. Registre uma nova condição de preço.', 'preco'],
+                trim($descricao) === '' => ['Descrição da nota vazia. Registre uma nova condição com a descrição.', 'preco'],
+                mb_strlen($descricao) > 2000 => ['Descrição da nota com mais de 2.000 caracteres.', 'preco'],
+                default => [null, null],
+            };
+            $duplicidade = $outraOrigem->has($r->tomador_id.':'.$r->servico_id)
+                ? 'Já existe nota avulsa ou importada deste tomador e serviço no mês. Confira antes de emitir.' : null;
             $status = match (true) {
                 $existente !== null => 'gerada',
-                $pausada === true => 'pausada',
-                ! $tomador?->ativo || ! $servico?->ativo || ! $preco || trim($descricao) === '' || mb_strlen($descricao) > 2000 => 'impedida',
-                $outraOrigem !== null => 'outra_origem',
+                $pausada => 'pausada',
+                $impedimento !== null => 'impedida',
+                $duplicidade !== null => 'outra_origem',
                 default => 'apta',
             };
-            $linhas[] = [
+            [$situacao, $detalhe] = match (true) {
+                $existente !== null => $this->situacaoDaNota($existente, $lotes->get($existente->lote_id)),
+                $pausada => ['pausada', 'Pausado nesta competência'],
+                $impedimento !== null => ['cadastro', $impedimento],
+                default => ['pendente', null],
+            };
+            if ($duplicidade !== null && in_array($situacao, ['pendente', 'rascunho', 'preparada'], true)) {
+                [$situacao, $detalhe, $correcao] = ['duplicidade', $duplicidade, 'notas'];
+            }
+            $linha = [
                 'id' => $r->id, 'referencia' => $r->referencia, 'tomador' => $tomador?->nome ?? 'Indisponível',
-                'servico' => $servico?->nome ?? 'Indisponível', 'valor' => $preco?->valor,
-                'descricao' => $descricao, 'data' => $data, 'status' => $status,
-                'nota_id' => $existente?->id, 'nota_status' => $existente?->status,
+                'documento' => $tomador?->documento, 'tomador_id' => $r->tomador_id, 'servico_id' => $r->servico_id,
+                'servico' => $servico?->nome ?? 'Indisponível', 'valor' => $existente ? (string) $existente->valor : $preco?->valor,
+                'descricao' => $existente ? $existente->descricao : $descricao, 'data' => $data, 'status' => $status,
+                'situacao' => $situacao, 'grupo' => self::GRUPO_DA_SITUACAO[$situacao], 'detalhe' => $detalhe,
+                'correcao' => in_array($situacao, ['cadastro', 'duplicidade'], true) ? $correcao : null,
+                'nota_id' => $existente?->id, 'nota_status' => $existente?->status, 'nota_versao' => $existente ? (int) $existente->versao : null,
                 'dados' => $status === 'apta' ? ['tomador_id' => $r->tomador_id, 'servico_id' => $r->servico_id, 'competencia' => $data, 'descricao' => $descricao, 'valor' => $preco->valor] : null,
                 'cadastro_hash' => hash('sha256', json_encode([$tomador?->getAttributes(), $servico?->getAttributes()], JSON_THROW_ON_ERROR)),
             ];
+            $linha['hash'] = hash('sha256', json_encode(array_intersect_key($linha, array_flip(['situacao', 'valor', 'descricao', 'data', 'nota_id', 'nota_versao', 'cadastro_hash', 'tomador_id', 'servico_id'])), JSON_THROW_ON_ERROR));
+            $linhas[] = $linha;
         }
+        $linhas = $this->marcarContratosRepetidos($linhas);
         $aptas = array_filter($linhas, fn ($l) => $l['status'] === 'apta');
         $total = ConferenciaNfse::total(array_map(fn ($l) => (object) ['valor' => $l['valor']], $aptas));
         $resultado = ['mes' => $mes, 'linhas' => $linhas, 'aptas' => count($aptas), 'total' => $total];
         $resultado['conferencia'] = hash('sha256', json_encode($resultado, JSON_THROW_ON_ERROR));
         return $resultado;
+    }
+
+    /** Dois contratos que gerariam a mesma nota no mês (tomador, serviço, valor e descrição) não são emitidos sem revisão. */
+    private function marcarContratosRepetidos(array $linhas): array
+    {
+        $chave = fn ($l) => implode('|', [$l['tomador_id'], $l['servico_id'], $l['valor'], $l['descricao']]);
+        $repetidas = collect($linhas)->where('grupo', 'emitir')->countBy($chave)->filter(fn ($n) => $n > 1);
+        foreach ($linhas as &$linha) {
+            if ($linha['grupo'] === 'emitir' && $repetidas->has($chave($linha))) {
+                $linha['situacao'] = 'duplicidade';
+                $linha['grupo'] = 'atencao';
+                $linha['detalhe'] = 'Outro contrato gera a mesma nota neste mês (tomador, serviço, valor e descrição). Confira os contratos.';
+                $linha['correcao'] = 'contratos';
+            }
+        }
+
+        return $linhas;
+    }
+
+    /** @return array{0: string, 1: ?string} situação detalhada e texto para o usuário */
+    private function situacaoDaNota(Nota $nota, ?Lote $lote): array
+    {
+        $portal = $nota->portal ?? [];
+        $estado = $portal['estado'] ?? '';
+        $item = $lote?->emissao['itens'][$nota->id] ?? [];
+        $itemStatus = $item['status'] ?? '';
+
+        return match (true) {
+            $nota->status === 'emitida' => ($portal['cancelamento']['estado'] ?? null) === 'cancelada'
+                ? ['cancelada', 'NFS-e cancelada']
+                : ['faturada', filled($portal['numero_nfse'] ?? null) ? 'NFS-e nº '.$portal['numero_nfse'] : 'NFS-e emitida'],
+            $nota->status === 'descartada' => ['descartada', 'Nota descartada'],
+            $itemStatus === 'incerta' || $estado === 'incerta' => ['incerta', 'Aguardando confirmação da emissão. Não emita novamente.'],
+            $itemStatus === 'erro' => ['erro', (string) ($item['mensagem'] ?? 'Emissão não concluída. Abra a nota para corrigir.')],
+            in_array($estado, ['salvando', 'emitindo'], true) || $lote?->status === 'emitindo' => ['emitindo', 'Emissão em andamento'],
+            $estado === 'erro' || $nota->status === 'rejeitada' => ['erro', (string) ($portal['mensagem'] ?? 'Emissão não concluída. Abra a nota para corrigir.')],
+            $nota->status === 'rascunho' && $nota->lote_id === null => ['rascunho', null],
+            $nota->status === 'em_lote' && $lote?->status === 'preparado' && empty($lote->emissao['token'])
+                && in_array($itemStatus, ['', 'pendente'], true) && empty($portal['tentativa_emissao'])
+                && empty($portal['comando_emissao_registrado']) && empty($portal['chave']) => ['preparada', null],
+            default => ['erro', 'Emissão não concluída. Abra a nota para continuar.'],
+        };
     }
 
     private function mes(string $mes): CarbonImmutable

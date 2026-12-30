@@ -1,72 +1,301 @@
-<div class="mt-6">
-    <h2 class="text-xl font-bold text-gray-800">Serviços recorrentes</h2>
-    <p class="text-sm text-gray-600">Contratos mensais. Gere rascunhos para conferência, sem transmissão automática.</p>
-    @if(session('nfse_rec_mensagem') && ! $errors->any())<p role="status" class="mt-3 text-gray-800">{{ session('nfse_rec_mensagem') }}</p>@endif
-    @if($errors->any())<div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
-    @if($formularioAberto)
-    <div class="flex flex-wrap justify-between items-center gap-3 mt-4">
-        <h3 class="font-bold">Novo contrato</h3>
-        <button type="button" wire:click="voltarListagem" class="text-blue-700">Voltar à listagem</button>
-    </div>
-    <form wire:submit="cadastrar" class="mt-3 grid grid-cols-1 md:grid-cols-3 gap-4">
-        <label class="block text-sm">Referência<input wire:model="form.referencia" required maxlength="100" class="w-full rounded-md border-gray-300"></label>
-        <div class="block text-sm">Tomador
-            @php $tomadorContrato = $tomadores->firstWhere('id', (int) ($form['tomador_id'] ?? 0)); @endphp
-            <x-nfse.combobox :selecionado="filled($form['tomador_id'] ?? null)" :rotulo="$tomadorContrato ? $tomadorContrato->nome.' — '.$tomadorContrato->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomador" limpar-method="limparTomador" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($form['tomador_id'] ?? null) && $opcoesTomador === []" />
+@php
+    $moeda = fn ($valor) => $valor === null ? '—' : 'R$ '.\App\Services\Nfse\ConferenciaNfse::formatarValor((string) $valor);
+    $mesExibicao = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $mes)->format('m/Y');
+    $coresGrupo = ['emitir' => 'bg-blue-50 text-blue-800 ring-blue-200', 'atencao' => 'bg-amber-50 text-amber-900 ring-amber-200',
+        'andamento' => 'bg-indigo-50 text-indigo-800 ring-indigo-200', 'faturado' => 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+        'fora' => 'bg-gray-100 text-gray-700 ring-gray-200'];
+    $grupos = \App\Services\Nfse\RecorrenciasNfse::GRUPOS;
+    $spinner = '<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" class="opacity-25"/><path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
+@endphp
+<div class="mt-4 space-y-4" @if($aba === 'faturamento' && ($emissaoEmAndamento ?? false) && $acompanhamento === []) wire:poll.5s @endif>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div role="tablist" aria-label="Recorrências" class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1 text-sm">
+            @foreach(['faturamento' => 'Faturamento do mês', 'contratos' => 'Contratos'] as $chave => $rotulo)
+                <button type="button" role="tab" aria-selected="{{ $aba === $chave ? 'true' : 'false' }}" wire:click="mudarAba('{{ $chave }}')"
+                        class="rounded-md px-4 py-2 font-medium {{ $aba === $chave ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900' }}">{{ $rotulo }}</button>
+            @endforeach
         </div>
-        <div class="block text-sm">Serviço
-            @php $servicoContrato = $servicos->firstWhere('id', (int) ($form['servico_id'] ?? 0)); @endphp
-            <x-nfse.combobox :selecionado="filled($form['servico_id'] ?? null)" :rotulo="$servicoContrato->nome ?? ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServico" limpar-method="limparServico" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($form['servico_id'] ?? null) && $opcoesServico === []" />
+        <div class="flex items-center gap-1">
+            <button type="button" wire:click="navegarMes(-1)" class="ie-list-action" aria-label="Competência anterior">‹</button>
+            <input type="month" wire:model.live="mes" aria-label="Competência" class="rounded-md border-gray-300 text-sm">
+            <button type="button" wire:click="navegarMes(1)" class="ie-list-action" aria-label="Próxima competência">›</button>
         </div>
-        <label class="block text-sm">Início (mês)<input type="month" wire:model="form.inicio" required class="w-full rounded-md border-gray-300"></label>
-        <label class="block text-sm">Fim (opcional, inclusive)<input type="month" wire:model="form.fim" class="w-full rounded-md border-gray-300"></label>
-        <label class="block text-sm">Dia previsto (1–31)<input type="number" wire:model="form.dia" min="1" max="31" required class="w-full rounded-md border-gray-300"></label>
-        <label class="block text-sm">Valor mensal (R$)
-            <x-nfse.input-moeda wire:model="form.valor" required class="w-full rounded-md border-gray-300" />
-        </label>
-        <label class="block text-sm md:col-span-2">Descrição (use {mes} e {ano})<textarea wire:model="form.descricao" rows="2" maxlength="2000" required class="w-full rounded-md border-gray-300"></textarea></label>
-        <div class="flex gap-2 md:col-span-3"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Cadastrar contrato</button><button type="button" wire:click="voltarListagem" class="bg-gray-50 px-4 py-2 rounded-lg">Cancelar</button></div>
-    </form>
-    @elseif($reajustando)
-        <form wire:submit="salvarReajuste" class="mt-4 border border-gray-200 rounded-md p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-            <h3 class="font-bold md:col-span-2">Nova condição do contrato #{{ $reajustando }}</h3>
-            <label class="block text-sm">Vigência<input type="month" wire:model="reajuste.mes" required class="w-full rounded-md border-gray-300"></label>
-            <label class="block text-sm">Novo valor
-                <x-nfse.input-moeda wire:model="reajuste.valor" required class="w-full rounded-md border-gray-300" />
-            </label>
-            <label class="block text-sm md:col-span-2">Descrição<textarea wire:model="reajuste.descricao" required maxlength="2000" class="w-full rounded-md border-gray-300"></textarea></label>
-            <div class="flex gap-2"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar nova condição</button><button type="button" wire:click="cancelarReajuste" class="bg-gray-50 px-4 py-2 rounded-lg">Cancelar</button></div>
-        </form>
-
-
-    @else
-    <div class="flex flex-wrap justify-between items-center gap-3 mt-6">
-        <h3 class="font-bold">Contratos cadastrados</h3>
-        <button type="button" wire:click="novoContrato" class="bg-blue-600 text-white px-4 py-2 rounded-lg">+ Novo contrato</button>
     </div>
-    <input type="search" wire:model.live.debounce.300ms="busca" placeholder="Pesquisar referência, tomador ou serviço" aria-label="Pesquisar contratos" class="mt-3 w-full rounded-md border-gray-300">
-    <h3 class="font-bold mt-6">Competência de geração</h3>
-    <div class="flex flex-wrap gap-2 mt-3 items-center">
-        <input type="month" wire:model.live="mes" aria-label="Competência" class="rounded-md border-gray-300">
-        <button type="button" wire:click="conferir" wire:loading.attr="disabled" class="bg-gray-50 px-4 py-2 rounded-lg">Conferir recorrências</button>
-    </div>
-    <p class="text-sm text-gray-600">Reajustes entram em vigor a partir do mês informado. Para encerrar, selecione o último mês do contrato.</p>
-    <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Referência</th><th class="text-left p-3">Tomador</th><th class="text-left p-3">Serviço</th><th class="text-left p-3">Vigência</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
-    @forelse($contratos as $r)
-        <tr wire:key="rec-{{ $r->id }}"><td class="p-3">{{ $r->referencia }}</td><td class="p-3">{{ $tomadores->firstWhere('id', $r->tomador_id)?->nome }}</td><td class="p-3">{{ $servicos->firstWhere('id', $r->servico_id)?->nome }}</td><td class="p-3">{{ $r->inicio->format('m/Y') }} até {{ $r->fim?->format('m/Y') ?? 'indeterminado' }} · dia {{ $r->dia }}</td><td class="p-3"><button type="button" wire:click="abrirReajuste({{ $r->id }})" class="text-blue-600">Reajustar</button> <button type="button" wire:click="encerrar({{ $r->id }})" wire:confirm="Encerrar este contrato ao final de {{ $mes }}? Nenhuma nota será apagada." class="text-red-700">Encerrar</button></td></tr>
-    @empty<tr><td colspan="5" class="p-3 text-gray-600">Nenhum contrato cadastrado.</td></tr>@endforelse
-    </tbody></table></div>
-    {{ $contratos->links() }}
-    @if(isset($previa['conferencia']))
-        <p class="mt-3 font-bold">{{ $previa['aptas'] }} aptas · R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($previa['total']) }}</p>
-        <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm">
-            <thead><tr><th class="text-left p-3">Contrato / tomador</th><th class="text-left p-3">Serviço / descrição</th><th class="text-left p-3">Data prevista</th><th class="text-right p-3">Valor</th><th class="text-left p-3">Situação</th><th class="text-left p-3">Ação</th></tr></thead>
-            <tbody>@forelse($previa['linhas'] as $l)
-                <tr wire:key="rec-prev-{{ $l['id'] }}"><td class="p-3">{{ $l['referencia'] }}<p class="text-gray-600">{{ $l['tomador'] }}</p></td><td class="p-3">{{ $l['servico'] }}<p class="text-gray-600">{{ $l['descricao'] }}</p></td><td class="p-3">{{ $l['data'] }}</td><td class="p-3 text-right">{{ $l['valor'] !== null ? 'R$ '.\App\Services\Nfse\ConferenciaNfse::formatarValor($l['valor']) : '—' }}</td><td class="p-3">{{ match($l['status']) {'apta'=>'Apta para rascunho','pausada'=>'Pausada','gerada'=>'Já gerada #'.$l['nota_id'].' ('.$l['nota_status'].')','outra_origem'=>'Existe nota avulsa/importada do mesmo tomador e serviço; revisar','impedida'=>'Cadastro, descrição ou preço inválido',default=>'Pendente'} }}</td>
-                <td class="p-3">@if($l['status']==='pausada')<button type="button" wire:click="pausar({{ $l['id'] }}, false)" class="text-blue-600">Retomar mês</button>@elseif($l['status']!=='gerada')<button type="button" wire:click="pausar({{ $l['id'] }}, true)" class="text-blue-600">Pausar mês</button>@endif</td></tr>
-            @empty<tr><td colspan="6" class="p-3 text-gray-600">Nenhum contrato vigente.</td></tr>@endforelse</tbody>
-        </table></div>
-        <button type="button" wire:click="gerar" wire:confirm="Gerar os {{ $previa['aptas'] }} rascunhos aptos? Nenhuma nota será transmitida." wire:loading.attr="disabled" @disabled(!$previa['aptas']) class="bg-blue-600 text-white px-4 py-2 rounded-lg mt-3 disabled:opacity-50">Gerar rascunhos aptos</button>
+
+    @if(session('nfse_rec_mensagem') && ! $errors->any())<p role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{{ session('nfse_rec_mensagem') }}</p>@endif
+    @if($errors->any() && ! $formularioAberto && ! $reajustando && $confirmacao === [])
+        <div role="alert" class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>
     @endif
+
+    @if($aba === 'faturamento')
+        @if($erroPrevia)
+            <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{{ $erroPrevia }}</p>
+        @endif
+
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            @foreach($grupos as $chave => $rotulo)
+                <button type="button" wire:click="$set('grupo', '{{ $chave }}')" aria-pressed="{{ $grupo === $chave ? 'true' : 'false' }}"
+                        class="rounded-lg px-3 py-2 text-left ring-1 {{ $coresGrupo[$chave] }} {{ $grupo === $chave ? 'ring-2' : '' }}">
+                    <span class="block text-xs font-medium">{{ $rotulo }}</span>
+                    <span class="block text-xl font-semibold tabular-nums">{{ $contagem[$chave] }}</span>
+                </button>
+            @endforeach
+        </div>
+
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <select wire:model.live="grupo" aria-label="Mostrar" class="rounded-md border-gray-300 text-sm">
+                <option value="pendentes">Para emitir e precisa de atenção</option>
+                @foreach($grupos as $chave => $rotulo)<option value="{{ $chave }}">{{ $rotulo }}</option>@endforeach
+                <option value="todos">Todos os contratos do mês</option>
+            </select>
+            <input type="search" wire:model.live.debounce.300ms="buscaFaturamento" placeholder="Pesquisar tomador, CPF/CNPJ, serviço ou referência" aria-label="Pesquisar no faturamento" class="w-full rounded-md border-gray-300 text-sm sm:flex-1">
+        </div>
+
+        @if($emissaoEmAndamento)
+            <p role="status" class="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-900">{!! $spinner !!} Há uma emissão em andamento nesta empresa. A lista é atualizada automaticamente; novas emissões ficam disponíveis quando ela terminar.</p>
+        @endif
+
+        <div class="overflow-x-auto rounded-lg border border-gray-200">
+            <table class="min-w-full divide-y divide-gray-200 text-sm">
+                <thead class="bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                    <tr>
+                        <th class="w-10 p-3"><span class="sr-only">Selecionar</span></th>
+                        <th class="p-3">Tomador</th>
+                        <th class="hidden p-3 xl:table-cell">Serviço</th>
+                        <th class="hidden whitespace-nowrap p-3 xl:table-cell">Previsto</th>
+                        <th class="hidden p-3 text-right sm:table-cell">Valor</th>
+                        <th class="hidden p-3 sm:table-cell">Situação</th>
+                        <th class="hidden p-3 sm:table-cell"><span class="sr-only">Ações</span></th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 bg-white">
+                    @forelse($linhasPagina as $l)
+                        @php
+                            $marcada = ($selecionados[$l['id']] ?? null) === $l['hash'];
+                            $referenciaPropria = ! str_starts_with($l['referencia'], $l['tomador'].' — '.$l['servico']);
+                        @endphp
+                        <tr wire:key="fat-{{ $l['id'] }}-{{ $l['hash'] }}" class="{{ $marcada ? 'bg-blue-50/40' : '' }}">
+                            <td class="p-3 align-top">
+                                @if($l['grupo'] === 'emitir')
+                                    <input type="checkbox" @checked($marcada) wire:click="alternarSelecao({{ $l['id'] }}, '{{ $l['hash'] }}')"
+                                           aria-label="Emitir para {{ $l['tomador'] }}" class="h-4 w-4 rounded border-gray-300 text-blue-600">
+                                @endif
+                            </td>
+                            <td class="p-3 align-top">
+                                <p class="font-medium text-gray-900">{{ $l['tomador'] }}</p>
+                                @if($referenciaPropria)<p class="text-xs text-gray-500">{{ $l['referencia'] }}</p>@endif
+                                <p class="text-xs text-gray-500 xl:hidden">{{ $l['servico'] }} · dia {{ \Carbon\Carbon::parse($l['data'])->format('d/m') }}</p>
+                                <div class="mt-2 space-y-2 sm:hidden">
+                                    <p class="flex flex-wrap items-center gap-2"><span class="font-semibold tabular-nums">{{ $moeda($l['valor']) }}</span>
+                                        <span class="inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 {{ $coresGrupo[$l['grupo']] }}">{{ $grupos[$l['grupo']] }}</span></p>
+                                    @if($l['detalhe'])<p class="text-xs text-gray-600">{{ $l['detalhe'] }}</p>@endif
+                                    @include('livewire.nfse.partials.recorrencia-acoes-faturamento')
+                                </div>
+                            </td>
+                            <td class="hidden p-3 align-top xl:table-cell">
+                                <p class="text-gray-900">{{ $l['servico'] }}</p>
+                                <p class="line-clamp-1 text-xs text-gray-500" title="{{ $l['descricao'] }}">{{ $l['descricao'] }}</p>
+                            </td>
+                            <td class="hidden whitespace-nowrap p-3 align-top tabular-nums xl:table-cell">{{ \Carbon\Carbon::parse($l['data'])->format('d/m') }}</td>
+                            <td class="hidden whitespace-nowrap p-3 text-right align-top font-medium tabular-nums sm:table-cell">{{ $moeda($l['valor']) }}</td>
+                            <td class="hidden p-3 align-top sm:table-cell">
+                                <span class="inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 {{ $coresGrupo[$l['grupo']] }}">{{ $grupos[$l['grupo']] }}</span>
+                                @if($l['detalhe'])<p class="mt-1 max-w-xs text-xs text-gray-600">{{ $l['detalhe'] }}</p>@endif
+                            </td>
+                            <td class="hidden p-3 text-right align-top sm:table-cell">
+                                @include('livewire.nfse.partials.recorrencia-acoes-faturamento')
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="7" class="p-6 text-center text-gray-600">
+                            @if(array_sum($contagem) === 0)
+                                Nenhum contrato vigente em {{ $mesExibicao }}. <button type="button" wire:click="novoContrato" class="font-medium text-blue-700 underline">Cadastrar contrato</button>
+                            @else
+                                Nada neste filtro. <button type="button" wire:click="$set('grupo', 'todos')" class="font-medium text-blue-700 underline">Ver todos os contratos do mês</button>
+                            @endif
+                        </td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        {{ $linhasPagina->links() }}
+
+        @if($contagem['emitir'] > 0)
+            <div class="sticky bottom-0 z-10 flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-3 shadow-lg sm:flex-row sm:items-center sm:justify-between">
+                <div class="text-sm">
+                    <p class="font-semibold text-gray-900">{{ $quantidadeSelecionada }} {{ $quantidadeSelecionada === 1 ? 'nota marcada' : 'notas marcadas' }} · {{ $moeda($totalSelecionado) }}</p>
+                    @if($selecionadasForaDaPagina > 0)<p class="text-xs text-gray-500">{{ $selecionadasForaDaPagina }} {{ $selecionadasForaDaPagina === 1 ? 'está' : 'estão' }} em outra página ou fora do filtro atual.</p>@endif
+                    <div class="mt-1 flex flex-wrap gap-3 text-xs">
+                        @if($aptasSemMarca > 0)<button type="button" wire:click="marcarTodos" class="font-medium text-blue-700 hover:underline">Marcar todas para emitir ({{ $aptasFiltro }})</button>@endif
+                        @if($quantidadeSelecionada > 0)<button type="button" wire:click="desmarcarTodos" class="font-medium text-gray-600 hover:underline">Desmarcar todas</button>@endif
+                    </div>
+                </div>
+                <button type="button" wire:click="abrirConfirmacao" wire:loading.attr="disabled" wire:target="abrirConfirmacao"
+                        @disabled($quantidadeSelecionada === 0 || $emissaoEmAndamento || ! $podeEmitir)
+                        class="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                    <span wire:loading wire:target="abrirConfirmacao">{!! $spinner !!}</span>
+                    Emitir {{ $quantidadeSelecionada }} {{ $quantidadeSelecionada === 1 ? 'nota' : 'notas' }} · {{ $moeda($totalSelecionado) }}
+                </button>
+            </div>
+        @endif
+    @else
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input type="search" wire:model.live.debounce.300ms="busca" placeholder="Pesquisar referência, tomador ou serviço" aria-label="Pesquisar contratos" class="w-full rounded-md border-gray-300 text-sm sm:flex-1">
+            <button type="button" wire:click="novoContrato" class="inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700">+ Novo contrato</button>
+        </div>
+        <div class="overflow-x-auto rounded-lg border border-gray-200">
+            <table class="min-w-full divide-y divide-gray-200 text-sm">
+                <thead class="bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
+                    <tr><th class="p-3">Contrato</th><th class="hidden p-3 md:table-cell">Serviço</th><th class="p-3">Vigência</th><th class="p-3 text-right">Valor em {{ $mesExibicao }}</th><th class="p-3"><span class="sr-only">Ações</span></th></tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 bg-white">
+                    @forelse($contratos as $r)
+                        <tr wire:key="rec-{{ $r->id }}">
+                            <td class="p-3"><p class="font-medium text-gray-900">{{ $nomesTomador[$r->tomador_id] ?? 'Tomador indisponível' }}</p>
+                                @if(! str_starts_with($r->referencia, ($nomesTomador[$r->tomador_id] ?? '').' — '.($nomesServico[$r->servico_id] ?? '')))<p class="text-xs text-gray-500">{{ $r->referencia }}</p>@endif
+                                <p class="text-xs text-gray-500 md:hidden">{{ $nomesServico[$r->servico_id] ?? '' }}</p></td>
+                            <td class="hidden p-3 md:table-cell">{{ $nomesServico[$r->servico_id] ?? 'Serviço indisponível' }}</td>
+                            <td class="p-3">{{ $r->inicio->format('m/Y') }} até {{ $r->fim?->format('m/Y') ?? 'sem fim' }}<p class="text-xs text-gray-500">dia {{ $r->dia }}</p></td>
+                            <td class="p-3 text-right tabular-nums">{{ $moeda($valoresAtuais[$r->id] ?? null) }}</td>
+                            <td class="p-3 text-right">
+                                <div class="flex flex-wrap justify-end gap-1">
+                                    <button type="button" wire:click="abrirReajuste({{ $r->id }})" class="ie-list-action">Alterar valor</button>
+                                    <button type="button" wire:click="encerrar({{ $r->id }})" wire:confirm="Encerrar o contrato {{ $r->referencia }} ({{ $nomesTomador[$r->tomador_id] ?? 'tomador' }}) ao final de {{ $mesExibicao }}? Ele não aparecerá nos meses seguintes. Nenhuma nota é apagada ou cancelada." data-confirm-rotulo="Encerrar contrato" data-confirm-perigo class="ie-list-action ie-list-action-danger">Encerrar</button>
+                                </div>
+                            </td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="5" class="p-6 text-center text-gray-600">Nenhum contrato cadastrado.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+        {{ $contratos->links() }}
+    @endif
+
+    @if($formularioAberto)
+        <x-nfse.modal-edicao titulo="Novo contrato" identificador="rec-novo-contrato" fechar="voltarListagem" largura="max-w-3xl">
+            @if($errors->any())<div role="alert" class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
+            <form id="form-rec-contrato" wire:submit="cadastrar" class="grid grid-cols-1 gap-4 text-sm md:grid-cols-2">
+                <div class="block">Tomador
+                    <x-nfse.combobox :selecionado="filled($form['tomador_id'] ?? null)" :rotulo="$tomadorContrato ? $tomadorContrato->nome.' — '.$tomadorContrato->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomador" limpar-method="limparTomador" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($form['tomador_id'] ?? null) && $opcoesTomador === []" />
+                </div>
+                <div class="block">Serviço
+                    <x-nfse.combobox :selecionado="filled($form['servico_id'] ?? null)" :rotulo="$servicoContrato->nome ?? ''" busca-model="buscaServico" :busca-valor="$buscaServico" :resultados="$opcoesServico" selecionar-method="escolherServico" limpar-method="limparServico" placeholder="Busque pelo nome do serviço" vazio="Nenhum serviço encontrado." :sem-resultados="blank($form['servico_id'] ?? null) && $opcoesServico === []" />
+                </div>
+                <label class="block">Valor mensal (R$)<x-nfse.input-moeda wire:model="form.valor" required class="w-full rounded-md border-gray-300" /></label>
+                <label class="block">Dia previsto para emitir (1–31)<input type="number" wire:model="form.dia" min="1" max="31" required class="w-full rounded-md border-gray-300"></label>
+                <label class="block md:col-span-2">Descrição da nota<textarea wire:model="form.descricao" rows="2" maxlength="2000" required class="w-full rounded-md border-gray-300"></textarea>
+                    <span class="text-xs text-gray-500">Use {mes} e {ano} para o mês e o ano de cada nota.</span></label>
+                <label class="block">Primeiro mês<input type="month" wire:model="form.inicio" required class="w-full rounded-md border-gray-300"></label>
+                <label class="block">Último mês (opcional)<input type="month" wire:model="form.fim" class="w-full rounded-md border-gray-300"></label>
+                <label class="block md:col-span-2">Referência (opcional)<input wire:model="form.referencia" maxlength="100" placeholder="Se ficar em branco: Tomador — Serviço" class="w-full rounded-md border-gray-300"></label>
+            </form>
+            <x-slot:rodape>
+                <button type="button" wire:click="voltarListagem" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">Cancelar</button>
+                <button type="submit" form="form-rec-contrato" wire:loading.attr="disabled" wire:target="cadastrar" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Cadastrar contrato</button>
+            </x-slot:rodape>
+        </x-nfse.modal-edicao>
+    @endif
+
+    @if($reajustando)
+        <x-nfse.modal-edicao :titulo="'Alterar valor · '.($contratoReajuste->referencia ?? '')" identificador="rec-reajuste" fechar="cancelarReajuste" largura="max-w-xl">
+            @if($errors->any())<div role="alert" class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>@endif
+            <form id="form-rec-reajuste" wire:submit="salvarReajuste" class="grid grid-cols-1 gap-4 text-sm">
+                <label class="block">A partir de<input type="month" wire:model="reajuste.mes" required class="w-full rounded-md border-gray-300"></label>
+                <label class="block">Novo valor mensal (R$)<x-nfse.input-moeda wire:model="reajuste.valor" required class="w-full rounded-md border-gray-300" /></label>
+                <label class="block">Descrição da nota<textarea wire:model="reajuste.descricao" rows="3" required maxlength="2000" class="w-full rounded-md border-gray-300"></textarea></label>
+                <p class="text-xs text-gray-500">Vale do mês informado em diante. Notas já criadas não mudam.</p>
+            </form>
+            <x-slot:rodape>
+                <button type="button" wire:click="cancelarReajuste" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">Cancelar</button>
+                <button type="submit" form="form-rec-reajuste" wire:loading.attr="disabled" wire:target="salvarReajuste" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Salvar novo valor</button>
+            </x-slot:rodape>
+        </x-nfse.modal-edicao>
+    @endif
+
+    @if($confirmacao !== [])
+        @php
+            $viaApi = \App\Services\Nfse\EmissaoApiNfse::canalApi($empresa);
+            $itensConfirmacao = $confirmacao['itens'];
+            $mesConfirmacao = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $confirmacao['mes'])->format('m/Y');
+            if ($acompanhamento !== []) {
+                $contagemAndamento = collect($andamento)->countBy('grupo');
+                $emCurso = ($contagemAndamento['andamento'] ?? 0) + ($contagemAndamento['emitir'] ?? 0);
+                $tituloModal = $emCurso > 0 ? 'Emitindo NFS-e de '.$mesConfirmacao : (($contagemAndamento['atencao'] ?? 0) > 0 ? 'Emissão concluída com pendências' : 'NFS-e emitidas');
+            } else {
+                $tituloModal = $itensConfirmacao === [] ? 'Nenhuma nota pode ser emitida agora' : 'Emitir NFS-e de '.$mesConfirmacao;
+            }
+        @endphp
+        <x-nfse.modal-edicao :titulo="$tituloModal" identificador="rec-faturamento" fechar="fecharFaturamento" largura="max-w-2xl">
+            <div class="space-y-4 text-sm" @if($acompanhamento !== [] && $emCurso > 0) wire:poll.2s @endif>
+                @if($acompanhamento === [])
+                    @if($itensConfirmacao !== [])
+                        <dl class="grid grid-cols-2 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-4">
+                            <div class="col-span-2"><dt class="text-xs font-medium uppercase tracking-wide text-gray-500">Empresa</dt><dd class="mt-1 font-medium text-gray-900">{{ $empresa->razao_social ?: $empresa->nome }}</dd></div>
+                            <div><dt class="text-xs font-medium uppercase tracking-wide text-gray-500">Notas</dt><dd class="mt-1 text-lg font-semibold tabular-nums">{{ count($itensConfirmacao) }}</dd></div>
+                            <div><dt class="text-xs font-medium uppercase tracking-wide text-gray-500">Total</dt><dd class="mt-1 text-lg font-semibold tabular-nums">{{ $moeda($confirmacao['total']) }}</dd></div>
+                        </dl>
+                        <ul class="max-h-60 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
+                            @foreach($itensConfirmacao as $item)
+                                <li class="flex items-center justify-between gap-3 px-3 py-2"><span><span class="font-medium text-gray-900">{{ $item['tomador'] }}</span> <span class="text-xs text-gray-500">{{ $item['servico'] }}</span></span><span class="whitespace-nowrap tabular-nums">{{ $moeda($item['valor']) }}</span></li>
+                            @endforeach
+                        </ul>
+                    @endif
+                    @if($confirmacao['pendencias'] !== [])
+                        <div role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                            <p class="font-semibold">{{ count($confirmacao['pendencias']) }} {{ count($confirmacao['pendencias']) === 1 ? 'contrato não será emitido' : 'contratos não serão emitidos' }} agora:</p>
+                            <ul class="mt-1 list-disc space-y-1 pl-5">@foreach($confirmacao['pendencias'] as $p)<li><strong>{{ $p['tomador'] }}</strong> ({{ $p['servico'] }}): {{ $p['motivo'] }}</li>@endforeach</ul>
+                        </div>
+                    @endif
+                    @if($itensConfirmacao !== [])
+                        <p class="text-gray-600">As notas serão transmitidas {{ $viaApi ? 'à SEFIN Nacional' : 'ao Portal Nacional' }}. Depois de autorizada, uma NFS-e não pode ser editada, somente cancelada.</p>
+                        <p class="text-xs text-gray-500">Notas emitidas fora do IntegraExpert (direto no portal ou em outro sistema) ainda não são verificadas aqui. Se algum destes clientes já foi faturado por fora neste mês, desmarque-o antes de emitir.</p>
+                    @endif
+                    @error('confirmacao')<p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{{ $message }}</p>@enderror
+                @else
+                    @php $totalAndamento = count($andamento); @endphp
+                    <p role="status" aria-live="polite" class="flex items-center gap-2 rounded-lg bg-gray-50 p-3 text-gray-700">
+                        @if($emCurso > 0){!! $spinner !!}@endif
+                        {{ $contagemAndamento['faturado'] ?? 0 }} de {{ $totalAndamento }} emitidas
+                        @if(($contagemAndamento['atencao'] ?? 0) > 0) · {{ $contagemAndamento['atencao'] }} {{ $contagemAndamento['atencao'] === 1 ? 'precisa' : 'precisam' }} de atenção @endif
+                        @if($emCurso > 0) · {{ $emCurso }} em andamento @endif
+                    </p>
+                    <ul class="max-h-72 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
+                        @foreach($andamento as $notaId => $item)
+                            <li class="flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+                                <span><span class="font-medium text-gray-900">{{ $item['tomador'] }}</span> <span class="whitespace-nowrap tabular-nums text-gray-600">{{ $moeda($item['valor']) }}</span>
+                                    <span class="block text-xs {{ $item['grupo'] === 'atencao' ? 'text-amber-800' : 'text-gray-500' }}">{{ $item['detalhe'] }}</span></span>
+                                <span class="flex shrink-0 flex-wrap gap-1">
+                                    @if($item['grupo'] === 'faturado' && is_string($item['chave']) && preg_match('/^[A-Za-z0-9]{50}$/D', $item['chave']))
+                                        <a href="{{ route('nfse.notas.xml', ['empresa' => $empresa->id, 'nota' => $notaId]) }}" target="_blank" rel="noopener noreferrer" class="ie-list-action">XML</a>
+                                        <a href="{{ route('nfse.notas.danfse', ['empresa' => $empresa->id, 'nota' => $notaId, 'download' => 1]) }}" target="_blank" rel="noopener noreferrer" class="ie-list-action">PDF</a>
+                                    @elseif($item['grupo'] === 'atencao')
+                                        <a href="{{ route('nfse.central', ['aba' => 'notas', 'mes' => $confirmacao['mes'], 'nota' => $notaId]) }}" class="ie-list-action ie-list-action-primary">Abrir nota</a>
+                                    @elseif($item['grupo'] === 'andamento')
+                                        <span class="text-blue-700">{!! $spinner !!}</span>
+                                    @endif
+                                </span>
+                            </li>
+                        @endforeach
+                    </ul>
+                    @if(collect($andamento)->contains('situacao', 'incerta'))
+                        <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">Há notas aguardando confirmação {{ $viaApi ? 'da SEFIN Nacional' : 'do Portal Nacional' }}. Não emita essas notas novamente; consulte a situação pela nota.</p>
+                    @endif
+                    @if($emCurso > 0)<p class="text-gray-600">Você pode fechar esta janela: a emissão continua e o resultado aparece na lista.</p>@endif
+                @endif
+            </div>
+            <x-slot:rodape>
+                @if($acompanhamento === [] && $itensConfirmacao !== [])
+                    <button type="button" wire:click="fecharFaturamento" wire:loading.attr="disabled" wire:target="confirmarFaturamento" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
+                    <button type="button" wire:click="confirmarFaturamento" wire:loading.attr="disabled" wire:target="confirmarFaturamento" class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-60">
+                        <span wire:loading wire:target="confirmarFaturamento">{!! $spinner !!}</span>
+                        Emitir {{ count($itensConfirmacao) }} {{ count($itensConfirmacao) === 1 ? 'nota' : 'notas' }}
+                    </button>
+                @else
+                    <button type="button" wire:click="fecharFaturamento" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">{{ $acompanhamento !== [] && $emCurso === 0 ? 'Concluir' : 'Fechar' }}</button>
+                @endif
+            </x-slot:rodape>
+        </x-nfse.modal-edicao>
     @endif
 </div>
