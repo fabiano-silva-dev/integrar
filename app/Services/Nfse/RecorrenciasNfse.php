@@ -43,6 +43,7 @@ class RecorrenciasNfse
         $dados['referencia'] = trim((string) ($dados['referencia'] ?? ''));
         $v = Validator::make($dados, [
             'referencia' => 'nullable|string|max:100',
+            'rotulo' => 'nullable|string|max:80',
             'tomador_id' => 'required|integer|min:1',
             'servico_id' => 'required|integer|min:1',
             'inicio' => 'required|date_format:Y-m',
@@ -56,7 +57,7 @@ class RecorrenciasNfse
             $empresa = $this->bloquear($empresa);
             $tomador = Tomador::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($v['tomador_id']);
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->lockForUpdate()->findOrFail($v['servico_id']);
-            $referencia = filled($v['referencia'] ?? null) ? $v['referencia'] : $this->referenciaLivre($empresa, $tomador->nome.' — '.$servico->nome);
+            $referencia = filled($v['referencia'] ?? null) ? $v['referencia'] : $this->referenciaLivre($empresa, $tomador->nome.' — '.(filled($v['rotulo'] ?? null) ? $v['rotulo'] : $servico->nome));
             if (Recorrencia::daEmpresa($empresa)->where('referencia', $referencia)->lockForUpdate()->first()) {
                 $this->falhar('Já existe um contrato com esta referência.');
             }

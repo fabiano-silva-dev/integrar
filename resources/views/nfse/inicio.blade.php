@@ -50,6 +50,13 @@
                     <div class="bg-white rounded-xl border p-4"><p class="text-sm text-gray-600">{{ $rotulo }}</p><strong class="text-2xl text-gray-900">{{ $quantidade }}</strong></div>
                 @endforeach
             </div>
+            @php($sugestoesAcervo = app(\App\Services\Nfse\AssistenteRecorrenciasNfse::class)->resumo($empresa->id))
+            @if($sugestoesAcervo['quantidade'] > 0)
+                <div class="mt-5 flex flex-col gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-indigo-900 sm:flex-row sm:items-center sm:justify-between">
+                    <p>As notas já emitidas indicam <strong>{{ $sugestoesAcervo['quantidade'] }} {{ $sugestoesAcervo['quantidade'] === 1 ? 'cobrança mensal' : 'cobranças mensais' }}</strong> ainda sem contrato de recorrência, somando R$ {{ \App\Services\Nfse\ConferenciaNfse::formatarValor($sugestoesAcervo['valor']) }} por mês. Nada é cadastrado sem a sua confirmação.</p>
+                    <a href="{{ route('nfse.central', ['aba' => 'recorrencias', 'assistente' => 1]) }}" class="shrink-0 self-start rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 sm:self-auto">Ver sugestões</a>
+                </div>
+            @endif
             @php($totalConcluidas = collect($inicioNfse['etapas'])->filter(fn ($etapa) => $etapa[1])->count())
             @if($totalConcluidas < count($inicioNfse['etapas']))
             <section class="bg-white rounded-xl border p-5 mt-5">

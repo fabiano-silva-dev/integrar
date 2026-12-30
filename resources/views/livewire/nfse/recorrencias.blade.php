@@ -22,6 +22,12 @@
         </div>
     </div>
 
+    @if($sugestoesAcervo['quantidade'] > 0 && ! $assistenteAberto)
+        <div class="flex flex-col gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-900 sm:flex-row sm:items-center sm:justify-between">
+            <p>As notas já emitidas indicam <strong>{{ $sugestoesAcervo['quantidade'] }} {{ $sugestoesAcervo['quantidade'] === 1 ? 'cobrança mensal' : 'cobranças mensais' }}</strong> ainda sem contrato, somando {{ $moeda($sugestoesAcervo['valor']) }} por mês.</p>
+            <button type="button" wire:click="abrirAssistente" class="ie-list-action ie-list-action-primary self-start sm:self-auto">Ver sugestões</button>
+        </div>
+    @endif
     @if(session('nfse_rec_mensagem') && ! $errors->any())<p role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{{ session('nfse_rec_mensagem') }}</p>@endif
     @if($errors->any() && ! $formularioAberto && ! $reajustando && ! $ajustando && ! $conferindoAcervo && $confirmacao === [])
         <div role="alert" class="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700">@foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach</div>

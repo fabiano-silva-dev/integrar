@@ -4,6 +4,7 @@ namespace App\Livewire\Nfse;
 
 use App\Models\Nfse\Servico;
 use App\Services\Nfse\AssistenteRecorrenciasNfse;
+use App\Services\Nfse\ConsultaIaNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -28,6 +29,14 @@ class AssistenteRecorrencias extends Component
     public array $edicao = [];
     #[Locked]
     public array $resultado = [];
+    /** Leitura da IA: off (sem IA no escritório), pendente, andamento, concluida, falhou ou limite (parou nesta abertura). */
+    #[Locked]
+    public string $iaEstado = 'off';
+    #[Locked]
+    public int $iaProcessadas = 0;
+
+    /** Sugestões que a IA lê a cada abertura do assistente; o restante fica para a próxima. */
+    private const LIMITE_IA = 80;
 
     private ?array $analise = null;
 
@@ -41,6 +50,57 @@ class AssistenteRecorrencias extends Component
         $this->empresaId = app(PreparacaoNfse::class)->empresaEmissora($empresaId)->id;
         // Só as sugestões de alta confiança vêm marcadas; as demais o usuário escolhe.
         $this->selecionadas = collect($this->analise()['candidatos'])->where('estado', 'apta')->where('confianca', 'alta')->pluck('hash', 'chave')->all();
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        if (app(ConsultaIaNfse::class)->disponivel($empresa->empresa_operadora_id)) {
+            $this->iaEstado = $this->analise()['ia_pendentes'] > 0 ? 'pendente' : 'concluida';
+        }
+    }
+
+    /** Um lote por chamada; a tela chama de novo até acabar, para mostrar o andamento sem prender a requisição. */
+    public function interpretar(): void
+    {
+        if (! in_array($this->iaEstado, ['pendente', 'andamento', 'falhou'], true)) {
+            return;
+        }
+        $antes = collect($this->analise()['candidatos'])->mapWithKeys(fn ($c) => [$c['chave'] => $c['estado']])->all();
+        $r = app(AssistenteRecorrenciasNfse::class)->interpretar($this->empresaId);
+        $this->iaProcessadas += $r['processadas'];
+        $this->iaEstado = match ($r['estado']) {
+            'indisponivel' => 'off',
+            'falhou' => 'falhou',
+            'concluida' => 'concluida',
+            default => $this->iaProcessadas >= self::LIMITE_IA ? 'limite' : 'andamento',
+        };
+        if ($this->iaEstado === 'andamento') {
+            $this->js($r['estado'] === 'ocupado' ? 'setTimeout(() => $wire.interpretar(), 3000)' : '$wire.interpretar()');
+        }
+        if ($r['processadas'] > 0) {
+            $this->atualizarSelecao($antes);
+        }
+    }
+
+    /**
+     * A leitura da IA muda descrição, valor ou separa serviços: a seleção acompanha a sugestão atual. O que deixou de
+     * estar pronto sai da seleção; sugestões novas seguem a regra de pré-seleção da abertura.
+     */
+    private function atualizarSelecao(array $antes): void
+    {
+        $this->analise = null;
+        $agora = collect($this->analise()['candidatos'])->keyBy('chave');
+        foreach ($this->selecionadas as $chave => $hash) {
+            $c = $agora->get($chave);
+            if (! $c || ! $this->selecionavel($c) || (($antes[$chave] ?? null) === 'apta' && $c['estado'] !== 'apta')) {
+                unset($this->selecionadas[$chave]);
+
+                continue;
+            }
+            $this->selecionadas[$chave] = $c['hash'];
+        }
+        foreach ($agora as $chave => $c) {
+            if (! isset($antes[$chave]) && $c['estado'] === 'apta' && $c['confianca'] === 'alta') {
+                $this->selecionadas[$chave] = $c['hash'];
+            }
+        }
     }
 
     private function analise(): array
@@ -118,7 +178,7 @@ class AssistenteRecorrencias extends Component
         $this->foco = $chave;
         $this->painel = 'editar';
         $this->edicao = ($this->edicoes[$chave] ?? []) + ['valor' => $c['valor'], 'descricao' => $c['descricao'], 'dia' => $c['dia'],
-            'inicio' => $c['inicio'], 'fim' => '', 'servico_id' => $c['servico_id']];
+            'inicio' => $c['inicio'], 'fim' => '', 'servico_id' => $c['servico_id'], 'referencia' => ''];
     }
 
     /** Ao escolher o serviço, a descrição vazia recebe o modelo do cadastro do serviço. */
@@ -138,7 +198,7 @@ class AssistenteRecorrencias extends Component
         $validos = Validator::make($this->edicao, [
             'valor' => ['required', 'regex:/^\d{1,13}(\.\d{1,2})?$/D', 'numeric', 'gt:0'], 'descricao' => 'required|string|max:2000',
             'dia' => 'required|integer|min:1|max:31', 'inicio' => 'required|date_format:Y-m', 'fim' => 'nullable|date_format:Y-m|after_or_equal:inicio',
-            'servico_id' => 'nullable|integer',
+            'servico_id' => 'nullable|integer', 'referencia' => 'nullable|string|max:100',
         ], ['valor.*' => 'Informe um valor maior que zero.', 'fim.after_or_equal' => 'O último mês não pode ser antes do primeiro.'])->validate();
         if (filled($validos['servico_id'] ?? null)) {
             $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
@@ -210,6 +270,11 @@ class AssistenteRecorrencias extends Component
 
     public function criar(): void
     {
+        if (in_array($this->iaEstado, ['pendente', 'andamento'], true)) {
+            $this->addError('assistente', 'Aguarde a IA terminar de revisar as sugestões.');
+
+            return;
+        }
         $itens = [];
         foreach ($this->selecionadas as $chave => $hash) {
             $itens[$chave] = ['hash' => $hash] + ($this->edicoes[$chave] ?? []);
@@ -248,6 +313,7 @@ class AssistenteRecorrencias extends Component
             'focado' => $this->foco ? $porChave->get($this->foco) : null,
             'servicosAtivos' => $this->painel === 'editar' ? Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']) : collect(),
             'selecionavel' => fn ($c) => $this->selecionavel($c),
+            'iaOcupada' => in_array($this->iaEstado, ['pendente', 'andamento'], true),
         ]);
     }
 }

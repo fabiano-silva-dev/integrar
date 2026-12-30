@@ -65,7 +65,7 @@
                 <livewire:nfse.conferencia :empresa-id="$empresa->id" :mes-inicial="$competencia" :situacao-inicial="$situacaoInicial" :key="'nfse-conferencia-'.$empresa->id" />
             @elseif ($aba === 'recorrencias')
                 @if ($configuracao?->habilitado_preparo)
-                    <livewire:nfse.recorrencias :empresa-id="$empresa->id" :mes-inicial="$competencia" :key="'nfse-recorrencias-'.$empresa->id" />
+                    <livewire:nfse.recorrencias :empresa-id="$empresa->id" :mes-inicial="$competencia" :abrir-assistente="request()->query('assistente') === '1'" :key="'nfse-recorrencias-'.$empresa->id" />
                 @else
                     <p class="mt-3 text-gray-600">A emissão desta empresa ainda não foi habilitada no cadastro.</p>
                 @endif

@@ -27,6 +27,19 @@
                 @if($analise['limite_excedido'])
                     <p class="text-xs text-amber-800">O acervo do período é muito grande; só as primeiras notas foram analisadas.</p>
                 @endif
+                @if($iaOcupada)
+                    <div role="status" @if($iaEstado === 'pendente') wire:init="interpretar" @endif class="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-blue-900">
+                        <svg class="h-4 w-4 shrink-0 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" class="opacity-25"/><path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+                        <span>Interpretando as descrições com IA: {{ $iaProcessadas }} de {{ $iaProcessadas + $analise['ia_pendentes'] }} {{ $iaProcessadas + $analise['ia_pendentes'] === 1 ? 'sugestão revisada' : 'sugestões revisadas' }}. As sugestões abaixo já podem ser conferidas.</span>
+                    </div>
+                @elseif($iaEstado === 'falhou')
+                    <div role="alert" class="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
+                        <span class="flex-1">A IA não respondeu agora. As sugestões abaixo usam só o cálculo pelas notas e podem ser usadas normalmente.</span>
+                        <button type="button" wire:click="interpretar" class="ie-list-action">Tentar de novo</button>
+                    </div>
+                @elseif($iaEstado === 'limite')
+                    <p class="text-xs text-gray-600">A IA revisou {{ $iaProcessadas }} sugestões nesta abertura; as demais usam o cálculo pelas notas e são revisadas na próxima vez.</p>
+                @endif
 
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <select wire:model.live="filtro" aria-label="Mostrar" class="rounded-md border-gray-300 text-sm">
@@ -54,7 +67,7 @@
                             </div>
                             <div class="min-w-0 flex-1 space-y-1">
                                 <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                                    <p class="font-medium text-gray-900">{{ $c['tomador'] }} <span class="font-normal text-gray-500">· {{ $c['servico'] }}</span></p>
+                                    <p class="font-medium text-gray-900">{{ $c['tomador'] }} <span class="font-normal text-gray-500">· {{ $c['rotulo'] ?? $c['servico'] }}@if($c['rotulo'] && $c['rotulo'] !== $c['servico']) <span class="text-xs">(serviço {{ $c['servico'] }})</span>@endif</span></p>
                                     <p class="whitespace-nowrap font-semibold tabular-nums">{{ $moeda($valorExibido) }}<span class="text-xs font-normal text-gray-500">/mês</span></p>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -67,8 +80,12 @@
                                         <span class="rounded px-1.5 py-0.5 text-[11px] tabular-nums {{ $v === null ? 'bg-gray-50 text-gray-400' : 'bg-gray-100 text-gray-700' }}" title="{{ $mesCurto($mes) }}">{{ \Carbon\CarbonImmutable::createFromFormat('!Y-m', $mes)->locale('pt_BR')->isoFormat('MMM') }} {{ $v === null ? '—' : \App\Services\Nfse\ConferenciaNfse::formatarValor($v) }}</span>
                                     @endforeach
                                 </div>
+                                @if($c['ia']['estado'] === 'aplicada' && ($c['ia']['justificativa'] || $c['ia']['dividida']))
+                                    <p class="text-xs text-indigo-900"><span class="mr-1 rounded bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-800 ring-1 ring-indigo-200">IA</span>@if($c['ia']['dividida'])Serviço mensal separado dos demais deste tomador. @endif{{ $c['ia']['justificativa'] }}</p>
+                                @endif
                                 <ul class="space-y-0.5 text-xs">
-                                    @foreach(array_slice($c['a_favor'], 0, 2) as $t)<li class="text-gray-600">✓ {{ $t }}</li>@endforeach
+                                    @foreach(array_slice($c['a_favor'], 0, 3) as $t)<li class="text-gray-600">✓ {{ $t }}</li>@endforeach
+                                    @foreach($c['ia']['alertas'] as $t)<li class="text-amber-800">! {{ $t }}</li>@endforeach
                                     @foreach($c['contra'] as $t)<li class="text-amber-800">! {{ $t }}</li>@endforeach
                                     @if($c['texto_pendencia'] && ! ($c['pendencia'] === 'servico' && filled($editado['servico_id'] ?? null)))<li class="font-medium text-red-700">{{ $c['texto_pendencia'] }}</li>@endif
                                     @if($c['existente'])<li class="text-gray-600">Contrato existente: {{ $c['existente']['referencia'] }}</li>@endif
@@ -114,12 +131,17 @@
                 <label class="block">Dia previsto para emitir (1–31)<input type="number" wire:model="edicao.dia" min="1" max="31" required class="w-full rounded-md border-gray-300"></label>
                 <label class="block">Primeiro mês<input type="month" wire:model="edicao.inicio" required class="w-full rounded-md border-gray-300"></label>
                 <label class="block">Último mês (opcional)<input type="month" wire:model="edicao.fim" class="w-full rounded-md border-gray-300"></label>
+                <label class="block sm:col-span-2">Referência do contrato (opcional)<input type="text" wire:model="edicao.referencia" maxlength="100" placeholder="{{ $focado['tomador'] }} — {{ $focado['rotulo'] ?? $focado['servico'] }}" class="w-full rounded-md border-gray-300">
+                    <span class="text-xs text-gray-500">Em branco, usamos o nome sugerido.</span></label>
                 <label class="block sm:col-span-2">Descrição da nota<textarea wire:model="edicao.descricao" rows="3" maxlength="2000" required class="w-full rounded-md border-gray-300"></textarea>
                     <span class="text-xs text-gray-500">Use {mes} e {ano} para o mês e o ano de cada nota.</span></label>
             </form>
         @elseif($painel === 'historico' && $focado)
             <div class="space-y-3 text-sm">
-                <p class="text-gray-700">{{ $focado['servico'] }} · {{ $focado['meses_cobrados'] }} de {{ $focado['meses_cobertos'] }} meses com nota. Notas marcadas como adicionais não entram no valor mensal.</p>
+                <p class="text-gray-700">{{ $focado['rotulo'] ?? $focado['servico'] }} · {{ $focado['meses_cobrados'] }} de {{ $focado['meses_cobertos'] }} meses com nota. Notas marcadas como adicionais ou eventuais não entram no valor mensal.</p>
+                @if($focado['ia']['estado'] === 'aplicada' && $focado['ia']['justificativa'])
+                    <p class="rounded-lg border border-indigo-100 bg-indigo-50 p-3 text-indigo-900"><span class="font-semibold">Leitura da IA:</span> {{ $focado['ia']['justificativa'] }}</p>
+                @endif
                 <ul class="space-y-0.5 text-xs">
                     @foreach($focado['a_favor'] as $t)<li class="text-gray-600">✓ {{ $t }}</li>@endforeach
                     @foreach($focado['contra'] as $t)<li class="text-amber-800">! {{ $t }}</li>@endforeach
@@ -133,7 +155,7 @@
                             @foreach($focado['notas'] as $n)
                                 <tr class="{{ $n['extra'] ? 'text-gray-500' : '' }}">
                                     <td class="p-2 tabular-nums">{{ $mesCurto($n['competencia']) }}</td>
-                                    <td class="p-2">nº {{ $n['numero'] }}@if($n['extra']) <span class="rounded bg-gray-100 px-1 text-[11px]">adicional</span>@endif</td>
+                                    <td class="p-2">nº {{ $n['numero'] }}@if($n['eventual']) <span class="rounded bg-indigo-50 px-1 text-[11px] text-indigo-800">eventual (IA)</span>@elseif($n['extra']) <span class="rounded bg-gray-100 px-1 text-[11px]">adicional</span>@endif</td>
                                     <td class="p-2 tabular-nums">{{ $n['data'] ? \Carbon\Carbon::parse($n['data'])->format('d/m') : '—' }}</td>
                                     <td class="whitespace-nowrap p-2 text-right tabular-nums">{{ $moeda($n['valor']) }}</td>
                                     <td class="hidden max-w-xs truncate p-2 text-xs md:table-cell" title="{{ $n['descricao'] }}">{{ $n['descricao'] ?: '—' }}</td>
@@ -176,7 +198,7 @@
                     </p>
                 </div>
                 <button type="button" wire:click="fechar" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">Fechar</button>
-                <button type="button" wire:click="criar" @disabled($quantidadeMarcada === 0) wire:loading.attr="disabled" wire:target="criar"
+                <button type="button" wire:click="criar" @disabled($quantidadeMarcada === 0 || $iaOcupada) @if($iaOcupada) title="Aguarde a IA terminar de revisar as sugestões" @endif wire:loading.attr="disabled" wire:target="criar"
                         wire:confirm="Criar {{ $quantidadeMarcada }} {{ $quantidadeMarcada === 1 ? 'contrato' : 'contratos' }} de recorrência, somando {{ $moeda($totalMarcado) }} por mês? Nenhuma nota será emitida agora; os contratos aparecem no faturamento do mês." data-confirm-rotulo="Criar contratos"
                         class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Criar {{ $quantidadeMarcada }} {{ $quantidadeMarcada === 1 ? 'contrato' : 'contratos' }}</button>
             @elseif($painel === 'editar')

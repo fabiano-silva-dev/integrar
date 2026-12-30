@@ -8,6 +8,7 @@ use App\Models\Nfse\Recorrencia;
 use App\Models\Nfse\RecorrenciaReajuste;
 use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
+use App\Services\Nfse\AssistenteRecorrenciasNfse;
 use App\Services\Nfse\ComboboxNfse;
 use App\Services\Nfse\EmissaoLoteNfse;
 use App\Services\Nfse\PreparacaoNfse;
@@ -57,6 +58,9 @@ class Recorrencias extends Component
     public ?int $conferindoAcervo = null;
     #[Locked]
     public bool $assistenteAberto = false;
+    /** Sugestões prontas que o acervo indica e ainda não viraram contrato (aviso proativo). */
+    #[Locked]
+    public array $sugestoesAcervo = ['quantidade' => 0, 'valor' => '0.00'];
 
     public function hydrate(): void
     {
@@ -65,11 +69,20 @@ class Recorrencias extends Component
         }
     }
 
-    public function mount(int $empresaId, ?string $mesInicial = null): void
+    public function mount(int $empresaId, ?string $mesInicial = null, bool $abrirAssistente = false): void
     {
         $this->empresaId = app(PreparacaoNfse::class)->empresaEmissora($empresaId)->id;
         $this->mes = $mesInicial && $this->mesValido($mesInicial) ? $mesInicial : now()->format('Y-m');
         $this->preSelecionar();
+        $this->atualizarSugestoesAcervo();
+        if ($abrirAssistente) {
+            $this->abrirAssistente();
+        }
+    }
+
+    private function atualizarSugestoesAcervo(): void
+    {
+        $this->sugestoesAcervo = app(AssistenteRecorrenciasNfse::class)->resumo($this->empresaId);
     }
 
     private function mesValido(string $mes): bool
@@ -326,6 +339,7 @@ class Recorrencias extends Component
     public function assistenteFechado(int $criados = 0): void
     {
         $this->assistenteAberto = false;
+        $this->atualizarSugestoesAcervo();
         if ($criados > 0) {
             $this->resetPage('paginaRecorrencias');
             $this->preSelecionar();
