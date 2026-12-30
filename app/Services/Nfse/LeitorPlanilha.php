@@ -7,6 +7,7 @@ use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Reader\Xls;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
+use SimpleXMLElement;
 use ZipArchive;
 
 class LeitorPlanilha
@@ -250,6 +251,7 @@ class LeitorPlanilha
             if (! $sheet || $sheet['totalRows'] > self::MAX_LINHAS + 20 || $sheet['totalColumns'] > self::MAX_COLUNAS) {
                 $this->falhar('Aba inexistente ou planilha excede os limites.');
             }
+            $larguras = $reader instanceof Xlsx ? $this->largurasDocumentoXlsx($path, $reader, $sheet['worksheetName']) : [];
             $reader->setReadDataOnly(true);
             $reader->setLoadSheetsOnly($sheet['worksheetName']);
             $book = $reader->load($path);
@@ -258,7 +260,8 @@ class LeitorPlanilha
                 $linhas = $numericas = $formulas = $invalidas = [];
                 for ($r = 1; $r <= $sheet['totalRows']; $r++) {
                     for ($c = 1; $c <= $sheet['totalColumns']; $c++) {
-                        $cell = $worksheet->getCell(Coordinate::stringFromColumnIndex($c).$r);
+                        $coordenada = Coordinate::stringFromColumnIndex($c).$r;
+                        $cell = $worksheet->getCell($coordenada);
                         // Nunca executar fórmulas, inclusive links externos. Utilizar somente valor salvo pelo Excel.
                         $valor = $cell->getValue();
                         if ($cell->isFormula()) {
@@ -272,6 +275,9 @@ class LeitorPlanilha
                         }
                         if (is_int($valor) || is_float($valor)) {
                             $numericas[$r][$c - 1] = true;
+                            if (isset($larguras[$coordenada]) && ctype_digit((string) $valor)) {
+                                $valor = str_pad((string) $valor, $larguras[$coordenada], '0', STR_PAD_LEFT);
+                            }
                         }
                         $linhas[$r][] = $this->texto($valor);
                     }
@@ -284,6 +290,84 @@ class LeitorPlanilha
             throw $e;
         } catch (\Throwable $e) {
             $this->falhar('Não foi possível ler a planilha Excel. Verifique se o arquivo está íntegro.');
+        }
+    }
+
+    private function largurasDocumentoXlsx(string $path, Xlsx $reader, string $nomeAba): array
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($path) !== true) {
+            return [];
+        }
+        try {
+            // Ler apenas as máscaras numéricas do pacote sem carregar desenhos ou fórmulas.
+            $scanner = $reader->getSecurityScannerOrThrow();
+            $lerXml = static function (string $entrada) use ($zip, $scanner): ?SimpleXMLElement {
+                $xml = $zip->getFromName($entrada);
+
+                return $xml === false ? null : (simplexml_load_string($scanner->scan($xml), options: LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) ?: null);
+            };
+            $arquivoLivro = $namespace = '';
+            foreach ($lerXml('_rels/.rels')?->Relationship ?? [] as $relacao) {
+                if (str_ends_with((string) $relacao['Type'], '/officeDocument') && (string) $relacao['TargetMode'] !== 'External') {
+                    $arquivoLivro = ltrim((string) $relacao['Target'], '/');
+                    $namespace = dirname((string) $relacao['Type']);
+                    break;
+                }
+            }
+            if ($arquivoLivro === '') {
+                return [];
+            }
+            $pasta = dirname($arquivoLivro) === '.' ? '' : dirname($arquivoLivro).'/';
+            $relacoes = [];
+            $estilos = null;
+            foreach ($lerXml($pasta.'_rels/'.basename($arquivoLivro).'.rels')?->Relationship ?? [] as $relacao) {
+                if ((string) $relacao['TargetMode'] === 'External') {
+                    continue;
+                }
+                $alvo = (string) $relacao['Target'];
+                $entrada = str_starts_with($alvo, '/') ? ltrim($alvo, '/') : $pasta.$alvo;
+                if ((string) $relacao['Type'] === $namespace.'/styles') {
+                    $estilos = $lerXml($entrada);
+                } elseif ((string) $relacao['Type'] === $namespace.'/worksheet') {
+                    $relacoes[(string) $relacao['Id']] = $entrada;
+                }
+            }
+            $formatos = [];
+            foreach ($estilos?->numFmts?->numFmt ?? [] as $formato) {
+                $codigo = (string) $formato['formatCode'];
+                if (in_array($codigo, ['00000000000', '00000000000000'], true)) {
+                    $formatos[(string) $formato['numFmtId']] = strlen($codigo);
+                }
+            }
+            if ($formatos === []) {
+                return [];
+            }
+            $largurasPorEstilo = [];
+            foreach ($estilos->cellXfs?->xf ?? [] as $xf) {
+                $largurasPorEstilo[] = $formatos[(string) $xf['numFmtId']] ?? null;
+            }
+            foreach ($lerXml($arquivoLivro)?->sheets?->sheet ?? [] as $aba) {
+                $id = (string) ($aba->attributes($namespace)['id'] ?? '');
+                if ((string) $aba['name'] !== $nomeAba || ! isset($relacoes[$id])) {
+                    continue;
+                }
+                $larguras = [];
+                foreach ($lerXml($relacoes[$id])?->sheetData?->row ?? [] as $linha) {
+                    foreach ($linha->c as $celula) {
+                        $estilo = (int) $celula['s'];
+                        if (isset($largurasPorEstilo[$estilo])) {
+                            $larguras[(string) $celula['r']] = $largurasPorEstilo[$estilo];
+                        }
+                    }
+                }
+
+                return $larguras;
+            }
+
+            return [];
+        } finally {
+            $zip->close();
         }
     }
 

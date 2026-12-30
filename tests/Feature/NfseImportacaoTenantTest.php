@@ -537,6 +537,37 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSee('Colunas reconhecidas')->assertSee('Linhas de totalização identificadas');
     }
 
+    public function test_planilha_localiza_tomador_pelos_zeros_iniciais_exibidos_no_excel(): void
+    {
+        $tomador = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, [
+            'documento' => '00123456797', 'nome' => 'Tomador fictício com CPF formatado', 'ativo' => true,
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'nfse-');
+        $book = new \PhpOffice\PhpSpreadsheet\Spreadsheet;
+        try {
+            $aba = $book->getActiveSheet();
+            $aba->fromArray([['CPF / CNPJ', 'Valor pago'], [123456797, 30]]);
+            $aba->getStyle('A2')->getNumberFormat()->setFormatCode('00000000000');
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($book))->save($path);
+            $arquivo = UploadedFile::fake()->createWithContent('clientes.xlsx', file_get_contents($path));
+
+            \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+                ->set('arquivo', $arquivo)
+                ->assertSet('amostra.2.0', '00123456797')
+                ->assertSee($tomador->nome)
+                ->call('conferir')
+                ->assertSet('previa.tomadores_existentes', 1)
+                ->assertSet('previa.aptas', 1)
+                ->call('importar')
+                ->assertHasNoErrors();
+
+            $this->assertSame($tomador->id, Nota::daEmpresa($this->empresa)->sole()->tomador_id);
+        } finally {
+            $book->disconnectWorksheets();
+            unlink($path);
+        }
+    }
+
     public function test_interface_sinaliza_nome_ambiguo_e_importa_valores_monetarios_apos_escolha(): void
     {
         $arquivo = $this->arquivo(<<<'CSV'

@@ -46,6 +46,35 @@ class NfseLeitorPlanilhaTest extends TestCase
         }
     }
 
+    public function test_excel_preserva_zeros_iniciais_da_mascara_na_aba_selecionada(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'nfse-');
+        $book = new Spreadsheet;
+        try {
+            $book->getActiveSheet()->fromArray([['CPF', 'Valor'], [123456797, 10]]);
+            $aba = $book->createSheet()->setTitle('Pagamentos');
+            $aba->fromArray([
+                ['CPF / CNPJ', 'Valor pago'],
+                [123456797, 123.45],
+                [123456797, 40],
+                [191, 50],
+            ]);
+            $aba->getStyle('A2')->getNumberFormat()->setFormatCode('00000000000');
+            $aba->getStyle('B2')->getNumberFormat()->setFormatCode('"R$ "0.00');
+            $aba->getStyle('A4')->getNumberFormat()->setFormatCode('00000000000000');
+            (new Xlsx($book))->save($path);
+
+            $leitor = new LeitorPlanilha;
+            $r = $leitor->detectar($path, 'xlsx', 1);
+            $this->assertSame([2 => ['00123456797', '123.45'], 3 => ['123456797', '40'], 4 => ['00000000000191', '50']], $r['linhas']);
+            $this->assertSame($r['linhas'], $leitor->ler($path, 'xlsx', 1, aba: 1)['linhas']);
+            $this->assertSame('123456797', $leitor->ler($path, 'xlsx', 1)['linhas'][2][0]);
+        } finally {
+            $book->disconnectWorksheets();
+            unlink($path);
+        }
+    }
+
     public function test_excel_detecta_colunas_e_exclui_total_com_formula(): void
     {
         $path = tempnam(sys_get_temp_dir(), 'nfse-');
@@ -110,6 +139,7 @@ class NfseLeitorPlanilhaTest extends TestCase
         $this->assertSame('1234.56', ImportacaoPlanilha::normalizarValor('1234.56', 'auto'));
         $this->assertSame('1234.50', ImportacaoPlanilha::normalizarValor('BRL 1234,5', 'auto'));
         $this->assertSame('200.00', ImportacaoPlanilha::normalizarValor('200', 'auto'));
+        $this->assertSame('200.00', ImportacaoPlanilha::normalizarValor('00000000000200', 'decimal'));
         $this->assertSame('1234.00', ImportacaoPlanilha::normalizarValor('1.234', 'br'));
         foreach (['1.234', '12,345', 'R$ 0,00', 'R$ -10,00', 'USD 10.00', '1 2,00', '1.23.456,78', '12345678901234,00'] as $valor) {
             $this->assertNull(ImportacaoPlanilha::normalizarValor($valor, 'auto'), $valor);

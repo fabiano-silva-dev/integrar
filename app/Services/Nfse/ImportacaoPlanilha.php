@@ -214,7 +214,7 @@ class ImportacaoPlanilha
             if ($config['identificacao'] === 'documento') {
                 $ident = preg_replace('/[.\/\-\s]/', '', $ident);
                 if (Validator::make(['documento' => $ident], ['documento' => ['required', 'regex:/^(\d{11}|\d{14})$/', new CnpjOuCpfValido]])->fails()) {
-                    $erroCadastro = 'CPF/CNPJ inválido. Não são completados zeros automaticamente.';
+                    $erroCadastro = 'CPF/CNPJ inválido. Confira os dígitos na planilha.';
                 }
             }
             $tomador = $ident !== '' && ! $erroCadastro ? Tomador::daEmpresa($empresa)->where($config['identificacao'], $ident)->first() : null;
@@ -603,13 +603,13 @@ class ImportacaoPlanilha
         } elseif ($formato !== 'decimal') {
             return null;
         }
-        if (! preg_match('/^\d{1,13}(?:\.\d{1,2})?$/D', $valor)) {
+        if (! preg_match('/^\d+(?:\.\d{1,2})?$/D', $valor)) {
             return null;
         }
         [$inteiro, $decimal] = array_pad(explode('.', $valor, 2), 2, '');
         $inteiro = ltrim($inteiro, '0') ?: '0';
         $decimal = str_pad($decimal, 2, '0');
-        return $inteiro === '0' && $decimal === '00' ? null : $inteiro.'.'.$decimal;
+        return strlen($inteiro) > 13 || ($inteiro === '0' && $decimal === '00') ? null : $inteiro.'.'.$decimal;
     }
 
     /** Formata o decimal canônico sem arredondamento ou conversão para float. */
