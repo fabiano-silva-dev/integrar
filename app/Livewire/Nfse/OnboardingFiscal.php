@@ -3,8 +3,10 @@
 namespace App\Livewire\Nfse;
 
 use App\Models\Empresa;
+use App\Models\Nfse\Atividade;
 use App\Models\Nfse\Servico;
 use App\Services\Nfse\AcervoHistoricoNfse;
+use App\Services\Nfse\AprovacaoPerfilFiscalNfse;
 use App\Services\Nfse\CadastrosAcervoNfse;
 use App\Services\Nfse\CatalogoMunicipalNfse;
 use App\Services\Nfse\CatalogoServicosNfse;
@@ -379,9 +381,16 @@ class OnboardingFiscal extends Component
     }
 
     #[On('nfse-perfil-onboarding-salvo')]
-    public function perfilSalvo(): void
+    public function perfilSalvo(bool $automatico = false): void
     {
         $empresa = $this->empresa();
+        if ($automatico) {
+            $perfil = app(SituacaoOnboardingFiscalNfse::class)->perfilEmpresa($empresa);
+            if ($perfil && Atividade::daEmpresa($empresa)->where('acao', AprovacaoPerfilFiscalNfse::ACAO)
+                ->where('registro_id', $perfil->id)->exists()) {
+                $this->avisoCadastro = 'Perfil tributário aprovado automaticamente com base no acervo e na análise da IA.';
+            }
+        }
         if ($this->servicoTributacao !== null && ! app(SituacaoOnboardingFiscalNfse::class)->servicosPendentes($empresa)->contains('id', $this->servicoTributacao)) {
             $this->avancarTributacao($empresa);
         }

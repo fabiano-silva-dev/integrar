@@ -19,11 +19,15 @@ class SugestaoFiscalOnboardingNfse
 {
     public function __construct(private CredenciaisIaDocumentoService $credenciais) {}
 
-    public function perfil(Empresa $empresa, ?int $servicoId): array
+    public function perfil(Empresa $empresa, ?int $servicoId, bool $consultarIa = true): array
     {
         $empresa = app(AcervoHistoricoNfse::class)->empresaSelecionada($empresa->id);
         $servico = $servicoId === null ? null : Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($servicoId);
         $periodo = $this->periodo($empresa);
+        if ($servico === null) {
+            // Notas recuperadas depois da carga inicial também podem contradizer o perfil da empresa.
+            $periodo['fim'] = max($periodo['fim'], now()->toDateString());
+        }
         $base = app(AcervoHistoricoNfse::class)->notas($empresa)
             ->where('situacao', 'P100_GERADA')->whereNull('cancelado_em')
             ->whereBetween('data_emissao', [$periodo['inicio'], $periodo['fim']])
@@ -36,8 +40,8 @@ class SugestaoFiscalOnboardingNfse
         $notas = $base->where('nfse_xml_validacao', 'confirmado')->where('nfse_enriquecimento_status', 'xml_confirmado');
         $conferidas = (clone $notas)->count();
 
-        $foraContexto = 0;
-        $linhas = function () use ($notas, $empresa, $servico, $perfilEmpresa, $vigencia, &$foraContexto) {
+        $foraContexto = $notasCompetencia = 0;
+        $linhas = function () use ($notas, $empresa, $servico, $perfilEmpresa, $vigencia, &$foraContexto, &$notasCompetencia) {
             foreach ($notas->lazyById(200) as $nota) {
                 try {
                     $linha = $this->dadosNota($empresa, $nota);
@@ -48,6 +52,11 @@ class SugestaoFiscalOnboardingNfse
                     if ($servico !== null && ! self::contextoCompativel($linha['perfil'], $perfilEmpresa?->dados ?? [], $vigencia)) {
                         $foraContexto++;
                         continue;
+                    }
+                    $competencia = $linha['perfil']['competencia'] ?? '';
+                    if (is_string($competencia) && preg_match('/^'.preg_quote($vigencia, '/').'-(\d{2})$/D', $competencia, $data)
+                        && checkdate((int) substr($vigencia, 5), (int) $data[1], (int) substr($vigencia, 0, 4))) {
+                        $notasCompetencia++;
                     }
                     yield [
                         'campos' => $linha['perfil'][$servico ? 'servico' : 'empresa'],
@@ -74,12 +83,15 @@ class SugestaoFiscalOnboardingNfse
             $candidatos = array_filter($candidatos, fn ($campo) => ! str_starts_with($campo, 'percentuais_tributos.'), ARRAY_FILTER_USE_KEY);
             $candidatos = $this->codigosVigentes($candidatos, $vigencia);
         }
-        $resposta = $candidatos === [] || $servico !== null ? null : $this->consultar($empresa, 'perfil-v3', $evidencias,
+        $resposta = ! $consultarIa || $candidatos === [] || $servico !== null ? null : $this->consultar($empresa, 'perfil-v4', $evidencias,
             'Analise o resumo de todo o período, incluindo famílias de serviço, tipos de tomador, padrões e frequências. '
             .'Grupos e valores omitidos do resumo por tamanho já foram considerados na seleção de candidatos. '
             .'Não confunda frequência com regra legal nem ignore divergências, meses ou dados ausentes. '
             .'Selecione somente os valores em candidatos, sem inferir regras a partir da ausência de informação. '
-            .'Retorne JSON {"campos":{"campo":"valor"}}; inclua somente os campos sugeridos.');
+            .'Avalie a coerência do perfil da empresa, sem generalizar a tributação dos serviços. '
+            .'A apuração só é aplicável ao Simples Nacional e o código de regime especial só é aplicável quando há regime especial. '
+            .'Retorne JSON no formato {"parecer":"consistente","campos":{"campo":"valor"}}; inclua somente os campos sugeridos. '
+            .'Use consistente somente se houver evidência homogênea e suficiente em todos os campos aplicáveis. Em caso de dúvida, use revisar.');
         $campos = $resposta && is_array($resposta['dados']['campos'] ?? null)
             ? $this->validarProposta($candidatos, $resposta['dados']['campos']) : $candidatos;
         // As situações comprovadas em toda a amostra não dependem de a IA repetir
@@ -92,13 +104,27 @@ class SugestaoFiscalOnboardingNfse
             'deducoes_beneficios', 'retencoes.irrf', 'retencoes.csll', 'retencoes.inss',
         ]));
 
+        $frequencias = $evidencias['frequencias'];
+        if ($servico === null) {
+            foreach (['regApTribSN' => in_array($candidatos['regime'] ?? null, ['normal', 'mei'], true),
+                'regime_especial_codigo' => ($candidatos['regime_especial'] ?? null) === 'nao'] as $campo => $dispensado) {
+                if ($dispensado && ($frequencias[$campo] ?? []) === []) {
+                    unset($frequencias[$campo]);
+                }
+            }
+        }
+
         return [
             'campos' => $campos, 'candidatos' => $candidatos, 'amostra' => $evidencias['amostra'],
             'periodo' => $periodo, 'notas_acervo' => $total,
             'base_parcial' => $evidencias['base_parcial'],
+            'notas_competencia' => $notasCompetencia,
+            'parecer_ia' => match ($resposta['dados']['parecer'] ?? null) {
+                'consistente' => 'consistente', 'revisar' => 'revisar', default => null,
+            },
             'fora_contexto' => $foraContexto,
-            'pendencias' => array_values(array_diff(array_keys($evidencias['frequencias']), array_keys($candidatos))),
-            'divergencias' => array_keys(array_filter($evidencias['frequencias'], fn ($valores) => count($valores) > 1)),
+            'pendencias' => array_values(array_diff(array_keys($frequencias), array_keys($candidatos))),
+            'divergencias' => array_keys(array_filter($frequencias, fn ($valores) => count($valores) > 1)),
             'tomadores_distintos' => $evidencias['tomadores']['distintos'],
             'grupos_servicos' => $evidencias['servicos']['total_grupos'],
             'padroes_fiscais' => $evidencias['servicos']['total_padroes'],

@@ -12,6 +12,7 @@ use App\Models\Nfse\Servico;
 use App\Rules\MunicipioIbge;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /** Configuração declarada pelo responsável fiscal, não motor de cálculo ou enquadramento. */
@@ -36,6 +37,31 @@ class PerfisTributariosNfse
     ];
 
     public function __construct(private AcessoEmissaoNfse $acessos) {}
+
+    public function regimeCadastral(Empresa $empresa): ?string
+    {
+        return match (Str::lower(trim((string) $empresa->enquadramento_cadastral))) {
+            'mei' => 'mei',
+            'simples nacional' => 'simples_nacional',
+            'regime normal' => 'normal',
+            default => null,
+        };
+    }
+
+    public function sincronizarRegimeVigente(Empresa $empresa, PerfilTributario $perfil): void
+    {
+        if (! app(SituacaoOnboardingFiscalNfse::class)->perfilEmpresa($empresa)?->is($perfil)) {
+            return;
+        }
+
+        $cfg = Configuracao::daEmpresa($empresa)->first();
+        if ($cfg?->regime_tributario !== $perfil->dados['regime']) {
+            app(PreparacaoNfse::class)->salvarEmissao($empresa->id, [
+                'regime_tributario' => $perfil->dados['regime'],
+                'habilitado_preparo' => (bool) $cfg?->habilitado_preparo,
+            ]);
+        }
+    }
 
     public function cadastrar(int $empresaId, ?int $servicoId, string $vigencia, array $dados, ?int $versaoRevisada = null, ?int $versaoIndopRevisada = null, bool $separarEscopos = false, bool $somenteEmpresa = false, ?int $editarId = null, ?string $revisaoOriginal = null): PerfilTributario
     {

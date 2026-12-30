@@ -287,11 +287,12 @@ class NfseCentralTenantTest extends TestCase
         $this->perfil($this->empresa);
         $servico = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'CHECK1', 'nome' => 'Serviço teste', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
         $etapas = fn ($mes = '2026-11') => app(InicioNfse::class)->dados($this->empresa->id, $mes)['etapas'];
+        $this->assertSame(['Cadastro da empresa', 'Certificados e acessos', 'Configuração tributária da empresa', 'Serviços'], array_column($etapas(), 0));
         $this->assertTrue($etapas()[0][1]);
-        $this->assertTrue($etapas()[1][1]);
-        $this->assertFalse($etapas()[2][1]);
+        $this->assertFalse($etapas()[1][1]);
+        $this->assertTrue($etapas()[2][1]);
         $this->assertFalse($etapas()[3][1]);
-        $this->assertFalse($etapas('2026-10')[1][1]);
+        $this->assertFalse($etapas('2026-10')[2][1]);
         app(PerfisTributariosNfse::class)->cadastrar($this->empresa->id, $servico->id, '2026-11', [
             'municipio_prestacao' => '4316907', 'iss' => 'tributado', 'iss_retido' => 'nao',
             'deducoes_beneficios' => 'nao', 'ibscbs' => 'dispensado',
@@ -305,9 +306,9 @@ class NfseCentralTenantTest extends TestCase
         $outro->update(['ativo' => false]);
         $this->assertTrue($etapas()[3][1]);
         $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'simples_nacional']);
-        $this->assertFalse($etapas()[1][1]);
+        $this->assertFalse($etapas()[2][1]);
         $this->assertFalse($etapas()[3][1]);
-        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="2" data-concluida="false"', false);
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="3" data-concluida="false"', false);
     }
 
     public function test_operador_configura_tributacao_em_uma_etapa_com_o_regime_do_cadastro(): void
@@ -316,7 +317,7 @@ class NfseCentralTenantTest extends TestCase
         Configuracao::daEmpresa($this->empresa)->update(['serie_dps' => '007']);
         $this->actingAs($this->operador);
         $mes = now()->format('Y-m');
-        $dados = fn () => app(InicioNfse::class)->dados($this->empresa->id, $mes)['etapas'][1];
+        $dados = fn () => app(InicioNfse::class)->dados($this->empresa->id, $mes)['etapas'][2];
         $parametros = ['configurar' => 1, 'empresa' => $this->empresa->id, 'mes' => $mes];
 
         $this->assertFalse($dados()[1]);
@@ -343,8 +344,8 @@ class NfseCentralTenantTest extends TestCase
     public function test_inicio_oculta_preparacao_quando_todas_as_etapas_estao_concluidas(): void
     {
         $etapas = fn (bool $ultima) => [
-            ['Cadastro da empresa', true, '#', []], ['Configuração tributária da empresa', true, '#', []],
-            ['Certificados e acessos', true, '#', []],
+            ['Cadastro da empresa', true, '#', []], ['Certificados e acessos', true, '#', []],
+            ['Configuração tributária da empresa', true, '#', []],
             ['Serviços', $ultima, '#', $ultima ? [] : ['Serviço sem perfil']],
         ];
         $this->partialMock(InicioNfse::class, fn ($mock) => $mock->shouldReceive('dados')
