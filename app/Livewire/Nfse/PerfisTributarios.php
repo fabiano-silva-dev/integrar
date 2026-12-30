@@ -125,6 +125,11 @@ class PerfisTributarios extends Component
             }
         } elseif ($modoOnboarding) {
             $this->abrirConfiguracaoAtual();
+        } elseif ($this->empresaId && request()->boolean('configurar')) {
+            abort_unless(request()->integer('empresa') === $this->empresaId, 403, 'Seleção da empresa mudou. Reabra a tela.');
+            $mes = request()->query('mes');
+            $this->abrirConfiguracaoPara(is_string($mes) && preg_match('/^[1-9]\d{3}-(0[1-9]|1[0-2])$/D', $mes)
+                ? $mes : $this->vigencia);
         }
     }
 
@@ -173,17 +178,23 @@ class PerfisTributarios extends Component
 
     public function abrirConfiguracaoAtual(): void
     {
+        $this->abrirConfiguracaoPara(now()->format('Y-m'));
+    }
+
+    private function abrirConfiguracaoPara(string $mes): void
+    {
         $empresa = $this->empresa();
-        $mes = now()->format('Y-m');
         $escopo = $this->servicoFixoId === null ? 'empresa' : 'servico:'.$this->servicoFixoId;
         $perfil = PerfilTributario::daEmpresa($empresa)->where('escopo', $escopo)
             ->where('servico_id', $this->servicoFixoId)->where('vigencia', '<=', $mes.'-01')
             ->latest('vigencia')->first();
         if ($perfil && $perfil->vigencia->format('Y-m') === $mes) {
-            $this->editarPerfil($perfil->id);
+            if ($mes === now()->format('Y-m')) {
+                $this->editarPerfil($perfil->id);
+            }
             return;
         }
-        $this->iniciarNovoPerfil();
+        $this->iniciarNovoPerfil($mes);
         if (! $perfil && $this->servicoFixoId !== null && ! $this->modoOnboarding) {
             $geral = PerfilTributario::daEmpresa($empresa)->where('escopo', 'empresa')->whereNull('servico_id')
                 ->where('vigencia', '<=', $mes.'-01')->latest('vigencia')->first();
@@ -214,12 +225,20 @@ class PerfisTributarios extends Component
         $this->iniciarNovoPerfil();
     }
 
-    private function iniciarNovoPerfil(): void
+    private function iniciarNovoPerfil(?string $mes = null): void
     {
         $empresa = $this->empresa();
         $this->voltarListagem();
-        $this->vigencia = now()->format('Y-m');
-        $this->form['regime'] = Configuracao::daEmpresa($empresa)->value('regime_tributario') ?? '';
+        $atual = now()->format('Y-m');
+        $this->vigencia = $mes ?? $atual;
+        if ($this->vigencia === $atual && $this->servicoFixoId === null) {
+            $this->form['regime'] = Configuracao::daEmpresa($empresa)->value('regime_tributario') ?? match (Str::lower(trim((string) $empresa->enquadramento_cadastral))) {
+                'mei' => 'mei',
+                'simples nacional' => 'simples_nacional',
+                'regime normal' => 'normal',
+                default => '',
+            };
+        }
         if ($this->servicoFixoId !== null) {
             Servico::daEmpresa($empresa)->where('ativo', true)->findOrFail($this->servicoFixoId);
         }
@@ -544,13 +563,12 @@ class PerfisTributarios extends Component
                 $perfil = app(PerfisTributariosNfse::class)->cadastrar($empresa->id, $servicoId, $this->vigencia, $dados,
                     $this->versaoRevisada, $this->versaoIndopRevisada, true, $servicoId === null && ! $this->padraoServicos,
                     $this->perfilEditandoId, $this->revisaoOriginal);
-                if ($this->modoOnboarding && $servicoId === null) {
+                if ($servicoId === null && app(SituacaoOnboardingFiscalNfse::class)->perfilEmpresa($empresa)?->is($perfil)) {
                     $cfg = Configuracao::daEmpresa($empresa)->first();
                     if ($cfg?->regime_tributario !== $perfil->dados['regime']) {
-                        app(PreparacaoNfse::class)->salvarConfiguracao($empresa->id, [
+                        app(PreparacaoNfse::class)->salvarEmissao($empresa->id, [
                             'regime_tributario' => $perfil->dados['regime'],
                             'habilitado_preparo' => (bool) $cfg?->habilitado_preparo,
-                            'serie_dps' => $cfg?->serie_dps,
                         ]);
                     }
                 }

@@ -77,13 +77,13 @@ class PreparacaoNfse
     }
 
     /**
-     * Ativar ou desativar a emissão e informar o regime, pela ficha da empresa. O operador também pode;
+     * Atualizar a habilitação de emissão ou o regime da empresa. O operador também pode;
      * a série da DPS continua definida só pelo gestor.
      */
     public function salvarEmissao(int $empresaId, array $dados): Configuracao
     {
         abort_unless($this->podeConfigurarEmpresa(), 403);
-        if (! $this->podeConfigurar()) {
+        if (array_key_exists('serie_dps', $dados) && ! $this->podeConfigurar()) {
             $serie = Configuracao::daEmpresa($this->empresa($empresaId))->value('serie_dps');
             $dados['serie_dps'] = filled($serie) ? (string) $serie : Configuracao::SERIE_DPS_PADRAO;
         }

@@ -198,16 +198,6 @@
                                             <input type="checkbox" wire:model="nfseHabilitado" @disabled(! $podeCadastrar) class="rounded border-gray-300 text-indigo-600">
                                             Habilitar emissão de NFS-e
                                         </label>
-                                        <div class="w-full max-w-xs">
-                                            <label class="block text-sm font-medium text-gray-700">Regime tributário</label>
-                                            <select wire:model="nfseRegime" @disabled(! $podeCadastrar) class="mt-1 w-full border-gray-300 rounded-md disabled:bg-gray-50 disabled:text-gray-700">
-                                                <option value="">Selecione</option>
-                                                <option value="mei">MEI</option>
-                                                <option value="simples_nacional">Simples Nacional</option>
-                                                <option value="normal">Regime normal</option>
-                                            </select>
-                                            @error('regime_tributario') <p class="text-red-500 text-sm mt-1">{{ $message }}</p> @enderror
-                                        </div>
                                     </div>
                                     @if($podeCadastrar)
                                     <button type="submit" class="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded">Salvar</button>
@@ -222,7 +212,7 @@
                                         @if($podeGerenciar)
                                         <button type="button" wire:click="abrirConfiguracaoNfse('nfse.preparacao')" class="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold">Preparar perfil e serviços</button>
                                         @endif
-                                        <button type="button" wire:click="abrirConfiguracaoNfse('nfse.perfis-tributarios')" class="px-4 py-2 rounded-lg border border-indigo-200 text-indigo-700 text-sm font-semibold">Perfis tributários</button>
+                                        <button type="button" wire:click="abrirConfiguracaoNfse('nfse.perfis-tributarios')" class="px-4 py-2 rounded-lg border border-indigo-200 text-indigo-700 text-sm font-semibold">Configurar tributação</button>
                                     </div>
                                 </div>
                                 @endif

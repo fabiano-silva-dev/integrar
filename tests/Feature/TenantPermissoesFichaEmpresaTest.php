@@ -67,11 +67,11 @@ class TenantPermissoesFichaEmpresaTest extends TestCase
         \App\Models\Nfse\Configuracao::daEmpresa($this->empresa)->update(['serie_dps' => '7']);
         $this->actingAs($this->operador);
         Livewire::test(GerenciadorEmpresas::class)->call('editar', $this->empresa->id)
-            ->set('nfseHabilitado', false)->set('nfseRegime', 'simples_nacional')
+            ->set('nfseHabilitado', false)
             ->call('salvarNfse')->assertHasNoErrors();
 
         $this->assertDatabaseHas('nfse_configuracoes', ['empresa_id' => $this->empresa->id,
-            'habilitado_preparo' => false, 'regime_tributario' => 'simples_nacional', 'serie_dps' => '7']);
+            'habilitado_preparo' => false, 'regime_tributario' => 'normal', 'serie_dps' => '7']);
     }
 
     public function test_operador_nao_mexe_em_integracoes_automacao_nem_exclui(): void

@@ -106,7 +106,7 @@
                     </a>
                 @endforeach
                 @if (app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
-                    <a href="{{ route('nfse.empresas', ['empresa' => $empresa->id, 'aba' => 'nfse']) }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">Configurações fiscais</a>
+                    <a href="{{ route('nfse.perfis-tributarios', ['configurar' => 1, 'empresa' => $empresa->id, 'mes' => $mes]) }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">Configurar tributação</a>
                     <a href="{{ route('nfse.acessos') }}" class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 hover:shadow-md hover:border-indigo-200 transition">Certificados e acessos</a>
                 @endif
                 @if (\App\Services\EmissorVirtual\AutorizacaoEmissorVirtual::moduloHabilitado())
