@@ -15,6 +15,7 @@ use App\Services\Nfse\RecorrenciasNfse;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\On;
 use Livewire\Component;
 use Livewire\WithPagination;
 
@@ -54,6 +55,8 @@ class Recorrencias extends Component
     /** Contrato cuja comparação com o acervo de notas está aberta. */
     #[Locked]
     public ?int $conferindoAcervo = null;
+    #[Locked]
+    public bool $assistenteAberto = false;
 
     public function hydrate(): void
     {
@@ -310,6 +313,24 @@ class Recorrencias extends Component
     private function mesExibicao(): string
     {
         return \Carbon\CarbonImmutable::createFromFormat('!Y-m', $this->mes)->format('m/Y');
+    }
+
+    public function abrirAssistente(): void
+    {
+        app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        $this->voltarListagem();
+        $this->assistenteAberto = true;
+    }
+
+    #[On('assistente-recorrencias-fechado')]
+    public function assistenteFechado(int $criados = 0): void
+    {
+        $this->assistenteAberto = false;
+        if ($criados > 0) {
+            $this->resetPage('paginaRecorrencias');
+            $this->preSelecionar();
+            session()->flash('nfse_rec_mensagem', $criados === 1 ? '1 contrato criado pelo assistente.' : $criados.' contratos criados pelo assistente.');
+        }
     }
 
     public function verContratosDoTomador(int $id): void

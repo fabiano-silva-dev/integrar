@@ -109,7 +109,9 @@
                     @empty
                         <tr><td colspan="7" class="p-6 text-center text-gray-600">
                             @if(array_sum($contagem) === 0)
-                                Nenhum contrato vigente em {{ $mesExibicao }}. <button type="button" wire:click="novoContrato" class="font-medium text-blue-700 underline">Cadastrar contrato</button>
+                                Nenhum contrato vigente em {{ $mesExibicao }}.
+                                <button type="button" wire:click="abrirAssistente" class="font-medium text-blue-700 underline">Sugerir contratos pelas notas já emitidas</button>
+                                ou <button type="button" wire:click="novoContrato" class="font-medium text-blue-700 underline">cadastrar um contrato</button>.
                             @else
                                 Nada neste filtro. <button type="button" wire:click="$set('grupo', 'todos')" class="font-medium text-blue-700 underline">Ver todos os contratos do mês</button>
                             @endif
@@ -141,6 +143,7 @@
     @else
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
             <input type="search" wire:model.live.debounce.300ms="busca" placeholder="Pesquisar referência, tomador ou serviço" aria-label="Pesquisar contratos" class="w-full rounded-md border-gray-300 text-sm sm:flex-1">
+            <button type="button" wire:click="abrirAssistente" class="inline-flex h-10 items-center justify-center rounded-lg border border-blue-200 bg-white px-4 font-semibold text-blue-700 hover:bg-blue-50">Sugerir pelo acervo</button>
             <button type="button" wire:click="novoContrato" class="inline-flex h-10 items-center justify-center rounded-lg bg-blue-600 px-4 font-semibold text-white hover:bg-blue-700">+ Novo contrato</button>
         </div>
         <div class="overflow-x-auto rounded-lg border border-gray-200">
@@ -165,12 +168,16 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="5" class="p-6 text-center text-gray-600">Nenhum contrato cadastrado.</td></tr>
+                        <tr><td colspan="5" class="p-6 text-center text-gray-600">Nenhum contrato cadastrado. <button type="button" wire:click="abrirAssistente" class="font-medium text-blue-700 underline">Sugerir contratos pelas notas já emitidas</button></td></tr>
                     @endforelse
                 </tbody>
             </table>
         </div>
         {{ $contratos->links() }}
+    @endif
+
+    @if($assistenteAberto)
+        <livewire:nfse.assistente-recorrencias :empresa-id="$empresaId" :key="'assistente-'.$empresaId" />
     @endif
 
     @if($formularioAberto)
