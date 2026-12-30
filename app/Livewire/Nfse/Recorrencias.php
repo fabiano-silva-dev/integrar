@@ -364,6 +364,10 @@ class Recorrencias extends Component
             $this->addError('faturamento', 'Já existe uma emissão em andamento nesta empresa. Aguarde a conclusão para emitir novas notas.');
             return;
         }
+        if (app(RecorrenciasNfse::class)->faturamentoEmBlocos($this->empresaId)) {
+            $this->addError('faturamento', 'Há um faturamento em blocos em andamento nesta empresa. Continue ou encerre esse faturamento antes de emitir novas notas.');
+            return;
+        }
         try {
             $this->confirmacao = app(RecorrenciasNfse::class)->prepararFaturamento($this->empresaId, $this->mes, $this->selecionados);
             // O preparo cria rascunhos e muda a situação das linhas; a marcação do usuário continua valendo.
@@ -372,6 +376,52 @@ class Recorrencias extends Component
             $this->reconciliarSelecao();
             $this->addError('faturamento', (string) collect($e->errors())->flatten()->first());
         }
+    }
+
+    /**
+     * Chamado pela atualização automática da tela: quando o lote do bloco atual termina, inicia o próximo bloco
+     * do faturamento já confirmado. Só segue enquanto alguém com permissão de emitir está com a tela aberta.
+     */
+    public function acompanharFaturamento(): void
+    {
+        // Consulta leve a cada atualização; a trava da empresa só é pedida quando há bloco para começar.
+        $resumo = app(RecorrenciasNfse::class)->faturamentoEmBlocos($this->empresaId);
+        if (! app(PreparacaoNfse::class)->podeEmitir() || ($resumo['status'] ?? null) !== \App\Models\Nfse\Faturamento::ANDAMENTO || $resumo['emitindo']) {
+            return;
+        }
+        try {
+            app(RecorrenciasNfse::class)->continuarFaturamento($this->empresaId);
+        } catch (ValidationException $e) {
+            $this->addError('faturamento', (string) collect($e->errors())->flatten()->first());
+        }
+    }
+
+    /** Retomada explícita: depois de sair da tela ou de uma interrupção, o usuário decide seguir com os próximos blocos. */
+    public function continuarEmissao(): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        $resumo = app(RecorrenciasNfse::class)->faturamentoEmBlocos($this->empresaId);
+        abort_unless($resumo !== null, 404);
+        try {
+            app(RecorrenciasNfse::class)->continuarFaturamento($this->empresaId, $resumo['status'] === \App\Models\Nfse\Faturamento::INTERROMPIDO);
+        } catch (ValidationException $e) {
+            $this->addError('faturamento', (string) collect($e->errors())->flatten()->first());
+        }
+        $this->reconciliarSelecao();
+    }
+
+    public function encerrarFaturamento(): void
+    {
+        abort_unless(app(PreparacaoNfse::class)->podeEmitir(), 403);
+        try {
+            app(RecorrenciasNfse::class)->encerrarFaturamento($this->empresaId);
+        } catch (ValidationException $e) {
+            $this->addError('faturamento', (string) collect($e->errors())->flatten()->first());
+
+            return;
+        }
+        session()->flash('nfse_rec_mensagem', 'Faturamento encerrado. As notas que não foram emitidas voltaram para a lista.');
+        $this->preSelecionar();
     }
 
     public function confirmarFaturamento(): void
@@ -531,6 +581,7 @@ class Recorrencias extends Component
         if ($this->acompanhamento !== []) {
             $dados['andamento'] = app(RecorrenciasNfse::class)->situacaoNotas($this->empresaId, $this->acompanhamento);
         }
+        $dados['faturamentoBlocos'] ??= app(RecorrenciasNfse::class)->faturamentoEmBlocos($this->empresaId);
 
         return view('livewire.nfse.recorrencias', $dados);
     }

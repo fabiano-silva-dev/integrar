@@ -7,7 +7,7 @@
     $grupos = \App\Services\Nfse\RecorrenciasNfse::GRUPOS;
     $spinner = '<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" class="opacity-25"/><path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
 @endphp
-<div class="mt-4 space-y-4" @if($aba === 'faturamento' && ($emissaoEmAndamento ?? false) && $acompanhamento === []) wire:poll.5s @endif>
+<div class="mt-4 space-y-4" @if($aba === 'faturamento' && $acompanhamento === [] && (($faturamentoBlocos['status'] ?? null) === 'andamento' && $faturamentoBlocos['emitindo'])) wire:poll.5s="acompanharFaturamento" @elseif($aba === 'faturamento' && ($emissaoEmAndamento ?? false) && $acompanhamento === []) wire:poll.5s @endif>
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="Recorrências" class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1 text-sm">
             @foreach(['faturamento' => 'Faturamento do mês', 'contratos' => 'Contratos'] as $chave => $rotulo)
@@ -57,7 +57,30 @@
             <input type="search" wire:model.live.debounce.300ms="buscaFaturamento" placeholder="Pesquisar tomador, CPF/CNPJ, serviço ou referência" aria-label="Pesquisar no faturamento" class="w-full rounded-md border-gray-300 text-sm sm:flex-1">
         </div>
 
-        @if($emissaoEmAndamento)
+        @if($faturamentoBlocos && $acompanhamento === [])
+            @php $mesBlocos = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $faturamentoBlocos['competencia'])->format('m/Y'); @endphp
+            <div role="status" class="space-y-2 rounded-lg border {{ $faturamentoBlocos['status'] === 'interrompido' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-indigo-200 bg-indigo-50 text-indigo-900' }} p-3 text-sm">
+                <p class="flex items-start gap-2">
+                    @if($faturamentoBlocos['emitindo']){!! $spinner !!}@endif
+                    <span>Faturamento de {{ $mesBlocos }} em {{ $faturamentoBlocos['blocos'] }} blocos ({{ $faturamentoBlocos['quantidade'] }} notas):
+                        @if($faturamentoBlocos['status'] === 'interrompido')
+                            a emissão foi interrompida no bloco {{ $faturamentoBlocos['bloco_atual'] }}{{ $faturamentoBlocos['motivo'] ? ' ('.$faturamentoBlocos['motivo'].')' : '' }}. Confira as notas desse bloco; {{ $faturamentoBlocos['restantes'] }} {{ $faturamentoBlocos['restantes'] === 1 ? 'nota ainda não foi enviada' : 'notas ainda não foram enviadas' }}.
+                        @elseif($faturamentoBlocos['emitindo'])
+                            emitindo o bloco {{ $faturamentoBlocos['bloco_atual'] }}; os seguintes começam sozinhos enquanto esta tela estiver aberta.
+                        @else
+                            {{ $faturamentoBlocos['restantes'] }} {{ $faturamentoBlocos['restantes'] === 1 ? 'nota aguarda' : 'notas aguardam' }} o próximo bloco.
+                        @endif
+                        @if($faturamentoBlocos['pendencias'] > 0) {{ $faturamentoBlocos['pendencias'] }} {{ $faturamentoBlocos['pendencias'] === 1 ? 'nota mudou e ficou de fora' : 'notas mudaram e ficaram de fora' }}. @endif
+                    </span>
+                </p>
+                @if(! $faturamentoBlocos['emitindo'] && $podeEmitir)
+                    <div class="flex flex-wrap gap-2">
+                        <button type="button" wire:click="continuarEmissao" wire:confirm="Continuar o faturamento de {{ $mesBlocos }} com as {{ $faturamentoBlocos['restantes'] }} notas que ainda não foram enviadas? Elas são conferidas de novo antes de cada bloco." data-confirm-rotulo="Continuar emissão" class="ie-list-action ie-list-action-primary">Continuar emissão</button>
+                        <button type="button" wire:click="encerrarFaturamento" wire:confirm="Encerrar o faturamento de {{ $mesBlocos }}? As {{ $faturamentoBlocos['restantes'] }} notas que ainda não foram enviadas não serão emitidas agora e voltam para a lista." data-confirm-rotulo="Encerrar faturamento" data-confirm-perigo class="ie-list-action ie-list-action-danger">Encerrar faturamento</button>
+                    </div>
+                @endif
+            </div>
+        @elseif($emissaoEmAndamento)
             <p role="status" class="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-900">{!! $spinner !!} Há uma emissão em andamento nesta empresa. A lista é atualizada automaticamente; novas emissões ficam disponíveis quando ela terminar.</p>
         @endif
 
@@ -132,6 +155,8 @@
             <div class="sticky bottom-0 z-10 flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-3 shadow-lg sm:flex-row sm:items-center sm:justify-between">
                 <div class="text-sm">
                     <p class="font-semibold text-gray-900">{{ $quantidadeSelecionada }} {{ $quantidadeSelecionada === 1 ? 'nota marcada' : 'notas marcadas' }} · {{ $moeda($totalSelecionado) }}</p>
+                    @php $limiteFaturamento = \App\Services\Nfse\RecorrenciasNfse::LIMITE_FATURAMENTO; @endphp
+                    @if($quantidadeSelecionada > $limiteFaturamento)<p role="alert" class="text-xs font-medium text-red-700">Emita até {{ number_format($limiteFaturamento, 0, ',', '.') }} notas por vez: desmarque {{ $quantidadeSelecionada - $limiteFaturamento }} e emita o restante depois.</p>@endif
                     @if($selecionadasForaDaPagina > 0)<p class="text-xs text-gray-500">{{ $selecionadasForaDaPagina }} {{ $selecionadasForaDaPagina === 1 ? 'está' : 'estão' }} em outra página ou fora do filtro atual.</p>@endif
                     <div class="mt-1 flex flex-wrap gap-3 text-xs">
                         @if($aptasSemMarca > 0)<button type="button" wire:click="marcarTodos" class="font-medium text-blue-700 hover:underline">Marcar todas para emitir ({{ $aptasFiltro }})</button>@endif
@@ -139,7 +164,7 @@
                     </div>
                 </div>
                 <button type="button" wire:click="abrirConfirmacao" wire:loading.attr="disabled" wire:target="abrirConfirmacao"
-                        @disabled($quantidadeSelecionada === 0 || $emissaoEmAndamento || ! $podeEmitir)
+                        @disabled($quantidadeSelecionada === 0 || $quantidadeSelecionada > $limiteFaturamento || $emissaoEmAndamento || $faturamentoBlocos || ! $podeEmitir)
                         class="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
                     <span wire:loading wire:target="abrirConfirmacao">{!! $spinner !!}</span>
                     Emitir {{ $quantidadeSelecionada }} {{ $quantidadeSelecionada === 1 ? 'nota' : 'notas' }} · {{ $moeda($totalSelecionado) }}
@@ -312,14 +337,16 @@
             $mesConfirmacao = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $confirmacao['mes'])->format('m/Y');
             if ($acompanhamento !== []) {
                 $contagemAndamento = collect($andamento)->countBy('grupo');
-                $emCurso = ($contagemAndamento['andamento'] ?? 0) + ($contagemAndamento['emitir'] ?? 0);
+                // Em blocos, notas ainda não enviadas só contam enquanto o faturamento segue; parado ou com notas que ficaram de fora, não.
+                $aguardamBloco = count($acompanhamento) <= \App\Services\Nfse\RecorrenciasNfse::BLOCO || ($faturamentoBlocos['status'] ?? null) === 'andamento';
+                $emCurso = ($contagemAndamento['andamento'] ?? 0) + ($aguardamBloco ? ($contagemAndamento['emitir'] ?? 0) : 0);
                 $tituloModal = $emCurso > 0 ? 'Emitindo NFS-e de '.$mesConfirmacao : (($contagemAndamento['atencao'] ?? 0) > 0 ? 'Emissão concluída com pendências' : 'NFS-e emitidas');
             } else {
                 $tituloModal = $itensConfirmacao === [] ? 'Nenhuma nota pode ser emitida agora' : 'Emitir NFS-e de '.$mesConfirmacao;
             }
         @endphp
         <x-nfse.modal-edicao :titulo="$tituloModal" identificador="rec-faturamento" fechar="fecharFaturamento" largura="max-w-2xl">
-            <div class="space-y-4 text-sm" @if($acompanhamento !== [] && $emCurso > 0) wire:poll.2s @endif>
+            <div class="space-y-4 text-sm" @if($acompanhamento !== [] && $emCurso > 0) wire:poll.2s="acompanharFaturamento" @endif>
                 @if($acompanhamento === [])
                     @if($itensConfirmacao !== [])
                         <dl class="grid grid-cols-2 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-4">
@@ -339,6 +366,10 @@
                             <ul class="mt-1 list-disc space-y-1 pl-5">@foreach($confirmacao['pendencias'] as $p)<li><strong>{{ $p['tomador'] }}</strong> ({{ $p['servico'] }}): {{ $p['motivo'] }}</li>@endforeach</ul>
                         </div>
                     @endif
+                    @if(count($itensConfirmacao) > \App\Services\Nfse\RecorrenciasNfse::BLOCO)
+                        @php $nBlocos = (int) ceil(count($itensConfirmacao) / \App\Services\Nfse\RecorrenciasNfse::BLOCO); @endphp
+                        <p class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-indigo-900">São mais de {{ \App\Services\Nfse\RecorrenciasNfse::BLOCO }} notas: a emissão acontece em {{ $nBlocos }} blocos, um depois do outro, sem nova confirmação. Cada bloco é conferido de novo antes de começar. Se você sair da tela de Recorrências, os blocos seguintes esperam até você voltar e continuar.</p>
+                    @endif
                     @if($itensConfirmacao !== [])
                         <p class="text-gray-600">As notas serão transmitidas {{ $viaApi ? 'à SEFIN Nacional' : 'ao Portal Nacional' }}. Depois de autorizada, uma NFS-e não pode ser editada, somente cancelada.</p>
                         @if($acervoAtualizadoEm ?? null)
@@ -355,7 +386,11 @@
                         {{ $contagemAndamento['faturado'] ?? 0 }} de {{ $totalAndamento }} emitidas
                         @if(($contagemAndamento['atencao'] ?? 0) > 0) · {{ $contagemAndamento['atencao'] }} {{ $contagemAndamento['atencao'] === 1 ? 'precisa' : 'precisam' }} de atenção @endif
                         @if($emCurso > 0) · {{ $emCurso }} em andamento @endif
+                        @if($faturamentoBlocos) · bloco {{ $faturamentoBlocos['bloco_atual'] }} de {{ $faturamentoBlocos['blocos'] }} @endif
                     </p>
+                    @if(($faturamentoBlocos['status'] ?? null) === 'interrompido')
+                        <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">A emissão foi interrompida no bloco {{ $faturamentoBlocos['bloco_atual'] }}{{ $faturamentoBlocos['motivo'] ? ' ('.$faturamentoBlocos['motivo'].')' : '' }}. Os próximos blocos não foram enviados. Feche esta janela para conferir e decidir se continua.</p>
+                    @endif
                     <ul class="max-h-72 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
                         @foreach($andamento as $notaId => $item)
                             <li class="flex flex-col gap-1 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
@@ -377,7 +412,7 @@
                     @if(collect($andamento)->contains('situacao', 'incerta'))
                         <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">Há notas aguardando confirmação {{ $viaApi ? 'da SEFIN Nacional' : 'do Portal Nacional' }}. Não emita essas notas novamente; consulte a situação pela nota.</p>
                     @endif
-                    @if($emCurso > 0)<p class="text-gray-600">Você pode fechar esta janela: a emissão continua e o resultado aparece na lista.</p>@endif
+                    @if($emCurso > 0)<p class="text-gray-600">Você pode fechar esta janela: a emissão continua e o resultado aparece na lista.@if($faturamentoBlocos) Os próximos blocos começam enquanto a tela de Recorrências estiver aberta; se sair, continue ao voltar.@endif</p>@endif
                 @endif
             </div>
             <x-slot:rodape>

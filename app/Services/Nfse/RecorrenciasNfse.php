@@ -6,6 +6,7 @@ use App\Models\DocumentoFiscal;
 use App\Models\DocumentoFiscalColeta;
 use App\Models\Empresa;
 use App\Models\Nfse\Configuracao;
+use App\Models\Nfse\Faturamento;
 use App\Models\Nfse\Lote;
 use App\Models\Nfse\Nota;
 use App\Models\Nfse\Recorrencia;
@@ -24,6 +25,18 @@ use Illuminate\Validation\ValidationException;
 class RecorrenciasNfse
 {
     public const LIMITE = 200;
+
+    /**
+     * Notas por faturamento. Acima do tamanho de um lote (BLOCO), a emissão segue em blocos
+     * persistidos, um após o outro. Medido localmente: prévia de 1.000 contratos em 13 consultas (~0,2 s), mas preparar
+     * 1.000 notas segura a empresa por ~11 s; 500 (~5,6 s) é o volume liberado até homologar volumes reais.
+     */
+    public const LIMITE_FATURAMENTO = 500;
+
+    /** Contratos vigentes que a lista do mês mostra: a prévia faz consultas agrupadas, sem custo por contrato. */
+    public const LIMITE_VIGENTES = 1000;
+
+    public const BLOCO = ConferenciaNfse::LIMITE;
 
     /** Grupos que o usuário vê na lista de faturamento; a situação detalhada aparece como texto da linha. */
     public const GRUPOS = ['emitir' => 'Para emitir', 'atencao' => 'Precisa de atenção', 'andamento' => 'Em andamento', 'faturado' => 'Faturado', 'fora' => 'Fora deste mês'];
@@ -170,11 +183,13 @@ class RecorrenciasNfse
         $empresa = $this->preparo->empresaEmissora($empresaId);
         $inicio = $this->mes($mes);
         Validator::make(['ids' => array_keys($selecao), 'hashes' => array_values($selecao)], [
-            'ids' => 'required|array|min:1|max:'.self::LIMITE, 'ids.*' => 'integer|min:1', 'hashes.*' => 'required|string|size:64',
-        ], ['ids.required' => 'Selecione ao menos um contrato para emitir.'])->validate();
+            'ids' => 'required|array|min:1|max:'.self::LIMITE_FATURAMENTO, 'ids.*' => 'integer|min:1', 'hashes.*' => 'required|string|size:64',
+        ], ['ids.required' => 'Selecione ao menos um contrato para emitir.',
+            'ids.max' => 'Selecione até '.number_format(self::LIMITE_FATURAMENTO, 0, ',', '.').' contratos por vez.'])->validate();
 
         return DB::transaction(function () use ($empresa, $inicio, $selecao) {
             $empresa = $this->bloquear($empresa);
+            $this->exigirSemFaturamentoAtivo($empresa);
             $linhas = collect($this->montarPrevia($empresa, $inicio, true)['linhas'])->keyBy('id');
             $mudaram = collect($selecao)->filter(fn ($hash, $id) => ! $linhas->has($id)
                 || ! hash_equals($linhas->get($id)['hash'], (string) $hash) || $linhas->get($id)['grupo'] !== 'emitir');
@@ -209,6 +224,7 @@ class RecorrenciasNfse
     /**
      * Emite exatamente as notas confirmadas: prepara o lote interno (ou reúne as já conferidas) e inicia a
      * transmissão na mesma transação. Qualquer alteração desde a confirmação cancela a operação inteira.
+     * Acima de um lote, grava o faturamento em blocos e inicia o primeiro; os demais seguem por continuarFaturamento().
      *
      * @param  array<int, array{nota_id: int, versao: int, preparada: bool}>  $itens
      */
@@ -218,15 +234,15 @@ class RecorrenciasNfse
         $empresa = $this->preparo->empresaEmissora($empresaId);
         $inicio = $this->mes($mes);
         Validator::make(['itens' => $itens], [
-            'itens' => 'required|array|min:1|max:'.self::LIMITE, 'itens.*.nota_id' => 'required|integer|min:1',
+            'itens' => 'required|array|min:1|max:'.self::LIMITE_FATURAMENTO, 'itens.*.nota_id' => 'required|integer|min:1',
             'itens.*.versao' => 'required|integer|min:1', 'itens.*.preparada' => 'required|boolean',
         ])->validate();
-        $versoes = fn (bool $preparada) => collect($itens)->where('preparada', $preparada)->mapWithKeys(fn ($i) => [(int) $i['nota_id'] => (int) $i['versao']])->all();
-        $rascunhos = $versoes(false);
-        $preparadas = $versoes(true);
+        $itens = array_values(array_map(fn ($i) => ['nota_id' => (int) $i['nota_id'], 'versao' => (int) $i['versao'], 'preparada' => (bool) $i['preparada']], $itens));
+        [$rascunhos, $preparadas] = $this->versoes($itens);
 
-        return DB::transaction(function () use ($empresa, $inicio, $rascunhos, $preparadas) {
+        return DB::transaction(function () use ($empresa, $inicio, $itens, $rascunhos, $preparadas) {
             $empresa = $this->bloquear($empresa);
+            $this->exigirSemFaturamentoAtivo($empresa);
             if (Lote::daEmpresa($empresa)->where('status', 'emitindo')->lockForUpdate()->exists()) {
                 $this->falhar('Já existe uma emissão em andamento nesta empresa. Aguarde a conclusão para emitir novas notas.');
             }
@@ -240,20 +256,200 @@ class RecorrenciasNfse
                 || $notas->contains(fn ($n) => $n->status === 'rascunho' && $conferencia->alertas($empresa, $n, true) !== [])) {
                 $this->falhar('As notas mudaram desde a confirmação. Confira a lista atualizada e emita novamente.');
             }
-            $lote = $rascunhos === [] ? null : $conferencia->prepararLote($empresa->id, $inicio->format('Y-m'), $rascunhos, '');
-            if ($preparadas !== []) {
-                $todas = $preparadas;
-                if ($lote) {
-                    foreach (Nota::daEmpresa($empresa)->where('lote_id', $lote->id)->get(['id', 'versao']) as $nota) {
-                        $todas[$nota->id] = (int) $nota->versao;
-                    }
-                }
-                $lote = $conferencia->reunirPreparadas($empresa->id, $todas);
+            if (count($itens) <= self::BLOCO) {
+                return $this->iniciarBloco($empresa, $inicio, $rascunhos, $preparadas);
             }
-            app(EmissaoLoteNfse::class)->iniciar($empresa->id, $lote->id);
+            $blocos = array_map(fn ($parte) => ['itens' => $parte, 'lote_id' => null, 'status' => 'aguardando', 'pendencias' => []], array_chunk($itens, self::BLOCO));
+            [$primeirosRascunhos, $primeirasPreparadas] = $this->versoes($blocos[0]['itens']);
+            $loteId = $this->iniciarBloco($empresa, $inicio, $primeirosRascunhos, $primeirasPreparadas);
+            $blocos[0] = ['lote_id' => $loteId, 'status' => 'emitindo'] + $blocos[0];
+            $this->gravar($empresa, new Faturamento(['competencia' => $inicio->toDateString(), 'status' => Faturamento::ANDAMENTO,
+                'quantidade' => count($itens), 'blocos' => $blocos]));
 
-            return $lote->id;
+            return $loteId;
         });
+    }
+
+    /** @return array{0: array<int, int>, 1: array<int, int>} versões dos rascunhos e das notas já preparadas */
+    private function versoes(array $itens): array
+    {
+        $versoes = fn (bool $preparada) => collect($itens)->where('preparada', $preparada)->mapWithKeys(fn ($i) => [(int) $i['nota_id'] => (int) $i['versao']])->all();
+
+        return [$versoes(false), $versoes(true)];
+    }
+
+    /** Prepara o lote interno só com estas notas (ou reúne as já conferidas) e inicia a transmissão. */
+    private function iniciarBloco(Empresa $empresa, CarbonImmutable $inicio, array $rascunhos, array $preparadas): int
+    {
+        $conferencia = app(ConferenciaNfse::class);
+        $lote = $rascunhos === [] ? null : $conferencia->prepararLote($empresa->id, $inicio->format('Y-m'), $rascunhos, '');
+        if ($preparadas !== []) {
+            $todas = $preparadas;
+            if ($lote) {
+                foreach (Nota::daEmpresa($empresa)->where('lote_id', $lote->id)->get(['id', 'versao']) as $nota) {
+                    $todas[$nota->id] = (int) $nota->versao;
+                }
+            }
+            $lote = $conferencia->reunirPreparadas($empresa->id, $todas);
+        }
+        app(EmissaoLoteNfse::class)->iniciar($empresa->id, $lote->id);
+
+        return $lote->id;
+    }
+
+    private function exigirSemFaturamentoAtivo(Empresa $empresa): void
+    {
+        if (Faturamento::daEmpresa($empresa)->whereIn('status', Faturamento::ATIVOS)->lockForUpdate()->exists()) {
+            $this->falhar('Há um faturamento em blocos em andamento nesta empresa. Continue ou encerre esse faturamento antes de emitir novas notas.');
+        }
+    }
+
+    /**
+     * Segue o faturamento em blocos: quando o lote do bloco atual termina, confere de novo as notas do próximo e o inicia.
+     * Para em interrupção do portal ou do canal até o usuário decidir; nota alterada ou já emitida fica de fora, como pendência.
+     * Chamado pela tela enquanto o usuário acompanha; nada é iniciado em segundo plano sem uma sessão com permissão de emitir.
+     *
+     * @return string|null emitindo, aguardando (outra emissão na empresa), interrompido, concluido ou null sem faturamento ativo
+     */
+    public function continuarFaturamento(int $empresaId, bool $aposInterrupcao = false): ?string
+    {
+        abort_unless($this->preparo->podeEmitir(), 403);
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+
+        return DB::transaction(function () use ($empresa, $aposInterrupcao) {
+            $empresa = $this->bloquear($empresa);
+            $faturamento = Faturamento::daEmpresa($empresa)->whereIn('status', Faturamento::ATIVOS)->lockForUpdate()->first();
+            if (! $faturamento) {
+                return null;
+            }
+            $blocos = $faturamento->blocos;
+            $atual = array_search('emitindo', array_column($blocos, 'status'), true);
+            if ($atual !== false) {
+                $lote = Lote::daEmpresa($empresa)->lockForUpdate()->find($blocos[$atual]['lote_id']);
+                if ($lote?->status === 'emitindo') {
+                    return 'emitindo';
+                }
+                $blocos[$atual]['status'] = match ($lote?->status) {
+                    'concluido' => 'concluido',
+                    'interrompido' => 'interrompido',
+                    default => 'com_pendencias',
+                };
+                if ($blocos[$atual]['status'] === 'interrompido') {
+                    $faturamento->update(['blocos' => $blocos, 'status' => Faturamento::INTERROMPIDO]);
+
+                    return 'interrompido';
+                }
+            }
+            if ($faturamento->status === Faturamento::INTERROMPIDO && ! $aposInterrupcao) {
+                $faturamento->update(['blocos' => $blocos]);
+
+                return 'interrompido';
+            }
+            if (Lote::daEmpresa($empresa)->where('status', 'emitindo')->lockForUpdate()->exists()) {
+                $faturamento->update(['blocos' => $blocos]);
+
+                return 'aguardando';
+            }
+            $inicio = CarbonImmutable::parse($faturamento->competencia)->startOfMonth();
+            $aptas = collect($this->montarPrevia($empresa, $inicio, true)['linhas'])->where('grupo', 'emitir')->pluck('nota_id')->filter()->flip();
+            foreach ($blocos as $k => $bloco) {
+                if ($bloco['status'] !== 'aguardando') {
+                    continue;
+                }
+                [$validos, $pendencias] = $this->conferirBloco($empresa, $inicio, $bloco['itens'], $aptas);
+                $blocos[$k]['pendencias'] = $pendencias;
+                if ($validos === []) {
+                    $blocos[$k]['status'] = 'descartado';
+
+                    continue;
+                }
+                [$rascunhos, $preparadas] = $this->versoes($validos);
+                try {
+                    $loteId = DB::transaction(fn () => $this->iniciarBloco($empresa, $inicio, $rascunhos, $preparadas));
+                } catch (ValidationException $e) {
+                    $blocos[$k]['status'] = 'interrompido';
+                    $blocos[$k]['motivo'] = (string) collect($e->errors())->flatten()->first();
+                    $faturamento->update(['blocos' => $blocos, 'status' => Faturamento::INTERROMPIDO]);
+
+                    return 'interrompido';
+                }
+                $blocos[$k]['lote_id'] = $loteId;
+                $blocos[$k]['status'] = 'emitindo';
+                $faturamento->update(['blocos' => $blocos, 'status' => Faturamento::ANDAMENTO]);
+
+                return 'emitindo';
+            }
+            $faturamento->update(['blocos' => $blocos, 'status' => Faturamento::CONCLUIDO]);
+
+            return 'concluido';
+        });
+    }
+
+    /** Notas do bloco que continuam como confirmadas; as demais viram pendência com o motivo. */
+    private function conferirBloco(Empresa $empresa, CarbonImmutable $inicio, array $itens, \Illuminate\Support\Collection $aptas): array
+    {
+        $notas = Nota::daEmpresa($empresa)->whereIn('id', array_column($itens, 'nota_id'))->whereNotNull('recorrencia_id')
+            ->where('recorrencia_competencia', $inicio->toDateString())->lockForUpdate()->get()->keyBy('id');
+        $conferencia = app(ConferenciaNfse::class);
+        $validos = $pendencias = [];
+        foreach ($itens as $item) {
+            $nota = $notas->get($item['nota_id']);
+            $motivo = match (true) {
+                ! $nota || ! $aptas->has($nota->id) => 'A nota mudou de situação desde a confirmação (emitida, pausada ou com pendência). Confira na lista.',
+                (int) $nota->versao !== (int) $item['versao'] || $nota->status !== ($item['preparada'] ? 'em_lote' : 'rascunho') => 'A nota foi alterada depois da confirmação. Confira e emita de novo.',
+                $nota->status === 'rascunho' && $conferencia->alertas($empresa, $nota, true) !== [] => 'A nota passou a ter alertas na conferência. Revise antes de emitir.',
+                default => null,
+            };
+            if ($motivo === null) {
+                $validos[] = $item;
+            } else {
+                $pendencias[] = ['nota_id' => (int) $item['nota_id'], 'motivo' => $motivo];
+            }
+        }
+
+        return [$validos, $pendencias];
+    }
+
+    /** Encerra o faturamento em blocos: os blocos que ainda não começaram não são emitidos e as notas voltam para a lista. */
+    public function encerrarFaturamento(int $empresaId): void
+    {
+        abort_unless($this->preparo->podeEmitir(), 403);
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        DB::transaction(function () use ($empresa) {
+            $empresa = $this->bloquear($empresa);
+            $faturamento = Faturamento::daEmpresa($empresa)->whereIn('status', Faturamento::ATIVOS)->lockForUpdate()->firstOrFail();
+            $blocos = array_map(fn ($b) => $b['status'] === 'aguardando' ? ['status' => 'descartado'] + $b : $b, $faturamento->blocos);
+            $emitindo = in_array('emitindo', array_column($blocos, 'status'), true)
+                && Lote::daEmpresa($empresa)->whereIn('id', array_column($blocos, 'lote_id'))->where('status', 'emitindo')->exists();
+            if ($emitindo) {
+                $this->falhar('Um bloco está sendo emitido agora. Aguarde ele terminar para encerrar o faturamento.');
+            }
+            $faturamento->update(['blocos' => $blocos, 'status' => Faturamento::ENCERRADO]);
+        });
+    }
+
+    /** Resumo do faturamento em blocos ativo, para a tela; null quando não há. */
+    public function faturamentoEmBlocos(int $empresaId): ?array
+    {
+        $empresa = $this->preparo->empresaEmissora($empresaId);
+        $f = Faturamento::daEmpresa($empresa)->whereIn('status', Faturamento::ATIVOS)->latest('id')->first();
+        if (! $f) {
+            return null;
+        }
+        $blocos = collect($f->blocos);
+        $atual = $blocos->search(fn ($b) => in_array($b['status'], ['emitindo', 'interrompido'], true));
+        $emitindo = $atual !== false && $blocos[$atual]['status'] === 'emitindo'
+            && Lote::daEmpresa($empresa)->whereKey($blocos[$atual]['lote_id'])->where('status', 'emitindo')->exists();
+
+        return [
+            'id' => $f->id, 'status' => $f->status, 'competencia' => CarbonImmutable::parse($f->competencia)->format('Y-m'),
+            'quantidade' => (int) $f->quantidade, 'blocos' => $blocos->count(),
+            'bloco_atual' => $atual === false ? $blocos->filter(fn ($b) => $b['status'] !== 'aguardando')->count() : $atual + 1,
+            'restantes' => $blocos->where('status', 'aguardando')->sum(fn ($b) => count($b['itens'])),
+            'pendencias' => $blocos->sum(fn ($b) => count($b['pendencias'] ?? [])),
+            'motivo' => $atual !== false ? ($blocos[$atual]['motivo'] ?? null) : null,
+            'emitindo' => $emitindo,
+        ];
     }
 
     /**
@@ -407,9 +603,9 @@ class RecorrenciasNfse
         $mes = $inicio->toDateString();
         $bloquear = fn ($q) => $lock ? $q->lockForUpdate() : $q;
         $contratos = $bloquear(Recorrencia::daEmpresa($empresa)->where('inicio', '<=', $mes)
-            ->where(fn ($q) => $q->whereNull('fim')->orWhere('fim', '>=', $mes))->orderBy('id')->limit(self::LIMITE + 1))->get();
-        if ($contratos->count() > self::LIMITE) {
-            $this->falhar('Mais de 200 contratos vigentes. A geração em volumes maiores ainda não está habilitada.');
+            ->where(fn ($q) => $q->whereNull('fim')->orWhere('fim', '>=', $mes))->orderBy('id')->limit(self::LIMITE_VIGENTES + 1))->get();
+        if ($contratos->count() > self::LIMITE_VIGENTES) {
+            $this->falhar('Mais de '.number_format(self::LIMITE_VIGENTES, 0, ',', '.').' contratos vigentes. Faturamento nesse volume ainda não está habilitado.');
         }
         // Consultas agrupadas: o custo não cresce com o número de contratos.
         $ids = $contratos->pluck('id');
