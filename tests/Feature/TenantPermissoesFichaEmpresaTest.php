@@ -104,11 +104,11 @@ class TenantPermissoesFichaEmpresaTest extends TestCase
 
     public function test_operador_cadastra_empresa_pelo_cnpj(): void
     {
-        Http::fake();
+        Http::fake(['brasilapi.com.br/*' => Http::response(['cnpj' => '45321098000117', 'razao_social' => 'Nova pelo operador'])]);
         $this->actingAs($this->operador);
         Livewire::test(GerenciadorEmpresas::class)
             ->call('abrirModalCadastro', 'dados')
-            ->set('cnpj', '45.321.098/0001-17')->set('razao_social', 'Nova pelo operador')
+            ->set('cnpj', '45.321.098/0001-17')->call('consultarCadastro')->assertSee('Nova pelo operador')
             ->set('codigo_sistema', 'X99')
             ->call('salvar')->assertHasNoErrors();
 
@@ -118,7 +118,7 @@ class TenantPermissoesFichaEmpresaTest extends TestCase
 
     public function test_operador_restrito_cadastra_e_passa_a_ver_so_a_nova_empresa(): void
     {
-        Http::fake();
+        Http::fake(['brasilapi.com.br/*' => Http::response(['cnpj' => '45321098000117', 'razao_social' => 'Nova restrita'])]);
         $this->operador->forceFill(['modo_acesso_empresas' => 'somente'])->save();
         $this->actingAs($this->operador);
 
@@ -127,7 +127,7 @@ class TenantPermissoesFichaEmpresaTest extends TestCase
             ->assertSee('Nova empresa')
             ->assertDontSee('Importar')
             ->call('abrirModalCadastro', 'dados')
-            ->set('cnpj', '45.321.098/0001-17')->set('razao_social', 'Nova restrita')
+            ->set('cnpj', '45.321.098/0001-17')->call('consultarCadastro')
             ->call('salvar')->assertHasNoErrors();
 
         $nova = Empresa::query()->where('cnpj', '45.321.098/0001-17')->firstOrFail();

@@ -7,7 +7,6 @@ use App\Rules\CnpjValido;
 use App\Services\Nfse\MunicipiosIbge;
 use App\Services\OperadoraContext;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
 use RuntimeException;
 
 class ConsultaCadastroEmpresa
@@ -49,17 +48,18 @@ class ConsultaCadastroEmpresa
                 $saida['logradouro'] = $tipo.' '.$saida['logradouro'];
             }
         }
-        $codigo = (string) ($dados['codigo_municipio_ibge'] ?? '');
-        $municipio = ($saida['municipio'] ?? '').' '.($saida['uf'] ?? '');
-        if (preg_match('/^[1-9]\d{6}$/D', $codigo) && $this->municipios->rotulo($codigo)) {
+        $uf = strtoupper($saida['uf'] ?? '');
+        $codigoInformado = str_replace('.', '', trim((string) ($dados['codigo_municipio_ibge'] ?? '')));
+        $codigo = $this->municipios->porNome($saida['municipio'] ?? '', $uf);
+        if ($codigo === null && $this->municipios->rotulo($codigoInformado)
+            && ($uf === '' || $this->municipios->uf($codigoInformado) === $uf)) {
+            $codigo = $codigoInformado;
+        }
+        if ($codigo !== null) {
             $saida['codigo_municipio_ibge'] = $codigo;
-        } elseif (trim($municipio) !== '') {
-            foreach ($this->municipios->buscar($municipio, 20) as $item) {
-                if (Str::lower(Str::ascii($item['nome'].' '.$item['uf'])) === Str::lower(Str::ascii($municipio))) {
-                    $saida['codigo_municipio_ibge'] = $item['codigo'];
-                    break;
-                }
-            }
+        }
+        if (isset($saida['email']) && ! filter_var($saida['email'], FILTER_VALIDATE_EMAIL)) {
+            unset($saida['email']);
         }
         if (($dados['opcao_pelo_mei'] ?? null) === true) {
             $saida['enquadramento_cadastral'] = 'MEI';

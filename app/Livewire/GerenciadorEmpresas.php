@@ -20,6 +20,8 @@ use App\Services\AutomacaoFiscal\CadastroEmpresaPorCertificadoService;
 use App\Services\AutomacaoFiscal\ConsultaCadastroEmpresa;
 use App\Services\AutomacaoFiscal\EmpresaIntegracaoService;
 use App\Services\AutomacaoFiscal\FilaAutomacoesStatus;
+use App\Services\Nfse\AcessoEmissaoNfse;
+use App\Services\Nfse\EmissaoApiNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use App\Services\OperadoraContext;
 use Illuminate\Support\Facades\Auth;
@@ -34,6 +36,10 @@ class GerenciadorEmpresas extends Component
     use WithFileUploads;
     use WithPagination;
 
+    private const CAMPOS_CONSULTA = ['razao_social', 'nome_fantasia', 'uf', 'municipio', 'codigo_municipio_ibge',
+        'inscricao_estadual', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'email', 'telefone',
+        'situacao_cadastral', 'cnae_principal', 'descricao_cnae', 'enquadramento_cadastral'];
+
     protected $layout = 'components.layouts.app';
 
     #[\Livewire\Attributes\Locked]
@@ -41,6 +47,12 @@ class GerenciadorEmpresas extends Component
 
     #[\Livewire\Attributes\Locked]
     public bool $ativacaoNfse = false;
+
+    #[\Livewire\Attributes\Locked]
+    public ?array $ativacaoAcessoNfse = null;
+
+    #[\Livewire\Attributes\Locked]
+    public ?array $liberacaoAcessoNfse = null;
 
     public $nome = '';
     public $razao_social = '';
@@ -65,6 +77,8 @@ class GerenciadorEmpresas extends Component
     public string $consultaCadastroMensagem = '';
     #[\Livewire\Attributes\Locked]
     public string $cnpjConsultado = '';
+    #[\Livewire\Attributes\Locked]
+    public array $dadosConsultados = [];
     public $codigo_sistema = '';
     public $codigo_conta_banco = '';
     public $ativo = true;
@@ -389,16 +403,9 @@ class GerenciadorEmpresas extends Component
     public function preencherCadastroIa(): void
     {
         $this->autorizarCadastro();
-        abort_unless(auth()->user()?->podeAcessarSistema()
-            && (($this->modo_edicao && $this->aba === 'cadastro')
-                || ($this->modalCadastroAberto && $this->modalAba === 'dados')), 403);
+        abort_unless(auth()->user()?->podeAcessarSistema() && $this->modo_edicao && $this->aba === 'cadastro', 403);
         $operadora = OperadoraContext::requireId();
-        if ($this->reaproveitarCadastroNfse()) {
-            return;
-        }
-        if ($this->modo_edicao) {
-            Empresa::query()->where('empresa_operadora_id', $operadora)->findOrFail($this->empresa_id);
-        }
+        Empresa::query()->where('empresa_operadora_id', $operadora)->findOrFail($this->empresa_id);
         $dados = $this->interpretarCadastroIa($operadora);
         if (! $dados) {
             return;
@@ -409,7 +416,7 @@ class GerenciadorEmpresas extends Component
                 $this->mensagemCadastroIa = '';
                 return;
             }
-            if (($this->modo_edicao || $this->cnpjConsultado !== '') && CnpjValido::digits($this->cnpj) !== $dados['documento']) {
+            if (CnpjValido::digits($this->cnpj) !== $dados['documento']) {
                 $this->addError('textoCadastroIa', 'O CNPJ copiado difere do cadastro atual. Confira a empresa antes de continuar.');
                 $this->mensagemCadastroIa = '';
                 return;
@@ -464,14 +471,12 @@ class GerenciadorEmpresas extends Component
 
     public function updatedCnpj(): void
     {
-        if (! $this->modo_edicao && $this->modalCadastroAberto) {
+        if (! $this->modo_edicao && $this->modalCadastroAberto && $this->modalAba === 'dados') {
             if ($this->reaproveitarCadastroNfse()) {
                 return;
             }
             $this->limparDadosDeOutroCnpj();
-            if (CnpjValido::isValid($this->cnpj)) {
-                $this->consultarCadastro();
-            }
+            $this->resetValidation();
         }
     }
 
@@ -480,13 +485,7 @@ class GerenciadorEmpresas extends Component
         if ($this->cnpjConsultado === '' || $this->cnpjConsultado === CnpjValido::digits($this->cnpj)) {
             return;
         }
-        foreach (['nome', 'razao_social', 'nome_fantasia', 'uf', 'municipio', 'codigo_municipio_ibge',
-            'inscricao_estadual', 'inscricao_municipal', 'cep', 'logradouro', 'numero', 'complemento',
-            'bairro', 'email', 'telefone', 'situacao_cadastral', 'cnae_principal', 'descricao_cnae', 'enquadramento_cadastral'] as $campo) {
-            $this->{$campo} = '';
-        }
-        $this->cnpjConsultado = '';
-        $this->consultaCadastroMensagem = '';
+        $this->reset('cnpjConsultado', 'dadosConsultados', 'consultaCadastroMensagem');
     }
 
     public function consultarCadastro(): void
@@ -501,26 +500,39 @@ class GerenciadorEmpresas extends Component
                 return;
             }
         }
-        if (! CnpjValido::isValid($this->cnpj)) {
-            $this->addError('cnpj', 'Informe um CNPJ válido.');
+        if ($this->reaproveitarCadastroNfse()) {
             return;
         }
+        $this->cnpj = CnpjValido::format($this->cnpj);
+        $this->validateOnly('cnpj');
         if (! $this->modo_edicao) {
             $this->limparDadosDeOutroCnpj();
+            if ($this->cnpjConsultado !== '') {
+                return;
+            }
         }
-        $this->cnpjConsultado = CnpjValido::digits($this->cnpj);
         $this->resetValidation('cnpj');
         $this->consultaCadastroMensagem = '';
         $service = app(ConsultaCadastroEmpresa::class);
         $mensagens = [];
+        $dados = [];
         try {
             $dados = $service->consultarPublico($this->cnpj);
-            $this->aplicarDadosConsultados($dados);
+            if (blank($dados['razao_social'] ?? null) && blank($dados['nome_fantasia'] ?? null)) {
+                throw new \RuntimeException('A consulta não retornou o nome da empresa.');
+            }
             $mensagens[] = 'BrasilAPI: dados localizados.';
         } catch (\Throwable $e) {
-            $mensagens[] = 'BrasilAPI: consulta indisponível. O cadastro manual continua disponível.';
+            if (! $this->modo_edicao) {
+                $this->addError('cnpj', 'Não foi possível obter os dados deste CNPJ. Confira o número e tente novamente.');
+                return;
+            }
+            $mensagens[] = 'BrasilAPI: consulta indisponível.';
         }
-        if (strtoupper((string) $this->uf) === 'RS') {
+        if ($this->modo_edicao) {
+            $this->aplicarDadosConsultados($dados);
+        }
+        if (strtoupper((string) ($this->modo_edicao ? $this->uf : ($dados['uf'] ?? ''))) === 'RS') {
             try {
                 $proprio = null;
                 if ($this->modo_edicao) {
@@ -528,7 +540,12 @@ class GerenciadorEmpresas extends Component
                         ->where('empresa_id', $this->empresa_id)->where('ativo', true)
                         ->where('tipo', 'A1')->where('valido_ate', '>=', now())->latest('id')->first();
                 }
-                $this->aplicarDadosConsultados($service->consultarEstadual($this->cnpj, 'RS', $proprio));
+                $estaduais = $service->consultarEstadual($this->cnpj, 'RS', $proprio);
+                if ($this->modo_edicao) {
+                    $this->aplicarDadosConsultados($estaduais);
+                } else {
+                    $dados = array_replace($dados, $estaduais);
+                }
                 $mensagens[] = 'SEFAZ-RS: inscrição estadual localizada.';
             } catch (\Throwable $e) {
                 $mensagens[] = 'SEFAZ-RS: não foi possível confirmar a inscrição estadual.';
@@ -538,12 +555,16 @@ class GerenciadorEmpresas extends Component
         }
         $mensagens[] = 'Inscrição municipal: confira no cadastro ou no portal municipal.';
         $this->consultaCadastroMensagem = implode(' ', $mensagens);
+        if (! $this->modo_edicao) {
+            $this->cnpjConsultado = CnpjValido::digits($this->cnpj);
+            $this->dadosConsultados = array_intersect_key($dados, array_flip(self::CAMPOS_CONSULTA));
+            $this->consultaCadastroMensagem = 'Confira os dados do CNPJ antes de salvar.';
+        }
     }
 
     private function aplicarDadosConsultados(array $dados): void
     {
-        $permitidos = ['razao_social', 'nome_fantasia', 'uf', 'municipio', 'codigo_municipio_ibge', 'inscricao_estadual', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'email', 'telefone', 'situacao_cadastral', 'cnae_principal', 'descricao_cnae', 'enquadramento_cadastral'];
-        foreach ($permitidos as $campo) {
+        foreach (self::CAMPOS_CONSULTA as $campo) {
             if (isset($dados[$campo]) && blank($this->{$campo})) {
                 $this->{$campo} = (string) $dados[$campo];
             }
@@ -578,12 +599,20 @@ class GerenciadorEmpresas extends Component
             return;
         }
 
-        if (! $this->modo_edicao && $this->cnpjConsultado !== '' && $this->cnpjConsultado !== CnpjValido::digits($this->cnpj)) {
-            $this->limparDadosDeOutroCnpj();
-            $this->addError('cnpj', 'O CNPJ mudou. Consulte e confira novamente.');
-            return;
-        }
         $this->cnpj = CnpjValido::format($this->cnpj);
+        if (! $this->modo_edicao) {
+            if ($this->cnpjConsultado !== CnpjValido::digits($this->cnpj)) {
+                $this->validateOnly('cnpj');
+                $this->limparDadosDeOutroCnpj();
+                $this->addError('cnpj', 'Consulte o CNPJ e confira os dados antes de salvar.');
+                return;
+            }
+
+            foreach (self::CAMPOS_CONSULTA as $campo) {
+                $this->{$campo} = $this->dadosConsultados[$campo] ?? '';
+            }
+            $this->reset('nome', 'inscricao_municipal');
+        }
         $this->validate();
 
         $nome = trim((string) ($this->nome_fantasia ?: $this->razao_social ?: $this->nome));
@@ -628,16 +657,14 @@ class GerenciadorEmpresas extends Component
             $payload['ativo'] = $atual ? (bool) $atual->ativo : true;
         }
 
-        if ($this->modo_edicao) {
+        $novoCadastro = ! $this->modo_edicao;
+        if (! $novoCadastro) {
             $empresa = Empresa::findOrFail($this->empresa_id);
             $empresa->update($payload);
             session()->flash('message', 'Empresa atualizada com sucesso!');
         } else {
             $empresa = Empresa::create($payload);
             session()->flash('message', 'Empresa criada com sucesso!');
-            if (! $this->contextoNfse) {
-                $this->editar($empresa->id);
-            }
         }
 
         if ($this->contextoNfse) {
@@ -646,10 +673,50 @@ class GerenciadorEmpresas extends Component
         if ($this->modalCadastroAberto) {
             $this->fecharModalCadastro();
         }
-        if ($this->contextoNfse) {
-            $this->abrirCadastroParaEmissao($empresa);
+        if ($novoCadastro && $empresa->ativo && ($certificado = app(AcessoEmissaoNfse::class)->certificadoPadrao($empresa))) {
+            $this->limparFormulario();
+            $this->ativacaoAcessoNfse = [
+                'empresa_id' => $empresa->id,
+                'empresa' => $empresa->razao_social ?: $empresa->nome,
+                'cnpj' => $empresa->cnpj,
+                'certificado_id' => $certificado->id,
+                'certificado' => $certificado->nome,
+            ];
+
             return;
         }
+        if ($this->contextoNfse) {
+            $this->abrirCadastroParaEmissao($empresa);
+        } elseif ($novoCadastro) {
+            $this->editar($empresa->id);
+        }
+    }
+
+    public function confirmarAtivacaoAcessoNfse(AcessoEmissaoNfse $acessos, EmissaoApiNfse $emissao): void
+    {
+        abort_unless($this->ativacaoAcessoNfse, 422);
+        $this->resetValidation();
+        ['empresa_id' => $empresaId, 'certificado_id' => $certificadoId] = $this->ativacaoAcessoNfse;
+        $acessos->ativarProcuracaoApi($empresaId, $certificadoId);
+
+        set_time_limit(120);
+        $this->liberacaoAcessoNfse = $emissao->liberar($empresaId);
+        $this->dispatch('nfse-onboarding-atualizado');
+    }
+
+    public function fecharAtivacaoAcessoNfse(): void
+    {
+        $this->reset('ativacaoAcessoNfse', 'liberacaoAcessoNfse');
+        $this->resetValidation();
+    }
+
+    public function abrirAcessoNfseDoCadastro()
+    {
+        abort_unless($this->ativacaoAcessoNfse && $this->liberacaoAcessoNfse, 422);
+        $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($this->ativacaoAcessoNfse['empresa_id'], true);
+        session(['empresa_selecionada_id' => $empresa->id]);
+
+        return $this->redirectRoute('nfse.acessos');
     }
 
     public function executarAgora(int $portalRecursoId, AutomacaoExecucaoService $service): void
@@ -758,6 +825,7 @@ class GerenciadorEmpresas extends Component
         $this->enquadramento_cadastral = $empresa->enquadramento_cadastral ?? '';
         $this->consultaCadastroMensagem = '';
         $this->cnpjConsultado = '';
+        $this->dadosConsultados = [];
         $this->codigo_sistema = $empresa->codigo_sistema;
         $this->codigo_conta_banco = $empresa->codigo_conta_banco;
         $this->ativo = (bool) $empresa->ativo;
@@ -978,6 +1046,7 @@ class GerenciadorEmpresas extends Component
         $this->enquadramento_cadastral = '';
         $this->consultaCadastroMensagem = '';
         $this->cnpjConsultado = '';
+        $this->dadosConsultados = [];
         $this->codigo_sistema = '';
         $this->codigo_conta_banco = '';
         $this->ativo = true;

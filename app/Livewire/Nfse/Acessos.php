@@ -54,6 +54,9 @@ class Acessos extends Component
                 $this->canal = $r->canal;
                 $this->certificadoId = $r->certificado_digital_id;
                 $this->procuracaoAte = $r->procuracao_ate?->toDateString() ?? '';
+            } elseif ($certificado = app(AcessoEmissaoNfse::class)->certificadoPadrao($empresa)) {
+                $this->modo = 'certificado_representante';
+                $this->certificadoId = $certificado->id;
             }
         }
     }
@@ -204,8 +207,8 @@ class Acessos extends Component
                 // Credencial ilegível deve ser substituída, nunca exposta.
             }
         }
-        $certificadoDisponivel = $mesmoModo && str_starts_with($this->modo, 'certificado_')
-            && $certificados->contains('id', $status->certificado_digital_id);
+        $certificadoDisponivel = str_starts_with($this->modo, 'certificado_')
+            && $certificados->contains('id', $this->certificadoId);
         $alterado = $status && (! $mesmoModo || $status->canal !== $this->canal
             || (int) $status->certificado_digital_id !== (int) $this->certificadoId
             || ($status->procuracao_ate?->toDateString() ?? '') !== $this->procuracaoAte);

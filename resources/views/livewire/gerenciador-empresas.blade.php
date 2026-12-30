@@ -4,7 +4,7 @@
             <div>
                 <h1 class="text-2xl font-semibold tracking-tight text-gray-900">{{ $contextoNfse ? 'Empresas emissoras' : 'Empresas' }}</h1>
                 <p class="text-sm text-gray-500 mt-0.5">
-                    {{ $contextoNfse ? 'Somente empresas habilitadas para emissão de NFS-e. Para incluir uma empresa, informe seu CNPJ/CPF ou cadastre por certificado.' : 'Clique em uma empresa para abrir a ficha. Cadastre manualmente, por certificado ou por planilha.' }}
+                    {{ $contextoNfse ? 'Somente empresas habilitadas para emissão de NFS-e.' : 'Clique em uma empresa para abrir a ficha. Cadastre pelo CNPJ, por certificado ou por planilha.' }}
                 </p>
             </div>
             @if ($podeCadastrar)
@@ -670,11 +670,12 @@
     @endif
 
     @if($modalCadastroAberto)
-        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
+        <div x-data x-trap.noscroll="true" role="dialog" aria-modal="true" aria-labelledby="titulo-cadastro-empresa"
+             class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
              wire:click.self="fecharModalCadastro">
             <div class="bg-white rounded-lg p-6 w-full {{ $modalAba === 'dados' ? 'max-w-7xl' : 'max-w-2xl' }} max-h-[90vh] overflow-y-auto">
                 <div class="flex items-start justify-between gap-3 mb-4">
-                    <h3 class="text-lg font-semibold text-gray-900">{{ $contextoNfse ? 'Cadastrar empresa emissora' : 'Cadastrar empresa' }}</h3>
+                    <h3 id="titulo-cadastro-empresa" class="text-lg font-semibold text-gray-900">{{ $contextoNfse ? 'Cadastrar empresa emissora' : 'Cadastrar empresa' }}</h3>
                     <button type="button" wire:click="fecharModalCadastro" class="text-gray-400 hover:text-gray-600" aria-label="Fechar">
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
@@ -684,7 +685,7 @@
 
                 <div class="flex flex-wrap gap-2 mb-6 border-b border-gray-200 pb-3">
                     @foreach (array_filter([
-                        'dados' => $contextoNfse ? 'Pelo CNPJ/CPF' : 'Pelo CNPJ',
+                        'dados' => 'Pelo CNPJ',
                         'certificado' => 'Por certificado',
                         'excel' => $podeImportarPlanilha ? 'Por Excel' : null,
                     ]) as $key => $label)
@@ -696,59 +697,40 @@
                 </div>
 
                 @if($modalAba === 'dados')
-                    <form wire:submit.prevent="salvar" class="space-y-4">
-                        @include('livewire.partials.preencher-cadastro-ia')
+                    <form wire:submit.prevent="{{ $cnpjConsultado === '' ? 'consultarCadastro' : 'salvar' }}" class="space-y-4">
                         @include('livewire.partials.empresa-consulta-cnpj')
-                        @php
-                                    $campo = 'mt-1 block w-full h-10 px-3 text-sm border border-gray-300 bg-white rounded-md shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500';
-                                @endphp
-                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-x-4 gap-y-4">
-                            <div class="sm:col-span-2 lg:col-span-6">
-                                <label class="block text-sm font-medium text-gray-700">Razão social</label>
-                                <input type="text" wire:model="razao_social" class="{{ $campo }}">
-                                @error('razao_social') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
-                            </div>
-                            <div class="sm:col-span-2 lg:col-span-6">
-                                <label class="block text-sm font-medium text-gray-700">Nome fantasia</label>
-                                <input type="text" wire:model="nome_fantasia" class="{{ $campo }}">
-                                @error('nome_fantasia') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
-                                @error('nome') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
-                            </div>
-                            <div class="lg:col-span-3">
-                                <label class="block text-sm font-medium text-gray-700">Inscrição estadual</label>
-                                <input type="text" wire:model="inscricao_estadual" class="{{ $campo }}">
-                                @error('inscricao_estadual') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
-                            </div>
-                            <div class="lg:col-span-3">
-                                <label class="block text-sm font-medium text-gray-700">Inscrição municipal</label>
-                                <input type="text" wire:model="inscricao_municipal" class="{{ $campo }}">
-                                @error('inscricao_municipal') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
-                            </div>
-                            <div class="lg:col-span-4">
-                                <label class="block text-sm font-medium text-gray-700">Município</label>
-                                <input type="text" wire:model="municipio" class="{{ $campo }}">
-                                @error('municipio') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
-                            </div>
-                            <div class="lg:col-span-2">
-                                <label class="block text-sm font-medium text-gray-700">UF</label>
-                                <input type="text" wire:model="uf" maxlength="2" class="{{ $campo }} uppercase">
-                            </div>
-                            <div class="lg:col-span-2">
-                                <label class="block text-sm font-medium text-gray-700">Código IBGE</label>
-                                <input type="text" wire:model="codigo_municipio_ibge" class="{{ $campo }}">
-                                @error('codigo_municipio_ibge') <span class="text-red-500 text-sm">{{ $message }}</span> @enderror
-                            </div>
-                        </div>
-                        @include('livewire.partials.empresa-dados-complementares')
+                        @if($cnpjConsultado !== '')
+                            <dl class="grid grid-cols-1 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                                @foreach([
+                                    'razao_social' => 'Razão social', 'nome_fantasia' => 'Nome fantasia',
+                                    'inscricao_estadual' => 'Inscrição estadual', 'municipio' => 'Município', 'uf' => 'UF',
+                                    'codigo_municipio_ibge' => 'Código IBGE', 'cep' => 'CEP', 'logradouro' => 'Logradouro',
+                                    'numero' => 'Número', 'complemento' => 'Complemento', 'bairro' => 'Bairro', 'email' => 'E-mail',
+                                    'telefone' => 'Telefone', 'situacao_cadastral' => 'Situação cadastral', 'cnae_principal' => 'CNAE principal',
+                                    'descricao_cnae' => 'Descrição do CNAE', 'enquadramento_cadastral' => 'Enquadramento cadastral',
+                                ] as $campo => $rotulo)
+                                    @if(isset($dadosConsultados[$campo]))
+                                        <div class="min-w-0 text-sm">
+                                            <dt class="font-medium text-gray-700">{{ $rotulo }}</dt>
+                                            <dd class="break-words text-gray-900">{{ $dadosConsultados[$campo] }}</dd>
+                                            @error($campo)<p role="alert" class="text-red-700">{{ $message }}</p>@enderror
+                                        </div>
+                                    @endif
+                                @endforeach
+                            </dl>
+                        @endif
                         <div class="flex justify-end gap-3">
                             <button type="button" wire:click="fecharModalCadastro"
                                     class="bg-gray-500 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded">
                                 Cancelar
                             </button>
-                            <button type="submit"
-                                    class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded">
-                                Salvar
-                            </button>
+                            @if($cnpjConsultado !== '')
+                                <button type="submit" wire:loading.attr="disabled" wire:target="consultarCadastro,cnpj,salvar"
+                                        class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded disabled:opacity-50">
+                                    <span wire:loading.remove wire:target="salvar">Salvar empresa</span>
+                                    <span wire:loading wire:target="salvar">Salvando…</span>
+                                </button>
+                            @endif
                         </div>
                     </form>
                 @elseif($modalAba === 'certificado')
@@ -832,5 +814,9 @@
                 @endif
             </div>
         </div>
+    @endif
+
+    @if($ativacaoAcessoNfse)
+        @include('livewire.nfse.partials.modal-ativacao-acesso-cadastro')
     @endif
 </div>

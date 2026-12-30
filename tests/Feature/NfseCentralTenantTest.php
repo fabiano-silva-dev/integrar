@@ -6,17 +6,22 @@ use App\Livewire\GerenciadorEmpresas;
 use App\Livewire\Nfse\Acessos;
 use App\Livewire\Nfse\GestaoPerfis;
 use App\Livewire\Nfse\PerfisTributarios;
+use App\Models\CertificadoDigital;
 use App\Models\Empresa;
 use App\Models\EmpresasOperadora;
+use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Atividade;
 use App\Models\Nfse\PerfilTributario;
 use App\Models\User;
 use App\Services\Nfse\AcessoEmissaoNfse;
+use App\Services\Nfse\Dps\TransporteSefinRestrita;
+use App\Services\Nfse\EmissaoApiNfse;
 use App\Services\Nfse\GestaoPerfisNfse;
 use App\Services\Nfse\InicioNfse;
 use App\Services\Nfse\PerfisTributariosNfse;
 use App\Services\Nfse\PreparacaoNfse;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -329,13 +334,85 @@ class NfseCentralTenantTest extends TestCase
 
     public function test_gerente_cadastra_sem_selecao_e_encaminha_para_habilitacao(): void
     {
+        Http::fake(['brasilapi.com.br/*' => Http::response(['cnpj' => '00000000000191', 'razao_social' => 'Prestador sintético novo'])]);
         $this->actingAs(User::factory()->gerente()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id]));
         session()->forget('empresa_selecionada_id');
-        Livewire::test(CadastroEmissoraParaTeste::class)->set('razao_social', 'Prestador sintético novo')->set('cnpj', '00.000.000/0001-91')->call('salvar')->assertHasNoErrors();
+        Livewire::test(CadastroEmissoraParaTeste::class)->set('cnpj', '00.000.000/0001-91')->call('consultarCadastro')
+            ->call('salvar')->assertHasNoErrors();
         $empresa = Empresa::query()->where('cnpj', '00.000.000/0001-91')->firstOrFail();
         $this->assertNull(session('empresa_selecionada_id'));
         $this->assertFalse(Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists());
         $this->assertSame($this->empresa->empresa_operadora_id, $empresa->empresa_operadora_id);
+    }
+
+    public function test_operador_confirma_procuracao_api_depois_de_salvar_os_dados_consultados(): void
+    {
+        $this->actingAs($this->operador);
+        session()->forget('empresa_selecionada_id');
+        Http::fake(['brasilapi.com.br/*' => Http::response([
+            'cnpj' => '00000000000191', 'razao_social' => 'Prestador consultado', 'uf' => 'SC', 'municipio' => 'FLORIANÓPOLIS',
+            'codigo_municipio_ibge' => '4.205.407', 'logradouro' => 'Rua das Flores', 'numero' => '20',
+        ])]);
+        $atributos = ['nome' => 'A1 do escritório', 'tipo' => 'A1', 'ativo' => true, 'arquivo_path' => 'sintetico.pfx',
+            'senha_criptografada' => 'teste', 'fingerprint' => str_repeat('a', 64),
+            'valido_de' => now()->subDay(), 'valido_ate' => now()->addDay()];
+        $certificado = CertificadoDigital::create($atributos + ['empresa_operadora_id' => $this->empresa->empresa_operadora_id]);
+        CertificadoDigital::create(['nome' => 'A1 de outro escritório', 'fingerprint' => str_repeat('b', 64),
+            'empresa_operadora_id' => $this->externa->empresa_operadora_id] + $atributos);
+        CertificadoDigital::create(['nome' => 'A1 vencido', 'fingerprint' => str_repeat('c', 64),
+            'valido_ate' => now()->subMinute(), 'empresa_operadora_id' => $this->empresa->empresa_operadora_id] + $atributos);
+
+        $transporte = $this->createMock(TransporteSefinRestrita::class);
+        $transporte->expects($this->never())->method('enviar');
+        $consultas = 0;
+        $transporte->expects($this->atLeastOnce())->method('consultarDps')->willReturnCallback(function ($id, $a1) use ($certificado, &$consultas) {
+            $this->assertStringStartsWith('DPS4205407', $id);
+            $this->assertSame($certificado->id, $a1->id);
+
+            return ['http' => ++$consultas === 1 ? 503 : 404, 'body' => ''];
+        });
+        $this->app->instance(TransporteSefinRestrita::class, $transporte);
+
+        $tela = Livewire::test(CadastroEmissoraParaTeste::class)->set('busca', 'Prestador consultado')
+            ->set('cnpj', '00.000.000/0001-91')->set('razao_social', 'Dados manuais')->call('salvar')->assertHasErrors('cnpj')
+            ->call('consultarCadastro')->assertHasNoErrors()->assertSee('4205407')->assertDontSee('wire:model="codigo_municipio_ibge"', false)
+            ->set('codigo_municipio_ibge', '4.316.907')->set('razao_social', 'Nome adulterado')
+            ->call('salvar')->assertHasNoErrors()->assertSee('Empresa salva')->assertSee('A1 do escritório');
+
+        $empresa = Empresa::query()->where('cnpj', '00.000.000/0001-91')->firstOrFail();
+        $this->assertSame('Prestador consultado', $empresa->razao_social);
+        $this->assertSame('4205407', $empresa->codigo_municipio_ibge);
+        $this->assertSame('Rua das Flores', $empresa->logradouro);
+        $this->assertFalse(AcessoEmissao::daEmpresa($empresa)->exists());
+        $this->assertFalse(Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists());
+
+        $tela->call('confirmarAtivacaoAcessoNfse')->assertHasNoErrors()->assertSet('liberacaoAcessoNfse.situacao', 'sem_resposta')
+            ->assertSee('Numeração não confirmada pela SEFIN');
+        $acessoId = AcessoEmissao::daEmpresa($empresa)->firstOrFail()->id;
+        $this->assertNull(app(EmissaoApiNfse::class)->numeracao($empresa));
+
+        $tela->call('confirmarAtivacaoAcessoNfse')->assertHasNoErrors()->assertSet('liberacaoAcessoNfse.situacao', 'liberada')
+            ->assertSee('Acesso à emissão pela API liberado')->call('fecharAtivacaoAcessoNfse')
+            ->assertSet('ativacaoAcessoNfse', null)->assertSet('busca', 'Prestador consultado')->assertSee('Prestador consultado');
+        $acesso = AcessoEmissao::daEmpresa($empresa)->firstOrFail();
+        $this->assertSame($acessoId, $acesso->id);
+        $this->assertSame('certificado_representante', $acesso->modo);
+        $this->assertSame('api', $acesso->canal);
+        $this->assertSame($certificado->id, $acesso->certificado_digital_id);
+        $this->assertSame(0, app(EmissaoApiNfse::class)->numeracao($empresa)->ultimo_numero);
+    }
+
+    public function test_consulta_falha_e_troca_de_cnpj_exigem_novos_dados_antes_de_salvar(): void
+    {
+        Http::fake([
+            'brasilapi.com.br/api/cnpj/v1/00000000000191' => Http::response(['cnpj' => '00000000000191', 'razao_social' => 'Primeiro CNPJ']),
+            'brasilapi.com.br/*' => Http::response([], 503),
+        ]);
+        Livewire::test(GerenciadorEmpresas::class)->call('novaEmpresa')->set('cnpj', '00.000.000/0001-91')
+            ->call('consultarCadastro')->assertHasNoErrors()->assertSee('Primeiro CNPJ')
+            ->set('cnpj', '04.252.011/0001-10')->assertDontSee('Primeiro CNPJ')
+            ->call('consultarCadastro')->assertHasErrors('cnpj')->call('salvar')->assertHasErrors('cnpj');
+        $this->assertDatabaseMissing('empresas', ['cnpj' => '04.252.011/0001-10']);
     }
 
     public function test_central_lista_apenas_empresas_ativas_e_habilitadas(): void

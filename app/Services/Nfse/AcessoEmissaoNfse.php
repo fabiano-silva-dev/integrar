@@ -49,6 +49,44 @@ class AcessoEmissaoNfse
         };
     }
 
+    public function certificadoPadrao(Empresa $empresa): ?CertificadoDigital
+    {
+        return $this->certificados($empresa, 'certificado_representante')
+            ->whereNotNull('fingerprint')->where('fingerprint', '<>', '')
+            ->latest('id')->first(['id', 'nome']);
+    }
+
+    public function ativarProcuracaoApi(int $empresaId, int $certificadoId): void
+    {
+        $empresa = $this->empresaIndividual($empresaId);
+
+        DB::transaction(function () use ($empresa, $certificadoId) {
+            $empresa = Empresa::query()->where('empresa_operadora_id', $empresa->empresa_operadora_id)
+                ->where('ativo', true)->lockForUpdate()->findOrFail($empresa->id);
+            $configuracao = Configuracao::daEmpresa($empresa)->first();
+            $acesso = AcessoEmissao::daEmpresa($empresa)->first();
+            if ($acesso) {
+                if ($acesso->modo === 'certificado_representante' && $acesso->canal === 'api'
+                    && (int) $acesso->certificado_digital_id === $certificadoId && $configuracao?->habilitado_preparo) {
+                    return;
+                }
+
+                $this->falhar('A configuração de emissão mudou. Confira a aba Nota de Serviço na ficha da empresa.');
+            }
+
+            $this->preparo->salvarEmissao($empresa->id, [
+                'habilitado_preparo' => true,
+                'regime_tributario' => $configuracao?->regime_tributario,
+                'serie_dps' => $configuracao?->serie_dps ?: Configuracao::SERIE_DPS_PADRAO,
+            ]);
+            $this->salvar($empresa->id, [
+                'modo' => 'certificado_representante',
+                'canal' => 'api',
+                'certificado_digital_id' => $certificadoId,
+            ]);
+        }, 3);
+    }
+
     public function salvar(int $empresaId, #[\SensitiveParameter] array $dados): AcessoEmissao
     {
         abort_unless($this->preparo->podeConfigurarEmpresa(), 403);
