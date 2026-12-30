@@ -408,10 +408,20 @@
                         ? 'Ao salvar, o endereço exibido é confirmado e gravado no cadastro do cliente.'
                         : 'Ao salvar, o endereço exibido é confirmado. Se o cliente já cadastrado estiver sem endereço, os campos vazios do cadastro são completados, sem apagar o que já existe.' }}</p>
                     @unless($revisaoCadastral)
+                    <div>
+                        <label class="block text-sm font-medium text-gray-800" for="nfse-edicao-descricao-{{ $linhaEdicao }}">Descrição do serviço na nota</label>
+                        <textarea id="nfse-edicao-descricao-{{ $linhaEdicao }}" wire:model="edicaoDescricao" rows="3" maxlength="2000"
+                            aria-describedby="nfse-edicao-descricao-ajuda-{{ $linhaEdicao }}" @error('edicaoDescricao') aria-invalid="true" @enderror
+                            @class(['mt-1 block w-full rounded-md text-sm', 'border-red-300' => $errors->has('edicaoDescricao'), 'border-gray-300' => ! $errors->has('edicaoDescricao')])></textarea>
+                        @error('edicaoDescricao')<p class="mt-1 text-sm text-red-700">{{ $message }}</p>@enderror
+                        <p id="nfse-edicao-descricao-ajuda-{{ $linhaEdicao }}" class="mt-1 text-xs text-gray-600">Vale só para esta linha. Deixe em branco para usar a descrição padrão do serviço.</p>
+                    </div>
                     <details class="border rounded-md bg-white p-3" wire:ignore.self>
                         <summary class="font-medium text-sm cursor-pointer">Dados originais da planilha (nome, documento, valor e demais colunas)</summary>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
                         @foreach($colunas as $indice=>$coluna)
+                            {{-- A coluna de descrição é editada no campo "Descrição do serviço na nota". --}}
+                            @continue(filled($config['coluna_descricao'] ?? null) && (int) $config['coluna_descricao'] === $indice)
                             <label class="block text-sm">{{ $coluna }}
                                 <textarea wire:model="edicao.{{ $indice }}" rows="{{ mb_strlen((string)($edicao[$indice] ?? '')) > 100 ? 3 : 1 }}" maxlength="8000" class="block w-full rounded-md border-gray-300 text-sm"></textarea>
                             </label>

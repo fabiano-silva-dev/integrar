@@ -93,6 +93,13 @@ class ImportarPlanilha extends Component
 
     public array $edicaoEndereco = [];
 
+    /** Descrição da nota no editor da linha; começa com a descrição atual (ajustada, da planilha ou padrão do serviço). */
+    public string $edicaoDescricao = '';
+
+    /** Descrição padrão do serviço para a linha em edição: salvar com ela, ou em branco, não grava ajuste. */
+    #[Locked]
+    public string $descricaoPadraoEdicao = '';
+
 
     #[Locked]
     public array $opcoesCepEdicao = [];
@@ -273,7 +280,7 @@ class ImportarPlanilha extends Component
             $this->edicaoEndereco['codigo_municipio_ibge'] = '';
             $this->edicaoEndereco = app(EnderecoImportacaoNfse::class)->resolverMunicipioLocal($this->edicaoEndereco);
         }
-        if (in_array($nome, ['nomeLayout', 'edicao', 'edicaoEndereco'], true) || str_starts_with($nome, 'edicao.') || str_starts_with($nome, 'edicaoEndereco.')) {
+        if (in_array($nome, ['nomeLayout', 'edicao', 'edicaoEndereco', 'edicaoDescricao'], true) || str_starts_with($nome, 'edicao.') || str_starts_with($nome, 'edicaoEndereco.')) {
             return;
         }
         $this->invalidarConferencia();
@@ -712,6 +719,10 @@ class ImportarPlanilha extends Component
         $this->linhaEdicao = $linha;
         $this->opcoesCepEdicao = [];
         $this->edicao = $r['linhas'][$linha];
+        $this->descricaoPadraoEdicao = $this->descricaoPadrao($this->edicao);
+        $celulaDescricao = filled($this->config['coluna_descricao'] ?? null) ? trim((string) ($this->edicao[(int) $this->config['coluna_descricao']] ?? '')) : '';
+        $this->edicaoDescricao = $this->ajustes[$linha][ImportacaoPlanilha::AJUSTE_DESCRICAO]
+            ?? ($celulaDescricao !== '' ? $celulaDescricao : $this->descricaoPadraoEdicao);
         $this->edicaoEndereco = array_intersect_key($this->enderecos[$linha] ?? $this->entradaEndereco($r['linhas'][$linha])['campos'], array_flip(EnderecoImportacaoNfse::CAMPOS));
         $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
         $tomador = $this->tomadorDaLinha($empresa, $this->edicao);
@@ -885,8 +896,22 @@ class ImportarPlanilha extends Component
                 $manual[$campo] = $valor;
             }
         }
+        $descricao = trim($this->edicaoDescricao);
+        if (mb_strlen($descricao) > 2000) {
+            $this->addError('edicaoDescricao', 'A descrição pode ter no máximo 2.000 caracteres.');
+            return;
+        }
+        // Igual à descrição padrão do serviço, ou em branco, não é ajuste: a nota usa o padrão.
+        $descricao = $descricao === $this->descricaoPadraoEdicao ? '' : $descricao;
+        $colunaDescricao = filled($this->config['coluna_descricao'] ?? null) ? (int) $this->config['coluna_descricao'] : null;
+        if ($colunaDescricao !== null && array_key_exists($colunaDescricao, $this->edicao)) {
+            $this->edicao[$colunaDescricao] = $descricao;
+        }
         $ajustes = $this->ajustes;
         $ajustes[$linha] = array_map(fn ($v) => $v === null ? '' : $v, $this->edicao);
+        if ($colunaDescricao === null && $descricao !== '') {
+            $ajustes[$linha][ImportacaoPlanilha::AJUSTE_DESCRICAO] = $descricao;
+        }
         $historico = app(ImportacaoPlanilha::class)->aplicarAjustes($r, $ajustes);
         $this->ajustes = array_map(fn ($celulas) => array_map(fn ($c) => $c['ajustado'], $celulas), $historico);
         $this->atualizarGrade($r);
@@ -974,7 +999,19 @@ class ImportarPlanilha extends Component
         $this->linhaEdicao = null;
         $this->opcoesCepEdicao = [];
         $this->edicao = $this->edicaoEndereco = [];
+        $this->edicaoDescricao = $this->descricaoPadraoEdicao = '';
         $this->resetValidation();
+    }
+
+    /** Descrição que a nota da linha recebe sem ajuste: o modelo do serviço da linha, preenchido para a competência. */
+    private function descricaoPadrao(array $celulas): string
+    {
+        $coluna = $this->config['coluna_servico'] ?? null;
+        $codigo = filled($coluna) ? trim((string) ($celulas[(int) $coluna] ?? '')) : (string) ($this->config['servico_fixo'] ?? '');
+        $empresa = app(PreparacaoNfse::class)->empresaEmissora($this->empresaId);
+        $servico = $codigo !== '' ? Servico::daEmpresa($empresa)->where('ativo', true)->where('codigo', $codigo)->first() : null;
+
+        return DescricaoNfse::renderizar($servico?->descricao ?? '', $this->competencia);
     }
 
     public function lerCabecalho(): void
@@ -1261,7 +1298,7 @@ class ImportarPlanilha extends Component
             $colunaValor = $this->config['coluna_valor'] ?? null;
             $formato = isset($this->celulasNumericas[$numero][$colunaValor]) ? 'decimal' : ($this->config['formato_valor'] ?? 'br');
             $decimal = ImportacaoPlanilha::normalizarValor($valorOriginal, $formato);
-            $descricao = $valor($linha, 'coluna_descricao');
+            $descricao = $this->ajustes[$numero][ImportacaoPlanilha::AJUSTE_DESCRICAO] ?? $valor($linha, 'coluna_descricao');
             $exigencia = $servico
                 ? ($exigencias[$servico->id] ??= $regraEndereco->doServico($empresa, (int) $servico->id, $dataCompetencia))
                 : ['exigencia' => ExigenciaEnderecoTomadorNfse::INDETERMINADO, 'motivos' => ['servico_nao_identificado']];

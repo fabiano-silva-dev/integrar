@@ -1188,4 +1188,55 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSee('Procurar endereços');
         \Illuminate\Support\Facades\Bus::assertNothingBatched();
     }
+
+    public function test_editor_altera_a_descricao_da_nota_so_na_linha(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-11-01')
+            ->set('arquivo', $this->arquivo("Nome;CPF;Valor;Serviço\nCliente um;52998224725;10,00;S1\nCliente dois;11144477735;20,00;S1\n"))
+            // Sem coluna de descrição, o editor começa com a descrição padrão do serviço.
+            ->call('editarLinha', 2)->assertSet('edicaoDescricao', 'Mensalidade')->assertSee('Descrição do serviço na nota')
+            ->set('edicaoDescricao', str_repeat('x', 2001))->call('salvarEdicao')->assertHasErrors('edicaoDescricao')->assertSet('linhaEdicao', 2)
+            ->set('edicaoDescricao', '  Consultoria extra de novembro  ')->call('salvarEdicao')->assertHasNoErrors()
+            ->assertSet('linhaEdicao', null)->assertSet('ajustes.2.descricao', 'Consultoria extra de novembro')
+            ->assertSee('Consultoria extra de novembro');
+        $linhas = collect($tela->get('previa')['linhas'])->keyBy('linha');
+        $this->assertSame('Consultoria extra de novembro', $linhas[2]['descricao']);
+        $this->assertSame('Mensalidade', $linhas[3]['descricao'], 'As outras linhas mantêm a descrição padrão.');
+
+        // Em branco volta ao padrão; salvar sem mudar o padrão não cria ajuste.
+        $tela->call('editarLinha', 2)->assertSet('edicaoDescricao', 'Consultoria extra de novembro')
+            ->set('edicaoDescricao', '')->call('salvarEdicao')->assertHasNoErrors();
+        $this->assertArrayNotHasKey(2, $tela->get('ajustes'));
+        $tela->call('editarLinha', 2)->assertSet('edicaoDescricao', 'Mensalidade')->call('salvarEdicao');
+        $this->assertArrayNotHasKey(2, $tela->get('ajustes'));
+
+        $tela->call('editarLinha', 3)->set('edicaoDescricao', 'Serviço avulso')->call('salvarEdicao')->assertHasNoErrors()
+            ->call('importar')->assertHasNoErrors();
+        $importacao = \App\Models\Nfse\Importacao::daEmpresa($this->empresa)->latest('id')->firstOrFail();
+        $notas = Nota::daEmpresa($this->empresa)->where('importacao_id', $importacao->id)->get()->keyBy('linha_importacao');
+        $this->assertSame('Mensalidade', $notas[2]->descricao);
+        $this->assertSame('Serviço avulso', $notas[3]->descricao);
+        $relatorio = collect($importacao->relatorio)->keyBy('linha');
+        $this->assertSame('Serviço avulso', $relatorio[3]['ajustes']['descricao']['ajustado'], 'O ajuste fica no histórico da importação.');
+
+        // Reabrir a importação recupera o ajuste de descrição sem confundi-lo com a primeira coluna.
+        $dados = $this->service->dadosReprocessamento($this->empresa->id, $importacao->id, true);
+        $this->assertSame(['descricao' => 'Serviço avulso'], $dados['ajustes'][3] ?? null);
+    }
+
+    public function test_editor_altera_a_coluna_de_descricao_da_planilha(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-11-01')
+            ->set('arquivo', $this->arquivo("Nome;CPF;Valor;Serviço;Descrição\nCliente um;52998224725;10,00;S1;Texto da planilha\n"))
+            ->set('config.coluna_descricao', 4)
+            ->call('editarLinha', 2)->assertSet('edicaoDescricao', 'Texto da planilha')
+            ->set('edicaoDescricao', 'Texto corrigido')->call('salvarEdicao')->assertHasNoErrors()
+            ->assertSet('ajustes.2.4', 'Texto corrigido');
+        $this->assertArrayNotHasKey('descricao', $tela->get('ajustes')[2]);
+        $this->assertSame('Texto corrigido', collect($tela->get('previa')['linhas'])->firstWhere('linha', 2)['descricao']);
+    }
 }

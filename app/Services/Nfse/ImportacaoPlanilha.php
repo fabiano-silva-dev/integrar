@@ -21,6 +21,9 @@ use Illuminate\Validation\ValidationException;
 
 class ImportacaoPlanilha
 {
+    /** Chave do ajuste de linha que substitui a descrição da nota sem alterar nenhuma célula da planilha. */
+    public const AJUSTE_DESCRICAO = 'descricao';
+
     public const CAMPOS_OPCIONAIS = [
         'coluna_nome' => 'nome', 'coluna_endereco' => 'endereco_integral',
         'coluna_cep' => 'cep', 'coluna_logradouro' => 'logradouro', 'coluna_numero' => 'numero',
@@ -138,7 +141,7 @@ class ImportacaoPlanilha
                 continue;
             }
             foreach ($linha['ajustes'] ?? [] as $coluna => $ajuste) {
-                $ajustes[$id][(int) $coluna] = $ajuste['ajustado'];
+                $ajustes[$id][$coluna === self::AJUSTE_DESCRICAO ? $coluna : (int) $coluna] = $ajuste['ajustado'];
             }
             if (in_array($linha['endereco_revisao']['origem'] ?? '', ['ajuste manual', 'NFS-e'], true)) {
                 $manuais[$id] = $linha['endereco_revisao'];
@@ -252,7 +255,7 @@ class ImportacaoPlanilha
             $codigoServico = isset($config['coluna_servico']) ? $celulas[$config['coluna_servico']] : ($config['servico_fixo'] ?? '');
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->where('codigo', $codigoServico)->first();
             $valor = self::normalizarValor($linha['valor'], isset($planilha['numericas'][$numero][$config['coluna_valor']]) ? 'decimal' : $config['formato_valor']);
-            $descricao = isset($config['coluna_descricao']) ? $celulas[$config['coluna_descricao']] : '';
+            $descricao = $planilha['descricoes'][$numero] ?? (isset($config['coluna_descricao']) ? $celulas[$config['coluna_descricao']] : '');
             $descricao = $descricao === '' ? DescricaoNfse::renderizar($servico?->descricao ?? '', $competencia) : $descricao;
             $linha['tomador'] = $tomador ? $tomador->nome.' · '.$tomador->documento : (($linha['cadastro']['nome'] ?? '') !== '' ? $linha['cadastro']['nome'].' · '.$linha['tomador'] : $linha['tomador']);
             $linha['servico'] = $servico?->nome ?? $codigoServico;
@@ -511,10 +514,23 @@ class ImportacaoPlanilha
         $historico = [];
         $bytes = 0;
         foreach ($ajustes as $linha => $celulas) {
-            if (! is_int($linha) || ! isset($planilha['linhas'][$linha]) || ! is_array($celulas) || count($celulas) > LeitorPlanilha::MAX_COLUNAS) {
+            if (! is_int($linha) || ! isset($planilha['linhas'][$linha]) || ! is_array($celulas) || count($celulas) > LeitorPlanilha::MAX_COLUNAS + 1) {
                 $this->falhar('Uma linha ajustada não pertence à planilha lida.');
             }
             foreach ($celulas as $coluna => $valor) {
+                if ($coluna === self::AJUSTE_DESCRICAO) {
+                    // Descrição da nota alterada só nesta linha, quando a planilha não tem coluna de descrição.
+                    if (! is_string($valor) || mb_strlen($valor) > 2000 || ! mb_check_encoding($valor, 'UTF-8') || str_contains($valor, "\0")) {
+                        $this->falhar('A descrição ajustada é inválida ou tem mais de 2.000 caracteres.');
+                    }
+                    $bytes += strlen($valor);
+                    $valor = trim($valor);
+                    if ($valor !== '') {
+                        $historico[$linha][$coluna] = ['coluna' => 'Descrição da nota', 'original' => '', 'ajustado' => $valor];
+                        $planilha['descricoes'][$linha] = $valor;
+                    }
+                    continue;
+                }
                 if (! is_int($coluna) || ! array_key_exists($coluna, $planilha['linhas'][$linha])
                     || ! is_string($valor) || strlen($valor) > 8000 || ! mb_check_encoding($valor, 'UTF-8') || str_contains($valor, "\0")) {
                     $this->falhar('Um valor ajustado é inválido ou pertence a uma coluna inexistente.');
