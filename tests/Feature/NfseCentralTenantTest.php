@@ -386,12 +386,15 @@ class NfseCentralTenantTest extends TestCase
         $this->assertFalse(AcessoEmissao::daEmpresa($empresa)->exists());
         $this->assertFalse(Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists());
 
-        $tela->call('confirmarAtivacaoAcessoNfse')->assertHasNoErrors()->assertSet('liberacaoAcessoNfse.situacao', 'sem_resposta')
+        $tela->call('confirmarAtivacaoAcessoNfse')->assertHasNoErrors()->assertSet('acessoNfseCadastroSalvo', true)
+            ->assertSet('liberacaoAcessoNfse', null);
+        $this->assertSame(0, $consultas);
+        $tela->call('liberarAcessoNfseDoCadastro')->assertHasNoErrors()->assertSet('liberacaoAcessoNfse.situacao', 'sem_resposta')
             ->assertSee('Numeração não confirmada pela SEFIN');
         $acessoId = AcessoEmissao::daEmpresa($empresa)->firstOrFail()->id;
         $this->assertNull(app(EmissaoApiNfse::class)->numeracao($empresa));
 
-        $tela->call('confirmarAtivacaoAcessoNfse')->assertHasNoErrors()->assertSet('liberacaoAcessoNfse.situacao', 'liberada')
+        $tela->call('liberarAcessoNfseDoCadastro')->assertHasNoErrors()->assertSet('liberacaoAcessoNfse.situacao', 'liberada')
             ->assertSee('Acesso à emissão pela API liberado')->call('fecharAtivacaoAcessoNfse')
             ->assertSet('ativacaoAcessoNfse', null)->assertSet('busca', 'Prestador consultado')->assertSee('Prestador consultado');
         $acesso = AcessoEmissao::daEmpresa($empresa)->firstOrFail();

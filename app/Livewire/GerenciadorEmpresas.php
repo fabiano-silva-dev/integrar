@@ -14,6 +14,7 @@ use App\Rules\CnpjValido;
 use App\Models\EmpresaIntegracaoRecurso;
 use App\Models\Documentos\EmpresaPastaDrive;
 use App\Models\Documentos\GrupoWhatsapp;
+use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Configuracao as NfseConfiguracao;
 use App\Services\AutomacaoFiscal\AutomacaoExecucaoService;
 use App\Services\AutomacaoFiscal\CadastroEmpresaPorCertificadoService;
@@ -50,6 +51,9 @@ class GerenciadorEmpresas extends Component
 
     #[\Livewire\Attributes\Locked]
     public ?array $ativacaoAcessoNfse = null;
+
+    #[\Livewire\Attributes\Locked]
+    public bool $acessoNfseCadastroSalvo = false;
 
     #[\Livewire\Attributes\Locked]
     public ?array $liberacaoAcessoNfse = null;
@@ -692,12 +696,30 @@ class GerenciadorEmpresas extends Component
         }
     }
 
-    public function confirmarAtivacaoAcessoNfse(AcessoEmissaoNfse $acessos, EmissaoApiNfse $emissao): void
+    public function confirmarAtivacaoAcessoNfse(AcessoEmissaoNfse $acessos): bool
     {
         abort_unless($this->ativacaoAcessoNfse, 422);
         $this->resetValidation();
         ['empresa_id' => $empresaId, 'certificado_id' => $certificadoId] = $this->ativacaoAcessoNfse;
         $acessos->ativarProcuracaoApi($empresaId, $certificadoId);
+        $this->acessoNfseCadastroSalvo = true;
+
+        return true;
+    }
+
+    public function liberarAcessoNfseDoCadastro(AcessoEmissaoNfse $acessos, EmissaoApiNfse $emissao): void
+    {
+        abort_unless($this->ativacaoAcessoNfse && $this->acessoNfseCadastroSalvo, 422);
+        $this->resetValidation();
+        ['empresa_id' => $empresaId, 'certificado_id' => $certificadoId] = $this->ativacaoAcessoNfse;
+        $empresa = $acessos->empresaIndividual($empresaId, true);
+        if (! AcessoEmissao::daEmpresa($empresa)->where([
+            'modo' => 'certificado_representante', 'canal' => 'api', 'certificado_digital_id' => $certificadoId,
+        ])->exists()) {
+            $this->addError('acesso', 'A configuração de acesso mudou. Confira em Acesso para emissão.');
+
+            return;
+        }
 
         set_time_limit(120);
         $this->liberacaoAcessoNfse = $emissao->liberar($empresaId);
@@ -706,13 +728,13 @@ class GerenciadorEmpresas extends Component
 
     public function fecharAtivacaoAcessoNfse(): void
     {
-        $this->reset('ativacaoAcessoNfse', 'liberacaoAcessoNfse');
+        $this->reset('ativacaoAcessoNfse', 'acessoNfseCadastroSalvo', 'liberacaoAcessoNfse');
         $this->resetValidation();
     }
 
     public function abrirAcessoNfseDoCadastro()
     {
-        abort_unless($this->ativacaoAcessoNfse && $this->liberacaoAcessoNfse, 422);
+        abort_unless($this->ativacaoAcessoNfse && $this->acessoNfseCadastroSalvo, 422);
         $empresa = app(AcessoEmissaoNfse::class)->empresaIndividual($this->ativacaoAcessoNfse['empresa_id'], true);
         session(['empresa_selecionada_id' => $empresa->id]);
 
