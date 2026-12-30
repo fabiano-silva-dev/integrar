@@ -100,7 +100,6 @@ class GerenciadorEmpresas extends Component
 
     public bool $nfseHabilitado = false;
 
-    public string $nfseRegime = '';
 
     public bool $modalCadastroAberto = false;
     public string $modalAba = 'certificado';
@@ -582,7 +581,8 @@ class GerenciadorEmpresas extends Component
         abort_unless($destino === 'nfse.preparacao' ? $preparo->podeConfigurar() : $preparo->podeConfigurarEmpresa(), 403);
         $empresa = $preparo->empresaEmissora((int) $this->empresa_id);
         session(['empresa_selecionada_id' => $empresa->id]);
-        return $this->redirectRoute($destino);
+        return $this->redirectRoute($destino, $destino === 'nfse.perfis-tributarios'
+            ? ['configurar' => 1, 'empresa' => $empresa->id] : []);
     }
 
     public function salvar()
@@ -865,12 +865,11 @@ class GerenciadorEmpresas extends Component
             abort_unless((int) session('empresa_selecionada_id') === (int) $this->empresa_id, 403, 'Seleção da empresa mudou. Reabra a tela.');
         }
         $empresa = Empresa::query()->findOrFail((int) $this->empresa_id);
-        $serieAtual = (string) (NfseConfiguracao::daEmpresa($empresa)->value('serie_dps') ?? '');
-        app(PreparacaoNfse::class)->salvarEmissao((int) $this->empresa_id, [
-            'habilitado_preparo' => $this->nfseHabilitado,
-            'regime_tributario' => $this->nfseRegime !== '' ? $this->nfseRegime : null,
-            'serie_dps' => $serieAtual !== '' ? $serieAtual : NfseConfiguracao::SERIE_DPS_PADRAO,
-        ]);
+        $dados = ['habilitado_preparo' => $this->nfseHabilitado];
+        if (blank(NfseConfiguracao::daEmpresa($empresa)->value('serie_dps'))) {
+            $dados['serie_dps'] = NfseConfiguracao::SERIE_DPS_PADRAO;
+        }
+        app(PreparacaoNfse::class)->salvarEmissao((int) $this->empresa_id, $dados);
         $this->aba = 'nfse';
         session()->flash('message', 'Emissão de NFS-e atualizada.');
         if ($this->contextoNfse || ($this->ativacaoNfse && $this->nfseHabilitado)) {
@@ -887,7 +886,6 @@ class GerenciadorEmpresas extends Component
     {
         $configuracao = NfseConfiguracao::daEmpresa($empresa)->first();
         $this->nfseHabilitado = (bool) $configuracao?->habilitado_preparo;
-        $this->nfseRegime = (string) ($configuracao?->regime_tributario ?? '');
     }
 
     public function cancelarEdicao()
@@ -1076,7 +1074,6 @@ class GerenciadorEmpresas extends Component
         $this->modo_edicao = false;
         $this->aba = 'cadastro';
         $this->nfseHabilitado = false;
-        $this->nfseRegime = '';
         $this->integracoesForm = [];
         $this->resetValidation();
     }

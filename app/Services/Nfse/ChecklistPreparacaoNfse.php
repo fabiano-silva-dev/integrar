@@ -3,7 +3,6 @@
 namespace App\Services\Nfse;
 
 use App\Models\Empresa;
-use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\PerfilTributario;
 use App\Models\Nfse\Servico;
@@ -20,7 +19,6 @@ class ChecklistPreparacaoNfse
     {
         $empresa = app(PreparacaoNfse::class)->empresa($empresaId);
         $cfg = Configuracao::daEmpresa($empresa)->first();
-        $acesso = AcessoEmissao::daEmpresa($empresa)->first();
         $perfis = app(PerfisTributariosNfse::class);
         $geral = PerfilTributario::daEmpresa($empresa)->where('escopo', 'empresa')->whereNull('servico_id')
             ->where('vigencia', '<=', $competencia)->latest('vigencia')->first();
@@ -36,15 +34,8 @@ class ChecklistPreparacaoNfse
             $cadastro[] = 'Informe o município IBGE do prestador.';
         }
 
-        $fiscal = [];
         if (! $cfg?->habilitado_preparo) {
-            $fiscal[] = 'Habilite a preparação de NFS-e.';
-        }
-        if (! in_array($cfg?->regime_tributario, ['mei', 'simples_nacional', 'normal'], true)) {
-            $fiscal[] = 'Defina o regime tributário.';
-        }
-        if ($acesso?->canal === 'api' && ! preg_match('/^\d{1,5}$/D', (string) $cfg?->serie_dps)) {
-            $fiscal[] = 'Informe a série da DPS para o canal API.';
+            $cadastro[] = 'Habilite a emissão de NFS-e.';
         }
 
         $perfil = $this->pendenciasPerfil($geral, $cfg);
@@ -55,10 +46,15 @@ class ChecklistPreparacaoNfse
             $etapaServicos[1] = true;
         }
 
+        $ficha = $cfg?->habilitado_preparo
+            ? route('nfse.empresas', ['empresa' => $empresa->id])
+            : route('empresas', ['empresa' => $empresa->id, 'aba' => 'nfse', 'ativar_nfse' => 1]);
+
         return [
-            $this->etapa('Cadastro da empresa', route('nfse.empresas', ['empresa' => $empresa->id]), $cadastro),
-            $this->etapa('Configurações fiscais', route('nfse.empresas', ['empresa' => $empresa->id, 'aba' => 'nfse']), $fiscal),
-            $this->etapa('Perfil tributário da empresa', route('nfse.perfis-tributarios'), $perfil),
+            $this->etapa('Cadastro da empresa', $ficha, $cadastro),
+            $this->etapa('Configuração tributária da empresa', route('nfse.perfis-tributarios', [
+                'configurar' => 1, 'empresa' => $empresa->id, 'mes' => substr($competencia, 0, 7),
+            ]), $perfil),
             $this->etapa('Certificados e acessos', route('nfse.acessos'), app(ValidacaoPortalNfse::class)->pendenciasPreparacao($empresa->id)),
             $etapaServicos,
         ];
@@ -129,7 +125,7 @@ class ChecklistPreparacaoNfse
         $erros = [];
         if (! in_array($dados['regime'] ?? null, ['mei', 'simples_nacional', 'normal'], true)
             || ($dados['regime'] ?? null) !== $cfg?->regime_tributario) {
-            $erros[] = 'O regime do perfil deve corresponder ao das configurações fiscais.';
+            $erros[] = 'Revise e confirme o regime no perfil tributário da empresa.';
         }
         if (($dados['regime'] ?? null) === 'simples_nacional' && ! in_array((string) ($dados['regApTribSN'] ?? ''), ['1', '2', '3'], true)) {
             $erros[] = 'Defina a apuração pelo Simples Nacional.';

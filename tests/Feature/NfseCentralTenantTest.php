@@ -11,6 +11,7 @@ use App\Models\Empresa;
 use App\Models\EmpresasOperadora;
 use App\Models\Nfse\AcessoEmissao;
 use App\Models\Nfse\Atividade;
+use App\Models\Nfse\Configuracao;
 use App\Models\Nfse\PerfilTributario;
 use App\Models\User;
 use App\Services\Nfse\AcessoEmissaoNfse;
@@ -91,9 +92,9 @@ class NfseCentralTenantTest extends TestCase
         $this->get('/nfse/perfis-tributarios')->assertOk();
         $this->get($fiscais)->assertOk()->assertSee('Configurações de emissão');
         $this->get('/nfse/inicio')->assertOk()->assertDontSee('Preparar perfil e serviços')
-            // Item do menu lateral e card de atalho (a etapa do passo a passo leva ao mesmo endereço).
+            // A ficha de emissão continua no menu. O atalho abre a configuração tributária.
             ->assertSee('hover:text-white">Configurações fiscais</a>', false)
-            ->assertSee('hover:border-indigo-200 transition">Configurações fiscais</a>', false)
+            ->assertSee('hover:border-indigo-200 transition">Configurar tributação</a>', false)
             ->assertSee('href="'.route('nfse.acessos').'"', false)->assertSee('href="'.route('nfse.perfis-tributarios').'"', false)
             ->assertDontSee('href="'.route('nfse.preparacao').'"', false);
         $this->get(route('nfse.central', ['aba' => 'notas']))->assertOk();
@@ -229,7 +230,7 @@ class NfseCentralTenantTest extends TestCase
         }
         $this->assertSame(1, app(InicioNfse::class)->dados($this->empresa->id, '2026-11')['indicadores']['Rascunhos']);
         $this->assertSame(0, app(InicioNfse::class)->dados($this->empresa->id, '2026-12')['indicadores']['Rascunhos']);
-        $this->assertCount(5, $dados['etapas']);
+        $this->assertCount(4, $dados['etapas']);
         $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Preparação da empresa emissora')->assertSee('Emitidas no portal');
     }
 
@@ -239,7 +240,7 @@ class NfseCentralTenantTest extends TestCase
         $preparo = app(PreparacaoNfse::class);
         $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'normal']);
         $this->perfil($this->empresa);
-        $servicos = fn () => app(InicioNfse::class)->dados($this->empresa->id, '2026-11')['etapas'][4];
+        $servicos = fn () => app(InicioNfse::class)->dados($this->empresa->id, '2026-11')['etapas'][3];
 
         // Sem serviço ativo não há como emitir: a etapa não pode ficar para depois.
         $this->assertFalse($servicos()[4]['dispensavel']);
@@ -261,7 +262,7 @@ class NfseCentralTenantTest extends TestCase
         $this->assertTrue($servicos()[1]);
         $this->assertTrue($servicos()[4]['dispensada']);
         $this->assertSame($etapa[3], $servicos()[3], 'As pendências continuam disponíveis para revisão.');
-        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="5" data-concluida="true"', false)->assertDontSee('Revisar depois');
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="4" data-concluida="true"', false)->assertDontSee('Revisar depois');
 
         // Um novo serviço sem tributação muda a lista: a etapa volta a ficar pendente.
         $novo = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'ADIA2', 'nome' => 'Outro serviço', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
@@ -288,33 +289,62 @@ class NfseCentralTenantTest extends TestCase
         $etapas = fn ($mes = '2026-11') => app(InicioNfse::class)->dados($this->empresa->id, $mes)['etapas'];
         $this->assertTrue($etapas()[0][1]);
         $this->assertTrue($etapas()[1][1]);
-        $this->assertTrue($etapas()[2][1]);
+        $this->assertFalse($etapas()[2][1]);
         $this->assertFalse($etapas()[3][1]);
-        $this->assertFalse($etapas()[4][1]);
-        $this->assertFalse($etapas('2026-10')[2][1]);
+        $this->assertFalse($etapas('2026-10')[1][1]);
         app(PerfisTributariosNfse::class)->cadastrar($this->empresa->id, $servico->id, '2026-11', [
             'municipio_prestacao' => '4316907', 'iss' => 'tributado', 'iss_retido' => 'nao',
             'deducoes_beneficios' => 'nao', 'ibscbs' => 'dispensado',
             'retencoes' => array_fill_keys(PerfisTributariosNfse::RETENCOES, 'nao'),
             'percentuais_tributos' => ['pTotTribFed' => '1.00', 'pTotTribEst' => '0.00', 'pTotTribMun' => '2.00'],
         ], separarEscopos: true);
-        $this->assertTrue($etapas()[4][1]);
+        $this->assertTrue($etapas()[3][1]);
         $outro = $preparo->salvarServico($this->empresa->id, null, ['codigo' => 'CHECK2', 'nome' => 'Serviço sem perfil', 'descricao' => 'Serviço', 'codigo_tributacao_nacional' => '170101', 'ativo' => true]);
-        $this->assertFalse($etapas()[4][1]);
-        $this->assertStringContainsString('CHECK2', implode(' ', $etapas()[4][3]));
+        $this->assertFalse($etapas()[3][1]);
+        $this->assertStringContainsString('CHECK2', implode(' ', $etapas()[3][3]));
         $outro->update(['ativo' => false]);
-        $this->assertTrue($etapas()[4][1]);
+        $this->assertTrue($etapas()[3][1]);
         $preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'simples_nacional']);
-        $this->assertFalse($etapas()[2][1]);
-        $this->assertFalse($etapas()[4][1]);
-        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="3" data-concluida="false"', false);
+        $this->assertFalse($etapas()[1][1]);
+        $this->assertFalse($etapas()[3][1]);
+        $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('data-preparacao-etapa="2" data-concluida="false"', false);
+    }
+
+    public function test_operador_configura_tributacao_em_uma_etapa_com_o_regime_do_cadastro(): void
+    {
+        $this->empresa->update(['enquadramento_cadastral' => 'Simples Nacional', 'codigo_municipio_ibge' => '4316907']);
+        Configuracao::daEmpresa($this->empresa)->update(['serie_dps' => '007']);
+        $this->actingAs($this->operador);
+        $mes = now()->format('Y-m');
+        $dados = fn () => app(InicioNfse::class)->dados($this->empresa->id, $mes)['etapas'][1];
+        $parametros = ['configurar' => 1, 'empresa' => $this->empresa->id, 'mes' => $mes];
+
+        $this->assertFalse($dados()[1]);
+        $this->assertSame(route('nfse.perfis-tributarios', $parametros), $dados()[2]);
+        $this->get($dados()[2])->assertOk()->assertSee('Regime de apuração no Simples Nacional');
+
+        Livewire::withQueryParams($parametros)->test(PerfisTributarios::class)
+            ->assertSet('formularioAberto', true)->assertSet('form.regime', 'simples_nacional')
+            ->assertSet('form.regApTribSN', null)->assertSet('form.municipio_prestacao', '4316907')
+            ->set('form.regApTribSN', '1')->set('form.regime_especial', 'nao')->call('salvar')->assertHasNoErrors();
+        $cfg = Configuracao::daEmpresa($this->empresa)->firstOrFail();
+        $this->assertSame('simples_nacional', $cfg->regime_tributario);
+        $this->assertTrue($cfg->habilitado_preparo);
+        $this->assertSame('007', $cfg->serie_dps);
+        $this->assertTrue($dados()[1]);
+
+        $futuro = now()->addMonthNoOverflow()->format('Y-m');
+        Livewire::withQueryParams(array_replace($parametros, ['mes' => $futuro]))->test(PerfisTributarios::class)
+            ->assertSet('vigencia', $futuro)->assertSet('form.regApTribSN', '1')
+            ->set('form.regime', 'normal')->call('salvar')->assertHasNoErrors();
+        $this->assertSame('simples_nacional', $cfg->refresh()->regime_tributario);
     }
 
     public function test_inicio_oculta_preparacao_quando_todas_as_etapas_estao_concluidas(): void
     {
         $etapas = fn (bool $ultima) => [
-            ['Cadastro da empresa', true, '#', []], ['Configurações fiscais', true, '#', []],
-            ['Perfil tributário da empresa', true, '#', []], ['Certificados e acessos', true, '#', []],
+            ['Cadastro da empresa', true, '#', []], ['Configuração tributária da empresa', true, '#', []],
+            ['Certificados e acessos', true, '#', []],
             ['Serviços', $ultima, '#', $ultima ? [] : ['Serviço sem perfil']],
         ];
         $this->partialMock(InicioNfse::class, fn ($mock) => $mock->shouldReceive('dados')
@@ -323,7 +353,7 @@ class NfseCentralTenantTest extends TestCase
         $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Rascunhos')
             ->assertDontSee('Preparação da empresa emissora')->assertDontSee('data-preparacao-etapa', false);
         $this->get('/nfse/inicio?mes=2026-11')->assertOk()->assertSee('Preparação da empresa emissora')
-            ->assertSee('4 de 5 etapas concluídas')->assertSee('Serviço sem perfil');
+            ->assertSee('3 de 4 etapas concluídas')->assertSee('Serviço sem perfil');
     }
 
     public function test_checklist_recusa_empresa_de_outro_escritorio(): void
@@ -451,7 +481,7 @@ class NfseCentralTenantTest extends TestCase
 
             Livewire::withQueryParams(['empresa' => $empresa->id, 'aba' => 'nfse', 'ativar_nfse' => 1])
                 ->test(GerenciadorEmpresas::class)->assertSet('aba', 'nfse')->assertSet('nfseHabilitado', false)
-                ->set('nfseHabilitado', true)->set('nfseRegime', 'simples_nacional')->call('salvarNfse')
+                ->set('nfseHabilitado', true)->call('salvarNfse')
                 ->assertRedirect(route('nfse.inicio'));
             $this->assertTrue(Empresa::query()->emissorasNfse()->whereKey($empresa->id)->exists());
             $this->assertEquals($empresa->id, session('empresa_selecionada_id'));

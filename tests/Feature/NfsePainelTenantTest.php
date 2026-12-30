@@ -117,13 +117,12 @@ class NfsePainelTenantTest extends TestCase
             ->test(\App\Livewire\GerenciadorEmpresas::class)
             ->assertSet('aba', 'nfse')
             ->assertSet('nfseHabilitado', true)
-            ->assertSet('nfseRegime', 'simples_nacional')
-            ->set('nfseRegime', 'mei')
+            ->assertSee('Configurar tributação')
             ->call('salvarNfse')
             ->assertSet('aba', 'nfse')
             ->assertDontSee('Série DPS');
         $configuracao = \App\Models\Nfse\Configuracao::daEmpresa($this->empresa)->first();
-        $this->assertSame('mei', $configuracao->regime_tributario);
+        $this->assertSame('simples_nacional', $configuracao->regime_tributario);
         $this->assertSame('1', $configuracao->serie_dps);
 
         $this->preparo->salvarConfiguracao($this->empresa->id, ['habilitado_preparo' => true, 'regime_tributario' => 'mei', 'serie_dps' => '00001']);
