@@ -687,10 +687,11 @@
                 </div>
 
                 @if($modalAba === 'dados')
-                    <form wire:submit.prevent="{{ $cnpjConsultado === '' ? 'consultarCadastro' : 'salvar' }}" class="space-y-4">
+                    <form wire:key="cadastro-cnpj-{{ $cnpjConsultado === '' ? 'busca' : 'conferencia' }}"
+                          wire:submit="{{ $cnpjConsultado === '' ? 'consultarCadastro' : 'salvar' }}" class="space-y-4">
                         @include('livewire.partials.empresa-consulta-cnpj')
                         @if($cnpjConsultado !== '')
-                            <dl class="grid grid-cols-1 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                            <dl tabindex="-1" x-data x-init="$nextTick(() => $el.focus())" class="grid grid-cols-1 gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:grid-cols-2 lg:grid-cols-3">
                                 @foreach([
                                     'razao_social' => 'Razão social', 'nome_fantasia' => 'Nome fantasia',
                                     'inscricao_estadual' => 'Inscrição estadual', 'municipio' => 'Município', 'uf' => 'UF',
@@ -715,7 +716,7 @@
                                 Cancelar
                             </button>
                             @if($cnpjConsultado !== '')
-                                <button type="submit" wire:loading.attr="disabled" wire:target="consultarCadastro,cnpj,salvar"
+                                <button type="submit" wire:loading.attr="disabled" wire:target="salvar,trocarCnpjDoCadastro"
                                         class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded disabled:opacity-50">
                                     <span wire:loading.remove wire:target="salvar">Salvar empresa</span>
                                     <span wire:loading wire:target="salvar">Salvando…</span>

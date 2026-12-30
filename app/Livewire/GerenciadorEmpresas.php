@@ -475,12 +475,18 @@ class GerenciadorEmpresas extends Component
     public function updatedCnpj(): void
     {
         if (! $this->modo_edicao && $this->modalCadastroAberto && $this->modalAba === 'dados') {
-            if ($this->reaproveitarCadastroNfse()) {
-                return;
-            }
             $this->limparDadosDeOutroCnpj();
             $this->resetValidation();
         }
+    }
+
+    public function trocarCnpjDoCadastro(): void
+    {
+        $this->autorizarCadastro();
+        abort_unless(! $this->modo_edicao && $this->modalCadastroAberto && $this->modalAba === 'dados', 422);
+
+        $this->reset('cnpj', 'cnpjConsultado', 'dadosConsultados', 'consultaCadastroMensagem');
+        $this->resetValidation();
     }
 
     private function limparDadosDeOutroCnpj(): void

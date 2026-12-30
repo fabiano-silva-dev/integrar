@@ -442,7 +442,9 @@ class NfseCentralTenantTest extends TestCase
             'brasilapi.com.br/*' => Http::response([], 503),
         ]);
         Livewire::test(GerenciadorEmpresas::class)->call('novaEmpresa')->set('cnpj', '00.000.000/0001-91')
-            ->call('consultarCadastro')->assertHasNoErrors()->assertSee('Primeiro CNPJ')
+            ->call('consultarCadastro')->assertHasNoErrors()->assertSee('Primeiro CNPJ')->assertSee('Trocar CNPJ')
+            ->call('trocarCnpjDoCadastro')->assertSet('cnpj', '')->assertSet('cnpjConsultado', '')->assertSet('dadosConsultados', [])
+            ->assertDontSee('Primeiro CNPJ')->assertSee('Buscar dados')
             ->set('cnpj', '04.252.011/0001-10')->assertDontSee('Primeiro CNPJ')
             ->call('consultarCadastro')->assertHasErrors('cnpj')->call('salvar')->assertHasErrors('cnpj');
         $this->assertDatabaseMissing('empresas', ['cnpj' => '04.252.011/0001-10']);
@@ -474,7 +476,7 @@ class NfseCentralTenantTest extends TestCase
         foreach (['11222333000262' => '11.222.333/0002-62', '52998224725' => '529.982.247-25'] as $documento => $digitado) {
             $empresa = Empresa::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'cnpj' => (string) $documento, 'ativo' => true]);
             session()->forget('empresa_selecionada_id');
-            Livewire::test(CadastroEmissoraParaTeste::class)->set('cnpj', $digitado)
+            Livewire::test(CadastroEmissoraParaTeste::class)->set('cnpj', $digitado)->assertNoRedirect()->call('consultarCadastro')
                 ->assertRedirect(route('empresas', ['empresa' => $empresa->id, 'aba' => 'nfse', 'ativar_nfse' => 1]));
             $this->assertNull(session('empresa_selecionada_id'));
             $this->assertSame(1, Empresa::query()->where('cnpj', (string) $documento)->count());

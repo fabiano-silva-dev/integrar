@@ -116,7 +116,11 @@ try {
     assert.equal(await cadastro.locator('input').count(), 1);
     await shot('central-cadastrar-empresa');
     await field('cnpj').fill('52998224725');
-    await field('cnpj').blur();
+    const consultaCadastro = page.waitForRequest(r => r.url().endsWith('/livewire/update') && r.method() === 'POST'
+        && r.postDataJSON().components.some(({ updates, calls }) => updates.cnpj === '52998224725'
+            && calls.some(({ method }) => method === 'consultarCadastro')));
+    await cadastro.getByRole('button', { name: 'Buscar dados', exact: true }).click({ delay: 200 });
+    await consultaCadastro;
     await page.waitForURL(u => u.pathname === '/empresas' && u.searchParams.get('aba') === 'nfse' && u.searchParams.get('empresa') === String(f.empresa_sem_emissao));
     assert.equal(await field('nfseHabilitado').isChecked(), false);
     await field('nfseHabilitado').check();
