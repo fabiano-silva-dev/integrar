@@ -57,7 +57,7 @@ class EscritorioEmissorVirtual
     private const PADROES = ['saudacao' => self::APRESENTACAO_PADRAO, 'humano' => self::HUMANO_PADRAO, 'nao_entendi' => self::NAO_ENTENDI_PADRAO, 'encerramento' => self::ENCERRAMENTO_PADRAO];
 
     /** Apresentação com {cumprimento}, {escritorio} e {nome} (quem escreveu) preenchidos. */
-    /** Com o pedido já na mensagem, o texto padrão sai sem o convite; texto do escritório vai sempre como escrito. */
+    /** Com o pedido já na mensagem, a apresentação sai sem o convite a enviar os dados; o resto do texto vai como escrito. */
     public static function apresentacao(int $operadoraId, string $nome = '', ?string $cumprimento = null, bool $comPedido = false): string
     {
         $proprio = trim((string) Escritorio::query()->where('empresa_operadora_id', $operadoraId)->value(self::COLUNAS['saudacao']));
@@ -65,7 +65,18 @@ class EscritorioEmissorVirtual
             return self::preencher(self::APRESENTACAO_CURTA, self::nomeAtendimento($operadoraId), $nome, self::telefoneContato($operadoraId), $cumprimento);
         }
 
-        return self::texto($operadoraId, 'saudacao', $nome, $cumprimento);
+        $texto = self::texto($operadoraId, 'saudacao', $nome, $cumprimento);
+
+        return $comPedido ? self::semConvite($texto) : $texto;
+    }
+
+    /** "Aqui é o Emissor, aguardo as informações para emitir a nota." vira "Aqui é o Emissor.": os dados já chegaram. */
+    private static function semConvite(string $texto): string
+    {
+        $convite = '(?:e\s+)?(?:já\s+)?(?:eu\s+)?(?:aguardo|aguardamos|aguardando|fic(?:o|amos)\s+(?:no\s+aguardo|aguardando)|(?:me\s+)?(?:envie|mande|informe)|pode\s+(?:me\s+)?(?:enviar|mandar|informar))\b(?![^.!?\n]*\bajuda\b)[^.!?\n]*';
+        $limpo = preg_replace(['/\s*[,;]\s*'.$convite.'[.!?]?/iu', '/(^|[.!?\n])\s*'.$convite.'[.!?]?/iu'], ['.', '$1'], $texto) ?? $texto;
+
+        return trim($limpo, " \t\n.") !== '' ? trim($limpo) : $texto;
     }
 
     /** Texto do escritório (saudacao, humano, nao_entendi ou encerramento) com as variáveis preenchidas; vazio usa o padrão. */

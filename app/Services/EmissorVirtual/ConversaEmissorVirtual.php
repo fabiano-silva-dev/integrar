@@ -352,6 +352,17 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
+        if (! $cancelamento && $intencao === null && $anexo === null && $extras === [] && $solicitacao?->estado === 'coletando'
+            && in_array($solicitacao->dados['aguardando'] ?? null, ['documento', 'tomador'], true) && $this->interpretador->semDocumento($texto)) {
+            // Repetir a pergunta não ajuda quem não tem o documento: explica e oferece o escritório, com o pedido aberto.
+            $this->diagnostico['ia_decisao'] = 'atalho';
+            $this->rotulo = '[explicou que precisa do CPF/CNPJ e ofereceu o escritório]';
+            $solicitacao->update(['expira_em' => now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'))]);
+            $this->responder($ctx, $solicitacao, 'Para um cliente novo, preciso do CPF ou CNPJ para emitir a nota. Se ele já for cadastrado, envie o nome completo como está no cadastro.'
+                ."\n\nSeu pedido continua aberto: quando tiver o número, envie aqui. Se preferir, escreva *falar com alguém* e eu aviso a equipe do escritório. Para desistir, responda *CANCELAR*.");
+
+            return $solicitacao;
+        }
         $pedidoIa = null;
         if ($this->modoIa === 'sombra') {
             $this->prepararSombra($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao);
@@ -1500,6 +1511,7 @@ class ConversaEmissorVirtual
 
                 return;
             }
+            $dados['nome'] = InterpretadorMensagem::nomeParaCadastro((string) $dados['nome']);
         } else {
             $this->perguntar($ctx, $solicitacao, 'documento', 'Para quem é a nota? Envie o CPF/CNPJ ou o nome do cliente.', null, $dados);
 

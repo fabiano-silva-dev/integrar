@@ -2000,4 +2000,59 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertFalse($i::nomeParecido('Valdecir Souza', 'Valdecir Dal Ongaro'));
         $this->assertFalse($i::nomeParecido('Ana', 'Ivo Santos'));
     }
+
+    public function test_sem_o_documento_explica_e_oferece_o_escritorio_com_o_pedido_aberto(): void
+    {
+        $this->enviar('valdecir');
+        $this->enviar('não sei o cpf dele');
+        $this->assertStringContainsString('preciso do CPF ou CNPJ', $this->ultimaResposta());
+        $this->assertStringContainsString('*falar com alguém*', $this->ultimaResposta());
+        $s = $this->solicitacao();
+        $this->assertSame('coletando', $s->estado);
+        $this->assertSame('documento', $s->dados['aguardando']);
+        $this->assertSame('valdecir', $s->dados['nome_busca']);
+        $this->enviar('Maria Oliveira');
+        $this->assertSame('Qual é o valor da nota?', $this->ultimaResposta(), 'O pedido segue de onde parou.');
+
+        $i = new \App\Services\EmissorVirtual\InterpretadorMensagem;
+        foreach (['não tenho aqui', 'ainda não tenho o CNPJ', 'estou sem o cpf', 'Não lembro'] as $texto) {
+            $this->assertTrue($i->semDocumento($texto), $texto);
+        }
+        foreach (['Valdecir Souza', 'não sei o cpf, valor 350', 'não', 'cpf 529.982.247-25'] as $texto) {
+            $this->assertFalse($i->semDocumento($texto), $texto);
+        }
+    }
+
+    public function test_nome_em_minusculas_vai_com_iniciais_maiusculas_para_o_cadastro(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->mock(ConsultaCepNfse::class, fn ($m) => $m->shouldReceive('consultar')->andReturn(['logradouro' => 'Rua do Acampamento', 'bairro' => 'Centro', 'ibge' => '4316907', 'uf' => 'RS']));
+        foreach (['valdecir dal ongaro', '11.222.333/0001-81', '150', '97010-000', '45'] as $texto) {
+            $this->enviar($texto);
+        }
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertSame('Valdecir Dal Ongaro', $s->resumo['novo_tomador']['nome']);
+        $this->assertStringContainsString('Tomador: Valdecir Dal Ongaro', $this->ultimaResposta());
+
+        foreach (['joão da silva e souza' => 'João da Silva e Souza', 'móveis élan ltda' => 'Móveis Élan Ltda', 'padaria central me' => 'Padaria Central ME',
+            'iFood Serviços' => 'iFood Serviços', 'PIONEIRA LTDA' => 'PIONEIRA LTDA'] as $digitado => $esperado) {
+            $this->assertSame($esperado, \App\Services\EmissorVirtual\InterpretadorMensagem::nomeParaCadastro($digitado));
+        }
+    }
+
+    public function test_apresentacao_do_escritorio_sai_sem_o_convite_quando_o_pedido_ja_veio(): void
+    {
+        $casos = [
+            'Olá! Aqui é o *Emissor Virtual Exemplo*, aguardo as informações para emitir a nota.' => 'Olá! Aqui é o *Emissor Virtual Exemplo*.',
+            "Olá! Aqui é a equipe de notas.\nEnvie os dados do cliente." => 'Olá! Aqui é a equipe de notas.',
+            'Olá! Aqui é a equipe de notas. Envie *ajuda* para ver as opções.' => 'Olá! Aqui é a equipe de notas. Envie *ajuda* para ver as opções.',
+            'Aguardo as informações da nota.' => 'Aguardo as informações da nota.',
+        ];
+        foreach ($casos as $texto => $esperado) {
+            \App\Models\EmissorVirtual\Escritorio::withoutGlobalScopes()->updateOrCreate(['empresa_operadora_id' => $this->operadora->id], ['mensagem_saudacao' => $texto]);
+            $this->assertSame($esperado, EscritorioEmissorVirtual::apresentacao($this->operadora->id, comPedido: true));
+            $this->assertSame($texto, EscritorioEmissorVirtual::saudacao($this->operadora->id), 'A resposta a "oi" não muda.');
+        }
+    }
 }

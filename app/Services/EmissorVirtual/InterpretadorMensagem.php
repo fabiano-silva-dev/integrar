@@ -533,6 +533,35 @@ class InterpretadorMensagem
         return null;
     }
 
+    /** "Não sei o CPF dele", "não tenho aqui": resposta à pergunta do documento, sem nenhum dado. */
+    public function semDocumento(string $texto): bool
+    {
+        $n = self::normalizar($texto);
+
+        return ! preg_match('/\d/', $n) && (bool) preg_match('/\b(?:nao (?:\w+ )?(?:sei|tenho|lembro|achei|encontrei|consegui|possuo)|sem)\b.*\b(?:cpf|cnpj|documento)\b'
+            .'|^(?:(?:eu|ainda|agora) )*nao (?:sei|tenho|lembro)(?: (?:ele|isso|agora|aqui|ainda|comigo|de cabeca|no momento))*$/', $n);
+    }
+
+    /** Nome digitado todo em minúsculas ganha iniciais maiúsculas para o cadastro; com alguma maiúscula, fica como escrito. */
+    public static function nomeParaCadastro(string $nome): string
+    {
+        $nome = trim(preg_replace('/\s+/u', ' ', $nome) ?? $nome);
+        if ($nome === '' || mb_strtolower($nome) !== $nome) {
+            return $nome;
+        }
+        $palavras = explode(' ', $nome);
+        $ultima = count($palavras) - 1;
+        foreach ($palavras as $i => $p) {
+            $palavras[$i] = match (true) {
+                $i > 0 && in_array($p, ['da', 'de', 'do', 'das', 'dos', 'e'], true) => $p,
+                in_array(rtrim($p, '.'), ['epp', 'mei', 'eireli', 's/a'], true), $i > 0 && $i === $ultima && in_array($p, ['me', 'sa'], true) => mb_strtoupper($p),
+                default => mb_convert_case($p, MB_CASE_TITLE),
+            };
+        }
+
+        return implode(' ', $palavras);
+    }
+
     /** Nome e sobrenome, ou razão social: ao menos duas palavras além de "da", "de", "dos". */
     public static function nomeCompleto(string $nome): bool
     {
