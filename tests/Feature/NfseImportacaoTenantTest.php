@@ -537,6 +537,32 @@ class NfseImportacaoTenantTest extends TestCase
             ->assertSee('Colunas reconhecidas')->assertSee('Linhas de totalização identificadas');
     }
 
+    public function test_interface_sinaliza_nome_ambiguo_e_importa_valores_monetarios_apos_escolha(): void
+    {
+        $arquivo = $this->arquivo(<<<'CSV'
+            Nome completo;Cliente (contratante);CPF;Valor pago
+            Pessoa A;Cliente escolhido;11144477735;R$ 1.234,56
+            Pessoa B;Outro cliente;52998224725;35.44
+            CSV);
+
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('arquivo', $arquivo)
+            ->assertSet('config.coluna_nome', null)
+            ->assertSeeHtml('aria-describedby="mapa-orientacao-nome"')
+            ->assertSee('Selecione a coluna do nome para cadastrar novos tomadores.')
+            ->set('config.coluna_nome', '1')
+            ->assertDontSee('Selecione a coluna do nome para cadastrar novos tomadores.')
+            ->call('conferir')
+            ->assertSet('previa.total', '1270.00')
+            ->assertSet('previa.aptas', 2)
+            ->call('importar')
+            ->assertHasNoErrors();
+
+        $tomador = \App\Models\Nfse\Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->sole();
+        $this->assertSame('Cliente escolhido', $tomador->nome);
+        $this->assertSame('1234.56', Nota::daEmpresa($this->empresa)->where('tomador_id', $tomador->id)->sole()->valor);
+    }
+
     public function test_editar_valor_recalcula_previa_e_registra_ajuste_no_historico(): void
     {
         $arquivo = $this->arquivo("CPF;Valor;Serviço\n52998224725;123,45;S1\n");

@@ -29,15 +29,28 @@ class NfseMapeamentoIaPlanilhaTest extends TestCase
         Http::fake(['https://generativelanguage.googleapis.com/*' => Http::response($this->resposta(['coluna_nome' => 0, 'coluna_tomador' => 1, 'coluna_valor' => 2]))]);
         $r = $this->service()->sugerir(42, [
             'colunas' => ['Beneficiário', 'Identificação', 'Vlr. recebido'],
-            'linhas' => [2 => ['Nome Privado', '52998224725', '1299,42']],
+            'linhas' => [2 => ['Nome Privado', '52998224725', 'R$ 1.299,42']],
         ]);
         $this->assertSame('ia', $r['origem']);
         $this->assertSame(['coluna_nome' => 0, 'coluna_tomador' => 1, 'coluna_valor' => 2], $r['mapa']);
         Http::assertSent(function ($req) {
             $body = $req->body();
             return str_contains($body, 'cpf_cnpj_valido') && ! str_contains($body, '52998224725')
-                && ! str_contains($body, 'Nome Privado') && ! str_contains($body, '1299,42');
+                && str_contains($body, 'valor_monetario') && ! str_contains($body, 'Nome Privado')
+                && ! str_contains($body, '1.299,42');
         });
+    }
+
+    public function test_nome_ambiguo_fica_para_escolha_manual_mesmo_com_sugestao_da_ia(): void
+    {
+        Http::fake(['*' => Http::response($this->resposta(['coluna_nome' => 0]))]);
+        $r = $this->service()->sugerir(42, [
+            'colunas' => ['Nome completo', 'Cliente (contratante)', 'CPF', 'Valor pago'],
+            'linhas' => [2 => ['Pessoa A', 'Pessoa B', '52998224725', 'R$ 100,00']],
+        ]);
+
+        $this->assertSame(['coluna_tomador' => 2, 'coluna_valor' => 3], $r['mapa']);
+        Http::assertSentCount(1);
     }
 
     public function test_rejeita_indices_duplicados_inexistentes_e_campos_invalidos(): void

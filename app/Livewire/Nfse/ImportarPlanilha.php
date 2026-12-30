@@ -40,7 +40,7 @@ class ImportarPlanilha extends Component
     public string $nomeLayout = '';
     public array $config = [
         'cabecalho' => 1, 'aba' => 0, 'delimitador' => 'ponto_virgula', 'identificacao' => 'documento',
-        'formato_valor' => 'br', 'coluna_tomador' => null, 'coluna_valor' => null,
+        'formato_valor' => 'auto', 'coluna_tomador' => null, 'coluna_valor' => null,
         'coluna_servico' => null, 'coluna_descricao' => null, 'servico_fixo' => null,
         'cadastrar_tomadores' => true, 'coluna_nome' => null, 'coluna_endereco' => null,
         'coluna_cep' => null, 'coluna_logradouro' => null, 'coluna_numero' => null, 'coluna_bairro' => null,
@@ -1113,7 +1113,6 @@ class ImportarPlanilha extends Component
             ? Nota::daEmpresa($empresa)->where('importacao_id', $this->reprocessamentoId)->whereNotNull('linha_importacao')->get(['linha_importacao', 'tomador_id'])->groupBy('linha_importacao')
             : collect();
         $servicos = $servicos->keyBy('codigo');
-        $importacao = app(ImportacaoPlanilha::class);
         // Endereço exigido ou não pela tributação do serviço na competência (uma avaliação por serviço).
         $regraEndereco = app(ExigenciaEnderecoTomadorNfse::class);
         $mes = substr($this->competencia, 0, 7);
@@ -1139,7 +1138,7 @@ class ImportarPlanilha extends Component
             $valorOriginal = $valor($linha, 'coluna_valor');
             $colunaValor = $this->config['coluna_valor'] ?? null;
             $formato = isset($this->celulasNumericas[$numero][$colunaValor]) ? 'decimal' : ($this->config['formato_valor'] ?? 'br');
-            $decimal = $importacao->normalizarValor($valorOriginal, $formato);
+            $decimal = ImportacaoPlanilha::normalizarValor($valorOriginal, $formato);
             $descricao = $valor($linha, 'coluna_descricao');
             $exigencia = $servico
                 ? ($exigencias[$servico->id] ??= $regraEndereco->doServico($empresa, (int) $servico->id, $dataCompetencia))

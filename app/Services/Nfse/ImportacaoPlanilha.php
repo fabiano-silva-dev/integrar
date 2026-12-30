@@ -73,7 +73,7 @@ class ImportacaoPlanilha
             'cabecalho' => 'required|integer|min:1|max:20', 'aba' => 'required|integer|min:0|max:19',
             'delimitador' => 'required|in:ponto_virgula,virgula,tab',
             'identificacao' => 'required|in:documento,codigo_externo',
-            'formato_valor' => 'required|in:br,decimal',
+            'formato_valor' => 'required|in:auto,br,decimal',
             'coluna_tomador' => 'required|integer|min:0|max:39', 'coluna_valor' => 'required|integer|min:0|max:39',
             'coluna_servico' => 'nullable|integer|min:0|max:39', 'coluna_descricao' => 'nullable|integer|min:0|max:39',
             'servico_fixo' => 'nullable|string|max:50',
@@ -251,7 +251,7 @@ class ImportacaoPlanilha
             $linha['novo_tomador'] = $novo;
             $codigoServico = isset($config['coluna_servico']) ? $celulas[$config['coluna_servico']] : ($config['servico_fixo'] ?? '');
             $servico = Servico::daEmpresa($empresa)->where('ativo', true)->where('codigo', $codigoServico)->first();
-            $valor = $this->normalizarValor($linha['valor'], isset($planilha['numericas'][$numero][$config['coluna_valor']]) ? 'decimal' : $config['formato_valor']);
+            $valor = self::normalizarValor($linha['valor'], isset($planilha['numericas'][$numero][$config['coluna_valor']]) ? 'decimal' : $config['formato_valor']);
             $descricao = isset($config['coluna_descricao']) ? $celulas[$config['coluna_descricao']] : '';
             $descricao = $descricao === '' ? DescricaoNfse::renderizar($servico?->descricao ?? '', $competencia) : $descricao;
             $linha['tomador'] = $tomador ? $tomador->nome.' · '.$tomador->documento : (($linha['cadastro']['nome'] ?? '') !== '' ? $linha['cadastro']['nome'].' · '.$linha['tomador'] : $linha['tomador']);
@@ -262,7 +262,7 @@ class ImportacaoPlanilha
             $linha['erro'] ??= match (true) {
                 ! $tomador && ! $novo => 'Tomador ativo não encontrado. Confira CPF/CNPJ e nome.',
                 ! $servico => 'Serviço ativo não encontrado pelo código interno.',
-                $valor === null => 'Valor inválido para o formato escolhido.',
+                $valor === null => 'Informe um valor positivo com até duas casas decimais ou revise o formato da coluna.',
                 $descricao === '' || mb_strlen($descricao) > 2000 => 'Descrição ausente ou acima de 2.000 caracteres.',
                 default => null,
             };
@@ -582,9 +582,19 @@ class ImportacaoPlanilha
         return $v->fails() ? null : $v->validated() + ['documento' => $documento, 'ativo' => true];
     }
 
-    public function normalizarValor(string $valor, string $formato): ?string
+    public static function normalizarValor(string $valor, string $formato): ?string
     {
-        $valor = trim($valor);
+        if (! preg_match('/^\h*(?:(R\$|BRL)\h*)?([\d.,]+)\h*$/iuD', trim($valor), $partes)) {
+            return null;
+        }
+        [, $moeda, $valor] = $partes;
+        if ($formato === 'auto') {
+            // Sem moeda ou centavos, 1.234 pode representar milhar ou três casas decimais.
+            if ($moeda === '' && preg_match('/^\d{1,3}\.\d{3}$/D', $valor)) {
+                return null;
+            }
+            $formato = preg_match('/\.\d{1,2}$/D', $valor) ? 'decimal' : 'br';
+        }
         if ($formato === 'br') {
             if (! preg_match('/^(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/D', $valor)) {
                 return null;

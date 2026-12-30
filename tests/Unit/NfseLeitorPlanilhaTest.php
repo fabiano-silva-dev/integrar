@@ -103,6 +103,25 @@ class NfseLeitorPlanilhaTest extends TestCase
         $this->assertNull($service->normalizarValor('0,00', 'br'));
     }
 
+    public function test_normaliza_texto_monetario_e_recusa_valores_ambiguos_ou_invalidos(): void
+    {
+        $this->assertSame('1234.56', ImportacaoPlanilha::normalizarValor("R\$\u{00a0}1.234,56", 'auto'));
+        $this->assertSame('1234.56', ImportacaoPlanilha::normalizarValor('R$1.234,56', 'br'));
+        $this->assertSame('1234.56', ImportacaoPlanilha::normalizarValor('1234.56', 'auto'));
+        $this->assertSame('1234.50', ImportacaoPlanilha::normalizarValor('BRL 1234,5', 'auto'));
+        $this->assertSame('200.00', ImportacaoPlanilha::normalizarValor('200', 'auto'));
+        $this->assertSame('1234.00', ImportacaoPlanilha::normalizarValor('1.234', 'br'));
+        foreach (['1.234', '12,345', 'R$ 0,00', 'R$ -10,00', 'USD 10.00', '1 2,00', '1.23.456,78', '12345678901234,00'] as $valor) {
+            $this->assertNull(ImportacaoPlanilha::normalizarValor($valor, 'auto'), $valor);
+        }
+    }
+
+    public function test_sugere_contratante_como_nome_quando_ha_um_pagador_separado(): void
+    {
+        $sugestoes = (new LeitorPlanilha)->sugerir(['Data', 'Cliente (contratante)', 'Pagador', 'CPF / CNPJ', 'Valor pago']);
+        $this->assertSame(1, $sugestoes['coluna_nome']);
+    }
+
     public function test_excel_lista_abas_reais_e_detecta_cabecalho_da_aba_escolhida(): void
     {
         $path = tempnam(sys_get_temp_dir(), 'nfse-');

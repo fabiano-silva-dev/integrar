@@ -131,11 +131,21 @@
             <fieldset @disabled($layoutId) class="mt-4">
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
                     @foreach(['coluna_nome'=>'Nome / razão social do tomador','coluna_tomador'=>'CPF/CNPJ ou código do tomador','coluna_endereco'=>'Endereço completo (separar automaticamente)','coluna_valor'=>'Valor do serviço','coluna_servico'=>'Código interno do serviço (opcional)','coluna_descricao'=>'Descrição (opcional)'] as $campo=>$rotulo)
-                        <label class="flex flex-col sm:flex-row sm:items-center gap-2 border border-gray-200 bg-gray-50 rounded-md p-2 text-sm" wire:key="mapa-{{ $campo }}">
-                            <span class="flex-1 font-medium">{{ $rotulo }} @if(in_array($campo, $camposMapeadosIa, true))<span class="text-xs text-blue-700">· IA</span>@elseif(!filled($config[$campo] ?? null) && in_array($campo, ['coluna_tomador','coluna_valor','coluna_nome'], true))<span class="text-xs text-amber-900">· Conferir</span>@endif</span>
+                        @php($nomePendente = $campo === 'coluna_nome' && !filled($config[$campo] ?? null) && $config['identificacao'] === 'documento' && $reprocessamentoId === null)
+                        <label @class(['flex flex-col sm:flex-row sm:items-center gap-2 border rounded-md p-2 text-sm', 'border-red-300 bg-red-50 text-red-700' => $nomePendente, 'border-gray-200 bg-gray-50' => !$nomePendente]) wire:key="mapa-{{ $campo }}">
+                            <span class="flex-1 font-medium">
+                                {{ $rotulo }}
+                                @if($nomePendente)
+                                    <span id="mapa-orientacao-nome" class="block text-xs">{{ $layoutId ? 'Ajuste o mapeamento para escolher a coluna do nome.' : 'Selecione a coluna do nome para cadastrar novos tomadores.' }}</span>
+                                @elseif(in_array($campo, $camposMapeadosIa, true))
+                                    <span class="text-xs text-blue-700">· IA</span>
+                                @elseif(!filled($config[$campo] ?? null) && in_array($campo, ['coluna_tomador','coluna_valor'], true))
+                                    <span class="text-xs text-amber-900">· Conferir</span>
+                                @endif
+                            </span>
                             <span class="hidden sm:inline text-gray-500" aria-hidden="true">←</span>
-                            <select wire:model.live="config.{{ $campo }}" class="w-full sm:w-1/2 rounded-md border-gray-300 text-sm">
-                                <option value="">Não mapeado</option>@foreach($colunas as $indice=>$coluna)<option value="{{ $indice }}">{{ $coluna }}</option>@endforeach
+                            <select wire:model.live="config.{{ $campo }}" @class(['w-full sm:w-1/2 rounded-md text-sm', 'border-red-300' => $nomePendente, 'border-gray-300' => !$nomePendente]) @if($nomePendente) aria-describedby="mapa-orientacao-nome" @endif>
+                                <option value="">{{ $nomePendente ? 'Selecione a coluna' : 'Não mapeado' }}</option>@foreach($colunas as $indice=>$coluna)<option value="{{ $indice }}">{{ $coluna }}</option>@endforeach
                             </select>
                         </label>
                     @endforeach
@@ -155,7 +165,7 @@
                             <select wire:model.live="config.identificacao" class="w-full rounded-md border-gray-300"><option value="documento">CPF/CNPJ</option><option value="codigo_externo">Código externo cadastrado</option></select>
                         </label>
                         <label class="block text-sm">Formato de valores digitados ou texto
-                            <select wire:model.live="config.formato_valor" class="w-full rounded-md border-gray-300"><option value="br">Brasileiro: 1.234,56</option><option value="decimal">Decimal: 1234.56</option></select>
+                            <select wire:model.live="config.formato_valor" class="w-full rounded-md border-gray-300"><option value="auto">Automático (R$ 1.234,56 ou 1234.56)</option><option value="br">Brasileiro (1.234,56)</option><option value="decimal">Decimal (1234.56)</option></select>
                         </label>
                         @foreach(['coluna_cep'=>'CEP','coluna_logradouro'=>'Logradouro','coluna_numero'=>'Número','coluna_bairro'=>'Bairro','coluna_complemento'=>'Complemento','coluna_municipio'=>'Código IBGE do município','coluna_cidade'=>'Município (nome)','coluna_uf'=>'UF','coluna_email'=>'E-mail','coluna_telefone'=>'Telefone'] as $campo=>$rotulo)
                             <label class="block text-sm" wire:key="mapa-{{ $campo }}">{{ $rotulo }} @if(in_array($campo, $camposMapeadosIa, true))<span class="text-xs text-blue-700">· IA</span>@endif<select wire:model.live="config.{{ $campo }}" class="w-full rounded-md border-gray-300"><option value="">Não mapeado</option>@foreach($colunas as $indice=>$coluna)<option value="{{ $indice }}">{{ $coluna }}</option>@endforeach</select></label>
@@ -309,7 +319,7 @@
                         <p class="text-sm text-gray-600">Tomador: {{ $gradeFiscal[$linhaEdicao]['nome'] ?? '' }} · {{ $gradeFiscal[$linhaEdicao]['documento'] ?? '' }}</p>
                         <p class="text-sm">Endereço original: {{ ($enderecosOriginais[$linhaEdicao] ?? '') ?: 'Não informado na planilha' }}</p>
                     @else
-                        <p class="text-sm text-gray-600">Os valores originais são preservados. Se alterar o valor do serviço, digite no formato {{ $config['formato_valor'] === 'br' ? 'brasileiro (1.234,56)' : 'decimal (1234.56)' }}.</p>
+                        <p class="text-sm text-gray-600">Para corrigir o valor do serviço, use {{ match ($config['formato_valor']) { 'br' => '1.234,56', 'decimal' => '1234.56', default => '1.234,56 ou 1234.56' } }}.</p>
                     @endif
                     @include('livewire.partials.preencher-cadastro-ia', ['somenteEndereco' => $revisaoCadastral])
                     <h5 class="font-medium text-sm">Endereço fiscal reconhecido</h5>

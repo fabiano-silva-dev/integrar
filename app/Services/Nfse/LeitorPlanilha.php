@@ -15,6 +15,11 @@ class LeitorPlanilha
     public const MAX_COLUNAS = 40;
     public const MAX_BYTES = 2097152;
 
+    private const TITULOS_NOME = [
+        'nome completo', 'nome', 'cliente', 'tomador', 'nome cliente', 'nome do cliente', 'nome tomador',
+        'nome do tomador', 'razao social', 'nome razao social', 'cliente contratante', 'contratante', 'nome do contratante',
+    ];
+
     public function ler(string $path, string $tipo, int $cabecalho, string $delimitador = ';', int $aba = 0): array
     {
         if (! is_file($path) || filesize($path) > self::MAX_BYTES || $cabecalho < 1 || $cabecalho > 20 || $aba < 0 || $aba > 19 || ! in_array($delimitador, [';', ',', "\t"], true)) {
@@ -84,7 +89,7 @@ class LeitorPlanilha
     {
         $aliases = [
             'coluna_tomador' => ['cpf', 'cnpj', 'cpf cnpj', 'cnpj cpf', 'documento', 'documento tomador', 'cpf do cliente', 'cpf do tomador', 'cnpj do cliente', 'cnpj do tomador', 'cpf cliente', 'cnpj cliente'],
-            'coluna_nome' => ['nome completo', 'nome', 'cliente', 'tomador', 'nome cliente', 'nome do cliente', 'nome tomador', 'nome do tomador', 'razao social', 'nome razao social'],
+            'coluna_nome' => self::TITULOS_NOME,
             'coluna_valor' => ['valor pago', 'valor', 'valor do servico', 'valor servico', 'valor total', 'valor recebido', 'valor da nota', 'mensalidade', 'total pago'],
             'coluna_endereco' => ['endereco completo', 'endereco', 'endereco do cliente', 'endereco tomador', 'endereco completo com cep', 'endereco completo com cep situacao', 'endereco com cep situacao', 'endereco situacao'],
             'coluna_servico' => ['codigo servico', 'codigo do servico', 'codigo interno do servico'],
@@ -94,7 +99,7 @@ class LeitorPlanilha
             'coluna_cidade' => ['cidade', 'municipio', 'nome municipio', 'nome do municipio', 'cidade do tomador', 'municipio do tomador'],
             'coluna_uf' => ['uf', 'estado'], 'coluna_email' => ['email', 'e mail'], 'coluna_telefone' => ['telefone', 'celular'],
         ];
-        $normalizadas = array_map(fn ($v) => trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($v)))), $colunas);
+        $normalizadas = array_map($this->normalizarTitulo(...), $colunas);
         $sugestoes = [];
         foreach ($aliases as $campo => $nomes) {
             $indices = array_keys(array_filter($normalizadas, fn ($v) => in_array($v, $nomes, true)));
@@ -105,10 +110,20 @@ class LeitorPlanilha
         return $sugestoes;
     }
 
+    public function nomeAmbiguo(array $colunas): bool
+    {
+        return count(array_filter($colunas, fn ($titulo) => in_array($this->normalizarTitulo($titulo), self::TITULOS_NOME, true))) > 1;
+    }
+
     public function colunaEnderecoMisto(string $titulo): bool
     {
-        $titulo = trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($titulo))));
+        $titulo = $this->normalizarTitulo($titulo);
         return in_array($titulo, ['endereco completo com cep situacao', 'endereco com cep situacao', 'endereco situacao'], true);
+    }
+
+    private function normalizarTitulo(string $titulo): string
+    {
+        return trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($titulo))));
     }
 
     private function lerBruto(string $path, string $tipo, string $delimitador, int $aba): array
