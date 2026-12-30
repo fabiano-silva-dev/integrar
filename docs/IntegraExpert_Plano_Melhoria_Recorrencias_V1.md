@@ -1,11 +1,11 @@
 # IntegraExpert — Assistente Inteligente de Recorrências e Faturamento Direto
 
 **Plano de melhoria e acompanhamento da implementação**  
-**Versão:** 1.0 · **Data:** 30/12/2026  
+**Versão:** 1.1 · **Data:** 30/12/2026 (revisão 1.1: simplificação para usuário leigo e nova ordem de entrega)  
 **Módulo:** Emissor Virtual — Central de Emissão de NFS-e  
 **Repositório:** [fabiano-silva-dev/integrar](https://github.com/fabiano-silva-dev/integrar) · branch `master`  
 **Referência de código consultada:** [92c1fb34aada79ccbe4362ef6ea738176edf588e](https://github.com/fabiano-silva-dev/integrar/commit/92c1fb34aada79ccbe4362ef6ea738176edf588e)  
-**Situação desta versão:** especificação e revisão estática do código. Nenhuma alteração de código, execução de testes ou homologação em produção foi realizada nesta etapa.
+**Situação desta versão:** especificação e revisão estática do código. Nenhuma alteração de código, execução de testes ou homologação em produção foi realizada nesta etapa. A revisão 1.1 conferiu o plano contra o código local em 30/12/2026 (`7d66f67`) e reorganizou a entrega em etapas menores (seção 7).
 
 ---
 
@@ -69,7 +69,37 @@ A identificação automática de recorrências **não** autoriza a emissão auto
 
 As situações acima significam **existência observada no código**, não confirmação de implantação ou funcionamento real em produção.
 
+### 2.4 Pontos técnicos identificados na revisão 1.1
+
+Conferidos no código local; condicionam a implementação e não estavam explícitos na versão 1.0.
+
+| Ponto | Situação observada | Consequência para o plano |
+|---|---|---|
+| Custo da prévia | `RecorrenciasNfse::montarPrevia()` faz cerca de 6 consultas por contrato (tomador, serviço, preço, pausa, nota, outra origem); com 200 contratos, ~1.200 consultas, com `lockForUpdate` na geração | Antes de carregar a lista automaticamente ao trocar a competência, reescrever a prévia com consultas agrupadas (FAT-14) |
+| Carga da tela | `Recorrencias::render()` carrega todos os tomadores e serviços da empresa a cada atualização | Buscar nomes somente dos contratos da página; combobox continua sob demanda (FAT-14) |
+| Emissão direta existente | `CentralEmissao::rascunhoAvulsoParaEmitir()` exclui de propósito notas com `recorrencia_id` | A emissão de recorrência precisa de orquestrador próprio, no padrão de `confirmarEmissaoRascunho()` (`prepararLote()` + `EmissaoLoteNfse::iniciar()` na mesma transação) |
+| Hash da conferência | O hash cobre a prévia inteira; qualquer mudança em outro contrato invalida a confirmação | Passar a hash por linha selecionada; só os itens alterados exigem nova confirmação |
+| Justificativa de alertas | `ConferenciaNfse::prepararLote()` exige justificativa (mín. 10 caracteres) quando há alerta; a emissão individual gera uma justificativa automática | No faturamento direto, item com alerta sai de “Para emitir” e vai para “Precisa de atenção”; não pedir texto nem gerar justificativa genérica |
+| Emissão por empresa | `EmissaoLoteNfse::iniciar()` recusa iniciar se já houver lote `emitindo` na empresa | A tela mostra “há uma emissão em andamento” e desabilita o botão, em vez de devolver erro após a confirmação |
+| Conciliação externa | A prévia verifica apenas `nfse_notas`; o acervo está em `documentos_fiscais` (`nfse_tomador_id`, `nfse_servico_id`, `competencia`, `valor_total`) | FAT-11 consulta `documentos_fiscais`; o vínculo `nfse_tomador_id` só existe após o onboarding, então prever comparação pelo CPF/CNPJ do tomador |
+| Semântica do valor no acervo | No extrato, `valor_total` vem de `Valor_Servico` (`ExtratoNfseParser`); outras origens de coleta não foram confirmadas | Confirmar por origem antes de usar como valor bruto (ASS-03) |
+| Formulários | “Novo contrato” e “Nova condição” substituem a listagem na mesma área, sem modal | Migrar para modal, conforme `AGENTS.md` (FAT-15) |
+| Acompanhamento | `partials/modal-emissao-rascunho.blade.php` já tem as fases confirmar → processando → resultado, com `wire:poll` | Reaproveitar o padrão para o modal de faturamento (FAT-05/FAT-07), sem criar outro componente visual
+
 ## 3. Experiência de uso proposta
+
+### 3.0 Diretrizes para o usuário leigo (revisão 1.1)
+
+O público principal não conhece lote, rascunho, snapshot nem código tributário. As regras abaixo prevalecem sobre detalhes de tela das seções seguintes quando houver conflito.
+
+1. **Cinco grupos visíveis, não catorze situações.** A lista e os contadores usam só: **Para emitir**, **Precisa de atenção**, **Em andamento**, **Faturado** e **Fora deste mês**. A situação detalhada da seção 5.1 aparece como texto secundário na linha e nos detalhes.
+2. **Já vem pronto.** Ao abrir a competência, todos os itens de “Para emitir” vêm marcados e o botão mostra quantidade e total (“Emitir 18 notas · R$ 12.400,00”). O usuário só desmarca o que não quer. O servidor continua recebendo apenas os IDs marcados (seção 5.3, item 1); a pré-seleção é da interface, não do backend.
+3. **Uma confirmação, com linguagem de negócio.** “Emitir 18 NFS-e de 01/2027 da Empresa XYZ, total R$ 12.400,00?” Botão “Emitir 18 notas”. Sem termos como lote, fila ou snapshot.
+4. **Exceção não trava o resto.** Item com problema vai para “Precisa de atenção” com o motivo em uma frase e um botão que abre a correção em modal. Os demais seguem emitíveis.
+5. **Dia previsto não bloqueia.** A data prevista é informativa; emitir antes do dia é permitido (honorários costumam ser emitidos no início do mês). A competência continua sendo a escolhida.
+6. **Menos digitação.** A referência do contrato é sugerida automaticamente (“Tomador — Serviço”), editável, com sufixo numérico se já existir. Valor e descrição vêm do serviço, como hoje.
+7. **Ajuste do mês sem burocracia.** “Alterar só este mês” edita o rascunho daquela competência; “Alterar daqui em diante” cria um reajuste. Sem tabela nova para ajuste pontual.
+8. **Tudo em modal.** Novo contrato, reajuste, detalhes, correção de pendência, confirmação e acompanhamento abrem em modal, preservando competência, filtros, página e seleção.
 
 ### 3.1 Organizar Recorrências em dois espaços de trabalho
 
@@ -79,10 +109,10 @@ As situações acima significam **existência observada no código**, não confi
 - Competência atual por padrão, com navegação entre meses.
 - Resumo: contratos previstos, pendentes aptos, selecionados e valor, autorizados (internos ou acervo), pendências e pausados.
 - Lista carregada automaticamente quando a competência muda. Não exigir clicar em “Conferir recorrências” apenas para visualizar.
-- Filtro inicial: “Pendentes de faturamento”. Com acesso rápido a todos os contratos e demais situações.
+- Filtro inicial: “Para emitir” e “Precisa de atenção” juntos, com acesso rápido aos outros grupos (seção 3.0, item 1).
 - Busca por tomador, CPF/CNPJ, serviço e referência; ordenação e paginação preservadas.
 - Valores, descrição e data prevista apresentados diretamente na lista/detalhes.
-- Seleção por linha e “Selecionar todos os aptos” explicitamente delimitada ao filtro e à competência; indicar quando abrange todas as páginas e quantos itens selecionados estão fora da página visível.
+- Itens de “Para emitir” já marcados ao abrir a competência (seção 3.0, item 2); seleção por linha e “Desmarcar todos”/“Marcar todos para emitir” delimitados ao filtro e à competência; indicar quando abrange todas as páginas e quantos itens selecionados estão fora da página visível. Trocar de competência limpa a seleção da anterior.
 - Botão primário: **Emitir NFS-e selecionadas (N)**, com valor total.
 - Ações secundárias: revisar nota, ajustar somente esta competência, pausar mês, detalhes e conciliar pendência. Um único item também pode ter ação de emissão.
 
@@ -92,24 +122,25 @@ As situações acima significam **existência observada no código**, não confi
 - Novo contrato manual, reajustar, pausar, encerrar, histórico.
 - Botão **Identificar recorrências pelo acervo**.
 - Aviso proativo quando o assistente encontrar novas sugestões ou houver base atualizada.
-- Formulários e detalhes em modal conforme padrões atuais do sistema; preservar contexto, filtros e seleção. Cadastro manual continua disponível.
+- Formulários e detalhes em modal conforme padrões atuais do sistema; preservar contexto, filtros e seleção. Cadastro manual continua disponível. Hoje “Novo contrato” e “Nova condição” substituem a listagem na mesma área e devem migrar para modal (FAT-15).
+- Referência do contrato sugerida automaticamente e editável (seção 3.0, item 6).
 
 ### 3.2 Exemplo de tela: faturamento mensal
 
 *Valores fictícios, para ilustrar a estrutura; não representam o acervo real.*
 
 **Empresa XYZ | Competência 01/2027**  
-Previstos: 5 · Aptos pendentes: 2 · Faturados: 1 · Pendências: 1 · Pausados: 1
+Para emitir: 2 · Precisa de atenção: 1 · Em andamento: 0 · Faturado: 1 · Fora deste mês: 1
 
-| Seleção | Tomador | Serviço | Dia | Valor | Situação |
-|:---:|---|---|---:|---:|---|
-| ☑ | Cliente A | Honorários contábeis | 05 | R$ 550,00 | Pendente, apto |
-| ☑ | Cliente B | Assessoria fiscal | 10 | R$ 850,00 | Rascunho apto |
-| — | Cliente C | Consultoria | 05 | R$ 1.200,00 | Faturado — acervo |
-| — | Cliente D | Manutenção | 15 | R$ 350,00 | Revisar endereço |
-| — | Cliente E | Suporte | 20 | R$ 450,00 | Pausado |
+| Seleção | Tomador | Serviço | Dia | Valor | Grupo | Detalhe |
+|:---:|---|---|---:|---:|---|---|
+| ☑ | Cliente A | Honorários contábeis | 05 | R$ 550,00 | Para emitir | — |
+| ☑ | Cliente B | Assessoria fiscal | 10 | R$ 850,00 | Para emitir | Rascunho já criado |
+| — | Cliente D | Manutenção | 15 | R$ 350,00 | Precisa de atenção | Endereço do tomador incompleto · **Corrigir** |
+| — | Cliente C | Consultoria | 05 | R$ 1.200,00 | Faturado | Emitida fora do IntegraExpert (acervo) |
+| — | Cliente E | Suporte | 20 | R$ 450,00 | Fora deste mês | Pausado · **Retomar** |
 
-**2 selecionados · R$ 1.400,00** — botão **Emitir NFS-e selecionadas (2)**
+**2 selecionados · R$ 1.400,00** — botão **Emitir 2 notas · R$ 1.400,00** (os itens de “Para emitir” já chegam marcados)
 
 O usuário pode desmarcar um contrato, alterar o valor pontual de outro ou corrigir apenas o cliente com pendência. Os demais continuam prontos. O valor do contrato não pode ser alterado por uma edição pontual sem uma escolha expressa de “reajustar contrato a partir desta competência”.
 
@@ -203,6 +234,8 @@ Exemplos fictícios de validação:
 
 ### 4.5 Papel da inteligência artificial
 
+**Revisão 1.1:** o assistente é entregue primeiro sem IA (Etapa 3 da seção 7). A camada determinística já resolve meses, valor vigente, reajuste, dia previsto e cadastro em massa, que é a maior parte do ganho para quem hoje digita contrato por contrato. A IA entra depois (Etapa 4) para melhorar descrição, separação de serviços e explicação.
+
 A IA é parte importante do assistente, mas trabalha sobre candidatos, séries e dados já processados por uma camada determinística. O sistema calcula meses, valores, reajustes, dispersão, vínculos e duplicidades; a IA interpreta semântica e melhora as sugestões.
 
 **Usos da IA**
@@ -253,30 +286,30 @@ Quando a base estiver parcial, mostrar o período realmente analisado. Reprocess
 
 A lista de faturamento é uma projeção de contrato + preço vigente + pausa + nota interna + situação de autorização + acervo externo. Não deve exibir apenas “gerada” para qualquer ocorrência existente.
 
-| Situação visível | Significado e ação |
-|---|---|
-| Pendente, apto | Sem nota/ocorrência conflitante e dados válidos; pode selecionar e emitir |
-| Rascunho apto | Há rascunho da recorrência ainda não enviado; reutilizar esse rascunho, sem criar outro |
-| Preparada, apta | Há nota em lote seguro já preparado; reutilizar/reunir somente a selecionada com conferência de versão |
-| Ainda não prevista | Dia habitual futuro; informar data; não antecipar prestação/competência automaticamente; permitir apenas conforme regra de negócio e confirmação válida |
-| Em fila / emitindo | Solicitação registrada; acompanhar; bloquear nova solicitação para o item |
-| Faturado — IntegraExpert | NFS-e autorizada; mostrar identificação e documentos disponíveis; não selecionar |
-| Faturado — acervo | Nota válida de fora do fluxo interno conciliada ao contrato e competência; não criar outra |
-| Possível duplicidade | Nota de outra origem ou mais de uma correspondência; revisar/conciliação |
-| Pendência de cadastro/tributação/acesso | Não selecionar até correção; informar motivo e oferecer atalho |
-| Rejeitada / erro recuperável | Corrigir e reenviar somente quando o estado comprovar que é seguro |
-| Resultado incerto | Consultar/reconciliar com o portal/SEFIN; não reenviar automaticamente |
-| Pausado | Não faturar nesta competência; permitir retomar conforme regras vigentes |
-| Descartado ou cancelado | Preservar histórico; não tratar automaticamente como apto para gerar substituição |
-| Encerrado | Não renovar automaticamente; mostrar em filtros de histórico |
+| Situação detalhada | Grupo visível (3.0) | Significado e ação |
+|---|---|---|
+| Pendente, apto | Para emitir | Sem nota/ocorrência conflitante e dados válidos; pode selecionar e emitir |
+| Rascunho apto | Para emitir | Há rascunho da recorrência ainda não enviado; reutilizar esse rascunho, sem criar outro |
+| Preparada, apta | Para emitir | Há nota em lote seguro já preparado; reutilizar/reunir somente a selecionada com conferência de versão |
+| Dia previsto futuro | Para emitir | Mostrar a data prevista como informação; **não bloqueia** a emissão (3.0, item 5). A competência emitida é a selecionada |
+| Em fila / emitindo | Em andamento | Solicitação registrada; acompanhar; bloquear nova solicitação para o item |
+| Faturado — IntegraExpert | Faturado | NFS-e autorizada; mostrar identificação e documentos disponíveis; não selecionar |
+| Faturado — acervo | Faturado | Nota válida de fora do fluxo interno conciliada ao contrato e competência; não criar outra |
+| Possível duplicidade | Precisa de atenção | Nota de outra origem, mais de uma correspondência ou alerta de `ConferenciaNfse::alertas()`; revisar/conciliar |
+| Pendência de cadastro/tributação/acesso | Precisa de atenção | Não selecionar até correção; motivo em uma frase e botão de correção em modal |
+| Rejeitada / erro recuperável | Precisa de atenção | Corrigir e reenviar somente quando o estado comprovar que é seguro |
+| Resultado incerto | Precisa de atenção | Consultar/reconciliar com o portal/SEFIN; não reenviar automaticamente |
+| Pausado | Fora deste mês | Não faturar nesta competência; permitir retomar conforme regras vigentes |
+| Descartado ou cancelado | Fora deste mês | Preservar histórico; não tratar automaticamente como apto para gerar substituição |
+| Encerrado | Fora deste mês | Não renovar automaticamente; mostrar em filtros de histórico |
 
-Contadores devem refletir estados mutuamente exclusivos da lista, descontando faturados de itens aptos e evitando contar a mesma nota duas vezes. “Faturado” significa autorização efetiva, não envio ou lote concluído sem notas autorizadas.
+Os contadores do topo usam os cinco grupos visíveis. Contadores devem refletir estados mutuamente exclusivos da lista, descontando faturados de itens aptos e evitando contar a mesma nota duas vezes. “Faturado” significa autorização efetiva, não envio ou lote concluído sem notas autorizadas.
 
 ### 5.2 Conciliação com notas de outras origens
 
 A proteção atual considera notas internas de mesmo tomador e serviço e uma ocorrência por contrato/mês. Ampliar o controle para o acervo fiscal, que pode conter emissão realizada diretamente no portal ou por outro sistema.
 
-- Procurar nota autorizada válida do mesmo prestador, tomador, serviço/linha contratual e competência, comparando valor, descrição e evidência fiscal.
+- Procurar nota autorizada válida do mesmo prestador, tomador, serviço/linha contratual e competência, comparando valor, descrição e evidência fiscal. Fonte: `documentos_fiscais` via `CadastrosAcervoNfse::emitidas()`. Como `nfse_tomador_id` só é preenchido após o onboarding, comparar também pelo CPF/CNPJ normalizado do tomador.
 - Correspondência inequívoca: associar a nota existente à ocorrência faturada externamente, sem lançar nova NFS-e.
 - Correspondência duvidosa: bloquear a emissão direta daquele contrato, oferecer revisão e identificação de eventual serviço distinto. Não limitar a checagem à igualdade exata de texto/valor.
 - Deduplicar nota interna e documento do acervo pela identidade fiscal; não dobrar o faturamento.
@@ -287,13 +320,13 @@ A proteção atual considera notas internas de mesmo tomador e serviço e uma oc
 
 Reutilizar `RecorrenciasNfse`, `PreparacaoNfse`, `ConferenciaNfse`, `EmissaoLoteNfse` e o processamento/monitor existente. Evitar duplicar lógica fiscal ou implementar outro motor de transmissão. O nome do orquestrador novo, se necessário, é uma decisão de implementação (por exemplo, `FaturamentoRecorrenciasNfse`).
 
-1. Receber empresa, competência, **IDs selecionados**, versões/hash da prévia e eventuais ajustes pontuais. A seleção nunca é “todos os aptos” implicitamente.
+1. Receber empresa, competência, **IDs selecionados** com o hash **de cada linha** e eventuais ajustes pontuais. A seleção nunca é “todos os aptos” implicitamente, mesmo que a interface traga os itens pré-marcados. O hash global atual da prévia deixa de ser o critério: mudança em contrato não selecionado não invalida a confirmação.
 2. Validar no servidor permissão de emitir, empresa emissora habilitada, escopo por escritório/empresa, vigência/pausa, acesso/canal, cadastro, preço, descrição, perfil tributário vigente e conciliação externa. O acesso à tela não equivale à permissão para emitir.
 3. Comparar o resumo confirmado com os dados atuais sob lock: seleção, valor, descrição, competência e versão. Se o total ou item mudou, apresentar a diferença e exigir nova confirmação apenas do resumo alterado; não emitir silenciosamente com dados diferentes.
 4. Reservar a ocorrência dentro de transação e criar rascunho apenas se ainda não existir; reutilizar rascunho e lote preparado seguro para a mesma ocorrência. Manter o índice único existente. Se outro usuário gerou/transmitiu durante a confirmação, informar e excluir somente com aceite do resumo revisado, não duplicar.
-5. Preservar o conteúdo revisado no snapshot e utilizar o serviço de conferência/pré-voo. Dados tributários atuais do prestador/serviço, válidos para a competência, são a referência; não copiar parâmetros antigos do XML. Alertas fiscais ou de duplicidade não recebem justificativa automática genérica para forçar emissão.
+5. Preservar o conteúdo revisado no snapshot e utilizar o serviço de conferência/pré-voo. Dados tributários atuais do prestador/serviço, válidos para a competência, são a referência; não copiar parâmetros antigos do XML. Alertas fiscais ou de duplicidade não recebem justificativa automática genérica para forçar emissão: o item com alerta fica fora da seleção, em “Precisa de atenção”, e o faturamento direto só prepara lote com itens sem alerta (sem exigir o texto de justificativa de `prepararLote()`).
 6. Preparar automaticamente o lote interno com somente as notas da seleção. Se houver notas preparadas em lotes distintos, reaproveitar mecanismo de reunião compatível, preservando os itens não selecionados. Não chamar emissão de um lote inteiro que contenha notas fora da seleção. Se os métodos existentes não suportarem a combinação, adequar o serviço com testes.
-7. Iniciar a emissão e registrar token/ID da operação. Aproveitar o padrão transacional de `confirmarEmissaoRascunho()`. Respeitar o modo atual de despacho/commit; o serviço usa fila e reserva interna, portanto verificar atomicidade na mesma conexão antes de alterar comportamento. Não realizar chamadas externas de transmissão dentro de transações longas.
+7. Iniciar a emissão e registrar token/ID da operação. Aproveitar o padrão transacional de `confirmarEmissaoRascunho()`, que não serve diretamente porque `rascunhoAvulsoParaEmitir()` exclui notas de recorrência. Antes de confirmar, verificar se já há lote `emitindo` na empresa e, nesse caso, avisar na tela sem abrir a confirmação. Respeitar o modo atual de despacho/commit; o serviço usa fila e reserva interna, portanto verificar atomicidade na mesma conexão antes de alterar comportamento. Não realizar chamadas externas de transmissão dentro de transações longas.
 8. Permitir consultas e acompanhamento por operação/nota. Se um item falhar por erro seguro, o resultado dos demais deve ser preservado e, quando tecnicamente possível, continuar; se a indisponibilidade do prestador/canal impedir os demais, registrar a interrupção e pendências. Jamais marcar tudo como emitido por sucesso parcial.
 9. Recarregar a lista de faturamento após o retorno/monitor e exibir ações específicas: visualizar documentos, corrigir cadastro, retomar envio seguro, consultar resultado incerto. Não exigir deslocamento para lote para resolver situações comuns.
 
@@ -301,7 +334,7 @@ Reutilizar `RecorrenciasNfse`, `PreparacaoNfse`, `ConferenciaNfse`, `EmissaoLote
 
 ### 5.4 Ajustes e pendências sem burocracia
 
-- Em edição pontual, deixar explícita a diferença entre “somente esta competência” e “alterar o contrato daqui em diante”, preservando preço/descrição histórica.
+- Em edição pontual, deixar explícita a diferença entre “somente esta competência” e “alterar o contrato daqui em diante”, preservando preço/descrição histórica. “Somente esta competência” cria (se preciso) e edita o rascunho da ocorrência; “daqui em diante” usa `RecorrenciasNfse::reajustar()`. Não criar estrutura própria para ajuste pontual.
 - Exibir motivo específico para bloqueio, com modal de correção pertinente (cadastro do tomador, serviço, configuração fiscal, preço, descrição).
 - Ao corrigir, atualizar a linha e restaurar filtros; recarregar/resumir a seleção apenas quando necessário.
 - Não exigir que o usuário abra um rascunho individual para cada contrato válido.
@@ -360,61 +393,82 @@ Revisar migrações à luz do plano de evolução para bancos por escritório se
 - [x] BASE-07 — Emissão individual avulsa com preparo de lote interno.
 - [x] BASE-08 — Acervo, XML confirmado, dados de tomadores/serviços e onboarding com IA.
 
-### Fase 1 — Faturamento direto e produtividade (prioridade alta)
+### Revisão 1.1: entrega em etapas pequenas
+
+Na versão 1.0 as fases reuniam 13 itens de faturamento antes de qualquer entrega. A revisão 1.1 reorganiza em cinco etapas, cada uma liberável sozinha e com seus próprios testes. Os IDs da versão 1.0 foram preservados; novos IDs foram acrescentados ao fim de cada grupo. Os testes VAL-xx passam a acompanhar a etapa indicada, não uma fase final.
+
+| Etapa | Objetivo para o usuário | Itens |
+|---|---|---|
+| 1 | Faturar o mês com seleção e uma confirmação, sem sair de Recorrências | FAT-01 a FAT-07, FAT-12 a FAT-15 |
+| 2 | Não emitir duas vezes o que já foi emitido fora do sistema; corrigir pendências e ajustar o mês na própria tela | FAT-11, FAT-08, FAT-09 |
+| 3 | Criar vários contratos de uma vez a partir do histórico, sem IA | ASS-01 a ASS-07, UX-01 a UX-05 |
+| 4 | Sugestões melhores com IA e aviso proativo | IA-01 a IA-05, UX-06 |
+| 5 | Faturar mais de 200 contratos por competência | FAT-10 |
+
+**Por que esta ordem:** a Etapa 1 entrega ganho imediato a quem já tem contratos e reaproveita quase só código existente. A Etapa 2 fecha o risco de duplicidade com notas de fora antes de ampliar o uso. A Etapa 3 vem antes da IA porque o cadastro manual um a um é a maior barreira do leigo e a parte determinística resolve a maior parte dela. FAT-10 fica por último porque o limite de 200 hoje é bloqueado com mensagem clara e não há demanda comprovada acima disso.
+
+### Etapa 1 — Faturamento direto (prioridade alta)
 
 - [ ] FAT-01 — Espaço “Faturamento mensal” como entrada padrão; “Contratos” separado.
 - [ ] FAT-02 — Lista automática por competência, filtros, totalizadores, exibição do preço vigente e histórico.
-- [ ] FAT-03 — Estados distintos de pendente, rascunho, preparada, autorizada, externa, erro, incerta, pausa, descarte e encerramento.
-- [ ] FAT-04 — Seleção individual, seleção coletiva explícita, contagem/total e preservação entre páginas.
+- [ ] FAT-03 — Estados detalhados da seção 5.1 agrupados nos cinco grupos visíveis (seção 3.0, item 1).
+- [ ] FAT-04 — Itens “Para emitir” pré-marcados, seleção individual, desmarcar/marcar todos, contagem/total e preservação entre páginas.
 - [ ] FAT-05 — Modal único de confirmação com empresa, competência e total; emitir somente selecionados.
-- [ ] FAT-06 — Criar/reusar rascunhos e preparar/reunir lote internamente; iniciar transmissão na mesma ação confirmada.
-- [ ] FAT-07 — Modal de acompanhamento e resultado por item, sem mudar de aba.
-- [ ] FAT-08 — Ajuste pontual de valor/descrição/data, sem reajuste silencioso do contrato.
-- [ ] FAT-09 — Correção de pendências na própria rotina e reenvio seguro, sem exigir nova conferência dos itens válidos.
-- [ ] FAT-10 — Consulta paginada, execução em blocos quando exceder limites e controle serial por empresa.
-- [ ] FAT-11 — Conciliação de faturamento externo/portal/acervo e bloqueio de ambiguidade, incluindo competência já faturada.
-- [ ] FAT-12 — Tratar simultaneidade, mudança da prévia e retries com idempotência e trilha de auditoria.
+- [ ] FAT-06 — Criar/reusar rascunhos e preparar/reunir lote internamente; iniciar transmissão na mesma ação confirmada. Itens com alerta ficam fora (seção 5.3, item 5).
+- [ ] FAT-07 — Modal de acompanhamento e resultado por item, sem mudar de aba, no padrão de `modal-emissao-rascunho`.
+- [ ] FAT-12 — Tratar simultaneidade, mudança da prévia (hash por linha) e retries com idempotência e trilha de auditoria; avisar emissão em andamento na empresa antes de confirmar.
 - [ ] FAT-13 — Revisar responsividade, modais, busca, acessibilidade e navegação; manter tela operacional dentro de Recorrências.
+- [ ] FAT-14 — Prévia com consultas agrupadas (sem consultas por contrato) e render sem carregar todos os tomadores/serviços.
+- [ ] FAT-15 — “Novo contrato” e “Nova condição” em modal; referência do contrato sugerida automaticamente.
+- [ ] VAL-03, VAL-05, VAL-08 — Testes desta etapa (emissão direta, seleções parciais, isolamento, revisão visual desktop/mobile).
 
-### Fase 2 — Motor de identificação de recorrências
+Enquanto FAT-11 não estiver pronto, a Etapa 1 mantém a proteção atual contra nota interna de outra origem e informa na confirmação que notas emitidas fora do IntegraExpert ainda não são verificadas.
+
+### Etapa 2 — Conciliação e ajustes do mês
+
+- [ ] FAT-11 — Conciliação de faturamento externo/portal/acervo (`documentos_fiscais`, por vínculo ou CPF/CNPJ) e bloqueio de ambiguidade, incluindo competência já faturada.
+- [ ] FAT-08 — Ajuste pontual de valor/descrição/data pelo rascunho da ocorrência, sem reajuste silencioso do contrato.
+- [ ] FAT-09 — Correção de pendências em modal na própria rotina e reenvio seguro, sem exigir nova conferência dos itens válidos.
+- [ ] VAL-04 — Testes com notas externas, cancelamentos, ambiguidades e resultados incertos.
+
+### Etapa 3 — Assistente de recorrências sem IA
 
 - [ ] ASS-01 — Janela e cobertura efetiva do acervo por competência; notas válidas e deduplicação.
 - [ ] ASS-02 — Agrupamento por tomador/serviço/linha, normalização de descrições e distinção de extraordinários.
-- [ ] ASS-03 — Série mensal de frequência, recência, valor bruto, dispersão, tolerância e critérios de confiança.
+- [ ] ASS-03 — Série mensal de frequência, recência, valor bruto (confirmar semântica de `valor_total` por origem), dispersão, tolerância e critérios de confiança.
 - [ ] ASS-04 — Detectar reajuste sustentado, sugerir valor vigente e dia previsto; início sem retroatividade automática.
 - [ ] ASS-05 — Identificar múltiplas linhas legítimas do mesmo tomador e exceções não mensais.
 - [ ] ASS-06 — Verificar contratos existentes/sobrepostos, pendências e vinculação a cadastros ativos.
 - [ ] ASS-07 — Persistir/anexar evidências e versão de análise sem duplicar armazenamento fiscal.
+- [ ] UX-01 — Botão do assistente, tela de sugestões com período, cobertura, valores e confiança.
+- [ ] UX-02 — Mostrar histórico por candidato e permitir edição de todos os dados do contrato.
+- [ ] UX-03 — Selecionar e criar contratos em massa utilizando serviço atual, sem emitir. Sugestões de alta confiança já marcadas.
+- [ ] UX-04 — Revisar tomadores/serviços pendentes no fluxo existente e retornar à sugestão.
+- [ ] UX-05 — Guardar aceite, edição, recusa, versão, vínculo e impedir duplicação.
+- [ ] VAL-01, VAL-02 — Testes de padrões, valores, competência, reajustes, exceções, criação em massa e idempotência.
 
-### Fase 3 — IA + revisão e cadastro assistido
+### Etapa 4 — IA e assistente proativo
 
 - [ ] IA-01 — Reutilizar configuração, credenciais e modelos de IA do escritório.
 - [ ] IA-02 — Interpretar descrições/semântica e candidatos com anonimização e resposta estruturada validada.
 - [ ] IA-03 — Separar cobranças eventuais e contratos distintos; explicação baseada em evidências.
 - [ ] IA-04 — Propor descrição mensal parametrizada, referência e justificativa; valor sempre suportado pelos cálculos/evidências.
 - [ ] IA-05 — Cache/versionamento, limites, erro/timeout e fallback determinístico; teste de isolamento e respostas inválidas.
-- [ ] UX-01 — Botão do assistente, tela de sugestões com período, cobertura, valores e confiança.
-- [ ] UX-02 — Mostrar histórico por candidato e permitir edição de todos os dados do contrato.
-- [ ] UX-03 — Selecionar e criar contratos em massa utilizando serviço atual, sem emitir.
-- [ ] UX-04 — Revisar tomadores/serviços pendentes no fluxo existente e retornar à sugestão.
-- [ ] UX-05 — Guardar aceite, edição, recusa, versão, vínculo e impedir duplicação.
 - [ ] UX-06 — Indicador proativo de novas sugestões após atualização do acervo; reanálise incremental.
-
-### Fase 4 — Validação, liberação e melhoria contínua
-
-- [ ] VAL-01 — Testes unitários de padrões, valores, competência, reajustes e exceções.
-- [ ] VAL-02 — Testes de feature de criação em massa e idempotência.
-- [ ] VAL-03 — Testes de emissão direta, seleções parciais, snapshots e fluxo de fila.
-- [ ] VAL-04 — Testes com notas externas, cancelamentos, ambiguidades e resultados incertos.
-- [ ] VAL-05 — Teste de isolamento entre escritórios e entre empresas do mesmo escritório.
-- [ ] VAL-06 — Teste com mais de 200 contratos, paginação, blocos e falhas de processamento.
 - [ ] VAL-07 — Testes com IA indisponível e revisão dos dados enviados.
-- [ ] VAL-08 — Build de assets se necessário; revisão visual desktop/mobile.
+
+### Etapa 5 — Volume acima de 200 contratos
+
+- [ ] FAT-10 — Consulta paginada, execução em blocos quando exceder limites e controle serial por empresa.
+- [ ] VAL-06 — Teste com mais de 200 contratos, paginação, blocos e falhas de processamento.
+
+### Validação e liberação (todas as etapas)
+
 - [ ] VAL-09 — Homologar com dados de teste; validar fluxo com um escritório piloto autorizado antes de expansão.
-- [ ] VAL-10 — Medir tempo de faturamento, taxa de acerto das sugestões, retrabalho e duplicidades evitadas; calibrar tolerância.
+- [ ] VAL-10 — Medir tempo de faturamento, taxa de acerto das sugestões, retrabalho e duplicidades evitadas; calibrar tolerância. Coletar a linha de base antes de liberar a Etapa 1.
 - [ ] VAL-11 — Registrar commit/PR, versão, atualização de workers conforme regras e plano de rollback; validar produção apenas mediante autorização.
 
-**Sequenciamento:** priorizar Fase 1, pois elimina a burocracia de quem já tem contratos cadastrados. O FAT-11 e FAT-12 são requisitos de segurança para liberar emissão direta. Na sequência, Fases 2 e 3 tornam o cadastro inteligente e proativo. As validações acompanham cada fase; Fase 4 consolida homologação antes de liberar. Não deixar controles críticos para depois da entrada em produção.
+**Sequenciamento:** Etapas 1 → 2 → 3 → 4 → 5. FAT-12 é requisito para liberar a Etapa 1; FAT-11 é requisito para ampliar o uso além do piloto. Cada etapa fecha com seus testes e revisão visual. Não deixar controles críticos para depois da entrada em produção.
 
 ## 8. Cenários de teste e critérios de aceite
 
@@ -446,6 +500,13 @@ Revisar migrações à luz do plano de evolução para bancos por escritório se
 | T24 | Fechar modal durante processamento, voltar à lista | Acompanha progresso persistido sem repetir ação |
 | T25 | Alteração de tributos/regras após acervo histórico | Utiliza perfil vigente validado na competência, não presume valores fiscais antigos |
 | T26 | Filtrar competência e selecionar apenas alguns itens | Seleção explicitamente delimitada; nenhuma seleção vazada de outra competência |
+| T27 | Abrir a competência com 10 contratos aptos e 2 com pendência | Os 10 aptos vêm marcados; os 2 aparecem em “Precisa de atenção” com motivo e botão de correção |
+| T28 | Emitir antes do dia previsto do contrato | Emissão permitida, com a competência selecionada; data prevista apenas informativa |
+| T29 | Item com alerta de possível duplicidade | Não entra na seleção nem no lote; vai para “Precisa de atenção”; nenhuma justificativa automática gravada |
+| T30 | Já existe lote emitindo na empresa | Botão de emissão desabilitado com aviso; nenhuma confirmação aberta nem erro após confirmar |
+| T31 | Outro contrato (não selecionado) muda depois da prévia | Confirmação dos selecionados segue válida; só itens selecionados alterados exigem nova confirmação |
+| T32 | 200 contratos vigentes ao trocar a competência | Lista carrega com número de consultas constante (sem consulta por contrato) |
+| T33 | Novo contrato sem digitar referência | Referência sugerida “Tomador — Serviço”, com sufixo se já existir; cadastro em modal sem perder filtros |
 
 **Aceite funcional principal:** um usuário habilitado, com contratos e cadastros válidos, consegue faturar o mês inteiro permanecendo em Recorrências, com seleção e uma única confirmação de emissão. O sistema prepara, valida e despacha internamente. O usuário acompanha o resultado na mesma tela e resolve apenas exceções.
 
@@ -477,14 +538,18 @@ Atualizar o documento a cada entrega, preservando os IDs do checklist acima. Reg
 | Versão | Data | Entrega | Commit/PR | Testes | Homologação |
 |---|---|---|---|---|---|
 | 1.0 | 30/12/2026 | Diagnóstico do fluxo, especificação do assistente IA, faturamento direto, checklist e critérios de aceite | Referência: 92c1fb3 (somente consulta) | Não executados | Não realizada |
-| Próxima | — | FAT-01 a FAT-13: faturamento direto | — | — | — |
-| Próxima | — | ASS-01 a ASS-07: análise do acervo | — | — | — |
-| Próxima | — | IA-01 a IA-05 + UX-01 a UX-06 | — | — | — |
+| 1.1 | 30/12/2026 | Revisão contra o código local: diretrizes para usuário leigo (3.0), pontos técnicos (2.4), cinco grupos visíveis, pré-seleção, dia previsto não bloqueante, alertas fora do lote, hash por linha, FAT-14/FAT-15, testes T27–T33 e roadmap em cinco etapas | Referência: 7d66f67 (somente consulta) | Não executados | Não realizada |
+| Próxima | — | Etapa 1: FAT-01 a FAT-07, FAT-12 a FAT-15 | — | — | — |
+| Próxima | — | Etapa 2: FAT-11, FAT-08, FAT-09 | — | — | — |
+| Próxima | — | Etapa 3: ASS-01 a ASS-07 + UX-01 a UX-05 (sem IA) | — | — | — |
+| Próxima | — | Etapa 4: IA-01 a IA-05 + UX-06 | — | — | — |
+| Próxima | — | Etapa 5: FAT-10 | — | — | — |
 
 ### Decisões de projeto ainda ajustáveis
 
 - Tolerância inicial de 10%, faixas de confiança e regra de reajuste sustentado em duas competências são parâmetros recomendados, não requisitos legais ou métricas demonstradas em produção.
-- A ordem das fases prioriza a produtividade imediata; o assistente e a emissão direta devem formar uma experiência integrada.
+- A ordem das etapas (revisão 1.1) prioriza a produtividade imediata e entrega o assistente sem IA antes da IA; o assistente e a emissão direta devem formar uma experiência integrada.
+- Pré-seleção dos itens “Para emitir”, emissão antes do dia previsto e referência automática do contrato são escolhas de usabilidade da revisão 1.1; podem ser revistas após o piloto (VAL-09/VAL-10).
 - Frequências não mensais ficam fora da criação automática nesta versão, pois a estrutura de recorrência atual é mensal.
 - Persistência adicional, política exata de atualização do acervo no pré-voo, limites de volume e configuração de IA precisam ser definidos/validados durante implementação, respeitando a arquitetura existente.
 - A revisão é baseada no código da referência indicada. Não houve acesso ao acervo de clientes nem execução da interface em produção. Os exemplos são fictícios.
