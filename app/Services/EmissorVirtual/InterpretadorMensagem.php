@@ -542,6 +542,71 @@ class InterpretadorMensagem
             .'|^(?:(?:eu|ainda|agora) )*nao (?:sei|tenho|lembro)(?: (?:ele|isso|agora|aqui|ainda|comigo|de cabeca|no momento))*$/', $n);
     }
 
+    private const TIPO_LOGRADOURO = '(?:rua|r\.|avenida|av\.?|travessa|tv\.?|estrada|rodovia|rod\.?|alameda|praça|praca|beco|linha|servidão|servidao|largo|via|br-?|rs-?)';
+
+    /**
+     * Resposta à pergunta da rua ou do bairro. "Rua Sete de Setembro, 120, Centro" traz também o número e o bairro.
+     * Null quando a mensagem trata de outro dado (CEP, documento, valor) ou não parece um endereço.
+     *
+     * @return array<string, string>|null
+     */
+    public function enderecoDigitado(string $texto, string $campo): ?array
+    {
+        $texto = trim(preg_replace('/\s+/u', ' ', $texto) ?? $texto, " .,;");
+        $e = $this->extrair($texto);
+        if (mb_strlen($texto) > 200 || ! preg_match('/\pL{2}/u', $texto) || str_contains($texto, '?') || $e['cep'] || $e['documentos'] || $e['documentos_invalidos'] || $e['email']
+            || preg_match('/^(?:nao|sim|ok|oi|ajuda|errei|corrig\w*|troc\w*|na verdade|quero|queria|preciso)\b|r\$|\b(?:valor|cep|cpf|cnpj|reais|nota)\b/', self::normalizar($texto))) {
+            return null;
+        }
+        if ($campo === 'bairro') {
+            $bairro = trim(preg_replace('/^(?:(?:é|e|fica)\s+)?(?:(?:o|no)\s+)?bairro\s*(?:é\s+|:\s*)?/iu', '', $texto) ?? $texto);
+
+            return $bairro === '' || mb_strlen($bairro) > 60 ? null : ['bairro' => self::nomeParaCadastro($bairro)];
+        }
+        $partes = array_values(array_filter(array_map('trim', preg_split('/\s*,\s*|\s+-\s+/u', $texto) ?: [])));
+        $rua = array_shift($partes);
+        $dados = [];
+        $numero = '(?:n[º°o.]*\s*|número\s*|numero\s*)?(\d{1,6}\s?[a-z]?|s\/?n)';
+        if (preg_match('/^(.+?)\s+(?:n[º°o.]+|número|numero)\s*(\d{1,6}\s?[a-z]?)$/iu', (string) $rua, $m)
+            // "Avenida Rio Branco 1234" traz o número; em "Rua 15" e "Rodovia BR 287" ele é parte do nome.
+            || (preg_match('/^(\S+\s+\S+\s+.*\S)\s+(\d{1,6})$/u', (string) $rua, $m) && ! preg_match('/(?:^|\s)(?:km|br|rs|quadra|lote|linha|rua|avenida|de)$/iu', $m[1]))) {
+            [$rua, $dados['numero']] = [$m[1], $m[2]];
+        }
+        foreach ($partes as $parte) {
+            if (! isset($dados['numero']) && preg_match('/^'.$numero.'$/iu', $parte, $m)) {
+                $dados['numero'] = mb_strtoupper($m[1]);
+            } elseif (preg_match('/^(?:apto|apartamento|ap|sala|bloco|casa|fundos|loja|andar|conjunto)\b/iu', $parte)) {
+                $dados['complemento'] = mb_substr(trim(($dados['complemento'] ?? '').' '.$parte), 0, 156);
+            } elseif (! isset($dados['bairro']) && preg_match('/^\pL/u', $parte)) {
+                $dados['bairro'] = mb_substr(self::nomeParaCadastro(trim(preg_replace('/^bairro\s+/iu', '', $parte) ?? $parte)), 0, 60);
+            }
+        }
+
+        return mb_strlen((string) $rua) < 3 || mb_strlen((string) $rua) > 156 ? null : ['logradouro' => self::nomeParaCadastro((string) $rua)] + $dados;
+    }
+
+    /** A mensagem começa como um endereço ("Rua 7 de Setembro"): "setembro" e "7" não são mês nem valor. */
+    public function comecaComLogradouro(string $texto): bool
+    {
+        return (bool) preg_match('/^\s*'.self::TIPO_LOGRADOURO.'\s*\S/iu', $texto);
+    }
+
+    /**
+     * Correção no resumo: "a rua é Sete de Setembro", "bairro: Camobi".
+     *
+     * @return array<string, string>|null
+     */
+    public function correcaoEndereco(string $texto): ?array
+    {
+        if (! preg_match('/^\s*(?:o |a )?(rua|avenida|bairro)(?: cert[ao]| corret[ao])?\s*(?:é|:)\s*(.+)$/isu', $texto, $m)) {
+            return null;
+        }
+        $campo = mb_strtolower($m[1]) === 'bairro' ? 'bairro' : 'logradouro';
+        $valor = $campo === 'logradouro' && ! $this->comecaComLogradouro($m[2]) ? mb_convert_case($m[1], MB_CASE_TITLE).' '.self::nomeParaCadastro($m[2]) : $m[2];
+
+        return $this->enderecoDigitado($valor, $campo);
+    }
+
     /** Nome digitado todo em minúsculas ganha iniciais maiúsculas para o cadastro; com alguma maiúscula, fica como escrito. */
     public static function nomeParaCadastro(string $nome): string
     {

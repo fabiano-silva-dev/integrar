@@ -245,6 +245,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('45');
         $s = $this->solicitacao();
         $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertEquals(100, (float) $s->resumo['valor'], 'O número da casa não vira valor da nota.');
         $this->assertSame('Empresa Cliente Ltda', $s->resumo['novo_tomador']['nome']);
         $this->assertSame('45', $s->resumo['novo_tomador']['endereco']['numero']);
         $this->assertSame(0, Tomador::query()->where('documento', '11222333000181')->count(), 'O cadastro só é gravado após a confirmação.');
@@ -799,7 +800,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertCount(1, $iniciados, 'Uma solicitação nunca gera segunda transmissão.');
     }
 
-    public function test_api_nacional_com_erro_incerteza_ou_duplicidade_nao_repete(): void
+    public function test_api_nacional_com_erro_ou_incerteza_nao_repete_e_nota_igual_e_decisao_do_solicitante(): void
     {
         $this->comCanalApi();
         Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class, \App\Jobs\EmissorVirtual\AcompanharEmissaoApiEmissorVirtualJob::class]);
@@ -830,16 +831,49 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $emissao->acompanharApi($outra->id);
         $this->assertSame('incerta', $outra->refresh()->estado);
 
-        // Mesma nota (tomador, serviço, valor e descrição) já existente na competência: o escritório decide.
+        // Mesma nota (tomador, serviço, valor e descrição) já existente na competência: avisa e quem pediu decide.
         $this->enviar('CPF 529.982.247-25, 120');
+        $this->assertStringContainsString('ela pode já ter sido emitida', $this->ultimaResposta());
+        $this->assertStringContainsString('*SIM* para emitir mesmo assim', $this->ultimaResposta());
         $this->enviar('sim');
         $terceira = $this->solicitacao();
         $emissao->executar($terceira->id);
-        $terceira->refresh();
-        $this->assertSame('pendente', $terceira->estado);
-        $this->assertSame('possivel_duplicidade', $terceira->erro);
-        $this->assertNull(($terceira->dados ?? [])['lote_id'] ?? null);
-        $this->assertStringContainsString('Já existe uma nota igual', $this->ultimaResposta());
+        $lote = \App\Models\Nfse\Lote::query()->findOrFail($terceira->refresh()->dados['lote_id']);
+        $this->assertStringContainsString('confirmada pelo solicitante', $lote->justificativa_alertas);
+        $this->assertStringContainsString('#'.$outra->nota_id, $lote->justificativa_alertas);
+    }
+
+    public function test_nota_igual_que_surge_depois_do_resumo_volta_para_o_solicitante_decidir(): void
+    {
+        $this->comCanalApi();
+        Queue::fake([EmitirSolicitacaoEmissorVirtualJob::class]);
+        $this->mock(\App\Services\Nfse\EmissaoLoteNfse::class, fn ($m) => $m->shouldNotReceive('iniciar'));
+        $this->enviar('CPF 529.982.247-25, 120');
+        $this->assertStringNotContainsString('*Atenção:*', $this->ultimaResposta());
+        $resumo = $this->solicitacao()->resumo;
+        $criar = function (string $numero, array $portal = []) use ($resumo) {
+            $nota = new Nota(['tomador_id' => $resumo['tomador_id'], 'servico_id' => $resumo['servico_id'], 'usuario_id' => $this->admin->id,
+                'intencao' => (string) \Illuminate\Support\Str::uuid(), 'competencia' => $resumo['competencia'], 'descricao' => $resumo['descricao'],
+                'valor' => $resumo['valor'], 'status' => 'emitida', 'snapshot' => []]);
+            $nota->forceFill(['empresa_id' => $this->empresa->id, 'empresa_operadora_id' => $this->operadora->id, 'portal' => ['numero_nfse' => $numero] + $portal])->save();
+        };
+
+        $criar('36', ['cancelamento' => ['estado' => 'cancelada']]);
+        $criar('37');
+        $this->enviar('sim');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado, 'O SIM não vale para uma nota igual que não estava no resumo.');
+        $this->assertStringContainsString('já existe a nota nº 37', $this->ultimaResposta());
+        $this->assertStringNotContainsString('e mais', $this->ultimaResposta(), 'Nota cancelada não conta.');
+
+        $this->enviar('sim');
+        $this->assertSame('confirmada', $this->solicitacao()->estado);
+        $criar('38');
+        app(EmissaoEmissorVirtual::class)->executar($s->id);
+        $s->refresh();
+        $this->assertSame('rejeitada', $s->estado);
+        $this->assertSame('nota_igual_posterior', $s->erro);
+        $this->assertStringContainsString('envie o pedido de novo', $this->ultimaResposta());
     }
 
     public function test_prontidao_confere_o_acesso_da_api_e_nao_o_emissor_web(): void
@@ -2054,5 +2088,75 @@ class EmissorVirtualConversaTenantTest extends TestCase
             $this->assertSame($esperado, EscritorioEmissorVirtual::apresentacao($this->operadora->id, comPedido: true));
             $this->assertSame($texto, EscritorioEmissorVirtual::saudacao($this->operadora->id), 'A resposta a "oi" não muda.');
         }
+    }
+
+    public function test_cep_sem_rua_e_bairro_pergunta_ao_solicitante_so_quando_o_endereco_e_exigido(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->mock(ConsultaCepNfse::class, fn ($m) => $m->shouldReceive('consultar')->andReturnUsing(fn ($cep) => preg_replace('/\D/', '', (string) $cep) === '97010000'
+            ? ['logradouro' => 'Rua do Acampamento', 'bairro' => 'Centro', 'ibge' => '4316907', 'uf' => 'RS'] : ['logradouro' => '', 'bairro' => '', 'ibge' => '4302105', 'uf' => 'RS']));
+        $this->enviar('CNPJ 11.222.333/0001-81, 100');
+        $this->enviar('Empresa Cliente Ltda');
+        $this->enviar('95700-000');
+        $this->assertStringContainsString('Qual é a rua', $this->ultimaResposta());
+        $this->enviar('não sei');
+        $this->assertStringContainsString('exige o endereço completo', $this->ultimaResposta());
+        $this->assertSame('logradouro', $this->solicitacao()->dados['aguardando']);
+        $this->enviar('rua 7 de setembro');
+        $this->assertStringContainsString('bairro', $this->ultimaResposta());
+        $this->enviar('são roque');
+        $this->assertStringContainsString('número do endereço', $this->ultimaResposta());
+        $this->enviar('120');
+        $s = $this->solicitacao();
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        $this->assertEquals(100, (float) $s->resumo['valor'], 'Números da rua não viram valor.');
+        $this->assertArrayNotHasKey('referencia', $s->dados, '"Setembro" na rua não vira mês de referência.');
+        $e = $s->resumo['novo_tomador']['endereco'];
+        $this->assertSame(['Rua 7 de Setembro', 'São Roque', '120', '4302105'], [$e['logradouro'], $e['bairro'], $e['numero'], $e['codigo_municipio_ibge']]);
+
+        $this->enviar('o bairro é Cidade Alta');
+        $s->refresh();
+        $this->assertSame(['aguardando_confirmacao', 'Cidade Alta'], [$s->estado, $s->resumo['novo_tomador']['endereco']['bairro']]);
+        $this->enviar('cancelar');
+
+        // Tudo em uma mensagem, e CEP corrigido no lugar da resposta.
+        foreach (['CNPJ 11.222.333/0001-81, 100', 'Empresa Cliente Ltda', '95700-000', 'Av. Rio Branco, 45, Centro'] as $texto) {
+            $this->enviar($texto);
+        }
+        $e = $this->solicitacao()->resumo['novo_tomador']['endereco'];
+        $this->assertSame(['Av. Rio Branco', '45', 'Centro'], [$e['logradouro'], $e['numero'], $e['bairro']]);
+        $this->enviar('cancelar');
+        foreach (['CNPJ 11.222.333/0001-81, 100', 'Empresa Cliente Ltda', '95700-000', 'errei, o CEP é 97010-000', '9'] as $texto) {
+            $this->enviar($texto);
+        }
+        $e = $this->solicitacao()->resumo['novo_tomador']['endereco'];
+        $this->assertSame(['Rua do Acampamento', '4316907', '9'], [$e['logradouro'], $e['codigo_municipio_ibge'], $e['numero']]);
+        $this->enviar('cancelar');
+
+        // Combinação que dispensa o endereço: nada é perguntado.
+        $this->perfilTributario($this->empresa, $this->servico->id, ['iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $this->enviar('CNPJ 11.222.333/0001-81, 100');
+        $this->enviar('Empresa Cliente Ltda');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+        $this->assertSame([], $this->solicitacao()->resumo['novo_tomador']['endereco']);
+    }
+
+    public function test_leitura_da_rua_separa_numero_e_bairro_sem_quebrar_nomes_com_numero(): void
+    {
+        $i = new \App\Services\EmissorVirtual\InterpretadorMensagem;
+        foreach ([
+            'Avenida Rio Branco 1234' => ['logradouro' => 'Avenida Rio Branco', 'numero' => '1234'],
+            'Rua 15' => ['logradouro' => 'Rua 15'],
+            'Rodovia BR 287' => ['logradouro' => 'Rodovia BR 287'],
+            'Rua das Flores, s/n - bairro Camobi' => ['logradouro' => 'Rua das Flores', 'numero' => 'S/N', 'bairro' => 'Camobi'],
+            'Rua das Flores nº 12, apto 302, Centro' => ['logradouro' => 'Rua das Flores', 'numero' => '12', 'complemento' => 'apto 302', 'bairro' => 'Centro'],
+        ] as $texto => $esperado) {
+            $this->assertEquals($esperado, $i->enderecoDigitado($texto, 'logradouro'), $texto);
+        }
+        foreach (['o valor é 380', 'CEP 97010-000', '120', 'qual rua?', 'não sei'] as $texto) {
+            $this->assertNull($i->enderecoDigitado($texto, 'logradouro'), $texto);
+        }
+        $this->assertSame(['bairro' => 'Camobi'], $i->enderecoDigitado('é no bairro Camobi', 'bairro'));
+        $this->assertSame(['logradouro' => 'Rua Sete de Setembro'], $i->correcaoEndereco('a rua é sete de setembro'));
     }
 }

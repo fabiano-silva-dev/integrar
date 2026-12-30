@@ -363,6 +363,9 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
+        if (! $cancelamento && $anexo === null && $extras === [] && $solicitacao && $this->enderecoInformado($ctx, $solicitacao, $texto, $intencao)) {
+            return $solicitacao;
+        }
         $pedidoIa = null;
         if ($this->modoIa === 'sombra') {
             $this->prepararSombra($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao);
@@ -802,6 +805,50 @@ class ConversaEmissorVirtual
         return isset($extras['documento']) || isset($extras['nome']) ? $extras : null;
     }
 
+    /**
+     * Rua ou bairro que o CEP não trouxe, ou a correção deles no resumo. Lido antes das demais regras: em
+     * "Rua 7 de Setembro, 120" não há valor nem mês. Devolve false quando a mensagem é outra coisa.
+     */
+    private function enderecoInformado(ContextoConversa $ctx, Solicitacao $solicitacao, string $texto, ?string $intencao): bool
+    {
+        $dados = (array) ($solicitacao->dados ?? []);
+        $campo = $solicitacao->estado === 'coletando' ? ($dados['aguardando'] ?? null) : null;
+        if (in_array($campo, ['logradouro', 'bairro'], true)) {
+            $rua = $campo === 'logradouro' && $this->interpretador->comecaComLogradouro($texto);
+            if (! $rua && preg_match('/^(?:(?:eu|ainda) )*nao (?:sei|tenho|lembro)\b/', InterpretadorMensagem::normalizar($texto))) {
+                $this->diagnostico['ia_decisao'] = 'atalho';
+                $this->rotulo = '[explicou que precisa do endereço e ofereceu o escritório]';
+                $solicitacao->update(['expira_em' => now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'))]);
+                $this->responder($ctx, $solicitacao, 'Para este serviço, a nota exige o endereço completo do cliente, e falta '.self::falta($campo).'.'
+                    ."\n\nSeu pedido continua aberto: quando tiver a informação, envie aqui. Se preferir, escreva *falar com alguém*. Para desistir, responda *CANCELAR*.");
+
+                return true;
+            }
+            $config = $this->config($solicitacao);
+            if (! $rua && ($intencao !== null || $this->interpretador->servicosCitados($texto,
+                $this->servicosPermitidos($solicitacao, $config)->pluck('nome', 'id')->all(), (array) $config->aliases_servicos) !== [])) {
+                return false; // Comando ou troca de serviço, que pode até dispensar o endereço.
+            }
+            $endereco = $this->interpretador->enderecoDigitado($texto, $campo);
+        } elseif ($solicitacao->estado === 'aguardando_confirmacao' && ! empty($dados['endereco']['cep'])) {
+            $endereco = $this->interpretador->correcaoEndereco($texto);
+        } else {
+            return false;
+        }
+        if ($endereco === null) {
+            return false;
+        }
+        $this->diagnostico['ia_decisao'] = 'atalho';
+        unset($dados['aguardando'], $dados['alertas']);
+        $dados['endereco'] = array_merge((array) ($dados['endereco'] ?? []), $endereco);
+        $this->origem($dados, 'endereco', 'mensagem');
+        $solicitacao->forceFill(['dados' => $dados, 'estado' => 'coletando', 'versao' => (int) $solicitacao->versao + 1, 'resumo_hash' => null, 'resumo_expira_em' => null,
+            'expira_em' => now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'))])->save();
+        $this->avaliar($ctx, $solicitacao);
+
+        return true;
+    }
+
     private function incorporar(ContextoConversa $ctx, Solicitacao $solicitacao, string $texto, array $extras): void
     {
         $dados = (array) ($solicitacao->dados ?? []);
@@ -839,8 +886,10 @@ class ConversaEmissorVirtual
         } elseif ($aguardando === 'nome' && $e['documentos'] === [] && trim($texto) !== '') {
             $dados['nome'] = mb_substr(trim($texto), 0, 255);
             $this->origem($dados, 'nome', 'mensagem');
-        } elseif ($aguardando === 'numero_endereco' && trim($texto) !== '' && mb_strlen(trim($texto)) <= 30) {
+        } elseif ($aguardando === 'numero_endereco' && trim($texto) !== '' && mb_strlen(trim($texto)) <= 30
+            && $e['cep'] === null && ! preg_match('/r\$|\b(?:valor|reais|cep)\b/i', $texto)) {
             $dados['endereco']['numero'] = trim($texto);
+            $e['valores'] = []; // O número da casa não substitui o valor da nota.
             $this->origem($dados, 'endereco', 'mensagem');
         } elseif ($aguardando === 'cep' && $e['cep'] === null && preg_match('/^\D*(\d{5})-?(\d{3})\D*$/', trim($texto), $m)) {
             $e['cep'] = $m[1].$m[2];
@@ -882,6 +931,10 @@ class ConversaEmissorVirtual
             $dados['email'] = $e['email'];
         }
         if ($e['cep']) {
+            if (! empty($dados['endereco']['cep']) && $dados['endereco']['cep'] !== $e['cep']) {
+                // CEP corrigido: rua, bairro e cidade do anterior não valem para o novo.
+                unset($dados['endereco']['logradouro'], $dados['endereco']['bairro'], $dados['endereco']['codigo_municipio_ibge'], $dados['endereco']['uf']);
+            }
             $dados['endereco']['cep'] = $e['cep'];
         }
         if ($e['nome'] && empty($dados['documento']) && empty($dados['tomador_id'])) {
@@ -1615,6 +1668,9 @@ class ConversaEmissorVirtual
             'email' => $config->enviar_email_tomador ? ($tomador?->email ?: ($dados['email'] ?? null)) : null,
             'versao_config' => (int) $config->versao,
         ];
+        if ($igual = app(NotaIgualEmissorVirtual::class)->procurar($empresa, $resumo)) {
+            $resumo['nota_igual'] = $igual; // Entra no hash: o SIM vale como decisão sobre estas notas.
+        }
         $hash = hash('sha256', json_encode([$solicitacao->uuid, $solicitacao->versao, $resumo], JSON_THROW_ON_ERROR));
         $solicitacao->forceFill([
             'dados' => $dados, 'resumo' => $resumo, 'resumo_hash' => $hash, 'resumo_versao' => $solicitacao->versao,
@@ -1694,11 +1750,15 @@ class ConversaEmissorVirtual
 
             return false;
         }
-        if (empty($endereco['logradouro']) || empty($endereco['bairro'])) {
-            $dados['endereco'] = $endereco;
-            $this->pendente($ctx, $solicitacao, 'endereco_incompleto', 'Não consegui completar o endereço pelo CEP. O escritório vai completar o cadastro e emitir a nota.');
+        // CEP único da cidade não traz rua nem bairro: quem pediu informa, sem passar pelo escritório.
+        foreach (['logradouro' => 'Esse CEP não informa a rua. Qual é a rua do endereço do cliente? Pode enviar com o número e o bairro.',
+            'bairro' => 'Qual é o bairro ou a localidade do endereço do cliente?'] as $campo => $pergunta) {
+            if (empty($endereco[$campo])) {
+                $dados['endereco'] = $endereco;
+                $this->perguntar($ctx, $solicitacao, $campo, $pergunta, null, $dados);
 
-            return false;
+                return false;
+            }
         }
         if (empty($endereco['numero'])) {
             $dados['endereco'] = $endereco;
@@ -1725,6 +1785,13 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
+        $empresa = $this->autorizacao->empresa($ctx->operadoraId, (int) $solicitacao->empresa_id);
+        if ($empresa && app(NotaIgualEmissorVirtual::class)->novas($empresa, (array) $solicitacao->resumo)) {
+            $this->responder($ctx, $solicitacao, 'Depois do resumo, surgiu uma nota igual a esta. Confira antes de decidir:');
+            $this->avaliar($ctx, $solicitacao);
+
+            return $solicitacao;
+        }
         if ($ctx->simulacao) {
             $solicitacao->forceFill(['estado' => 'cancelada', 'dados' => [...(array) $solicitacao->dados, 'simulacao_confirmada' => true]])->save();
             $this->responder($ctx, $solicitacao, 'Simulação: com esta confirmação, a nota seria emitida. Nada foi transmitido.');
@@ -1741,6 +1808,7 @@ class ConversaEmissorVirtual
         $this->conversa?->forceFill(['ultima_nota_id' => null]);
         $this->eventos->registrar($ctx->operadoraId, (int) $solicitacao->empresa_id, 'confirmada', [
             'versao' => $solicitacao->versao, 'hash' => $solicitacao->confirmada_hash,
+            ...(empty($solicitacao->resumo['nota_igual']) ? [] : ['notas_iguais' => $solicitacao->resumo['nota_igual']['ids']]),
         ], $solicitacao->id, null);
         $this->responder($ctx, $solicitacao, LiberacaoEmissorVirtual::emissaoReal($ctx->operadoraId)
             ? 'Confirmado. Estou emitindo a nota e aviso aqui quando terminar.'
@@ -2027,6 +2095,8 @@ class ConversaEmissorVirtual
             'referencia' => 'o mês de referência',
             'cep' => 'o CEP do cliente',
             'numero_endereco' => 'o número do endereço do cliente',
+            'logradouro' => 'a rua do endereço do cliente',
+            'bairro' => 'o bairro do endereço do cliente',
             default => null,
         };
     }
@@ -2512,7 +2582,11 @@ class ConversaEmissorVirtual
             $linhas[] = 'Enviar para: '.$resumo['email'];
         }
         $linhas[] = '';
-        $linhas[] = 'Responda *SIM* para emitir, envie a correção, ou *CANCELAR*. Este resumo vale até '.$expira->format('H:i').'.';
+        if (! empty($resumo['nota_igual'])) {
+            $linhas[] = NotaIgualEmissorVirtual::aviso($resumo['nota_igual']);
+            $linhas[] = '';
+        }
+        $linhas[] = 'Responda *SIM* para emitir'.(empty($resumo['nota_igual']) ? '' : ' mesmo assim').', envie a correção, ou *CANCELAR*. Este resumo vale até '.$expira->format('H:i').'.';
 
         return implode("\n", $linhas);
     }

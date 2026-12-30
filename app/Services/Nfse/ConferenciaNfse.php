@@ -115,16 +115,24 @@ class ConferenciaNfse
     public function alertas(Empresa $empresa, Nota $nota, bool $bloquear = false): array
     {
         $alertas = [];
-        $inicio = CarbonImmutable::parse($nota->competencia)->startOfMonth();
-        $query = Nota::daEmpresa($empresa)->where('id', '!=', $nota->id)->where('status', '!=', 'descartada')
-            ->whereBetween('competencia', [$inicio->toDateString(), $inicio->endOfMonth()->toDateString()])
-            ->where('tomador_id', $nota->tomador_id)->where('servico_id', $nota->servico_id)
-            ->where('valor', $nota->valor)->where('descricao', $nota->descricao);
+        $query = $this->iguais($empresa, (int) $nota->tomador_id, (int) $nota->servico_id, (string) $nota->valor,
+            (string) $nota->descricao, $nota->competencia->toDateString())->where('id', '!=', $nota->id);
         if (($bloquear ? $query->lockForUpdate() : $query)->first(['id'])) {
             $alertas[] = 'Possível duplicidade na competência';
         }
 
         return $alertas;
+    }
+
+    /** Notas não descartadas do mês com o mesmo tomador, serviço, valor e descrição. */
+    public function iguais(Empresa $empresa, int $tomadorId, int $servicoId, string $valor, string $descricao, string $competencia): \Illuminate\Database\Eloquent\Builder
+    {
+        $inicio = CarbonImmutable::parse($competencia)->startOfMonth();
+
+        return Nota::daEmpresa($empresa)->where('status', '!=', 'descartada')
+            ->whereBetween('competencia', [$inicio->toDateString(), $inicio->endOfMonth()->toDateString()])
+            ->where('tomador_id', $tomadorId)->where('servico_id', $servicoId)
+            ->where('valor', $valor)->where('descricao', $descricao);
     }
 
     public function anterior(Empresa $empresa, Nota $nota): ?string

@@ -74,9 +74,9 @@ class EmissaoEmissorVirtual
             return;
         }
         if (is_string($nota)) {
-            // Nota já existe como rascunho na Central; o escritório decide antes de qualquer transmissão.
-            $this->finalizar($solicitacao, 'pendente', $nota,
-                'Já existe uma nota igual para este cliente nesta competência. O escritório vai conferir antes de emitir.');
+            // Nada foi transmitido: quem pediu não viu essa nota no resumo e decide se faz outro pedido.
+            $this->finalizar($solicitacao, 'rejeitada', $nota,
+                'Enquanto eu emitia, surgiu outra nota igual para este cliente. Para não repetir, esta não foi emitida. Se quiser emitir mesmo assim, envie o pedido de novo.');
 
             return;
         }
@@ -204,6 +204,9 @@ class EmissaoEmissorVirtual
         if (! $real) {
             return $nota;
         }
+        if (app(NotaIgualEmissorVirtual::class)->novas($empresa, ['tomador_id' => $tomadorId] + $resumo, (int) $nota->id)) {
+            return 'nota_igual_posterior';
+        }
         // Mesma regra da emissão em lote: só bloqueia quando o endereço é exigido (ExigenciaEnderecoTomadorNfse).
         $exigencia = app(ExigenciaEnderecoTomadorNfse::class)->daNota($nota);
         $faltantes = ExigenciaEnderecoTomadorNfse::exige($exigencia) ? ExigenciaEnderecoTomadorNfse::faltantes((array) ($nota->snapshot['tomador'] ?? [])) : [];
@@ -229,16 +232,20 @@ class EmissaoEmissorVirtual
 
     /**
      * Mesmo caminho da emissão individual da Central: um lote só com a nota, transmitido pelo worker da API
-     * em nome do responsável. Possível duplicidade nunca é justificada automaticamente.
+     * em nome do responsável. A justificativa de nota igual registra a decisão de quem pediu, avisado no resumo.
      */
     private function enviarParaApi(Solicitacao $solicitacao, Empresa $empresa, Nota $nota): ?string
     {
         $conferencia = app(ConferenciaNfse::class);
-        if ($conferencia->alertas($empresa, $nota) !== []) {
-            return 'possivel_duplicidade';
-        }
-        DB::transaction(function () use ($solicitacao, $empresa, $nota, $conferencia) {
-            $lote = $conferencia->prepararLote((int) $empresa->id, $nota->competencia->format('Y-m'), [$nota->id => (int) $nota->versao], '');
+        $ids = $solicitacao->resumo['nota_igual']['ids'] ?? [];
+        $justificativa = match (true) {
+            $ids !== [] => mb_substr('Emissão confirmada pelo solicitante no WhatsApp, avisado das notas iguais (internas #'.implode(', #', $ids).').', 0, 1000),
+            // Só restam iguais canceladas: as demais já foram barradas antes de chegar aqui.
+            $conferencia->alertas($empresa, $nota) !== [] => 'As notas iguais desta competência estão canceladas.',
+            default => '',
+        };
+        DB::transaction(function () use ($solicitacao, $empresa, $nota, $conferencia, $justificativa) {
+            $lote = $conferencia->prepararLote((int) $empresa->id, $nota->competencia->format('Y-m'), [$nota->id => (int) $nota->versao], $justificativa);
             app(EmissaoLoteNfse::class)->iniciar((int) $empresa->id, (int) $lote->id);
             $solicitacao->forceFill(['dados' => [...(array) $solicitacao->dados, 'lote_id' => (int) $lote->id]])->save();
         });
