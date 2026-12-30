@@ -1,4 +1,7 @@
-<div @if($modoOnboarding && !$sugestaoConsultada) wire:init="sugerirHistorico" @endif class="{{ $modoOnboarding || $servicoFixoId !== null ? 'mt-4' : 'max-w-7xl mx-auto p-6' }}">
+@php
+    $mostrarAnalise = $formularioAberto && ($modoOnboarding || ($analisarPerfilAtual && $servicoId === '' && $vigencia === now()->format('Y-m')));
+@endphp
+<div class="{{ $modoOnboarding || $servicoFixoId !== null ? 'mt-4' : 'max-w-7xl mx-auto p-6' }}">
     <div class="{{ $modoOnboarding || $servicoFixoId !== null ? '' : 'bg-white rounded-lg shadow-md p-6' }}">
         @unless($modoOnboarding)
         <div class="flex flex-wrap justify-between gap-3">
@@ -24,10 +27,13 @@
                 <h2 class="font-bold text-xl">{{ $modoOnboarding ? ($servicoFixoId === null ? 'Confirme o perfil tributário' : 'Confirme a tributação do serviço') : ($servicoFixoId !== null ? 'Configuração tributária do serviço' : ($perfilEditandoId ? 'Editar perfil do mês' : 'Nova versão tributária')) }}</h2>
                 @unless($modoOnboarding)<button type="button" wire:click="voltarListagem" wire:confirm="Sair da configuração? Alterações não salvas serão perdidas." class="text-blue-700">{{ $servicoFixoId !== null ? 'Histórico de alterações e vigências' : 'Voltar à listagem' }}</button>@endunless
             </div>
-            @if($modoOnboarding)
-                <div class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm space-y-2">
-                    <p wire:loading wire:target="sugerirHistorico">Consolidando as notas dos seis meses…</p>
+            @if($mostrarAnalise)
+                <div @unless($sugestaoConsultada) wire:init="sugerirHistorico" @endunless class="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm space-y-2">
+                    <p wire:loading wire:target="sugerirHistorico" role="status">Analisando as notas do acervo…</p>
                     @if($sugestaoConsultada)
+                        @if($pendencia = $sugestaoHistorico['pendencia_aprovacao'] ?? null)
+                            <p role="status">{{ $pendencia }}</p>
+                        @endif
                         @if($sugestaoHistorico['fora_contexto'] ?? 0)
                             <p>{{ $sugestaoHistorico['fora_contexto'] }} nota(s) fora da competência ou do regime compatível foram desconsideradas.</p>
                         @endif
@@ -94,7 +100,7 @@
                     @endif
                 </div>
             @endif
-            <form wire:submit="salvar" novalidate class="mt-4 space-y-5">
+            <form wire:submit="salvar" wire:loading.attr="inert" wire:target="sugerirHistorico" novalidate class="mt-4 space-y-5">
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     @if($servicoFixoId === null && !$modoOnboarding)
                         <label class="text-sm">Aplicação<select wire:model.live="servicoId" @disabled($perfilEditandoId !== null) class="block w-full rounded-md border-gray-300"><option value="">Padrão da empresa</option>@foreach($servicos->where('ativo',true) as $s)<option value="{{ $s->id }}">{{ $s->codigo }} — {{ $s->nome }}</option>@endforeach</select></label>

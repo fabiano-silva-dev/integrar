@@ -33,7 +33,16 @@ use App\Models\Nfse\Tomador;
 use App\Services\Nfse\CadastrosAcervoNfse;
 use App\Services\Nfse\XmlAcervoNfse;
 use App\Livewire\Nfse\AcervoHistorico;
+use App\Livewire\Nfse\PerfisTributarios;
+use App\Models\Nfse\Atividade;
+use App\Models\Nfse\Configuracao;
+use App\Models\Nfse\PerfilTributario;
+use App\Services\Documentos\CredenciaisIaDocumentoService;
+use App\Services\Nfse\AprovacaoPerfilFiscalNfse;
+use App\Services\Nfse\InicioNfse;
+use Illuminate\Support\Facades\Http;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class NfseOnboardingAutomacaoTenantTest extends TestCase
 {
@@ -698,20 +707,20 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
         $this->assertSame('indisponivel', app(OnboardingAutomacaoNfse::class)->situacao($this->empresa));
         $this->assertFalse(EmpresaIntegracao::query()->where('empresa_id', $this->empresa->id)->exists());
     }
-    private function analisarXml(string $nome = 'Cliente teste', string $email = '', string $situacao = 'P100_GERADA', string $retencao = '2', bool $comTotais = false, string $descricao = 'Consultoria', string $nbs = ''): DocumentoFiscal
+    private function analisarXml(string $nome = 'Cliente teste', string $email = '', string $situacao = 'P100_GERADA', string $retencao = '2', bool $comTotais = false, string $descricao = 'Consultoria', string $nbs = '', string $competencia = '2026-10-10', string $regTrib = '<opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib>'): DocumentoFiscal
     {
         $nota = DocumentoFiscal::create([
             'empresa_operadora_id' => $this->empresa->empresa_operadora_id,
             'empresa_id' => $this->empresa->id, 'tipo_documento' => 'nfse', 'entrada_saida' => 'S',
             'situacao' => $situacao, 'nfse_xml_validacao' => 'confirmado', 'nfse_enriquecimento_status' => 'xml_confirmado',
-            'numero' => '123', 'data_emissao' => '2026-10-10', 'valor_total' => 150,
+            'numero' => '123', 'data_emissao' => $competencia, 'valor_total' => 150,
         ]);
         $valoresNfse = $comTotais ? '<valores><vTotalRet>0.00</vTotalRet><vLiq>150.00</vLiq></valores>' : '';
         $valorServico = $comTotais ? '<vServPrest><vServ>150.00</vServ></vServPrest>' : '';
         $federais = $comTotais ? '<tribFed><piscofins><tpRetPisCofins>0</tpRetPisCofins></piscofins></tribFed>' : '';
         $xml = <<<XML
         <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe>{$valoresNfse}<DPS><infDPS>
-            <dCompet>2026-10-10</dCompet><prest><CNPJ>11222333000181</CNPJ><regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib></prest>
+            <dCompet>{$competencia}</dCompet><prest><CNPJ>11222333000181</CNPJ><regTrib>{$regTrib}</regTrib></prest>
             <toma><CPF>52998224725</CPF><xNome>{$nome}</xNome><email>{$email}</email></toma>
             <serv><locPrest><cLocPrestacao>4316907</cLocPrestacao></locPrest><cServ><cTribNac>170101</cTribNac><xDescServ>{$descricao}</xDescServ>{$nbs}</cServ></serv>
             <valores>{$valorServico}<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>{$retencao}</tpRetISSQN></tribMun>{$federais}</trib></valores>
@@ -931,6 +940,106 @@ class NfseOnboardingAutomacaoTenantTest extends TestCase
             ->call('sugerirHistorico')->call('aplicarSugestao', true)
             ->assertSet('form.iss_retido', 'tomador');
         $this->assertSame('tomador', $perfil->refresh()->dados['iss_retido']);
+    }
+
+    private function prepararAnaliseDoPerfil(string $cenario = 'consistente'): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 21)->setTime(12, 0));
+        $this->empresa->update(['enquadramento_cadastral' => $cenario === 'cadastro_divergente' ? 'Não optante pelo Simples' : 'Simples Nacional']);
+        $this->salvarSenha();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        AutomacaoExecucao::query()->where('empresa_id', $this->empresa->id)->where('gatilho', CargaInicialNfse::GATILHO)
+            ->update(['status' => 'sucesso', 'finalizada_em' => now()]);
+
+        $normal = '<opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN><regEspTrib>0</regEspTrib>';
+        $this->analisarXml(competencia: '2026-11-10', regTrib: $normal);
+        $outra = match ($cenario) {
+            'apuracao_divergente' => str_replace('<regApTribSN>1', '<regApTribSN>2', $normal),
+            'codigo_ausente' => str_replace('<regEspTrib>0</regEspTrib>', '', $normal),
+            default => $normal,
+        };
+        $nota = $this->analisarXml(competencia: $cenario === 'sem_competencia' ? '2026-11-11' : '2026-12-10', regTrib: $outra);
+        if ($cenario === 'acervo_parcial') {
+            $nota->update(['nfse_xml_validacao' => null, 'nfse_enriquecimento_status' => 'pendente']);
+        }
+        if ($cenario === 'nova_nota_divergente') {
+            AutomacaoExecucao::query()->where('empresa_id', $this->empresa->id)->where('gatilho', CargaInicialNfse::GATILHO)
+                ->where('periodo_fim', '>', '2026-12-12')->update(['periodo_fim' => '2026-12-12']);
+            $this->analisarXml(competencia: '2026-12-19', regTrib: str_replace('<regApTribSN>1', '<regApTribSN>2', $normal));
+        }
+
+        $this->mock(CredenciaisIaDocumentoService::class)->shouldReceive('credenciais')->andReturn(['gemini' => 'teste']);
+        config(['documentos.ia.gemini_modelos' => ['gemini-teste']]);
+        $parecer = $cenario === 'ia_revisa' ? 'revisar' : 'consistente';
+        $texto = json_encode(['parecer' => $parecer, 'campos' => [
+            'regime' => 'simples_nacional', 'regApTribSN' => $cenario === 'ia_diverge' ? '2' : '1', 'regime_especial' => 'nao',
+        ]], JSON_THROW_ON_ERROR);
+        Http::fake(['https://generativelanguage.googleapis.com/*' => function () use ($cenario, $texto, $nota) {
+            if ($cenario === 'mudou_na_analise') {
+                $nota->update(['nfse_xml_validacao' => null, 'nfse_enriquecimento_status' => 'pendente']);
+            }
+            if ($cenario === 'ia_indisponivel') {
+                return Http::response([], 503);
+            }
+            return Http::response(['candidates' => [['content' => ['parts' => [['text' => $texto]]]]]]);
+        }]);
+    }
+
+    public function test_aprova_perfil_e_sincroniza_o_regime_quando_acervo_e_ia_concordam(): void
+    {
+        $this->prepararAnaliseDoPerfil();
+        $this->actingAs(User::factory()->create(['empresa_operadora_id' => $this->empresa->empresa_operadora_id, 'role' => 'operador']));
+        $parametros = ['configurar' => 1, 'empresa' => $this->empresa->id, 'mes' => '2026-12'];
+        $tela = Livewire::withQueryParams($parametros)->test(PerfisTributarios::class);
+        $outraAba = Livewire::withQueryParams($parametros)->test(PerfisTributarios::class);
+        $tela->assertSeeHtml('wire:init="sugerirHistorico"')->call('sugerirHistorico')->assertHasNoErrors()
+            ->assertSee('Perfil tributário aprovado automaticamente')->assertSet('formularioAberto', false);
+
+        $perfil = PerfilTributario::daEmpresa($this->empresa)->sole();
+        $this->assertSame('simples_nacional', $perfil->dados['regime']);
+        $this->assertSame('1', $perfil->dados['regApTribSN']);
+        $this->assertSame('nao', $perfil->dados['regime_especial']);
+        $this->assertNull($perfil->dados['regime_especial_codigo']);
+        $this->assertArrayNotHasKey('iss', $perfil->dados);
+        $cfg = Configuracao::daEmpresa($this->empresa)->sole();
+        $this->assertSame('simples_nacional', $cfg->regime_tributario);
+        $this->assertTrue($cfg->habilitado_preparo);
+        $this->assertSame('1', $cfg->serie_dps);
+        $this->assertTrue(app(InicioNfse::class)->dados($this->empresa->id, '2026-12')['etapas'][2][1]);
+
+        $outraAba->call('sugerirHistorico')->assertHasNoErrors()->assertSee('Já existe um perfil vigente');
+        $registro = Atividade::daEmpresa($this->empresa)->where('acao', AprovacaoPerfilFiscalNfse::ACAO)->sole();
+        $this->assertSame($perfil->id, $registro->registro_id);
+        $this->assertSame(2, $registro->dados['notas_analisadas']);
+        $this->assertSame(1, PerfilTributario::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_preparacao_avanca_ao_aprovar_perfil_pelo_acervo(): void
+    {
+        $this->prepararAnaliseDoPerfil();
+        Livewire::test(PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
+            ->call('sugerirHistorico')->assertHasNoErrors()->assertDispatched('nfse-perfil-onboarding-salvo', automatico: true);
+        Livewire::test(\App\Livewire\Nfse\OnboardingFiscal::class)->call('perfilSalvo', true)
+            ->assertSee('Perfil tributário aprovado automaticamente')->assertSee('Serviços encontrados nas notas');
+    }
+
+    public static function motivosDeRevisaoDoPerfil(): array
+    {
+        return [
+            ['acervo_parcial'], ['sem_competencia'], ['apuracao_divergente'], ['codigo_ausente'], ['nova_nota_divergente'],
+            ['cadastro_divergente'], ['ia_revisa'], ['ia_diverge'], ['ia_indisponivel'], ['mudou_na_analise'],
+        ];
+    }
+
+    #[DataProvider('motivosDeRevisaoDoPerfil')]
+    public function test_perfil_fica_pendente_quando_acervo_ou_ia_nao_sustentam_aprovacao(string $cenario): void
+    {
+        $this->prepararAnaliseDoPerfil($cenario);
+        Livewire::test(PerfisTributarios::class, ['modoOnboarding' => true, 'empresaEsperadaId' => $this->empresa->id])
+            ->call('sugerirHistorico')->assertHasNoErrors()->assertSet('formularioAberto', true)
+            ->assertNotDispatched('nfse-perfil-onboarding-salvo')->assertDontSee('Perfil tributário aprovado automaticamente');
+        $this->assertFalse(PerfilTributario::daEmpresa($this->empresa)->exists());
+        $this->assertNull(Configuracao::daEmpresa($this->empresa)->value('regime_tributario'));
     }
 
     public function test_preparacao_fiscal_exige_perfil_antes_de_confirmar_servicos(): void

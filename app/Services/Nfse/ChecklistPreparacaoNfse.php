@@ -52,10 +52,10 @@ class ChecklistPreparacaoNfse
 
         return [
             $this->etapa('Cadastro da empresa', $ficha, $cadastro),
+            $this->etapa('Certificados e acessos', route('nfse.acessos'), app(ValidacaoPortalNfse::class)->pendenciasPreparacao($empresa->id)),
             $this->etapa('Configuração tributária da empresa', route('nfse.perfis-tributarios', [
                 'configurar' => 1, 'empresa' => $empresa->id, 'mes' => substr($competencia, 0, 7),
             ]), $perfil),
-            $this->etapa('Certificados e acessos', route('nfse.acessos'), app(ValidacaoPortalNfse::class)->pendenciasPreparacao($empresa->id)),
             $etapaServicos,
         ];
     }

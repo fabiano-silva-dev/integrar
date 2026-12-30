@@ -483,12 +483,13 @@
         $corSituacao = ['emitir' => 'text-blue-800', 'andamento' => 'text-indigo-800', 'faturado' => 'text-emerald-700', 'atencao' => 'text-amber-800', 'fora' => 'text-gray-600'];
     @endphp
     <h3 class="font-bold text-gray-800 mt-6">Últimas importações</h3>
-    <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Arquivo</th><th class="text-left p-3">Competência</th><th class="text-left p-3">Notas</th><th class="text-right p-3">Linhas com pendência</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
+    <div class="overflow-x-auto mt-3"><table class="min-w-full divide-y divide-gray-200 text-sm"><thead><tr><th class="text-left p-3">Arquivo</th><th class="text-left p-3">Competência</th><th class="text-left p-3">Data da importação</th><th class="text-left p-3">Notas</th><th class="text-right p-3">Linhas com pendência</th><th class="text-left p-3">Ação</th></tr></thead><tbody>
         @forelse($historico as $item)
             @php $r = $resumos[$item->id] ?? ['notas' => 0, 'emitidas' => 0, 'rascunhos' => 0, 'em_lote' => 0]; @endphp
             <tr wire:key="historico-{{ $item->id }}">
                 <td class="p-3 break-all">{{ $item->arquivo_original }}</td>
                 <td class="p-3">{{ $item->competencia->format('m/Y') }}</td>
+                <td class="p-3 whitespace-nowrap">{{ $item->created_at?->format('d/m/Y') ?? '—' }}</td>
                 <td class="p-3">
                     <span class="font-medium tabular-nums">{{ $r['notas'] }}</span>
                     <p class="text-xs text-gray-600">{{ $r['emitidas'] }} {{ $r['emitidas'] === 1 ? 'emitida' : 'emitidas' }} · {{ $r['rascunhos'] }} a emitir @if($r['em_lote'] > 0)· {{ $r['em_lote'] }} em processamento @endif</p>
@@ -510,7 +511,7 @@
                     @endif
                 </div></td>
             </tr>
-        @empty<tr><td colspan="5" class="p-3 text-gray-600">Nenhuma importação realizada.</td></tr>@endforelse
+        @empty<tr><td colspan="6" class="p-3 text-gray-600">Nenhuma importação realizada.</td></tr>@endforelse
     </tbody></table></div>
     @if($detalhe)
         <x-nfse.modal-edicao :titulo="'Notas da planilha '.$detalhe->arquivo_original" identificador="nfse-importacao-notas-{{ $detalhe->id }}" fechar="fecharHistorico" largura="max-w-3xl">
