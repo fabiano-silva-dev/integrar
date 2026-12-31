@@ -570,10 +570,14 @@ class EmissorVirtualListaTenantTest extends TestCase
         return $outra;
     }
 
-    public function test_numero_com_varias_empresas_usa_a_que_tem_os_clientes_e_permite_trocar(): void
+    public function test_numero_com_varias_empresas_pergunta_na_lista_e_permite_trocar(): void
     {
         $outra = $this->segundaEmpresa();
         $this->enviarLista($this->tres());
+        $this->assertStringContainsString('Encontrei clientes dela no cadastro de *Escritório Exemplo*', $this->ultima());
+        $this->assertStringContainsString('Para qual empresa é a nota?', $this->ultima());
+        $this->assertNull($this->lista()->empresa_id, 'O cadastro dos clientes não decide a empresa.');
+        $this->enviar('Escritório Exemplo');
         $this->assertStringContainsString('Prestador: Escritório Exemplo', $this->ultima());
         $this->assertStringContainsString('3 notas · Total: R$ 2.555,00', $this->ultima());
         $this->assertSame($this->empresa->id, (int) $this->lista()->empresa_id);
@@ -597,6 +601,22 @@ class EmissorVirtualListaTenantTest extends TestCase
         $this->assertStringContainsString('Li a lista', $this->ultima());
         $this->assertStringContainsString('Prestador:', $this->ultima());
         $this->assertCount(2, $this->lista()->dados['lista']['itens']);
+    }
+
+    public function test_segunda_lista_da_conversa_usa_a_empresa_escolhida_e_pergunta_se_os_clientes_sao_de_outra(): void
+    {
+        $this->segundaEmpresa();
+        $this->enviarLista($this->tres());
+        $this->enviar('Escritório Exemplo');
+        $this->enviar('cancelar');
+        $this->enviarLista($this->tres());
+        $this->assertStringContainsString('Vou usar *Escritório Exemplo*, a empresa desta conversa', $this->ultima());
+        $this->assertStringContainsString('Prestador: Escritório Exemplo', $this->ultima());
+        $this->enviar('trocar empresa');
+        $this->enviar('Segunda Empresa Ltda');
+        $this->enviar('cancelar');
+        $this->enviarLista($this->tres());
+        $this->assertStringContainsString('Para qual empresa é a nota?', $this->ultima());
     }
 
     private function linhasDaOperadora(): \Illuminate\Support\Collection

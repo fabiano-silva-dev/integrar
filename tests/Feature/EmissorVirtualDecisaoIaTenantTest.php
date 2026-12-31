@@ -149,6 +149,47 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
         ];
     }
 
+    private function segundaEmpresa(): Empresa
+    {
+        $outra = Empresa::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'ativo' => true, 'razao_social' => 'Segunda Empresa']);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarConfiguracao($outra->id, ['habilitado_preparo' => true]);
+        $servico = $preparo->salvarServico($outra->id, null, ['codigo' => 'S1', 'nome' => 'Consulta', 'descricao' => 'Consulta médica', 'codigo_tributacao_nacional' => '040101', 'ativo' => true]);
+        $preparo->salvarTomador($outra->id, null, ['documento' => '52998224725', 'nome' => 'Maria Oliveira', 'ativo' => true,
+            'cep' => '97010000', 'logradouro' => 'Rua Exemplo', 'numero' => '123', 'bairro' => 'Centro', 'codigo_municipio_ibge' => '4316907', 'uf' => 'RS']);
+        $config = app(ConfiguracaoEmissorVirtual::class);
+        $config->salvar($outra->id, ['servicos_permitidos' => [$servico->id], 'servico_padrao_id' => $servico->id,
+            'complemento_descricao' => 'opcional', 'responsavel_id' => $this->admin->id], null);
+        Configuracao::daEmpresa($outra)->update(['ativo' => true, 'aceita_imagem' => true]);
+        $config->adicionarRemetente($outra->id, self::NUMERO, 'Recepção', $this->admin->id);
+
+        return $outra;
+    }
+
+    public function test_foto_com_duas_empresas_pergunta_e_so_e_lida_depois_da_escolha(): void
+    {
+        $outra = $this->segundaEmpresa();
+        $this->ia($this->decisaoAnexo('nova_nota', ['documento' => '52998224725', 'valor' => '350.00']));
+        $this->enviarAnexo('imagem');
+        $this->assertStringContainsString('Para qual empresa é a nota?', $this->ultimaResposta());
+        $this->assertSame([0, 0], [$this->decisoes(), $this->whatsapp->downloads]);
+        $this->enviar('Segunda Empresa');
+        $s = $this->solicitacao();
+        $this->assertSame([$outra->id, 'aguardando_confirmacao', '350.00'], [(int) $s->empresa_id, $s->estado, $s->resumo['valor'] ?? null]);
+        $this->assertSame(1, $this->decisoes());
+    }
+
+    public function test_dados_lidos_pela_ia_continuam_depois_da_escolha_da_empresa(): void
+    {
+        $outra = $this->segundaEmpresa();
+        $this->ia($this->decisao('nova_nota', ['nome_cliente' => 'Maria Oliveira', 'valor' => '200.00']));
+        $this->enviar('preciso emitir uma nota para a maria oliveira de duzentos reais');
+        $this->assertStringContainsString('Para qual empresa é a nota?', $this->ultimaResposta());
+        $this->enviar('Segunda Empresa');
+        $s = $this->solicitacao();
+        $this->assertSame([$outra->id, 'aguardando_confirmacao', '200.00'], [(int) $s->empresa_id, $s->estado, $s->resumo['valor'] ?? null]);
+    }
+
     private function decisoes(): int
     {
         return ConsumoIa::query()->where('empresa_operadora_id', $this->operadora->id)->where('modalidade', 'decisao')->count();

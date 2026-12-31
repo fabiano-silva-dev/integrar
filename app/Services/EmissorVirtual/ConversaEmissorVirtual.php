@@ -300,7 +300,7 @@ class ConversaEmissorVirtual
             $this->responder($ctx, $solicitacao, 'Não foi possível continuar esta solicitação. Procure o escritório.');
             $solicitacao = null;
         }
-        $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
+        $empresaId = $solicitacao ? $solicitacao->empresa_id : ($vinculos->count() === 1 ? $vinculos->first() : $this->empresaDaConversa($vinculos))['empresa_id'] ?? null;
         $conteudo = $this->conteudo($ctx, $solicitacao, $empresaId ? (int) $empresaId : null, $vinculos);
         $tipo = $ctx->simulacao ? 'texto' : (string) $ctx->mensagem?->tipo;
         if ($conteudo === null) {
@@ -335,6 +335,9 @@ class ConversaEmissorVirtual
             $this->responder($ctx, null, $resposta);
 
             return $solicitacao;
+        }
+        if (isset($extras['arquivo_pendente'])) {
+            return $this->guardarArquivo($ctx, $vinculos, $solicitacao, $texto);
         }
         if (isset($extras['lista'])) {
             return $this->receberLista($ctx, $vinculos, $solicitacao, $extras['lista']);
@@ -534,16 +537,23 @@ class ConversaEmissorVirtual
 
                 return null;
             }
-            $solicitacao = $this->criar($ctx, $vinculos);
+            $escolhida = $this->empresaDaConversa($vinculos, $conteudo[0]);
+            $solicitacao = $this->criar($ctx, $vinculos, $escolhida);
             // Pedido logo na primeira mensagem: cumprimenta com a apresentação e já trata os dados;
             // no meio da conversa, vai direto ao assunto.
             $this->abertura = $this->conversaEmAndamento ? null
                 : EscritorioEmissorVirtual::apresentacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos), EscritorioEmissorVirtual::cumprimento($texto), comPedido: true);
             if ($solicitacao->estado === 'selecionando_empresa') {
-                $solicitacao->update(['dados' => ['pendente' => ['texto' => $texto, 'extras' => $extras]]]);
+                // O serviço lido de um arquivo é da empresa anterior; o que a IA leu do texto vale depois da escolha.
+                unset($extras['servico_id']);
+                $solicitacao->update(['dados' => ['pendente' => ['texto' => $texto, 'extras' => $extras]
+                    + ($this->dadosIa !== null ? ['ia' => ['caminho' => $this->caminhoIa, 'dados' => $this->dadosIa, 'texto' => $this->textoIa]] : [])]]);
                 $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
 
                 return $solicitacao;
+            }
+            if ($escolhida !== null) {
+                $this->abertura = $this->avisoEmpresaDaConversa($ctx, $escolhida);
             }
         } elseif ($solicitacao->estado === 'selecionando_empresa') {
             if ($intencao === 'cancelar') {
@@ -564,11 +574,25 @@ class ConversaEmissorVirtual
                 'responsavel_id' => $vinculo['responsavel_id'], 'estado' => 'coletando',
                 'dados' => (array) ($solicitacao->dados['herdados'] ?? []),
             ]);
+            $this->atendimento?->forceFill(['empresa_escolhida_id' => $vinculo['empresa_id']]);
+            if (isset($pendente['ia'])) {
+                [$this->caminhoIa, $this->dadosIa, $this->textoIa] = [$pendente['ia']['caminho'], $pendente['ia']['dados'], $pendente['ia']['texto']];
+            }
             $recebido = trim($texto);
             [$texto, $extras] = [(string) $pendente['texto'], (array) $pendente['extras']];
             // "2, valor 380": o que vem depois da escolha soma ao pedido guardado (a escolha pelo nome não tem resto).
             if ($escolhida['resto'] !== '' && $escolhida['resto'] !== $recebido) {
                 $texto = trim($texto."\n".$escolhida['resto']);
+            }
+            $arquivo = empty($pendente['mensagem_id']) ? null
+                : Mensagem::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->find((int) $pendente['mensagem_id']);
+            if ($arquivo) {
+                // O arquivo que esperava a empresa é lido agora, com a configuração dela.
+                if ($texto !== '' || $extras !== []) {
+                    $this->incorporar($ctx, $solicitacao, $texto, $extras);
+                }
+
+                return $this->conduzirMensagem(new ContextoConversa($ctx->operadoraId, $ctx->numero, $ctx->canal, $arquivo, false), $vinculos);
             }
         } elseif ($extras === [] && ! empty($solicitacao->dados['sugestao']) && ($solicitacao->dados['aguardando'] ?? null) === 'tomador'
             && in_array(InterpretadorMensagem::normalizar($texto), ['nao', 'n'], true)) {
@@ -615,11 +639,56 @@ class ConversaEmissorVirtual
         return $solicitacao;
     }
 
+    /**
+     * Empresa que o solicitante escolheu neste atendimento, quando o número atende mais de uma. Uma conversa nova começa
+     * sem escolha, e o texto que cita outra empresa do número volta a perguntar.
+     */
+    private function empresaDaConversa(Collection $vinculos, string $texto = ''): ?array
+    {
+        $id = (int) ($this->atendimento?->empresa_escolhida_id ?? 0);
+        $vinculo = $id > 0 && $vinculos->count() > 1 ? $vinculos->firstWhere('empresa_id', $id) : null;
+        if ($vinculo === null || trim($texto) === '') {
+            return $vinculo;
+        }
+        $palavras = fn (string $t) => array_filter(explode(' ', (string) preg_replace('/[^a-z0-9]+/', ' ', InterpretadorMensagem::normalizar($t))), fn ($p) => strlen($p) >= 4);
+        $nomes = Empresa::withoutGlobalScopes()->whereIn('id', $vinculos->pluck('empresa_id'))->get(['id', 'nome', 'razao_social'])
+            ->mapWithKeys(fn ($e) => [(int) $e->id => $palavras($e->razao_social.' '.$e->nome)]);
+        $outras = array_diff($nomes->except([$id])->flatten()->all(), $nomes[$id] ?? [], ['ltda', 'eireli', 'empresa']);
+
+        return array_intersect($palavras($texto), $outras) === [] ? $vinculo : null;
+    }
+
+    private function avisoEmpresaDaConversa(ContextoConversa $ctx, array $vinculo): string
+    {
+        $empresa = $this->autorizacao->empresa($ctx->operadoraId, (int) $vinculo['empresa_id']);
+
+        return 'Vou usar *'.($empresa?->razao_social ?: $empresa?->nome).'*, a empresa desta conversa. Para usar outra, envie *trocar empresa*.';
+    }
+
+    /** Foto ou PDF de um cliente antes da escolha da empresa: guarda a mensagem, pergunta e lê o arquivo depois. */
+    private function guardarArquivo(ContextoConversa $ctx, Collection $vinculos, ?Solicitacao $solicitacao, string $legenda): Solicitacao
+    {
+        $this->intencaoAtual = 'emissao';
+        if (! $solicitacao) {
+            $solicitacao = $this->criar($ctx, $vinculos);
+            $this->abertura = $this->conversaEmAndamento ? null
+                : EscritorioEmissorVirtual::apresentacao($ctx->operadoraId, $this->nomeSolicitante($ctx, $vinculos), EscritorioEmissorVirtual::cumprimento($legenda), comPedido: true);
+        }
+        $dados = (array) $solicitacao->dados;
+        if (empty($dados['herdados']['lista'])) {
+            $dados['pendente'] = ['mensagem_id' => (int) $ctx->mensagem->id] + (array) ($dados['pendente'] ?? []) + ['texto' => '', 'extras' => []];
+            $solicitacao->forceFill(['dados' => $dados])->save();
+        }
+        $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
+
+        return $solicitacao;
+    }
+
     /** Vínculos das empresas que aceitam arquivo pelo WhatsApp. */
-    private function comArquivoLiberado(int $operadoraId, Collection $vinculos): Collection
+    private function comArquivoLiberado(int $operadoraId, Collection $vinculos, string $recurso = 'aceita_pdf'): Collection
     {
         $empresas = Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $operadoraId)
-            ->whereIn('empresa_id', $vinculos->pluck('empresa_id'))->where('aceita_pdf', true)->pluck('empresa_id')->map(fn ($id) => (int) $id)->all();
+            ->whereIn('empresa_id', $vinculos->pluck('empresa_id'))->where($recurso, true)->pluck('empresa_id')->map(fn ($id) => (int) $id)->all();
 
         return $vinculos->whereIn('empresa_id', $empresas)->values();
     }
@@ -638,14 +707,18 @@ class ConversaEmissorVirtual
         $permitido = match ($mensagem->tipo) {
             'audio' => (bool) $config?->aceita_audio, 'imagem' => (bool) $config?->aceita_imagem, 'pdf', 'planilha' => (bool) $config?->aceita_pdf, default => false,
         };
-        if ($empresaId === null && in_array($mensagem->tipo, ['pdf', 'planilha'], true)) {
-            // Várias empresas: a lista é lida antes e mostra de qual delas são os clientes.
-            $permitido = $this->comArquivoLiberado($ctx->operadoraId, $vinculos)->isNotEmpty();
+        if ($empresaId === null) {
+            // Várias empresas e nenhuma escolhida: basta uma delas aceitar o arquivo; a escolha vem em seguida.
+            $recurso = match ($mensagem->tipo) { 'audio' => 'aceita_audio', 'imagem' => 'aceita_imagem', 'pdf', 'planilha' => 'aceita_pdf', default => null };
+            $permitido = $recurso !== null && $this->comArquivoLiberado($ctx->operadoraId, $vinculos, $recurso)->isNotEmpty();
         }
         if (! $permitido) {
             $this->responder($ctx, $solicitacao, 'Por aqui eu leio apenas mensagens de texto. Envie o CPF/CNPJ ou o nome do cliente e o valor da nota.');
 
             return null;
+        }
+        if ($empresaId === null && $mensagem->tipo === 'imagem') {
+            return [(string) $mensagem->texto, ['arquivo_pendente' => true]];
         }
         $escopo = new Escopo($ctx->operadoraId, $empresaId, $solicitacao?->id, $mensagem->id);
         try {
@@ -674,9 +747,7 @@ class ConversaEmissorVirtual
                 return [$legenda, ['lista' => $lista]];
             }
             if ($empresaId === null && $mensagem->tipo === 'pdf') {
-                $this->responder($ctx, $solicitacao, 'Este número atende mais de uma empresa. Antes do arquivo, envie por texto o nome do cliente e o valor, e eu pergunto para qual empresa é a nota.');
-
-                return null;
+                return [$legenda, ['arquivo_pendente' => true]];
             }
             if ($this->modoIa === 'ligada') {
                 return [$legenda, [], $arquivo];
@@ -1186,7 +1257,7 @@ class ConversaEmissorVirtual
 
             return null;
         }
-        $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
+        $empresaId = $solicitacao ? $solicitacao->empresa_id : ($vinculos->count() === 1 ? $vinculos->first() : $this->empresaDaConversa($vinculos, $texto))['empresa_id'] ?? null;
         $config = $empresaId ? Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('empresa_id', $empresaId)->first() : null;
         $servicos = $config ? $this->servicosDaEmpresa($ctx->operadoraId, (int) $empresaId, $config)->pluck('nome')->all() : [];
         $pedido = [
@@ -1933,18 +2004,25 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
-        $solicitacao ??= $this->criar($ctx, $vinculos);
-        if ($solicitacao->estado === 'selecionando_empresa') {
-            $vinculo = $this->empresaDaLista($ctx->operadoraId, $vinculos, $lista);
-            if ($vinculo === null) {
-                $solicitacao->forceFill(['dados' => ['pendente' => ['texto' => '', 'extras' => []], 'herdados' => ['lista' => $lista]]])->save();
-                $this->abertura = 'Li a lista.';
-                $this->perguntarEmpresa($ctx, $solicitacao, $this->comArquivoLiberado($ctx->operadoraId, $vinculos));
-
-                return $solicitacao;
+        $sugerida = $vinculos->count() > 1 ? $this->empresaDaLista($ctx->operadoraId, $vinculos, $lista) : null;
+        if (! $solicitacao) {
+            $escolhida = $this->empresaDaConversa($vinculos, (string) $ctx->mensagem?->texto);
+            if ($sugerida !== null && $escolhida !== null && $sugerida['empresa_id'] !== $escolhida['empresa_id']) {
+                $escolhida = null; // Os clientes são de outra empresa do número: pergunta de novo.
             }
-            $solicitacao->forceFill($vinculo)->save();
-            $this->abertura = 'Os clientes desta lista estão no cadastro da empresa abaixo. Se for outra, envie *trocar empresa*.';
+            $solicitacao = $this->criar($ctx, $vinculos, $escolhida);
+            if ($escolhida !== null) {
+                $this->abertura = $this->avisoEmpresaDaConversa($ctx, $escolhida);
+            }
+        }
+        if ($solicitacao->estado === 'selecionando_empresa') {
+            // O cadastro dos clientes só ajuda na escolha: quem decide a empresa é o solicitante.
+            $solicitacao->forceFill(['dados' => ['pendente' => ['texto' => '', 'extras' => []], 'herdados' => ['lista' => $lista]]])->save();
+            $empresa = $sugerida ? $this->autorizacao->empresa($ctx->operadoraId, (int) $sugerida['empresa_id']) : null;
+            $this->abertura = 'Li a lista.'.($empresa ? ' Encontrei clientes dela no cadastro de *'.($empresa->razao_social ?: $empresa->nome).'*.' : '');
+            $this->perguntarEmpresa($ctx, $solicitacao, $vinculos);
+
+            return $solicitacao;
         }
         // Uma lista nova substitui a anterior ainda não confirmada.
         $solicitacao->forceFill(['dados' => ['lista' => $lista], 'versao' => (int) $solicitacao->versao + 1, 'resumo' => null, 'resumo_hash' => null, 'estado' => 'coletando'])->save();
@@ -1953,7 +2031,7 @@ class ConversaEmissorVirtual
         return $solicitacao;
     }
 
-    /** A única empresa do número que tem ao menos metade dos clientes da lista no cadastro; sem ela, pergunta. */
+    /** A única empresa do número que tem ao menos metade dos clientes da lista no cadastro: ajuda na pergunta, não decide. */
     private function empresaDaLista(int $operadoraId, Collection $vinculos, array $lista): ?array
     {
         $documentos = array_values(array_unique(array_filter(array_column($lista['itens'], 'documento'))));
@@ -2458,6 +2536,9 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
+        if ($this->atendimento?->empresa_escolhida_id) {
+            $this->atendimento->empresa_escolhida_id = null;
+        }
         if (! $solicitacao) {
             $this->responder($ctx, null, 'Não há pedido de nota em andamento. No próximo pedido, eu pergunto para qual empresa é a nota.');
 
@@ -2885,8 +2966,12 @@ class ConversaEmissorVirtual
     /** @param Collection<int, array{empresa_id: int}> $vinculos */
     private function perguntarEmpresa(ContextoConversa $ctx, Solicitacao $solicitacao, Collection $vinculos): void
     {
-        $empresas = Empresa::withoutGlobalScopes()->whereIn('id', $vinculos->pluck('empresa_id'))->orderBy('nome')->get(['id', 'nome', 'razao_social']);
         $dados = (array) $solicitacao->dados;
+        if (! empty($dados['herdados']['lista'])) {
+            $liberados = $this->comArquivoLiberado($ctx->operadoraId, $vinculos);
+            $vinculos = $liberados->isNotEmpty() ? $liberados : $vinculos;
+        }
+        $empresas = Empresa::withoutGlobalScopes()->whereIn('id', $vinculos->pluck('empresa_id'))->orderBy('nome')->get(['id', 'nome', 'razao_social']);
         $dados['empresas'] = $empresas->pluck('id')->all();
         $solicitacao->forceFill(['dados' => $dados])->save();
         $linhas = $empresas->values()->map(fn ($e, $i) => ($i + 1).' - '.($e->razao_social ?: $e->nome))->implode("\n");
@@ -2895,9 +2980,9 @@ class ConversaEmissorVirtual
     }
 
     /** @param Collection<int, array{empresa_id: int, remetente_id: ?int, responsavel_id: int}> $vinculos */
-    private function criar(ContextoConversa $ctx, Collection $vinculos): Solicitacao
+    private function criar(ContextoConversa $ctx, Collection $vinculos, ?array $escolhida = null): Solicitacao
     {
-        $unico = $vinculos->count() === 1 ? $vinculos->first() : null;
+        $unico = $vinculos->count() === 1 ? $vinculos->first() : $escolhida;
         $solicitacao = new Solicitacao([
             'uuid' => (string) Str::uuid(),
             'canal_id' => $ctx->canal?->id,

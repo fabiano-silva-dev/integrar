@@ -222,6 +222,84 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('200.00', $s->resumo['valor']);
     }
 
+    private function escolher(Empresa $empresa): void
+    {
+        $this->enviar((string) (array_search($empresa->id, $this->solicitacao()->dados['empresas'], true) + 1));
+    }
+
+    public function test_empresa_escolhida_vale_na_conversa_e_conversa_nova_pergunta_de_novo(): void
+    {
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+        $this->enviar('CPF 529.982.247-25, 200');
+        $this->escolher($outra);
+        $this->enviar('sim');
+        $this->assertSame([$outra->id, 'rascunho_criado'], [(int) $this->solicitacao()->empresa_id, $this->solicitacao()->estado]);
+
+        // Mesma conversa: usa a empresa escolhida e diz qual é.
+        $this->enviar('CPF 529.982.247-25, 210');
+        $this->assertSame([$outra->id, 'aguardando_confirmacao'], [(int) $this->solicitacao()->empresa_id, $this->solicitacao()->estado]);
+        $this->assertStringStartsWith('Vou usar *Consultório Dois*, a empresa desta conversa.', $this->ultimaResposta());
+        $this->assertStringContainsString('Prestador: Consultório Dois', $this->ultimaResposta());
+        $this->enviar('cancelar');
+
+        // O pedido cita a outra empresa do número: pergunta.
+        $this->enviar('nota pela Clínica Exemplo, CPF 529.982.247-25, 220');
+        $this->assertSame('selecionando_empresa', $this->solicitacao()->estado);
+        $this->escolher($this->empresa);
+        $this->assertSame($this->empresa->id, (int) $this->solicitacao()->empresa_id);
+        $this->enviar('cancelar');
+
+        // Trocar sem pedido aberto desfaz a escolha.
+        $this->enviar('trocar de empresa');
+        $this->enviar('CPF 529.982.247-25, 230');
+        $this->assertSame('selecionando_empresa', $this->solicitacao()->estado);
+        $this->escolher($this->empresa);
+        $this->enviar('cancelar');
+
+        // Despedida encerra a conversa.
+        $this->enviar('obrigado, seria isso');
+        $this->enviar('CPF 529.982.247-25, 240');
+        $this->assertSame('selecionando_empresa', $this->solicitacao()->estado);
+        $this->escolher($outra);
+        $this->enviar('cancelar');
+
+        // Duas horas sem mensagem também.
+        $this->travel(121)->minutes();
+        $this->enviar('CPF 529.982.247-25, 250');
+        $this->assertSame('selecionando_empresa', $this->solicitacao()->estado);
+        $this->assertStringContainsString('Para qual empresa', $this->ultimaResposta());
+    }
+
+    public function test_numero_autorizado_em_outra_empresa_no_meio_da_conversa_pergunta(): void
+    {
+        $this->enviar('CPF 529.982.247-25, 200');
+        $this->enviar('cancelar');
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+        $this->enviar('CPF 529.982.247-25, 200');
+        $this->assertSame('selecionando_empresa', $this->solicitacao()->estado, 'Ninguém escolheu a empresa ainda.');
+    }
+
+    public function test_audio_com_duas_empresas_e_ouvido_e_pergunta_a_empresa(): void
+    {
+        $outra = $this->empresaEmissora('Consultório Dois');
+        [$servico] = $this->cadastros($outra);
+        $this->ativar($outra, $servico);
+        Configuracao::daEmpresa($outra)->update(['aceita_audio' => true]);
+        app(CredenciaisPlataforma::class)->definir(CredenciaisPlataforma::IA_GROQ, 'chave-teste-groq', null);
+        Http::fake(['api.groq.com/openai/v1/audio/transcriptions' => Http::response(['text' => 'CPF 529.982.247-25, 200'])]);
+        $audio = "OggS\0\2".str_repeat("\0", 8)."\1\2\3\4".str_repeat("\0", 8)."\1\x13OpusHead\1\1\0\0\x80\xbb\0\0\0\0\0".str_repeat("\0", 40);
+        $this->whatsapp->midia = ['base64' => base64_encode($audio), 'mime' => 'audio/ogg'];
+        $this->postJson(route('webhooks.emissor-virtual'), $this->payload(['audioMessage' => ['mimetype' => 'audio/ogg; codecs=opus', 'seconds' => 5, 'fileLength' => strlen($audio)]]),
+            ['x-emissor-virtual-token' => app(CredenciaisPlataforma::class)->tokenWebhook($this->canal->nome_instancia)])->assertJson(['aceitas' => 1]);
+        $this->assertStringContainsString('Para qual empresa', $this->ultimaResposta());
+        $this->escolher($outra);
+        $this->assertSame([$outra->id, '200.00'], [(int) $this->solicitacao()->empresa_id, $this->solicitacao()->resumo['valor']]);
+    }
+
     public function test_teto_e_tomador_nao_cadastrado_viram_pendencia(): void
     {
         Configuracao::daEmpresa($this->empresa)->update(['teto_valor' => '300.00']);
@@ -1303,6 +1381,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame('coletando', $s->estado);
         $this->enviar('cancelar');
 
+        $this->enviar('trocar de empresa');
         $this->enviar('CPF 529.982.247-25');
         $indice = array_search($outra->id, $this->solicitacao()->dados['empresas'], true) + 1;
         $this->enviar($indice.', valor 220');

@@ -837,6 +837,11 @@ class InterpretadorMensagem
         if ($total === 0 || $n === '') {
             return null;
         }
+        // O nome inteiro vale antes do ordinal: "Segunda Empresa Ltda" não é a segunda opção.
+        $inteiros = array_keys(array_map(self::normalizar(...), array_values($rotulos)), $n, true);
+        if (count($inteiros) === 1) {
+            return ['indice' => $inteiros[0] + 1, 'resto' => ''];
+        }
         // Casado no texto original (minúsculo, com acentos), para o resto sair intacto.
         $minusculo = mb_strtolower($original);
         $indice = null;
