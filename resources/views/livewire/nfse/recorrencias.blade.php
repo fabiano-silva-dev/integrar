@@ -8,17 +8,39 @@
     $spinner = '<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" class="opacity-25"/><path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
 @endphp
 <div class="mt-4 space-y-4" @if($aba === 'faturamento' && $acompanhamento === [] && (($faturamentoBlocos['status'] ?? null) === 'andamento' && $faturamentoBlocos['emitindo'])) wire:poll.5s="acompanharFaturamento" @elseif($aba === 'faturamento' && ($emissaoEmAndamento ?? false) && $acompanhamento === []) wire:poll.5s @endif>
-    <div class="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="Recorrências" class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1 text-sm">
-            @foreach(['faturamento' => 'Faturamento do mês', 'contratos' => 'Contratos'] as $chave => $rotulo)
+    <div class="space-y-3">
+        @php
+            $mesPorExtenso = \Carbon\CarbonImmutable::createFromFormat('!Y-m', $mes)->locale('pt_BR')->translatedFormat('F/Y');
+            $abas = [
+                'faturamento' => ['rotulo' => 'Cobrar em '.$mesPorExtenso, 'numero' => $aEmitir > 0 ? $aEmitir : null, 'sufixo' => ' a emitir',
+                    'icone' => '<path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2Z"/><path d="M9 13h6M9 17h4"/>'],
+                'contratos' => ['rotulo' => 'Contratos mensais', 'numero' => $contratosMensais, 'sufixo' => '',
+                    'icone' => '<path d="M8 2v4M16 2v4"/><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>'],
+            ];
+        @endphp
+        <div role="tablist" aria-label="Recorrências" class="flex gap-4 border-b border-gray-200 text-sm sm:gap-6">
+            @foreach($abas as $chave => $a)
                 <button type="button" role="tab" aria-selected="{{ $aba === $chave ? 'true' : 'false' }}" wire:click="mudarAba('{{ $chave }}')"
-                        class="rounded-md px-4 py-2 font-medium {{ $aba === $chave ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900' }}">{{ $rotulo }}</button>
+                        class="-mb-px inline-flex min-w-0 items-center gap-2 border-b-2 px-1 py-2.5 text-left {{ $aba === $chave ? 'border-blue-600 font-semibold text-blue-700' : 'border-transparent font-medium text-gray-600 hover:border-gray-300 hover:text-gray-900' }}">
+                    <svg aria-hidden="true" class="hidden h-[18px] w-[18px] shrink-0 sm:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{!! $a['icone'] !!}</svg>
+                    {{ $a['rotulo'] }}
+                    @if($a['numero'] !== null)<span class="rounded-full px-2 py-0.5 text-xs font-medium tabular-nums {{ $aba === $chave ? 'bg-blue-50 text-blue-700' : 'bg-gray-100 text-gray-600' }}">{{ $a['numero'] }}<span class="hidden sm:inline">{{ $a['sufixo'] }}</span></span>@endif
+                </button>
             @endforeach
         </div>
-        <div class="flex items-center gap-1">
-            <button type="button" wire:click="navegarMes(-1)" class="ie-list-action" aria-label="Competência anterior">‹</button>
-            <input type="month" wire:model.live="mes" aria-label="Competência" class="rounded-md border-gray-300 text-sm">
-            <button type="button" wire:click="navegarMes(1)" class="ie-list-action" aria-label="Próxima competência">›</button>
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+    <p class="text-sm text-gray-600">
+        @if($aba === 'faturamento')
+            Emita aqui as notas dos contratos mensais de {{ $mesPorExtenso }}. Para incluir ou alterar quem paga todo mês, use <button type="button" wire:click="mudarAba('contratos')" class="font-medium text-blue-700 hover:underline">Contratos mensais</button>.
+        @else
+            Cadastre aqui quem paga todo mês, quanto e em que dia. As notas de cada mês são emitidas em <button type="button" wire:click="mudarAba('faturamento')" class="font-medium text-blue-700 hover:underline">Cobrar em {{ $mesPorExtenso }}</button>.
+        @endif
+    </p>
+            <div class="flex shrink-0 items-center gap-1">
+                <button type="button" wire:click="navegarMes(-1)" class="ie-list-action" aria-label="Competência anterior">‹</button>
+                <input type="month" wire:model.live="mes" aria-label="Competência" class="rounded-md border-gray-300 text-sm">
+                <button type="button" wire:click="navegarMes(1)" class="ie-list-action" aria-label="Próxima competência">›</button>
+            </div>
         </div>
     </div>
 

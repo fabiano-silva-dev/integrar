@@ -169,6 +169,8 @@ class NfseRecorrenciasTenantTest extends TestCase
         $this->assertSame(['cadastro', 'tomador'], [$linhas[$semCadastro->id]['situacao'], $linhas[$semCadastro->id]['correcao']]);
 
         $this->tela()->assertSet('selecionados', [$apto->id => $linhas[$apto->id]['hash']])
+            ->assertSee('Cobrar em dezembro/2026')->assertSeeInOrder(['Cobrar em dezembro/2026', '1', 'a emitir', 'Contratos mensais', '5'])
+            ->assertSee('Emita aqui as notas dos contratos mensais de dezembro/2026')
             ->assertSee('Para emitir')->assertSee('Precisa de atenção')->assertSee('Emitir 1 nota · R$ 100,00')
             ->assertSee('Reativar tomador')->assertDontSeeHtml('onclick="return confirm');
     }

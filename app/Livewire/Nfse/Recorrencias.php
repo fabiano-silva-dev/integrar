@@ -561,9 +561,14 @@ class Recorrencias extends Component
         $dados = ['empresa' => $empresa, 'podeEmitir' => app(PreparacaoNfse::class)->podeEmitir()];
         if ($this->aba === 'faturamento') {
             $dados += $this->dadosFaturamento();
+            $dados['aEmitir'] = $dados['contagem']['emitir'];
         } else {
             $dados += $this->dadosContratos($empresa);
+            $dados['aEmitir'] = collect($this->linhas())->where('grupo', 'emitir')->count();
         }
+        // Números das abas: o que falta emitir no mês e quantos contratos seguem cobrando.
+        $dados['contratosMensais'] = Recorrencia::daEmpresa($empresa)
+            ->where(fn ($q) => $q->whereNull('fim')->orWhere('fim', '>=', now()->startOfMonth()->toDateString()))->count();
         if ($this->formularioAberto) {
             $tomadores = Tomador::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome', 'documento']);
             $servicos = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('nome')->get(['id', 'nome']);

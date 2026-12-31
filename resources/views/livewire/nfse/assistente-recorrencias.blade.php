@@ -17,7 +17,7 @@
         @if($painel === 'lista')
             <div class="space-y-3 text-sm">
                 <p class="text-gray-700">Analisamos {{ $analise['notas'] }} {{ $analise['notas'] === 1 ? 'nota emitida' : 'notas emitidas' }} de {{ $periodo }} e agrupamos por tomador e serviço.
-                    Nada é emitido aqui: você só cria os contratos, que aparecem depois no faturamento do mês.</p>
+                    Nada é emitido aqui: você só cria os contratos mensais, que aparecem depois em “Cobrar em” do mês.</p>
                 @if(count($analise['cobertos']) < count($analise['meses']))
                     <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">O acervo tem notas em {{ count($analise['cobertos']) }} dos últimos {{ count($analise['meses']) }} meses. Sugestões ficam com confiança menor até o acervo ser completado.</p>
                 @endif
@@ -202,7 +202,7 @@
                 </div>
                 <button type="button" wire:click="fechar" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">Fechar</button>
                 <button type="button" wire:click="criar" @disabled($quantidadeMarcada === 0 || $iaOcupada) @if($iaOcupada) title="Aguarde a IA terminar de revisar as sugestões" @endif wire:loading.attr="disabled" wire:target="criar"
-                        wire:confirm="Criar {{ $quantidadeMarcada }} {{ $quantidadeMarcada === 1 ? 'contrato' : 'contratos' }} de recorrência, somando {{ $moeda($totalMarcado) }} por mês? Nenhuma nota será emitida agora; os contratos aparecem no faturamento do mês." data-confirm-rotulo="Criar contratos"
+                        wire:confirm="Criar {{ $quantidadeMarcada }} {{ $quantidadeMarcada === 1 ? 'contrato' : 'contratos' }} de recorrência, somando {{ $moeda($totalMarcado) }} por mês? Nenhuma nota será emitida agora; os contratos aparecem em “Cobrar em” do mês." data-confirm-rotulo="Criar contratos"
                         class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">Criar {{ $quantidadeMarcada }} {{ $quantidadeMarcada === 1 ? 'contrato' : 'contratos' }}</button>
             @elseif($painel === 'editar')
                 <button type="button" wire:click="voltar" class="rounded-lg border border-gray-300 bg-white px-4 py-2 font-medium text-gray-700 hover:bg-gray-50">Voltar às sugestões</button>
