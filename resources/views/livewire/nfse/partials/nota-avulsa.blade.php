@@ -157,7 +157,7 @@
                 @error('nota.tomador_id')<p role="alert" class="text-sm text-red-700">{{ $message }}</p>@enderror
                 <div class="block text-sm md:col-span-2">Tomador
                     @php $tomadorNota = $tomadores->firstWhere('id', (int) ($nota['tomador_id'] ?? 0)); @endphp
-                    <x-nfse.combobox :selecionado="filled($nota['tomador_id'] ?? null)" :rotulo="$tomadorNota ? $tomadorNota->nome.' — '.$tomadorNota->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomadorNota" limpar-method="limparTomadorNota" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($nota['tomador_id'] ?? null) && $opcoesTomador === []" />
+                    <x-nfse.combobox :selecionado="filled($nota['tomador_id'] ?? null)" :rotulo="$tomadorNota ? $tomadorNota->nome.' — '.$tomadorNota->documento : ''" busca-model="buscaTomador" :busca-valor="$buscaTomador" :resultados="$opcoesTomador" selecionar-method="escolherTomadorNota" limpar-method="limparTomadorNota" placeholder="Busque pelo nome ou documento" vazio="Nenhum tomador encontrado." :sem-resultados="blank($nota['tomador_id'] ?? null) && $opcoesTomador === []" novo-method="novoTomadorDaNota" />
                     @if($tomadorNota)<button type="button" wire:click="editarCadastroDaNota('tomadores')" class="mt-2 text-blue-600 ie-list-action">Editar dados do tomador</button>@endif
                     @if($avisoEnderecoNota)<p class="mt-2 text-sm rounded-md border p-2 {{ $avisoEnderecoNota['impede'] ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-gray-50 text-gray-700' }}">{{ $avisoEnderecoNota['texto'] }}</p>@endif
                 </div>
@@ -195,10 +195,15 @@
     </form>
 @endif
 @if($cadastroNota !== '')
-    <div x-data x-on:keydown.escape.prevent.stop="$refs.fecharCadastro.click()" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
-        <div role="dialog" aria-modal="true" aria-label="Editar cadastro" class="bg-white rounded-lg p-6 w-full max-w-7xl max-h-[90vh] overflow-y-auto">
-            <div class="flex items-center justify-between gap-3"><h3 class="text-xl font-bold">{{ $cadastroNota === 'tomadores' ? 'Editar tomador' : 'Editar cadastro do serviço' }}</h3><button type="button" x-ref="fecharCadastro" wire:click="fecharCadastroDaNota" wire:loading.attr="disabled" wire:confirm="Descartar alterações não salvas do cadastro?" data-confirm-se-alterado="form,retemIssqn,textoCadastroIa" data-confirm-rotulo="Descartar alterações" class="text-blue-600">Fechar</button></div>
-            <p class="mt-2 text-sm text-gray-600">As alterações atualizam o cadastro para as próximas notas. Notas já emitidas mantêm seus dados.</p>
+    <div x-data @if(! $editandoId) x-init="$nextTick(() => $el.querySelector('form input[type=text]')?.focus())" @endif x-on:keydown.escape.prevent.stop="$refs.fecharCadastro.click()" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
+        <div role="dialog" aria-modal="true" aria-label="{{ $editandoId ? 'Editar cadastro' : 'Cadastrar tomador' }}" class="bg-white rounded-lg p-6 w-full max-w-7xl max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-3"><h3 class="text-xl font-bold">{{ $cadastroNota === 'tomadores' ? ($editandoId ? 'Editar tomador' : 'Cadastrar tomador') : 'Editar cadastro do serviço' }}</h3><button type="button" x-ref="fecharCadastro" wire:click="fecharCadastroDaNota" wire:loading.attr="disabled" wire:confirm="Descartar alterações não salvas do cadastro?" data-confirm-se-alterado="form,retemIssqn,textoCadastroIa" data-confirm-rotulo="Descartar alterações" class="text-blue-600">Fechar</button></div>
+            <p class="mt-2 text-sm text-gray-600">{{ $editandoId ? 'As alterações atualizam o cadastro para as próximas notas. Notas já emitidas mantêm seus dados.' : 'Ao salvar, o tomador é selecionado na nota.' }}</p>
+            @if($errors->any())
+                <div role="alert" class="mt-3 border border-red-300 rounded-md bg-red-50 p-3 text-sm text-red-700">
+                    @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
+                </div>
+            @endif
             <form wire:submit="salvarCadastroDaNota" class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
                 @include($cadastroNota === 'tomadores' ? 'livewire.nfse.partials.form-tomador' : 'livewire.nfse.partials.form-servico')
                 <div class="md:col-span-3"><button type="submit" wire:loading.attr="disabled" class="bg-blue-600 text-white px-4 py-2 rounded-lg">Salvar cadastro</button></div>

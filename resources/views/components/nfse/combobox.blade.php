@@ -9,6 +9,8 @@
     'placeholder' => 'Digite para buscar',
     'vazio' => 'Nenhum resultado.',
     'semResultados' => false,
+    'novoMethod' => '',
+    'novoRotulo' => 'Cadastrar novo',
     'fechar' => true,
     'bloqueado' => false,
     'largo' => false,
@@ -52,7 +54,12 @@
                 @endforeach
             </ul>
         @elseif($semResultados)
-            <p x-show="aberto" x-cloak class="absolute z-20 mt-1 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm text-gray-500 shadow-lg">{{ $vazio }}</p>
+            <div x-ref="lista" x-show="aberto" x-cloak class="absolute z-20 mt-1 flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm text-gray-500 shadow-lg">
+                <p role="status">{{ $vazio }}</p>
+                @if($novoMethod !== '')
+                    <button type="button" wire:click="{{ $novoMethod }}" wire:loading.attr="disabled" class="ie-list-action ie-list-action-primary"><span aria-hidden="true">+</span> {{ $novoRotulo }}</button>
+                @endif
+            </div>
         @endif
     @endif
 </div>

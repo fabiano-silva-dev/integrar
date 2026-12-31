@@ -315,6 +315,63 @@ class NfsePreparacaoTenantTest extends TestCase
         $this->assertNull($tomador->inscricao_municipal);
     }
 
+    public function test_nota_avulsa_busca_documento_com_mascara(): void
+    {
+        $this->habilitar();
+        $tomador = $this->tomador($this->empresa->id);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('novaNota');
+        foreach (['529.982.247-25', '529.982', '52998224725', 'fictício'] as $busca) {
+            $tela->set('buscaTomador', $busca)
+                ->assertViewHas('opcoesTomador', fn ($opcoes) => array_column($opcoes, 'valor') === [(string) $tomador->id]);
+        }
+        foreach (['956.398.100-68', '-', 'Loja 529'] as $busca) {
+            $tela->set('buscaTomador', $busca)->assertViewHas('opcoesTomador', []);
+        }
+    }
+
+    public function test_nota_avulsa_cadastra_tomador_nao_encontrado_e_volta_com_ele_selecionado(): void
+    {
+        $this->habilitar();
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $tela = Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('novaNota')
+            ->set('nota.descricao', 'Texto já digitado')->set('nota.valor', '150.00')
+            ->set('buscaTomador', '529.982.247-25')
+            ->assertSee('Nenhum tomador encontrado.')->assertSee('Cadastrar novo')
+            ->call('novoTomadorDaNota')
+            ->assertSet('cadastroNota', 'tomadores')->assertSet('form.documento', '529.982.247-25')
+            ->assertSee('Cadastrar tomador')
+            ->call('salvarCadastroDaNota')->assertHasErrors(['nome'])->assertSet('cadastroNota', 'tomadores')
+            ->set('form.nome', 'Tomador novo')
+            ->call('salvarCadastroDaNota')->assertHasNoErrors()->assertSet('cadastroNota', '');
+
+        $tomador = Tomador::daEmpresa($this->empresa)->sole();
+        $this->assertSame('52998224725', $tomador->documento);
+        $tela->assertSet('nota.tomador_id', $tomador->id)->assertSet('buscaTomador', '')
+            ->assertSet('formularioAberto', true)
+            ->assertSet('nota.descricao', 'Texto já digitado')->assertSet('nota.valor', '150.00');
+
+        $tela->call('limparTomadorNota')->set('buscaTomador', 'Maria Souza')->call('novoTomadorDaNota')
+            ->assertSet('form.nome', 'Maria Souza')->assertSet('form.documento', '')
+            ->call('fecharCadastroDaNota')->assertSet('cadastroNota', '')
+            ->assertSet('buscaTomador', 'Maria Souza')->assertSet('nota.descricao', 'Texto já digitado');
+        $this->assertSame(1, Tomador::daEmpresa($this->empresa)->count());
+    }
+
+    public function test_edicao_do_tomador_pela_nota_abre_com_os_dados_ja_formatados(): void
+    {
+        $this->habilitar();
+        $tomador = $this->service->salvarTomador($this->empresa->id, null, ['documento' => '52998224725', 'nome' => 'Tomador fictício',
+            'telefone' => '55999998888', 'cep' => '97010000', 'ativo' => true]);
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        Livewire::test(CentralEmissao::class)->call('mudarAba', 'notas')->call('novaNota')
+            ->call('escolherTomadorNota', (string) $tomador->id)->call('editarCadastroDaNota', 'tomadores')
+            ->assertSet('form.documento', '529.982.247-25')->assertSet('form.telefone', '(55) 99999-8888')
+            ->assertSet('form.cep', '97010-000')
+            ->call('salvarCadastroDaNota')->assertHasNoErrors();
+        $this->assertSame(['52998224725', '55999998888', '97010000'], array_values($tomador->fresh()->only(['documento', 'telefone', 'cep'])));
+    }
+
     public function test_busca_do_cnpj_preenche_o_tomador(): void
     {
         \Illuminate\Support\Facades\Cache::forget('nfse:doc:v1:23531703000141');

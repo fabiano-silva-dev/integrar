@@ -732,13 +732,19 @@ class CentralEmissao extends Component
         $this->editandoId = $registro->id;
         $this->form = $registro->only($registro->getFillable());
         if ($this->aba === 'tomadores') {
-            $this->form['documento'] = $this->formatarDocumento((string) ($this->form['documento'] ?? ''));
-            $this->form['telefone'] = $this->formatarTelefone((string) ($this->form['telefone'] ?? ''));
-            $this->form['cep'] = $this->formatarCep((string) ($this->form['cep'] ?? ''));
-            $this->form['uf'] = strtoupper((string) ($this->form['uf'] ?? ''));
-            $this->retemIssqn = filled($this->form['inscricao_municipal'] ?? null);
+            $this->formatarFormTomador();
         }
         $this->resetValidation();
+    }
+
+    // Já no formato das máscaras da tela: se o campo se reformatar sozinho, o descarte acusa alteração.
+    private function formatarFormTomador(): void
+    {
+        $this->form['documento'] = $this->formatarDocumento((string) ($this->form['documento'] ?? ''));
+        $this->form['telefone'] = $this->formatarTelefone((string) ($this->form['telefone'] ?? ''));
+        $this->form['cep'] = $this->formatarCep((string) ($this->form['cep'] ?? ''));
+        $this->form['uf'] = strtoupper((string) ($this->form['uf'] ?? ''));
+        $this->retemIssqn = filled($this->form['inscricao_municipal'] ?? null);
     }
 
     public function preencherCadastroIa(): void
@@ -1376,7 +1382,28 @@ class CentralEmissao extends Component
         $this->cadastroNota = $tipo;
         $this->editandoId = $registro->id;
         $this->form = $registro->only($registro->getFillable());
-        $this->retemIssqn = filled($this->form['inscricao_municipal'] ?? null);
+        if ($tipo === 'tomadores') {
+            $this->formatarFormTomador();
+        }
+    }
+
+    public function novoTomadorDaNota(): void
+    {
+        abort_unless($this->formularioAberto && $this->aba === 'notas' && ! $this->resumoNota, 422);
+        $this->empresa();
+        $busca = trim($this->buscaTomador);
+        $this->limparCadastroIa();
+        $this->resetValidation();
+        $this->cadastroNota = 'tomadores';
+        $this->editandoId = null;
+        $this->retemIssqn = false;
+        $this->form = array_fill_keys((new Tomador)->getFillable(), '');
+        $this->form['ativo'] = true;
+        if (preg_match('/^[\d.\/\-\s]+$/D', $busca)) {
+            $this->form['documento'] = $this->formatarDocumento($busca);
+        } else {
+            $this->form['nome'] = $busca;
+        }
     }
 
     public function fecharCadastroDaNota(): void
@@ -1394,7 +1421,10 @@ class CentralEmissao extends Component
         $service = app(PreparacaoNfse::class);
         $dados = array_map(fn ($v) => $v === '' ? null : $v, $this->form);
         if ($this->cadastroNota === 'tomadores') {
-            $service->salvarTomador($this->empresa()->id, $this->editandoId, $dados);
+            $tomador = $service->salvarTomador($this->empresa()->id, $this->editandoId, $dados);
+            if (! $this->editandoId) {
+                $this->escolherTomadorNota((string) $tomador->id);
+            }
         } else {
             $service->salvarServico($this->empresa()->id, $this->editandoId, $dados);
         }
