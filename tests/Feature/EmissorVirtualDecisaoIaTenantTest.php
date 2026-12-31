@@ -127,7 +127,10 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
     {
         app(CredenciaisPlataforma::class)->definir(CredenciaisPlataforma::IA_CLAUDE, 'chave-teste-claude', null);
         $this->decisoes = $decisoes;
-        Http::fake(['api.anthropic.com/*' => function () {
+        Http::fake(['api.anthropic.com/*' => function (Request $r) {
+            if (str_contains(json_encode($r->data()), 'Clientes cadastrados')) {
+                return Http::response([], 500); // Identificação do cliente: sem a IA, vale a escrita parecida.
+            }
             $this->respostasAntesIa[] = count($this->whatsapp->enviadas);
             $d = array_shift($this->decisoes) ?? $this->decisao('fora_do_assunto');
 

@@ -1364,7 +1364,7 @@ class ConversaEmissorVirtual
     {
         $dados = (array) ($solicitacao->dados ?? []);
         $remover = match ($campo) {
-            'cliente' => ['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'email', 'endereco', 'sugestao', 'sugestao_recusada'],
+            'cliente' => ['documento', 'tomador_id', 'nome', 'nome_busca', 'nome_ia', 'email', 'endereco', 'sugestao', 'sugestao_recusada', 'clientes_ia'],
             'valor' => ['valor', 'valores_encontrados'],
             'servico' => ['servico_id'],
             'complemento' => ['complemento'],
@@ -1535,12 +1535,15 @@ class ConversaEmissorVirtual
                 return;
             } else {
                 $nome = (string) $dados['nome_busca'];
-                $parecidos = empty($dados['sugestao_recusada']) ? $this->nomesParecidos($empresa, $nome) : collect();
+                $parecidos = empty($dados['sugestao_recusada']) ? $this->clientesPossiveis($ctx, $solicitacao, $empresa, $nome, $dados) : collect();
                 if ($parecidos->isNotEmpty()) {
-                    // Nome parecido é só sugestão: o cliente só entra no pedido quando o solicitante escolhe.
-                    $linhas = $parecidos->map(fn ($t, $i) => ($i + 1).' - '.$t->nome.' ('.self::mascararDocumento($t->documento).')')->implode("\n");
-                    $this->perguntar($ctx, $solicitacao, 'tomador', "Não encontrei \"{$nome}\" no cadastro. ".($parecidos->count() === 1 ? 'Seria este cliente?' : 'Seria um destes clientes?')
-                        ."\n{$linhas}\nResponda com o número. Se não for, envie o nome completo e o CPF ou CNPJ.", $parecidos->pluck('id')->all(), ['sugestao' => true] + $dados);
+                    // O cadastro apontado é só sugestão: o cliente só entra no pedido quando o solicitante escolhe.
+                    $um = $parecidos->count() === 1;
+                    $linhas = $parecidos->map(fn ($t, $i) => ($um ? '' : ($i + 1).' - ').$t->nome.' ('.self::mascararDocumento($t->documento).')')->implode("\n");
+                    $this->perguntar($ctx, $solicitacao, 'tomador', self::entendido($dados, $nome).($um
+                        ? "Seria este cliente?\n{$linhas}\nResponda *SIM* ou *NÃO*."
+                        : "Qual destes clientes?\n{$linhas}\nResponda com o número. Se não for nenhum deles, responda *NÃO*."),
+                        $parecidos->pluck('id')->all(), ['sugestao' => true] + $dados);
 
                     return;
                 }
@@ -2187,7 +2190,7 @@ class ConversaEmissorVirtual
 
         if ($pedido['tipo'] === 'ultima') {
             $nota = $pedido['cliente'] !== null
-                ? $consulta->porCliente($ctx->operadoraId, $empresas, null, $pedido['cliente'])->first()
+                ? $this->notasDoCliente($ctx, $empresas, null, $pedido['cliente'])[0]->first()
                 : $consulta->ultima($ctx->operadoraId, $empresas);
             if (! $nota) {
                 $this->responder($ctx, null, $pedido['cliente'] !== null
@@ -2218,6 +2221,11 @@ class ConversaEmissorVirtual
             $proprias = $clientes->isEmpty() && $pedido['cliente'] !== null
                 ? Empresa::withoutGlobalScopes()->whereIn('id', $empresas)->get(['id', 'nome', 'razao_social'])
                     ->filter(fn ($e) => InterpretadorMensagem::nomeParecido($pedido['cliente'], (string) $e->razao_social) || InterpretadorMensagem::nomeParecido($pedido['cliente'], (string) $e->nome)) : collect();
+            $pelaIa = $clientes->isEmpty() && $proprias->isEmpty() && $pedido['cliente_certo'] && $pedido['cliente'] !== null
+                ? $this->identificarPelaIa($ctx, $empresas, $pedido['cliente'], false) : null;
+            if ($pelaIa !== null && $pelaIa['certeza'] === 'alta' && $pelaIa['clientes']->pluck('nome')->unique()->count() === 1) {
+                $clientes = $pelaIa['clientes']; // Só consulta: a resposta traz o nome do cadastro.
+            }
             if ($clientes->isNotEmpty()) {
                 $tomadores = $clientes->pluck('id')->all();
                 $distintos = $clientes->pluck('nome')->map(fn ($n) => trim((string) $n))->unique();
@@ -2225,8 +2233,8 @@ class ConversaEmissorVirtual
             } elseif ($proprias->isNotEmpty()) {
                 $empresas = $proprias->pluck('id')->all(); // "Notas da empresa X" fala de quem emite, não do cliente.
             } elseif ($pedido['cliente_certo']) {
-                $parecidos = $pedido['cliente'] === null ? collect() : Empresa::withoutGlobalScopes()->whereIn('id', $empresas)->get()
-                    ->flatMap(fn ($e) => $this->nomesParecidos($e, $pedido['cliente']))->pluck('nome')->unique()->take(3);
+                $parecidos = $pelaIa !== null ? $pelaIa['clientes']->pluck('nome')->unique()->take(3) : ($pedido['cliente'] === null ? collect() : Empresa::withoutGlobalScopes()->whereIn('id', $empresas)->get()
+                    ->flatMap(fn ($e) => $this->nomesParecidos($e, $pedido['cliente']))->pluck('nome')->unique()->take(3));
                 $this->responder($ctx, null, ($pedido['cliente'] === null ? 'Não encontrei cliente com esse CPF/CNPJ no cadastro.' : 'Não encontrei o cliente "'.$pedido['cliente'].'" no cadastro.')
                     .($parecidos->isNotEmpty() ? "\n\nParecidos:\n".$parecidos->map(fn ($n) => '• '.$n)->implode("\n")."\n\nEnvie *notas do cliente* e o nome certo."
                         : ' Confira o nome ou envie *notas do mês* para ver todas.'));
@@ -2309,13 +2317,14 @@ class ConversaEmissorVirtual
 
             return;
         }
-        $notas = $consulta->porCliente($ctx->operadoraId, $empresas, $pedido['documento'], $pedido['nome']);
+        [$notas, $deduzido] = $this->notasDoCliente($ctx, $empresas, $pedido['documento'], $pedido['nome']);
         if ($notas->isEmpty()) {
             $this->responder($ctx, null, 'Não encontrei nota emitida para esse cliente nos últimos '.ConsultaNotasEmissorVirtual::DIAS_CLIENTE.' dias. Confira o nome ou envie o CPF/CNPJ.');
 
             return;
         }
-        if ($notas->count() === 1 || $pedido['ultima']) {
+        // Cliente deduzido pela IA: mostra as notas para o solicitante escolher, sem mandar o PDF de outra pessoa.
+        if (! $deduzido && ($notas->count() === 1 || $pedido['ultima'])) {
             $this->despacharPdf($ctx, $vinculos, $notas->first());
 
             return;
@@ -2333,7 +2342,7 @@ class ConversaEmissorVirtual
         $consulta = app(ConsultaNotasEmissorVirtual::class);
         $empresas = $vinculos->pluck('empresa_id')->all();
         if ($pedido['numero'] === null) {
-            $notas = $consulta->porCliente($ctx->operadoraId, $empresas, $pedido['documento'], $pedido['nome']);
+            [$notas] = $this->notasDoCliente($ctx, $empresas, $pedido['documento'], $pedido['nome']);
             if ($notas->isEmpty()) {
                 $this->responder($ctx, null, 'Não encontrei nota emitida para esse cliente nos últimos '.ConsultaNotasEmissorVirtual::DIAS_CLIENTE.' dias. Para cancelar, envie o número da nota. Exemplo: cancelar nota 123.');
 
@@ -2550,6 +2559,87 @@ class ConversaEmissorVirtual
 
                 return true;
             })->values();
+    }
+
+    /** "Entendi: nota de R$ 300,00 para Sirlei Teresinha.": mostra o que já foi lido antes de perguntar do cliente. */
+    private static function entendido(array $dados, string $nome): string
+    {
+        return 'Entendi: nota'.(! empty($dados['valor']) ? ' de R$ '.self::moeda($dados['valor']) : '').' para '.$nome
+            .(! empty($dados['complemento']) ? ', referente a '.mb_substr((string) $dados['complemento'], 0, 100) : '').".\n\n";
+    }
+
+    /**
+     * Clientes que podem ser o nome citado, segundo a IA; sem ela, os de escrita parecida. A resposta fica no
+     * pedido, para não consultar de novo a cada mensagem sobre o mesmo nome.
+     */
+    private function clientesPossiveis(ContextoConversa $ctx, Solicitacao $solicitacao, Empresa $empresa, string $nome, array &$dados): Collection
+    {
+        $ids = ($dados['clientes_ia']['nome'] ?? null) === $nome ? (array) $dados['clientes_ia']['ids'] : null;
+        if ($ids === null) {
+            $r = $this->identificarPelaIa($ctx, [(int) $empresa->id], $nome, true, $solicitacao);
+            if ($r === null) {
+                return $this->nomesParecidos($empresa, $nome);
+            }
+            $ids = $r['clientes']->pluck('id')->all();
+            $dados['clientes_ia'] = ['nome' => $nome, 'ids' => $ids];
+        }
+
+        return Tomador::daEmpresa($empresa)->where('ativo', true)->whereIn('id', $ids)->get(['id', 'nome', 'documento'])
+            ->sortBy(fn (Tomador $t) => array_search($t->id, $ids, true))->values();
+    }
+
+    /**
+     * @param  list<int>  $empresas
+     * @return array{clientes: Collection<int, Tomador>, certeza: string}|null null quando a IA não pôde responder
+     */
+    private function identificarPelaIa(ContextoConversa $ctx, array $empresas, string $nome, bool $soAtivos, ?Solicitacao $solicitacao = null): ?array
+    {
+        if ($empresas === [] || mb_strlen(trim($nome)) < 2 || ! $this->ia->disponivel()) {
+            return null;
+        }
+        $clientes = Tomador::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->whereIn('empresa_id', $empresas)
+            ->when($soAtivos, fn ($q) => $q->where('ativo', true))->orderBy('nome')->orderBy('id')->get(['id', 'nome']);
+        if ($clientes->isEmpty()) {
+            return ['clientes' => collect(), 'certeza' => 'alta'];
+        }
+        $limite = (int) config('emissor_virtual.ia.clientes_identificacao');
+        if ($clientes->count() > $limite) {
+            $alvo = InterpretadorMensagem::normalizar($nome);
+            $clientes = $clientes->sortByDesc(function (Tomador $t) use ($alvo) {
+                similar_text($alvo, InterpretadorMensagem::normalizar((string) $t->nome), $semelhanca);
+
+                return $semelhanca;
+            })->take($limite)->values();
+        }
+        try {
+            $r = $this->ia->identificarCliente(new Escopo($ctx->operadoraId, count($empresas) === 1 ? $empresas[0] : null, $solicitacao?->id, $ctx->mensagem?->id),
+                $nome, $clientes->pluck('nome')->map(fn ($n) => (string) $n)->all());
+        } catch (LimiteIaAtingido) {
+            return null;
+        }
+
+        return $r === null ? null : ['clientes' => collect($r['posicoes'])->map(fn (int $p) => $clientes[$p]), 'certeza' => $r['certeza']];
+    }
+
+    /**
+     * Notas recentes do cliente citado. Se o nome não está no cadastro como foi escrito, a IA diz quem pode ser.
+     *
+     * @param  list<int>  $empresas
+     * @return array{0: Collection, 1: bool} as notas e se o cliente foi deduzido pela IA
+     */
+    private function notasDoCliente(ContextoConversa $ctx, array $empresas, ?string $documento, ?string $nome): array
+    {
+        $consulta = app(ConsultaNotasEmissorVirtual::class);
+        $notas = $consulta->porCliente($ctx->operadoraId, $empresas, $documento, $nome);
+        if ($notas->isNotEmpty() || $documento !== null || $nome === null
+            || $consulta->clientes($ctx->operadoraId, $empresas, null, $nome)->isNotEmpty()) {
+            return [$notas, false];
+        }
+        $r = $this->identificarPelaIa($ctx, $empresas, $nome, false);
+
+        return [$r === null ? $notas : $r['clientes']->pluck('nome')->unique()
+            ->flatMap(fn ($n) => $consulta->porCliente($ctx->operadoraId, $empresas, null, (string) $n))
+            ->unique('id')->sortByDesc('updated_at')->take(ConsultaNotasEmissorVirtual::LIMITE_CLIENTE)->values(), true];
     }
 
     /** Clientes ativos da empresa com nome parecido, para sugerir quando a busca não encontra ninguém. */

@@ -1964,7 +1964,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         app(PreparacaoNfse::class)->salvarTomador($outra->id, null, ['documento' => '11222333000181', 'nome' => 'Valdemir Dalongaro', 'ativo' => true]);
 
         $this->enviar('Valdeci Dalongaro 350');
-        $this->assertStringContainsString("Seria este cliente?\n1 - Valdecir Dal Ongaro", $this->ultimaResposta());
+        $this->assertStringContainsString("Entendi: nota de R$ 350,00 para Valdeci Dalongaro.\n\nSeria este cliente?\nValdecir Dal Ongaro", $this->ultimaResposta());
         $this->assertStringNotContainsString('Valdemir', $this->ultimaResposta(), 'Clientes de outra empresa nunca aparecem.');
         $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
         $this->enviar('sim');
@@ -1985,6 +1985,131 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('Valdecir Souza');
         $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
         $this->assertStringContainsString('Não encontrei "Valdecir Souza"', $this->ultimaResposta());
+    }
+
+    /** A IA responde à identificação com os nomes indicados (posição na lista enviada) e não ajuda no resto. */
+    private function iaIdentifica(array $porNome, string $certeza = 'alta'): void
+    {
+        app(CredenciaisPlataforma::class)->definir(CredenciaisPlataforma::IA_CLAUDE, 'chave-teste', null);
+        Http::fake(['api.anthropic.com/*' => function (\Illuminate\Http\Client\Request $request) use ($porNome, $certeza) {
+            $prompt = json_encode($request->data(), JSON_UNESCAPED_UNICODE);
+            if (! str_contains($prompt, '<clientes>')) {
+                return Http::response([], 500);
+            }
+            $conteudo = $request['messages'][0]['content'];
+            preg_match('~<nome>(.*)</nome>$~', $conteudo, $nome);
+            preg_match_all('~^(\d+)\. (.+)$~m', $conteudo, $linhas);
+            $lista = array_combine($linhas[2], array_map('intval', $linhas[1]));
+            $numeros = array_map(fn ($n) => is_int($n) ? $n : ($lista[$n] ?? 999), $porNome[$nome[1]] ?? []);
+
+            return Http::response(['content' => [['type' => 'text', 'text' => json_encode(['numeros' => $numeros, 'certeza' => $certeza])]],
+                'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 50, 'output_tokens' => 5]]);
+        }]);
+    }
+
+    private function cliente(string $nome, string $documento, ?Empresa $empresa = null): Tomador
+    {
+        return app(PreparacaoNfse::class)->salvarTomador(($empresa ?? $this->empresa)->id, null, ['documento' => $documento, 'nome' => $nome, 'ativo' => true]);
+    }
+
+    private function identificacoes(): int
+    {
+        return ConsumoIa::query()->where('modalidade', 'cliente')->count();
+    }
+
+    public function test_ia_identifica_o_cliente_escrito_de_outro_jeito_e_o_solicitante_confirma(): void
+    {
+        $sirlei = $this->cliente('SIRLEI TEREZINHA MARION CEOLIN', '11144477735');
+        $outra = $this->empresaEmissora('Sem vínculo');
+        $this->cliente('Sirlei de Outra Empresa', '11144477735', $outra);
+        $this->iaIdentifica(['Shirley Teresinha' => ['SIRLEI TEREZINHA MARION CEOLIN']]);
+
+        $this->enviar('Preciso emitir uma nota para o Shirley Teresinha de 300 reais.');
+        $this->assertStringEndsWith("Entendi: nota de R$ 300,00 para Shirley Teresinha.\n\nSeria este cliente?\nSIRLEI TEREZINHA MARION CEOLIN (•••.444.777-••)\nResponda *SIM* ou *NÃO*.", $this->ultimaResposta());
+        $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
+        Http::assertSent(function (\Illuminate\Http\Client\Request $r) {
+            $corpo = json_encode($r->data(), JSON_UNESCAPED_UNICODE);
+
+            return str_contains($corpo, '<clientes>') && ! str_contains($corpo, '11144477735') && ! str_contains($corpo, '444')
+                && ! str_contains($corpo, 'Outra Empresa');
+        });
+        // Outra mensagem sobre o mesmo nome não consulta a IA de novo.
+        $this->enviar('o valor é R$ 320,00');
+        $this->assertStringContainsString('Entendi: nota de R$ 320,00 para Shirley Teresinha.', $this->ultimaResposta());
+        $this->assertSame(1, $this->identificacoes());
+        $this->enviar('sim');
+        $this->assertSame($sirlei->id, $this->solicitacao()->dados['tomador_id']);
+        $this->assertSame('320.00', $this->solicitacao()->dados['valor']);
+        $this->assertNull($this->solicitacao()->confirmada_em, 'O sim aceita o cliente, não emite.');
+    }
+
+    public function test_ia_com_varios_clientes_possiveis_pede_o_numero_e_nao_recusa_todos(): void
+    {
+        $this->cliente('Terezinha Cardoso Duarte da Silva', '11144477735');
+        $duarte = $this->cliente('Terezinha Duarte', '11222333000181');
+        $this->iaIdentifica(['Teresinha Duarte' => ['Terezinha Duarte', 'Terezinha Cardoso Duarte da Silva']], 'media');
+
+        $this->enviar('nota para Teresinha Duarte, 200 reais');
+        $this->assertStringContainsString("Qual destes clientes?\n1 - Terezinha Duarte (", $this->ultimaResposta());
+        $this->assertStringContainsString("\n2 - Terezinha Cardoso Duarte da Silva (", $this->ultimaResposta());
+        $this->enviar('1');
+        $this->assertSame($duarte->id, $this->solicitacao()->dados['tomador_id']);
+        $this->enviar('cancelar');
+
+        $this->enviar('nota para Teresinha Duarte, 200 reais');
+        $this->enviar('não');
+        $this->assertStringContainsString('Não encontrei "Teresinha Duarte" no cadastro. Qual é o CPF ou CNPJ', $this->ultimaResposta());
+        $this->assertSame('200.00', $this->solicitacao()->dados['valor']);
+    }
+
+    public function test_ia_sem_correspondencia_ou_com_numero_fora_da_lista_nao_sugere_ninguem(): void
+    {
+        $this->cliente('Valdecir Dal Ongaro', '11222333000181');
+        $this->iaIdentifica(['Valdeci Dalongaro' => [], 'Joana Prado' => [0, 77, -1]]);
+        foreach (['Valdeci Dalongaro', 'Joana Prado'] as $nome) {
+            $this->enviar("nota para {$nome}, 200 reais");
+            $this->assertStringContainsString("Não encontrei \"{$nome}\" no cadastro.", $this->ultimaResposta());
+            $this->assertStringNotContainsString('Valdecir', $this->ultimaResposta());
+            $this->enviar('cancelar');
+        }
+        // Nome escrito como no cadastro não precisa da IA.
+        $antes = $this->identificacoes();
+        $this->enviar('nota para Valdecir, 200 reais');
+        $this->assertNotEmpty($this->solicitacao()->dados['tomador_id']);
+        $this->assertSame($antes, $this->identificacoes());
+    }
+
+    public function test_falha_ou_limite_da_ia_mantem_a_sugestao_por_escrita_parecida(): void
+    {
+        $this->cliente('Valdecir Dal Ongaro', '11222333000181');
+        app(CredenciaisPlataforma::class)->definir(CredenciaisPlataforma::IA_CLAUDE, 'chave-teste', null);
+        Http::fake(['api.anthropic.com/*' => Http::response([], 500)]);
+        $this->enviar('nota para Valdeci Dalongaro, 200 reais');
+        $this->assertStringContainsString("Seria este cliente?\nValdecir Dal Ongaro", $this->ultimaResposta());
+        $this->enviar('cancelar');
+        config(['emissor_virtual.ia.limite_diario_empresa' => 0]);
+        $this->enviar('nota para Valdeci Dalongaro, 200 reais');
+        $this->assertStringContainsString("Seria este cliente?\nValdecir Dal Ongaro", $this->ultimaResposta());
+    }
+
+    public function test_ia_identifica_o_cliente_nas_consultas_e_no_pdf(): void
+    {
+        \Illuminate\Support\Facades\Queue::fake();
+        $sirlei = $this->cliente('SIRLEI TEREZINHA MARION CEOLIN', '11144477735');
+        $this->notaEmitida($this->empresa, $sirlei, '300.00', '21');
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '22');
+        $this->iaIdentifica(['shirley teresinha' => ['SIRLEI TEREZINHA MARION CEOLIN'], 'Shirley Teresinha' => ['SIRLEI TEREZINHA MARION CEOLIN']]);
+
+        $conversa = app(ConversaEmissorVirtual::class);
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'quais as notas emitidas para Shirley Teresinha este mês?');
+        $this->assertStringContainsString('para SIRLEI TEREZINHA MARION CEOLIN', $r['respostas'][0]);
+        $this->assertStringContainsString('300,00', $r['respostas'][0]);
+        $this->assertStringNotContainsString('350,00', $r['respostas'][0]);
+
+        // PDF de cliente deduzido: mostra a nota, não envia direto.
+        $r = $conversa->simular($this->empresa, $this->admin->id, 'PDF da Shirley Teresinha');
+        $this->assertStringContainsString('nº 21', $r['respostas'][0]);
+        $this->assertStringContainsString('Envie *PDF* e o número', $r['respostas'][0]);
     }
 
     public function test_mensagem_nao_entendida_orienta_e_na_segunda_oferece_o_escritorio(): void

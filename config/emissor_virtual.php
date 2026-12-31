@@ -39,6 +39,8 @@ return [
         'timeout_decisao' => 8,
         'decisoes_por_atendimento' => 40,
         'tamanho_mensagem_decisao' => 1500,
+        // Nomes de clientes comparados pela IA em cada identificação; acima disso vão os de escrita mais próxima.
+        'clientes_identificacao' => 1500,
     ],
 
     // D-22: modelos de linguagem por segmento, sem parâmetros fiscais.
