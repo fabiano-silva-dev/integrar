@@ -2211,24 +2211,66 @@ class ConversaEmissorVirtual
 
             return;
         }
-        $r = $consulta->periodo($ctx->operadoraId, $empresas, $pedido['inicio'], $pedido['fim']);
+        $tomadores = null;
+        $para = '';
+        if (($pedido['documento'] ?? null) !== null || ($pedido['cliente'] ?? null) !== null) {
+            $clientes = $consulta->clientes($ctx->operadoraId, $empresas, $pedido['documento'], $pedido['cliente']);
+            $proprias = $clientes->isEmpty() && $pedido['cliente'] !== null
+                ? Empresa::withoutGlobalScopes()->whereIn('id', $empresas)->get(['id', 'nome', 'razao_social'])
+                    ->filter(fn ($e) => InterpretadorMensagem::nomeParecido($pedido['cliente'], (string) $e->razao_social) || InterpretadorMensagem::nomeParecido($pedido['cliente'], (string) $e->nome)) : collect();
+            if ($clientes->isNotEmpty()) {
+                $tomadores = $clientes->pluck('id')->all();
+                $distintos = $clientes->pluck('nome')->map(fn ($n) => trim((string) $n))->unique();
+                $para = $distintos->count() === 1 ? ' para '.$distintos->first() : ' para clientes com "'.$pedido['cliente'].'" no nome';
+            } elseif ($proprias->isNotEmpty()) {
+                $empresas = $proprias->pluck('id')->all(); // "Notas da empresa X" fala de quem emite, não do cliente.
+            } elseif ($pedido['cliente_certo']) {
+                $parecidos = $pedido['cliente'] === null ? collect() : Empresa::withoutGlobalScopes()->whereIn('id', $empresas)->get()
+                    ->flatMap(fn ($e) => $this->nomesParecidos($e, $pedido['cliente']))->pluck('nome')->unique()->take(3);
+                $this->responder($ctx, null, ($pedido['cliente'] === null ? 'Não encontrei cliente com esse CPF/CNPJ no cadastro.' : 'Não encontrei o cliente "'.$pedido['cliente'].'" no cadastro.')
+                    .($parecidos->isNotEmpty() ? "\n\nParecidos:\n".$parecidos->map(fn ($n) => '• '.$n)->implode("\n")."\n\nEnvie *notas do cliente* e o nome certo."
+                        : ' Confira o nome ou envie *notas do mês* para ver todas.'));
+
+                return;
+            }
+        }
+        $r = $consulta->periodo($ctx->operadoraId, $empresas, $pedido['inicio'], $pedido['fim'], $filtro = $pedido['canceladas'] ?? 'validas', $tomadores);
+        $totalCanceladas = array_sum(array_column($r['resumo'], 'canceladas'));
+        if ($filtro === 'so' && $totalCanceladas === 0) {
+            $this->responder($ctx, null, 'Nenhuma das notas emitidas'.$para.' '.$pedido['rotulo'].' foi cancelada.');
+
+            return;
+        }
+        if (in_array($filtro, ['validas', 'sem'], true) && $totalCanceladas > 0 && array_sum(array_column($r['resumo'], 'quantidade')) === 0) {
+            $this->responder($ctx, null, 'Nenhuma nota válida emitida'.$para.' '.$pedido['rotulo'].': '
+                .($totalCanceladas === 1 ? 'a única emitida foi cancelada.' : 'as '.$totalCanceladas.' emitidas foram canceladas.'));
+
+            return;
+        }
         if ($r['resumo'] === []) {
-            $this->responder($ctx, null, str_starts_with($pedido['rotulo'], 'hoje') ? 'Nenhuma nota emitida hoje até agora.' : 'Nenhuma nota emitida '.$pedido['rotulo'].'.');
+            $this->responder($ctx, null, $para !== '' ? 'Nenhuma nota emitida'.$para.' '.$pedido['rotulo'].'.' : (str_starts_with($pedido['rotulo'], 'hoje') ? 'Nenhuma nota emitida hoje até agora.' : 'Nenhuma nota emitida '.$pedido['rotulo'].'.'));
 
             return;
         }
         $quantidade = array_sum(array_column($r['resumo'], 'quantidade'));
         $canceladas = array_sum(array_column($r['resumo'], 'canceladas'));
         $plural = fn (int $q, string $um, string $varios) => $q.' '.($q === 1 ? $um : $varios);
-        $cabecalho = 'Notas emitidas '.$pedido['rotulo'].': '.$plural($quantidade, 'nota', 'notas')
-            .', total R$ '.self::moeda(array_sum(array_column($r['resumo'], 'total')))
-            .($canceladas ? ' ('.$plural($canceladas, 'cancelada', 'canceladas').', fora do total)' : '');
+        $cabecalho = $filtro === 'so'
+            ? 'Notas canceladas, entre as emitidas'.$para.' '.$pedido['rotulo'].': '.$plural($canceladas, 'nota', 'notas')
+                .', soma R$ '.self::moeda(array_sum(array_column($r['resumo'], 'total_canceladas')))
+            : 'Notas emitidas'.$para.' '.$pedido['rotulo'].($filtro === 'sem' ? ', sem as canceladas' : '').': '.$plural($quantidade, 'nota', 'notas')
+                .', total R$ '.self::moeda(array_sum(array_column($r['resumo'], 'total')))
+                .($canceladas && $filtro === 'todas' ? ' ('.$plural($canceladas, 'cancelada', 'canceladas').', fora do total)' : '');
         $linhas = [];
         foreach ($r['resumo'] as $empresaId => $resumo) {
+            [$qtd, $soma] = $filtro === 'so' ? [$resumo['canceladas'], $resumo['total_canceladas']] : [$resumo['quantidade'], $resumo['total']];
+            if ($filtro !== 'todas' && $qtd === 0) {
+                continue;
+            }
             $grupo = $r['notas']->where('empresa_id', $empresaId);
             if ($nomes->isNotEmpty()) {
                 $linhas[] = ($linhas ? "\n" : '').'*'.($nomes[$empresaId] ?? 'Empresa').'*'
-                    .($pedido['total'] ? ': '.$plural($resumo['quantidade'], 'nota', 'notas').', R$ '.self::moeda($resumo['total']) : '');
+                    .($pedido['total'] ? ': '.$plural($qtd, 'nota', 'notas').', R$ '.self::moeda($soma) : '');
             }
             if ($pedido['total']) {
                 continue;
@@ -2237,7 +2279,7 @@ class ConversaEmissorVirtual
             foreach ($pedido['um_dia'] ? $grupo->sortBy([['updated_at', 'asc'], ['id', 'asc']]) : $grupo as $nota) {
                 $linhas[] = $linha($nota, ! $pedido['um_dia']);
             }
-            $faltam = $resumo['quantidade'] + $resumo['canceladas'] - $grupo->count();
+            $faltam = $qtd + ($filtro === 'todas' ? $resumo['canceladas'] : 0) - $grupo->count();
             if ($faltam > 0) {
                 $linhas[] = '… e mais '.$plural($faltam, 'nota', 'notas').'. A lista completa está com o escritório.';
             }

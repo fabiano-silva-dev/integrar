@@ -1239,7 +1239,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame("O escritório não aprovou o cancelamento da nota nº 16 (João Pereira, R$ 120,00). A nota continua válida.\nA nota já foi paga; fale com o escritório.", $this->ultimaResposta());
         Livewire::test(PainelEmissorVirtual::class)->assertDontSee('Pedidos de cancelamento (');
 
-        $this->enviar('notas de hoje');
+        $this->enviar('notas de hoje com as canceladas');
         $this->assertStringContainsString('• nº 15 - Maria Oliveira - R$ 350,00 (cancelada)', $this->ultimaResposta());
         $this->enviar('cancelar nota 15');
         $this->assertStringContainsString('A nota nº 15 (Maria Oliveira, R$ 350,00) já está cancelada.', $this->ultimaResposta());
@@ -1694,14 +1694,16 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('notas de ontem');
         $this->assertSame("Notas emitidas ontem (23/12): 1 nota, total R$ 120,00\n• nº 16 - João Pereira - R$ 120,00\n\nPara receber o PDF, envie *PDF* e o número. Exemplo: PDF 16.", $this->ultimaResposta());
         $this->enviar('Quanto faturei este mês?');
-        $this->assertSame('Notas emitidas em dezembro/2026: 2 notas, total R$ 470,00 (1 cancelada, fora do total)', $this->ultimaResposta());
+        $this->assertSame('Notas emitidas em dezembro/2026: 2 notas, total R$ 470,00', $this->ultimaResposta());
         $this->enviar('notas de dezembro');
+        $this->assertStringNotContainsString('nº 8 ', $this->ultimaResposta(), 'Cancelada só aparece quando é citada.');
+        $this->enviar('notas de dezembro com as canceladas');
         $lista = explode("\n", $this->ultimaResposta());
         $this->assertSame(['• nº 15 - 24/12 - Maria Oliveira - R$ 350,00', '• nº 16 - 23/12 - João Pereira - R$ 120,00', '• nº 8 - 05/12 - João Pereira - R$ 200,00 (cancelada)'], array_slice($lista, 1, 3));
         $this->enviar('notas da semana');
         $this->assertStringStartsWith('Notas emitidas nesta semana (21/12 a 24/12): 2 notas, total R$ 470,00', $this->ultimaResposta());
         $this->enviar('notas de 01/12 a 15/12');
-        $this->assertStringContainsString('1 cancelada', $this->ultimaResposta());
+        $this->assertStringContainsString('Nenhuma nota válida emitida de 01/12/2026 a 15/12/2026: a única emitida foi cancelada.', $this->ultimaResposta());
         $this->assertStringNotContainsString('nº 15', $this->ultimaResposta());
         $this->enviar('quanto faturei em novembro?');
         $this->assertSame('Notas emitidas em novembro/2026: 1 nota, total R$ 90,00', $this->ultimaResposta());
@@ -2158,5 +2160,95 @@ class EmissorVirtualConversaTenantTest extends TestCase
         }
         $this->assertSame(['bairro' => 'Camobi'], $i->enderecoDigitado('é no bairro Camobi', 'bairro'));
         $this->assertSame(['logradouro' => 'Rua Sete de Setembro'], $i->correcaoEndereco('a rua é sete de setembro'));
+    }
+
+    public function test_canceladas_na_consulta_e_filtro_e_nao_pedido_de_cancelamento(): void
+    {
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15');
+        $this->notaEmitida($this->empresa, $this->maria, '120.00', '16');
+        $this->enviar('quais notas foram canceladas neste mês?');
+        $this->assertStringContainsString('foi cancelada', $this->ultimaResposta());
+        $this->assertStringContainsString('Nenhuma', $this->ultimaResposta());
+        $this->notaEmitida($this->empresa, $this->maria, '7.00', '17', ['cancelamento' => ['estado' => 'cancelada']]);
+
+        $this->enviar('pdf da nota 15');
+        $this->enviar('preciso do total do mês, sem as notas canceladas');
+        $this->assertStringContainsString('sem as canceladas: 2 notas, total R$ 470,00', $this->ultimaResposta());
+        $this->assertStringNotContainsString('cancelar nota', $this->ultimaResposta());
+
+        $this->enviar('lista das notas deste mês sem as canceladas');
+        $this->assertStringContainsString('nº 15', $this->ultimaResposta());
+        $this->assertStringNotContainsString('nº 17', $this->ultimaResposta());
+        $this->enviar('quais notas foram canceladas neste mês?');
+        $this->assertStringContainsString('1 nota, soma R$ 7,00', $this->ultimaResposta());
+        $this->assertStringContainsString('nº 17', $this->ultimaResposta());
+        $this->assertStringNotContainsString('nº 15', $this->ultimaResposta());
+        $this->enviar('notas do mês');
+        $this->assertStringContainsString('2 notas, total R$ 470,00', $this->ultimaResposta());
+        $this->assertStringNotContainsString('cancelada', $this->ultimaResposta(), 'Sem citar canceladas, só as válidas.');
+        $this->enviar('notas do mês com as canceladas');
+        $this->assertStringContainsString('(1 cancelada, fora do total)', $this->ultimaResposta());
+        $this->assertStringContainsString('nº 17', $this->ultimaResposta());
+        $this->assertSame(0, PedidoCancelamento::query()->count());
+
+        $i = new \App\Services\EmissorVirtual\InterpretadorMensagem;
+        foreach (['notas canceladas' => 'so', 'total do mês sem cancelamentos' => 'sem', 'notas do mês que não foram canceladas' => 'sem', 'e sem as canceladas?' => 'sem',
+            'total do mês com as canceladas' => 'todas', 'notas do mês' => 'validas'] as $texto => $filtro) {
+            $this->assertSame($filtro, $i->consultaNotas($texto)['canceladas'] ?? null, $texto);
+        }
+        foreach (['cancelar nota 15' => 'cancelar_nota', 'cancela essa nota' => 'cancelar_ambiguo', 'preciso cancelar as notas do mês' => 'cancelar_ambiguo',
+            'as notas do mês precisam ser canceladas' => 'cancelar_ambiguo', 'as notas 15 e 16 têm que ser canceladas' => 'cancelar_ambiguo'] as $texto => $intencao) {
+            $this->assertSame($intencao, $i->intencao($texto), $texto);
+        }
+    }
+
+    public function test_consulta_de_notas_por_data_e_periodo(): void
+    {
+        $i = new \App\Services\EmissorVirtual\InterpretadorMensagem;
+        $agora = \Illuminate\Support\Carbon::parse('2026-12-30 10:00');
+        foreach ([
+            'notas do dia 15/12' => ['2026-12-15', '2026-12-15'], 'notas do dia 15' => ['2026-12-15', '2026-12-15'], 'notas do dia 31' => null,
+            'notas do dia 15 de novembro' => ['2026-11-15', '2026-11-15'], 'notas do dia 15 do mês passado' => ['2026-11-15', '2026-11-15'],
+            'notas de 01/12 a 15/12' => ['2026-12-01', '2026-12-15'], 'notas entre 01/12 e 15/12' => ['2026-12-01', '2026-12-15'],
+            'notas de 01/12 a 31/12' => ['2026-12-01', '2026-12-30'], 'notas do dia 10 ao dia 20' => ['2026-12-10', '2026-12-20'],
+            'notas de 1 a 15 de dezembro' => ['2026-12-01', '2026-12-15'], 'notas de janeiro a março' => ['2026-01-01', '2026-03-31'],
+            'notas de novembro de 2025 a janeiro de 2026' => ['2025-11-01', '2026-01-31'], 'notas desde 01/12' => ['2026-12-01', '2026-12-30'],
+            'notas a partir de novembro' => ['2026-11-01', '2026-12-30'], 'total dos últimos 3 meses' => ['2026-09-30', '2026-12-30'],
+            'me manda a lista das notas deste mês' => ['2026-12-01', '2026-12-30'], 'notas de novembro' => ['2026-11-01', '2026-11-30'],
+        ] as $texto => $esperado) {
+            $c = $i->consultaNotas($texto, $agora);
+            $this->assertSame($esperado, $c ? [$c['inicio']->toDateString(), $c['fim']->toDateString()] : null, $texto);
+            $this->assertNull($c['cliente'] ?? null, $texto);
+        }
+        foreach (['nota de 350 para a Maria', 'notas 350', 'faz uma nota para a Maria', 'preciso de uma nota para a Maria', 'notas para a Maria'] as $texto) {
+            $this->assertNull($i->consultaNotas($texto, $agora), $texto);
+        }
+    }
+
+    public function test_consulta_de_notas_de_um_cliente(): void
+    {
+        $joao = app(PreparacaoNfse::class)->salvarTomador($this->empresa->id, null, ['documento' => '11144477735', 'nome' => 'João Pereira', 'ativo' => true]);
+        $this->notaEmitida($this->empresa, $this->maria, '350.00', '15');
+        $this->notaEmitida($this->empresa, $joao, '120.00', '16');
+        $this->notaEmitida($this->empresa, $joao, '7.00', '17', ['cancelamento' => ['estado' => 'cancelada']]);
+        $this->notaEmitida($this->empresa, $joao, '90.00', '9', [], now()->startOfMonth()->subDays(20)->toDateTimeString());
+
+        $this->enviar('notas do João deste mês');
+        $this->assertStringContainsString('Notas emitidas para João Pereira em', $this->ultimaResposta());
+        $this->assertStringContainsString('1 nota, total R$ 120,00', $this->ultimaResposta());
+        $this->assertStringNotContainsString('Maria', $this->ultimaResposta());
+        foreach (['notas do João', 'lista de notas do cliente João Pereira', 'notas do CPF 111.444.777-35'] as $texto) {
+            $this->enviar($texto);
+            $this->assertStringContainsString('para João Pereira nos últimos 12 meses: 2 notas, total R$ 210,00', $this->ultimaResposta(), $texto);
+        }
+        $this->enviar('quanto faturei para o João este mês, com as canceladas?');
+        $this->assertStringContainsString('1 nota, total R$ 120,00 (1 cancelada, fora do total)', $this->ultimaResposta());
+        $this->enviar('notas do Carlos deste mês');
+        $this->assertStringContainsString('Não encontrei o cliente "carlos"', $this->ultimaResposta());
+        $this->enviar('notas do Joao Pereyra');
+        $this->assertStringContainsString('• João Pereira', $this->ultimaResposta());
+        $this->enviar('notas canceladas do João');
+        $this->assertStringContainsString('1 nota, soma R$ 7,00', $this->ultimaResposta());
+        $this->assertSame(0, Solicitacao::query()->count(), 'Consulta não abre pedido.');
     }
 }

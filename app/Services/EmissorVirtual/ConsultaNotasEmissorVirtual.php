@@ -72,24 +72,53 @@ class ConsultaNotasEmissorVirtual
      * Notas que chegaram a "emitida" no período: totais por empresa (canceladas fora do total) e as mais recentes de cada uma.
      *
      * @param  list<int>  $empresas
-     * @return array{resumo: array<int, array{quantidade: int, total: float, canceladas: int}>, notas: Collection<int, Nota>}
+     * @param  string  $canceladas  filtro da lista: validas ou sem, so (canceladas) ou todas; os totais trazem sempre os dois grupos
+     * @param  list<int>|null  $tomadores  só notas destes clientes
+     * @return array{resumo: array<int, array{quantidade: int, total: float, canceladas: int, total_canceladas: float}>, notas: Collection<int, Nota>}
      */
-    public function periodo(int $operadoraId, array $empresas, \Illuminate\Support\Carbon $inicio, \Illuminate\Support\Carbon $fim): array
+    public function periodo(int $operadoraId, array $empresas, \Illuminate\Support\Carbon $inicio, \Illuminate\Support\Carbon $fim, string $canceladas = 'todas', ?array $tomadores = null): array
     {
         $resumo = [];
         $linhas = $this->emitidas($operadoraId, $empresas)->whereBetween('updated_at', [$inicio, $fim])
-            ->selectRaw('empresa_id, COUNT(*) AS quantidade, SUM(CASE WHEN '.self::CANCELADA.' THEN 0 ELSE valor END) AS total, SUM(CASE WHEN '.self::CANCELADA.' THEN 1 ELSE 0 END) AS canceladas')
+            ->when($tomadores !== null, fn ($q) => $q->whereIn('tomador_id', $tomadores))
+            ->selectRaw('empresa_id, COUNT(*) AS quantidade, SUM(CASE WHEN '.self::CANCELADA.' THEN 0 ELSE valor END) AS total, SUM(CASE WHEN '.self::CANCELADA.' THEN 1 ELSE 0 END) AS canceladas, SUM(CASE WHEN '.self::CANCELADA.' THEN valor ELSE 0 END) AS total_canceladas')
             ->groupBy('empresa_id')->get();
         foreach ($linhas as $l) {
-            $resumo[(int) $l->empresa_id] = ['quantidade' => (int) $l->quantidade - (int) $l->canceladas, 'total' => (float) $l->total, 'canceladas' => (int) $l->canceladas];
+            $resumo[(int) $l->empresa_id] = ['quantidade' => (int) $l->quantidade - (int) $l->canceladas, 'total' => (float) $l->total, 'canceladas' => (int) $l->canceladas,
+                'total_canceladas' => (float) $l->total_canceladas];
         }
         $notas = collect();
         foreach (array_keys($resumo) as $empresaId) {
             $notas = $notas->concat($this->emitidas($operadoraId, [$empresaId])->whereBetween('updated_at', [$inicio, $fim])
+                ->when($tomadores !== null, fn ($q) => $q->whereIn('tomador_id', $tomadores))
+                ->when($canceladas !== 'todas', fn ($q) => $q->whereRaw(($canceladas === 'so' ? '' : 'NOT ').'('.self::CANCELADA.')'))
                 ->latest('updated_at')->latest('id')->limit(self::LIMITE_LISTA)->get());
         }
 
         return ['resumo' => $resumo, 'notas' => $notas];
+    }
+
+    /**
+     * Clientes das empresas pelo documento ou por todas as palavras do nome, inclusive inativos.
+     *
+     * @param  list<int>  $empresas
+     * @return Collection<int, Tomador>
+     */
+    public function clientes(int $operadoraId, array $empresas, ?string $documento, ?string $nome): Collection
+    {
+        $palavras = array_filter(explode(' ', (string) $nome), fn ($p) => strlen($p) >= 2 && ! in_array($p, ['da', 'de', 'do', 'das', 'dos'], true));
+        if ($documento === null && $palavras === []) {
+            return collect();
+        }
+        $q = Tomador::withoutGlobalScopes()->where('empresa_operadora_id', $operadoraId)->whereIn('empresa_id', $empresas);
+        if ($documento !== null) {
+            return $q->where('documento', $documento)->get(['id', 'nome']);
+        }
+        foreach ($palavras as $p) {
+            $q->where('nome', 'like', '%'.str_replace(['\\', '%', '_'], ['\\\\', '\%', '\_'], $p).'%');
+        }
+
+        return $q->orderBy('nome')->limit(500)->get(['id', 'nome']);
     }
 
     /** Nota emitida mais recente das empresas, dentro do limite de consulta (D-27). @param list<int> $empresas */
