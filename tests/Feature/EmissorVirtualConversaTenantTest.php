@@ -1964,7 +1964,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         app(PreparacaoNfse::class)->salvarTomador($outra->id, null, ['documento' => '11222333000181', 'nome' => 'Valdemir Dalongaro', 'ativo' => true]);
 
         $this->enviar('Valdeci Dalongaro 350');
-        $this->assertStringContainsString("Entendi: nota de R$ 350,00 para Valdeci Dalongaro.\n\nSeria este cliente?\nValdecir Dal Ongaro", $this->ultimaResposta());
+        $this->assertStringContainsString("Seria este cliente?\nValdecir Dal Ongaro", $this->ultimaResposta());
         $this->assertStringNotContainsString('Valdemir', $this->ultimaResposta(), 'Clientes de outra empresa nunca aparecem.');
         $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
         $this->enviar('sim');
@@ -2025,7 +2025,8 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->iaIdentifica(['Shirley Teresinha' => ['SIRLEI TEREZINHA MARION CEOLIN']]);
 
         $this->enviar('Preciso emitir uma nota para o Shirley Teresinha de 300 reais.');
-        $this->assertStringEndsWith("Entendi: nota de R$ 300,00 para Shirley Teresinha.\n\nSeria este cliente?\nSIRLEI TEREZINHA MARION CEOLIN (•••.444.777-••)\nResponda *SIM* ou *NÃO*.", $this->ultimaResposta());
+        $this->assertStringNotContainsString('Shirley', $this->ultimaResposta(), 'O nome ouvido no áudio não é repetido.');
+        $this->assertStringEndsWith("Seria este cliente?\nSIRLEI TEREZINHA MARION CEOLIN (•••.444.777-••)\nResponda *SIM* ou *NÃO*.", $this->ultimaResposta());
         $this->assertArrayNotHasKey('tomador_id', $this->solicitacao()->dados);
         Http::assertSent(function (\Illuminate\Http\Client\Request $r) {
             $corpo = json_encode($r->data(), JSON_UNESCAPED_UNICODE);
@@ -2035,7 +2036,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
         });
         // Outra mensagem sobre o mesmo nome não consulta a IA de novo.
         $this->enviar('o valor é R$ 320,00');
-        $this->assertStringContainsString('Entendi: nota de R$ 320,00 para Shirley Teresinha.', $this->ultimaResposta());
+        $this->assertStringStartsWith('Seria este cliente?', $this->ultimaResposta());
         $this->assertSame(1, $this->identificacoes());
         $this->enviar('sim');
         $this->assertSame($sirlei->id, $this->solicitacao()->dados['tomador_id']);
@@ -2058,7 +2059,7 @@ class EmissorVirtualConversaTenantTest extends TestCase
 
         $this->enviar('nota para Teresinha Duarte, 200 reais');
         $this->enviar('não');
-        $this->assertStringContainsString('Não encontrei "Teresinha Duarte" no cadastro. Qual é o CPF ou CNPJ', $this->ultimaResposta());
+        $this->assertSame('Certo. Qual é o CPF ou CNPJ do cliente?', $this->ultimaResposta());
         $this->assertSame('200.00', $this->solicitacao()->dados['valor']);
     }
 

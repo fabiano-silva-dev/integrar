@@ -1538,16 +1538,17 @@ class ConversaEmissorVirtual
                 $parecidos = empty($dados['sugestao_recusada']) ? $this->clientesPossiveis($ctx, $solicitacao, $empresa, $nome, $dados) : collect();
                 if ($parecidos->isNotEmpty()) {
                     // O cadastro apontado é só sugestão: o cliente só entra no pedido quando o solicitante escolhe.
+                    // Não repete o nome recebido: a transcrição do áudio pode soar estranha ("ser lei Terezinha").
                     $um = $parecidos->count() === 1;
                     $linhas = $parecidos->map(fn ($t, $i) => ($um ? '' : ($i + 1).' - ').$t->nome.' ('.self::mascararDocumento($t->documento).')')->implode("\n");
-                    $this->perguntar($ctx, $solicitacao, 'tomador', self::entendido($dados, $nome).($um
+                    $this->perguntar($ctx, $solicitacao, 'tomador', ($um
                         ? "Seria este cliente?\n{$linhas}\nResponda *SIM* ou *NÃO*."
                         : "Qual destes clientes?\n{$linhas}\nResponda com o número. Se não for nenhum deles, responda *NÃO*."),
                         $parecidos->pluck('id')->all(), ['sugestao' => true] + $dados);
 
                     return;
                 }
-                $this->perguntar($ctx, $solicitacao, 'documento', "Não encontrei \"{$nome}\" no cadastro. ".(InterpretadorMensagem::nomeCompleto($nome)
+                $this->perguntar($ctx, $solicitacao, 'documento', (empty($dados['sugestao_recusada']) ? "Não encontrei \"{$nome}\" no cadastro. " : 'Certo. ').(InterpretadorMensagem::nomeCompleto($nome)
                     ? 'Qual é o CPF ou CNPJ do cliente?' : 'Envie o nome completo e o CPF ou CNPJ do cliente.'), null, $dados);
 
                 return;
@@ -2559,13 +2560,6 @@ class ConversaEmissorVirtual
 
                 return true;
             })->values();
-    }
-
-    /** "Entendi: nota de R$ 300,00 para Sirlei Teresinha.": mostra o que já foi lido antes de perguntar do cliente. */
-    private static function entendido(array $dados, string $nome): string
-    {
-        return 'Entendi: nota'.(! empty($dados['valor']) ? ' de R$ '.self::moeda($dados['valor']) : '').' para '.$nome
-            .(! empty($dados['complemento']) ? ', referente a '.mb_substr((string) $dados['complemento'], 0, 100) : '').".\n\n";
     }
 
     /**
