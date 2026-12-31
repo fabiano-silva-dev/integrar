@@ -186,4 +186,56 @@ class NfseLeitorPlanilhaTest extends TestCase
         $this->assertSame('inválido', ImportacaoPlanilha::formatarValorBr('inválido'));
     }
 
+    public function test_excel_com_margem_vazia_total_com_texto_e_rodape(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'nfse-');
+        $book = new Spreadsheet;
+        try {
+            $book->getActiveSheet()->setTitle('Recebimentos')->fromArray([
+                [null, 'Recebimentos para emissão'],
+                [null, 'Período: 30/12/2026 a 31/12/2026'],
+                [null, 'Data', 'Cliente (contratante)', 'Pagador', 'CPF / CNPJ', 'Valor pago', 'Endereço completo com CEP / situação'],
+                [null, 46386, 'Cliente A', 'Pagador A', '529.982.247-25', 1500, 'Cliente já consta no emissor: só CPF, nome e valor.'],
+                [null, 46386, 'Cliente B', 'Cliente B', '111.444.777-35', 250.5, 'Rua Exemplo, 10, Centro, Santa Maria - RS, 97010-000'],
+                [null],
+                [null, 'Total', null, null, null, '=SUM(F4:F5)', '1 nota com endereço'],
+                [null, 'Fonte: relatório de recebimentos.'],
+            ]);
+            (new Xlsx($book))->save($path);
+            $r = (new LeitorPlanilha)->detectar($path, 'xlsx');
+            $this->assertSame(3, $r['cabecalho']);
+            $this->assertSame(['Data', 'Cliente (contratante)', 'Pagador', 'CPF / CNPJ', 'Valor pago', 'Endereço completo com CEP / situação'], $r['colunas']);
+            $this->assertSame([4, 5], array_keys($r['linhas']));
+            $this->assertSame([7, 8], $r['ignoradas']);
+            $this->assertSame('250.5', $r['linhas'][5][4]);
+            $this->assertTrue($r['numericas'][5][4], 'A marca de número acompanha a coluna sem a margem.');
+            $this->assertSame([1, 3, 4, 5], [$r['sugestoes']['coluna_nome'], $r['sugestoes']['coluna_tomador'], $r['sugestoes']['coluna_valor'], $r['sugestoes']['coluna_endereco']]);
+        } finally {
+            $book->disconnectWorksheets();
+            unlink($path);
+        }
+    }
+
+    public function test_coluna_com_dados_e_sem_titulo_continua_recusada(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'nfse-');
+        try {
+            file_put_contents($path, "Nome;;CPF;Valor\nCliente A;dado;52998224725;10,00\n");
+            $this->expectException(\Illuminate\Validation\ValidationException::class);
+            (new LeitorPlanilha)->ler($path, 'csv', 1);
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_linha_total_com_documento_de_cliente_nao_some_da_conferencia(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'nfse-');
+        try {
+            file_put_contents($path, "Nome;CPF;Valor\nCliente A;52998224725;10,00\nTotal;11144477735;20,00\n");
+            $this->assertSame([2, 3], array_keys((new LeitorPlanilha)->ler($path, 'csv', 1)['linhas']));
+        } finally {
+            unlink($path);
+        }
+    }
 }

@@ -26,7 +26,7 @@ class AssistenteConfiguracaoEmissorVirtual
         'complemento_descricao' => 'Complemento da descrição',
         'aceita_audio' => 'Aceitar áudio',
         'aceita_imagem' => 'Aceitar foto de documento',
-        'aceita_pdf' => 'Aceitar PDF com dados do tomador',
+        'aceita_pdf' => 'Aceitar PDF e planilha (dados do tomador ou lista de notas)',
         'enviar_pdf_whatsapp' => 'Enviar o PDF pelo WhatsApp',
         'enviar_email_tomador' => 'Enviar a nota para o e-mail do tomador',
     ];

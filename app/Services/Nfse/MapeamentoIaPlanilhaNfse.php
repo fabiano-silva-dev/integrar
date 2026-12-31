@@ -53,7 +53,8 @@ class MapeamentoIaPlanilhaNfse
             $perfis[$indice] = ['indice' => $indice, 'cabecalho' => Str::limit($rotulo ?? '', 100, ''), 'formatos' => $tipos];
         }
         $resultado = ['mapa' => $mapa, 'origem' => 'cabecalho', 'campos_ia' => []];
-        if (! $refazer && count($mapa) === count($colunas)) {
+        // No PDF os títulos são do próprio sistema: não há o que a IA descobrir.
+        if (! $refazer && (count($mapa) === count($colunas) || ($planilha['origem'] ?? '') === 'pdf')) {
             return $resultado;
         }
         try {

@@ -122,6 +122,26 @@ class LeitorPlanilha
         return in_array($titulo, ['endereco completo com cep situacao', 'endereco com cep situacao', 'endereco situacao'], true);
     }
 
+    /** Coluna de quem pagou, quando é separada da do cliente. */
+    public function colunaPagador(array $colunas): ?int
+    {
+        $indices = array_keys(array_filter($colunas, fn ($t) => in_array($this->normalizarTitulo($t), ['pagador', 'nome pagador', 'nome do pagador'], true)));
+
+        return count($indices) === 1 ? $indices[0] : null;
+    }
+
+    /** Endereço da célula; na coluna mista ("endereço / situação"), observações não são endereço e viram texto vazio. */
+    public function textoEndereco(string $titulo, string $texto): string
+    {
+        if (! $this->colunaEnderecoMisto($titulo)) {
+            return $texto;
+        }
+        $texto = (string) preg_replace('/^\s*endere[cç]o\s*:\s*/iu', '', $texto);
+
+        // Um CEP isolado em uma observação não comprova que o restante é endereço.
+        return preg_match('/^(?:rua|r\.?|avenida|av\.?|travessa|tv\.?|alameda|estrada|rodovia|praça|largo|servidão)\s+/iu', trim($texto)) ? $texto : '';
+    }
+
     private function normalizarTitulo(string $titulo): string
     {
         return trim(preg_replace('/[^a-z0-9]+/', ' ', strtolower(Str::ascii($titulo))));
@@ -138,6 +158,7 @@ class LeitorPlanilha
 
     private function tabela(array $bruto, int $cabecalho): array
     {
+        $bruto = $this->semColunasVazias($bruto, $cabecalho);
         $linhas = $bruto['linhas'];
         $colunas = $linhas[$cabecalho] ?? [];
         while ($colunas !== [] && end($colunas) === '') {
@@ -148,15 +169,21 @@ class LeitorPlanilha
         }
         $dados = [];
         $ignoradas = [];
+        $depoisDoTotal = false;
         foreach ($linhas as $numero => $linha) {
             if ($numero <= $cabecalho || (count(array_filter($linha, fn ($v) => $v !== '')) === 0 && empty($bruto['formulas'][$numero]) && empty($bruto['invalidas'][$numero]))) {
                 continue;
             }
             $preenchidas = array_values(array_filter($linha, fn ($v) => $v !== ''));
-            $rotulo = strtolower(Str::ascii($preenchidas[0] ?? ''));
+            $rotulo = rtrim(strtolower(Str::ascii($preenchidas[0] ?? '')), ' :');
             if (in_array($rotulo, ['total', 'total geral', 'subtotal', 'totais', 'soma'], true)
-                && count($preenchidas) <= 2
-                && (count($preenchidas) === 1 || preg_match('/^(?:R\$\s*)?[\d.,]+$/D', $preenchidas[1]))) {
+                && $this->linhaDeTotal(array_slice($preenchidas, 1))) {
+                $ignoradas[] = $numero;
+                $depoisDoTotal = true;
+                continue;
+            }
+            // Rodapé ("Fonte: ...", "Gerado em ..."): texto sozinho na linha, depois do total.
+            if ($depoisDoTotal && count($preenchidas) === 1 && count($colunas) > 2 && empty($bruto['formulas'][$numero]) && empty($bruto['invalidas'][$numero])) {
                 $ignoradas[] = $numero;
                 continue;
             }
@@ -169,6 +196,59 @@ class LeitorPlanilha
             $this->falhar('Não há linhas de dados para conferir.');
         }
         return ['colunas' => $colunas, 'linhas' => $dados, 'assinatura' => hash('sha256', json_encode($colunas, JSON_THROW_ON_ERROR)), 'ignoradas' => $ignoradas, 'numericas' => $bruto['numericas'], 'formulas' => $bruto['formulas'], 'invalidas' => $bruto['invalidas'], 'nome_aba' => $bruto['nome_aba']];
+    }
+
+    /** Total: o valor somado e, às vezes, um texto de apoio. Com CPF/CNPJ na linha, é um cliente e não some da conferência. */
+    private function linhaDeTotal(array $celulas): bool
+    {
+        if ($celulas === []) {
+            return true;
+        }
+        if (array_filter($celulas, fn ($v) => preg_match('/^(?:\d{11}|\d{14})$/D', (string) preg_replace('/[.\/\-\s]/', '', $v)) && LeitorListaNfse::documentoValido((string) preg_replace('/\D/', '', $v))) !== []) {
+            return false;
+        }
+
+        return count(array_filter($celulas, fn ($v) => preg_match('/^(?:R\$\s*)?[\d.,]+$/D', $v))) > 0;
+    }
+
+    /** Colunas sem título e sem nenhum dado (margem à esquerda, espaçador) não fazem parte da tabela. */
+    private function semColunasVazias(array $bruto, int $cabecalho): array
+    {
+        $titulos = $bruto['linhas'][$cabecalho] ?? [];
+        $vazias = array_keys($titulos, '', true);
+        foreach ($bruto['linhas'] as $numero => $linha) {
+            if ($vazias === []) {
+                break;
+            }
+            if ($numero > $cabecalho) {
+                $vazias = array_filter($vazias, fn ($c) => ($linha[$c] ?? '') === '' && ! isset($bruto['formulas'][$numero][$c]) && ! isset($bruto['invalidas'][$numero][$c]));
+            }
+        }
+        if ($vazias === []) {
+            return $bruto;
+        }
+        $novo = array_flip(array_values(array_diff(array_keys($titulos), $vazias)));
+        foreach ($bruto['linhas'] as $numero => $linha) {
+            // Células além do cabeçalho continuam no fim da linha, para a checagem de colunas sem título.
+            $bruto['linhas'][$numero] = array_values(array_diff_key($linha, array_flip($vazias)));
+        }
+        foreach (['numericas', 'formulas', 'invalidas'] as $marca) {
+            foreach ($bruto[$marca] as $numero => $celulas) {
+                $marcadas = [];
+                foreach (array_keys($celulas) as $c) {
+                    if (isset($novo[$c]) || $c >= count($titulos)) {
+                        $marcadas[$novo[$c] ?? $c - count($vazias)] = true;
+                    }
+                }
+                if ($marcadas === []) {
+                    unset($bruto[$marca][$numero]);
+                } else {
+                    $bruto[$marca][$numero] = $marcadas;
+                }
+            }
+        }
+
+        return $bruto;
     }
 
     private function csv(string $path, string $delimitador): array

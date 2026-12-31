@@ -33,7 +33,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-center">
         <div>
             <h2 class="text-2xl font-bold text-gray-800">Importar planilha de serviços</h2>
-            <p class="text-sm text-gray-600 mt-2">Envie a planilha. O sistema reconhece as colunas e os endereços e mostra o que está pronto para virar nota. Nada é transmitido nesta etapa.</p>
+            <p class="text-sm text-gray-600 mt-2">Envie a planilha ou o PDF com a lista. O sistema reconhece as colunas e os endereços e mostra o que está pronto para virar nota. Nada é transmitido nesta etapa.</p>
             <label class="block text-sm mt-4 max-w-xs">Competência fiscal
                 <input type="date" wire:model.live="competencia" class="w-full rounded-md border-gray-300">
             </label>
@@ -52,7 +52,7 @@
         </div>
         <div wire:key="nfse-upload-{{ $empresaId }}-{{ $uploadVersao }}">
             <x-zona-upload input-id="nfse-planilha-{{ $empresaId }}-{{ $uploadVersao }}"
-                accept=".csv,.xls,.xlsx" formato="CSV, XLS ou XLSX · até 2 MB e 200 linhas"
+                accept=".csv,.xls,.xlsx,.pdf" formato="Excel ou CSV (até 200 linhas) ou PDF (até 60 linhas) · até 2 MB"
                 :nome-arquivo="$arquivo instanceof \Illuminate\Http\UploadedFile ? $arquivo->getClientOriginalName() : null"
                 wire:model="arquivo" />
             <p wire:loading wire:target="arquivo,detectarColunas,lerCabecalho,layoutId,config.aba" class="mt-2 text-sm text-blue-700" role="status">Reconhecendo a estrutura da planilha...</p>
@@ -67,7 +67,7 @@
             @foreach($errors->all() as $erro)<p>{{ $erro }}</p>@endforeach
         </div>
     @endif
-    @if(($arquivo || $reprocessamentoId !== null) && !$revisaoCadastral && ! $colunas)
+    @if(($arquivo || $reprocessamentoId !== null) && !$revisaoCadastral && ! $colunas && $tipoArquivo !== 'pdf')
         {{-- A leitura automática falhou: os ajustes de leitura ficam à vista para o usuário tentar de novo. --}}
         <div class="border border-gray-200 bg-gray-50 rounded-lg p-3" wire:key="nfse-leitura-{{ $uploadVersao }}">
             <strong class="text-sm text-gray-800">Não foi possível reconhecer as colunas automaticamente</strong>

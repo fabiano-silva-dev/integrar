@@ -196,7 +196,7 @@ class ImportarPlanilha extends Component
         if ($this->reprocessamentoId !== null) {
             return app(ImportacaoPlanilha::class)->arquivoHistorico($this->empresaId, $this->reprocessamentoId);
         }
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $this->validate(['arquivo' => ImportacaoPlanilha::REGRA_ARQUIVO]);
         return $this->arquivo;
     }
 
@@ -342,8 +342,9 @@ class ImportarPlanilha extends Component
 
     private function carregarArquivo(): void
     {
-        $this->informarAndamento('Lendo o arquivo selecionado');
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $this->informarAndamento($this->arquivo instanceof \Illuminate\Http\UploadedFile && strtolower($this->arquivo->getClientOriginalExtension()) === 'pdf'
+            ? 'Lendo o PDF; pode levar até um minuto' : 'Lendo o arquivo selecionado');
+        $this->validate(['arquivo' => ImportacaoPlanilha::REGRA_ARQUIVO]);
         $this->resetValidation();
         $this->tipoArquivo = strtolower($this->arquivo->getClientOriginalExtension());
         $svc = app(ImportacaoPlanilha::class);
@@ -442,7 +443,7 @@ class ImportarPlanilha extends Component
     {
         abort_unless(! $this->revisaoCadastral && ! $this->buscaNfseAtiva(), 422, 'Operação indisponível durante a revisão cadastral ou busca de endereços.');
         $this->informarAndamento('Identificando as colunas da planilha');
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $this->validate(['arquivo' => ImportacaoPlanilha::REGRA_ARQUIVO]);
         $this->resetValidation();
         abort_if($this->layoutId, 422);
         $this->limparLeitura(false);
@@ -472,11 +473,19 @@ class ImportarPlanilha extends Component
         $this->leitura = $r['nome_aba'].' — '.count($r['linhas']).' linhas de dados';
         if (! $sugerir) {
             $this->origemMapeamento = 'layout';
+            $this->avisarLeitura($r);
             $this->reconhecerEnderecos($r);
             return;
         }
         $this->aplicarMapeamento($r);
+        $this->avisarLeitura($r);
         $this->reconhecerEnderecos($r);
+    }
+
+    private function avisarLeitura(array $r): void
+    {
+        $avisos = array_map(fn ($a) => \Illuminate\Support\Str::ucfirst($a), $r['avisos'] ?? []);
+        $this->avisoMapeamento = trim($this->avisoMapeamento.' '.implode(' ', $avisos));
     }
 
     public function refazerMapeamentoIa(): void
@@ -553,16 +562,9 @@ class ImportarPlanilha extends Component
         }
         $coluna = $this->config['coluna_endereco'] ?? null;
         $textoOriginal = filled($coluna) ? (string) ($linha[(int) $coluna] ?? '') : '';
-        $texto = $textoOriginal;
-        if (filled($coluna) && app(LeitorPlanilha::class)->colunaEnderecoMisto((string) ($this->colunas[(int) $coluna] ?? ''))) {
-            // Coluna mista: observações não são endereços e não devem seguir para IA/CEP.
-            // O conteúdo original permanece visível mesmo quando não pode ser interpretado.
-            $texto = preg_replace('/^\s*endere[cç]o\s*:\s*/iu', '', $texto);
-            $temVia = preg_match('/^(?:rua|r\.?|avenida|av\.?|travessa|tv\.?|alameda|estrada|rodovia|praça|largo|servidão)\s+/iu', trim($texto));
-            // Um CEP isolado em uma observação não comprova que o restante é endereço.
-            // Preservar textos ambíguos para conferência manual, sem enviá-los à IA.
-            if (! $temVia) $texto = '';
-        }
+        // Coluna mista: observações não são endereços e não devem seguir para IA/CEP.
+        // O conteúdo original permanece visível mesmo quando não pode ser interpretado.
+        $texto = filled($coluna) ? app(LeitorPlanilha::class)->textoEndereco((string) ($this->colunas[(int) $coluna] ?? ''), $textoOriginal) : '';
         $campos = app(EnderecoImportacaoNfse::class)->local($texto, $mapeado);
         $documento = ($this->config['identificacao'] ?? 'documento') === 'documento' && filled($this->config['coluna_tomador'] ?? null)
             ? (string) ($linha[(int) $this->config['coluna_tomador']] ?? '') : '';
@@ -1018,7 +1020,7 @@ class ImportarPlanilha extends Component
     {
         abort_unless(! $this->revisaoCadastral && ! $this->buscaNfseAtiva(), 422, 'Operação indisponível durante a revisão cadastral ou busca de endereços.');
         $this->informarAndamento('Lendo as informações da planilha');
-        $this->validate(['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx']);
+        $this->validate(['arquivo' => ImportacaoPlanilha::REGRA_ARQUIVO]);
         abort_if($this->layoutId, 422);
         $this->limparLeitura(false);
         $this->resetValidation();

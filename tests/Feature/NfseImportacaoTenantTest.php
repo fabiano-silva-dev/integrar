@@ -1239,4 +1239,77 @@ class NfseImportacaoTenantTest extends TestCase
         $this->assertArrayNotHasKey('descricao', $tela->get('ajustes')[2]);
         $this->assertSame('Texto corrigido', collect($tela->get('previa')['linhas'])->firstWhere('linha', 2)['descricao']);
     }
+
+    /** PDF com a leitura da IA simulada; $texto é o que o PDF traz escrito. */
+    private function pdf(array $itens, string $texto, string $total = ''): UploadedFile
+    {
+        app(\App\Services\Plataforma\CredenciaisPlataforma::class)->definir(\App\Services\Plataforma\CredenciaisPlataforma::IA_CLAUDE, 'chave-teste', null);
+        $this->mock(\App\Services\Documentos\ExtratorTextoPdfService::class, fn ($m) => $m->shouldReceive('extrair')->andReturn($texto));
+        $vazio = array_fill_keys(['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf'], '');
+        $itens = array_map(fn ($i) => ['nome' => $i[0], 'outro_nome' => '', 'documento' => $i[1], 'valor' => $i[2], 'endereco' => $vazio], $itens);
+        \Illuminate\Support\Facades\Http::fake(['api.anthropic.com/*' => \Illuminate\Support\Facades\Http::response(['stop_reason' => 'end_turn',
+            'content' => [['type' => 'text', 'text' => json_encode(['lista' => $itens !== [], 'itens' => $itens, 'total' => $total])]]])]);
+
+        return UploadedFile::fake()->createWithContent('lista.pdf', "%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n%%EOF\n".md5($texto));
+    }
+
+    private function consultasIa(): int
+    {
+        return \Illuminate\Support\Facades\Http::recorded(fn ($r) => str_contains($r->url(), 'api.anthropic.com'))->count();
+    }
+
+    public function test_pdf_segue_o_mesmo_caminho_da_planilha_com_uma_so_leitura(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $pdf = $this->pdf([['Tomador fictício', '529.982.247-25', 'R$ 1.500,00'], ['Novo cliente', '111.444.777-35', 'R$ 250,00']],
+            "Tomador fictício 529.982.247-25 R$ 1.500,00\nNovo cliente 111.444.777-35 R$ 250,00\nTotal R$ 1.750,00", 'R$ 1.750,00');
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('competencia', '2026-11-01')->set('arquivo', $pdf)
+            ->assertHasNoErrors()->assertSet('colunas', ['Nome', 'CPF/CNPJ', 'Valor'])->assertSet('avisoMapeamento', '')
+            ->assertSet('previa.aptas', 2)->assertSet('previa.total', '1750.00')
+            ->call('importar')->assertHasNoErrors();
+        $this->assertSame(['1500.00', '250.00'], Nota::daEmpresa($this->empresa)->orderBy('id')->get()->map(fn ($n) => (string) $n->valor)->all());
+        $this->assertSame(1, $this->consultasIa(), 'Conferir e gravar usam a mesma leitura.');
+
+        $importacao = \App\Models\Nfse\Importacao::daEmpresa($this->empresa)->sole();
+        $guardada = Storage::disk('local')->get($importacao->storage_path.'.leitura');
+        $this->assertStringNotContainsString('52998224725', $guardada, 'A leitura guardada fica cifrada.');
+        \Illuminate\Support\Facades\Cache::flush();
+        $arquivo = $this->service->arquivoHistorico($this->empresa->id, $importacao->id);
+        $r = $this->service->ler($this->empresa->id, $arquivo, \App\Models\Nfse\LayoutImportacao::daEmpresa($this->empresa)->sole()->configuracao);
+        $this->assertCount(2, $r['linhas']);
+        $this->assertSame(1, $this->consultasIa(), 'O histórico não paga nova leitura.');
+
+        $this->service->excluir($this->empresa->id, $importacao->id);
+        Storage::disk('local')->assertMissing($importacao->storage_path.'.leitura');
+    }
+
+    public function test_pdf_com_valor_que_nao_confere_fica_pendente_e_avisa(): void
+    {
+        session(['empresa_selecionada_id' => $this->empresa->id]);
+        $pdf = $this->pdf([['Tomador fictício', '529.982.247-25', 'R$ 1.500,00'], ['Novo cliente', '111.444.777-35', 'R$ 999,00']],
+            "Tomador fictício 529.982.247-25 R$ 1.500,00\nNovo cliente 111.444.777-35 R$ 250,00", 'R$ 1.750,00');
+        \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])
+            ->set('arquivo', $pdf)->assertSet('previa.aptas', 1)->assertSet('previa.pendentes', 1)
+            ->assertSee('Pode faltar alguma linha.')->assertSee('ela está sem valor para você informar');
+    }
+
+    public function test_pdf_que_nao_e_lista_ou_sem_ia_informa_o_motivo(): void
+    {
+        $tela = fn ($pdf) => \Livewire\Livewire::test(\App\Livewire\Nfse\ImportarPlanilha::class, ['empresaId' => $this->empresa->id])->set('arquivo', $pdf);
+        $tela($this->pdf([], 'Contrato'))->assertSee('Não encontrei neste PDF uma lista')->assertDontSee('Informe em qual linha está o cabeçalho');
+        $pdf = $this->pdf([], 'Outro contrato');
+        $this->mock(\App\Services\Plataforma\CredenciaisPlataforma::class, fn ($m) => $m->shouldReceive('chaveIa')->andReturn(''));
+        $tela($pdf)->assertSee('A leitura de PDF usa a IA, que não está configurada');
+    }
+
+    public function test_leitura_de_pdf_nao_e_compartilhada_entre_empresas(): void
+    {
+        $pdf = $this->pdf([['Tomador fictício', '529.982.247-25', 'R$ 10,00']], 'Tomador fictício 529.982.247-25 R$ 10,00');
+        $this->service->detectar($this->empresa->id, $pdf);
+        $this->service->detectar($this->empresa->id, $pdf);
+        $this->assertSame(1, $this->consultasIa());
+        $this->service->detectar($this->outra->id, $pdf);
+        $this->assertSame(2, $this->consultasIa());
+    }
 }

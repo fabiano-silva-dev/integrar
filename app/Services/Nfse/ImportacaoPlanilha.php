@@ -24,6 +24,10 @@ class ImportacaoPlanilha
     /** Chave do ajuste de linha que substitui a descrição da nota sem alterar nenhuma célula da planilha. */
     public const AJUSTE_DESCRICAO = 'descricao';
 
+    public const TIPOS = ['csv', 'xls', 'xlsx', 'pdf'];
+
+    public const REGRA_ARQUIVO = 'required|file|max:2048|extensions:csv,xls,xlsx,pdf';
+
     public const CAMPOS_OPCIONAIS = [
         'coluna_nome' => 'nome', 'coluna_endereco' => 'endereco_integral',
         'coluna_cep' => 'cep', 'coluna_logradouro' => 'logradouro', 'coluna_numero' => 'numero',
@@ -34,31 +38,59 @@ class ImportacaoPlanilha
 
     public function detectar(int $empresaId, UploadedFile $arquivo, ?int $aba = null): array
     {
-        $this->empresaHabilitada($empresaId);
-        Validator::make(['arquivo' => $arquivo], ['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx'])->validate();
+        $empresa = $this->empresaHabilitada($empresaId);
+        Validator::make(['arquivo' => $arquivo], ['arquivo' => self::REGRA_ARQUIVO])->validate();
+        if (strtolower($arquivo->getClientOriginalExtension()) === 'pdf') {
+            $tabela = $this->lerPdf($empresa, $arquivo);
+
+            return $tabela + ['cabecalho' => 1, 'aba' => 0, 'delimitador' => ';', 'sugestoes' => $this->leitor->sugerir($tabela['colunas']), 'abas' => []];
+        }
         return $this->leitor->detectar($arquivo->getRealPath(), strtolower($arquivo->getClientOriginalExtension()), $aba);
     }
 
     public function abas(int $empresaId, UploadedFile $arquivo): array
     {
         $this->empresaHabilitada($empresaId);
-        Validator::make(['arquivo' => $arquivo], ['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx'])->validate();
+        Validator::make(['arquivo' => $arquivo], ['arquivo' => self::REGRA_ARQUIVO])->validate();
+
+        if (strtolower($arquivo->getClientOriginalExtension()) === 'pdf') {
+            return [];
+        }
 
         return $this->leitor->abas($arquivo->getRealPath(), strtolower($arquivo->getClientOriginalExtension()));
     }
 
     public function __construct(private PreparacaoNfse $preparo, private LeitorPlanilha $leitor) {}
 
+    /** O PDF vira a mesma tabela da planilha; daqui em diante, a importação não distingue a origem. */
+    private function lerPdf(Empresa $empresa, UploadedFile $arquivo): array
+    {
+        $listas = app(LeitorListaNfse::class);
+        $lista = $listas->pdf($empresa, $arquivo->getRealPath());
+        $tmp = tempnam(sys_get_temp_dir(), 'nfsepdf');
+        try {
+            file_put_contents($tmp, $listas->csv($lista));
+            $tabela = $this->leitor->ler($tmp, 'csv', 1);
+        } finally {
+            @unlink($tmp);
+        }
+
+        return ['nome_aba' => 'PDF', 'origem' => 'pdf', 'avisos' => $listas->avisos($lista)] + $tabela;
+    }
+
     public function ler(int $empresaId, UploadedFile $arquivo, array $config): array
     {
-        $this->empresaHabilitada($empresaId);
+        $empresa = $this->empresaHabilitada($empresaId);
         $validos = Validator::make($config, [
             'cabecalho' => 'required|integer|min:1|max:20',
             'aba' => 'required|integer|min:0|max:19',
             'delimitador' => 'required|in:ponto_virgula,virgula,tab',
         ])->validate();
-        Validator::make(['arquivo' => $arquivo], ['arquivo' => 'required|file|max:2048|extensions:csv,xls,xlsx'])->validate();
+        Validator::make(['arquivo' => $arquivo], ['arquivo' => self::REGRA_ARQUIVO])->validate();
         $tipo = strtolower($arquivo->getClientOriginalExtension());
+        if ($tipo === 'pdf') {
+            return $this->lerPdf($empresa, $arquivo);
+        }
         return $this->leitor->ler($arquivo->getRealPath(), $tipo, (int) $validos['cabecalho'], match ($validos['delimitador']) {
             'virgula' => ',', 'tab' => "\t", default => ';',
         }, (int) $validos['aba']);
@@ -94,13 +126,21 @@ class ImportacaoPlanilha
         $prefixo = OperadoraStorage::diskPath('nfse/importacoes/'.$empresa->id, $empresa->empresa_operadora_id).'/';
         $path = (string) $registro->storage_path;
         $tipo = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-        if ($path !== $prefixo.basename($path) || ! in_array($tipo, ['csv','xls','xlsx'], true)
+        if ($path !== $prefixo.basename($path) || ! in_array($tipo, self::TIPOS, true)
             || ! Storage::disk('local')->exists($path)) {
             $this->falhar('Arquivo original indisponível no histórico. Nenhuma nota foi alterada.');
         }
         $arquivo = new UploadedFile(Storage::disk('local')->path($path), 'planilha.'.$tipo, null, null, true);
         if (! hash_equals($registro->hash_arquivo, (string) hash_file('sha256', $arquivo->getRealPath()))) {
             $this->falhar('O arquivo original mudou. Reprocessamento bloqueado para evitar duplicidade.');
+        }
+        if ($tipo === 'pdf') {
+            // As linhas da importação são as da leitura feita na época, nunca de uma nova leitura.
+            $leitura = Storage::disk('local')->get($path.'.leitura');
+            if (! is_string($leitura)) {
+                $this->falhar('A leitura original do PDF não está disponível no histórico. Nenhuma nota foi alterada.');
+            }
+            app(LeitorListaNfse::class)->restaurar($empresa, $registro->hash_arquivo, $leitura);
         }
         return $arquivo;
     }
@@ -414,10 +454,10 @@ class ImportacaoPlanilha
             // Só remove o arquivo após a confirmação da transação, nunca em caso de rollback.
             $path = (string) $registro->storage_path;
             $prefixo = OperadoraStorage::diskPath('nfse/importacoes/'.$empresa->id, $empresa->empresa_operadora_id).'/';
-            if ($path === $prefixo.basename($path) && in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['csv', 'xls', 'xlsx'], true)) {
+            if ($path === $prefixo.basename($path) && in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), self::TIPOS, true)) {
                 DB::afterCommit(function () use ($path) {
                     try {
-                        if (! Storage::disk('local')->delete($path)) {
+                        if (! Storage::disk('local')->delete(str_ends_with($path, '.pdf') ? [$path, $path.'.leitura'] : $path)) {
                             report(new \RuntimeException('Não foi possível remover o arquivo da importação NFS-e excluída.'));
                         }
                     } catch (\Throwable $e) {
@@ -469,6 +509,10 @@ class ImportacaoPlanilha
                 if ($conteudo === false || hash('sha256', $conteudo) !== $previa['hash'] || ! Storage::disk('local')->put($path, $conteudo, ['visibility' => 'private'])) {
                     $this->falhar('Não foi possível preservar o arquivo de origem.');
                 }
+                if ($previa['config']['tipo'] === 'pdf'
+                    && ! Storage::disk('local')->put($path.'.leitura', app(LeitorListaNfse::class)->exportar($empresa, $previa['hash']), ['visibility' => 'private'])) {
+                    $this->falhar('Não foi possível preservar a leitura do PDF.');
+                }
                 $importacao = new Importacao([
                     'layout_id' => $layout->id, 'usuario_id' => auth()->id(), 'competencia' => CarbonImmutable::parse($competencia)->startOfMonth()->toDateString(),
                     'hash_arquivo' => $previa['hash'], 'arquivo_original' => mb_substr(basename($arquivo->getClientOriginalName()), 0, 255),
@@ -496,7 +540,7 @@ class ImportacaoPlanilha
             });
         } catch (\Throwable $e) {
             if ($path !== null) {
-                Storage::disk('local')->delete($path);
+                Storage::disk('local')->delete([$path, $path.'.leitura']);
             }
             throw $e;
         }

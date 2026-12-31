@@ -128,9 +128,16 @@ class ReceptorEmissorVirtual
         }
         if (is_array($m['documentMessage'] ?? null)) {
             $d = $m['documentMessage'];
-            $tipo = ($d['mimetype'] ?? '') === 'application/pdf' ? 'pdf' : 'outro';
+            // A planilha é reconhecida pelo nome: o tipo informado para CSV varia de aparelho para aparelho.
+            $extensao = strtolower(pathinfo(is_string($d['fileName'] ?? null) ? $d['fileName'] : '', PATHINFO_EXTENSION));
+            $tipo = match (true) {
+                ($d['mimetype'] ?? '') === 'application/pdf' => 'pdf',
+                in_array($extensao, ['xlsx', 'xls', 'csv'], true) => 'planilha',
+                default => 'outro',
+            };
 
-            return [$tipo, is_string($d['caption'] ?? null) ? $d['caption'] : null, ['mime' => $d['mimetype'] ?? null, 'bytes' => (int) ($d['fileLength'] ?? 0), 'paginas' => (int) ($d['pageCount'] ?? 0)]];
+            return [$tipo, is_string($d['caption'] ?? null) ? $d['caption'] : null, ['mime' => $d['mimetype'] ?? null, 'bytes' => (int) ($d['fileLength'] ?? 0), 'paginas' => (int) ($d['pageCount'] ?? 0)]
+                + ($tipo === 'planilha' ? ['extensao' => $extensao] : [])];
         }
 
         return ['outro', null, null];

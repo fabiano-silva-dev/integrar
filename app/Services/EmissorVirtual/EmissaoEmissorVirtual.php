@@ -318,6 +318,12 @@ class EmissaoEmissorVirtual
         $solicitacao->forceFill(['estado' => $estado, 'erro' => $erro])->save();
         $this->eventos->registrar((int) $solicitacao->empresa_operadora_id, $solicitacao->empresa_id, $estado,
             array_filter(['nota_id' => $solicitacao->nota_id, 'motivo' => $erro]), $solicitacao->id, (int) $solicitacao->responsavel_id ?: null);
+        if ($listaId = (int) ($solicitacao->dados['lista_id'] ?? 0)) {
+            // Nota de uma lista: um só aviso no fim, com o resultado de todas.
+            app(ListaEmissorVirtual::class)->avancar($listaId);
+
+            return;
+        }
         if ($aviso !== null) {
             $this->mensageiro->avisar($solicitacao, $aviso);
         }

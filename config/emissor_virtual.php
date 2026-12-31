@@ -11,6 +11,8 @@ return [
     // D-05: solicitação expira sem interação; o resumo vale poucos minutos para confirmar.
     'expiracao_solicitacao_minutos' => 120,
     'validade_resumo_minutos' => 10,
+    // Lista com várias notas: conferir linha a linha leva mais tempo.
+    'validade_resumo_lista_minutos' => 30,
 
     // D-09: retenção de mídia e de texto.
     'retencao_midia_dias' => 7,
@@ -21,6 +23,8 @@ return [
         'mimes_audio' => ['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/wav', 'audio/webm', 'audio/amr'],
         'mimes_imagem' => ['image/jpeg', 'image/png', 'image/webp'],
         'mimes_pdf' => ['application/pdf'],
+        'mimes_planilha' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip', 'application/octet-stream',
+            'application/vnd.ms-excel', 'application/x-ole-storage', 'application/CDFV2', 'application/vnd.ms-office', 'text/plain', 'text/csv', 'application/csv'],
         'max_paginas_pdf' => 5,
     ],
 
@@ -37,6 +41,8 @@ return [
         'timeout' => 30,
         // D-32: a decisão espera no máximo 8 s; passou disso, ou de 40 chamadas no atendimento, as regras respondem.
         'timeout_decisao' => 8,
+        // Leitura de uma lista com várias notas (PDF ou foto).
+        'timeout_lista' => 90,
         'decisoes_por_atendimento' => 40,
         'tamanho_mensagem_decisao' => 1500,
         // Nomes de clientes comparados pela IA em cada identificação; acima disso vão os de escrita mais próxima.

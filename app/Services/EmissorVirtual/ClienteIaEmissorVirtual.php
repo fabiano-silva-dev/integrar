@@ -5,6 +5,7 @@ namespace App\Services\EmissorVirtual;
 use App\Models\EmissorVirtual\Configuracao;
 use App\Models\EmissorVirtual\ConsumoIa;
 use App\Services\Documentos\ClaudeDocumentoService;
+use App\Services\Nfse\LeitorListaNfse;
 use App\Services\Plataforma\CredenciaisPlataforma;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -174,6 +175,22 @@ class ClienteIaEmissorVirtual
             array_filter($r['numeros'], fn ($n) => is_int($n) && $n >= 1 && $n <= count($clientes)))));
 
         return ['posicoes' => array_slice($posicoes, 0, 5), 'certeza' => in_array($r['certeza'] ?? null, ['alta', 'media', 'baixa'], true) ? $r['certeza'] : 'baixa'];
+    }
+
+    /**
+     * Lista de recebimentos (PDF ou foto): uma linha por nota a emitir. Só o Claude, com saída estruturada; quem chama
+     * confere CPF/CNPJ, valores e total antes de mostrar. Devolve null sem IA, com falha ou resposta cortada.
+     */
+    public function extrairLista(Escopo $escopo, string $base64, string $mime, string $legenda): ?array
+    {
+        $this->sistema = LeitorListaNfse::SISTEMA;
+        $this->timeout = (int) config('emissor_virtual.ia.timeout_lista', 90);
+        try {
+            return $this->json($escopo, 'lista', LeitorListaNfse::prompt($legenda), ['base64' => $base64, 'mime' => $mime]);
+        } finally {
+            $this->sistema = self::SISTEMA;
+            $this->timeout = null;
+        }
     }
 
     private static function esquemaCliente(): array
@@ -354,7 +371,7 @@ class ClienteIaEmissorVirtual
     private function json(Escopo $escopo, string $modalidade, string $prompt, ?array $anexo = null): ?array
     {
         $inicio = hrtime(true);
-        foreach ($this->homologacao ? ['claude'] : ['claude', 'gemini', 'groq'] as $provedor) {
+        foreach ($this->homologacao || $modalidade === 'lista' ? ['claude'] : ['claude', 'gemini', 'groq'] as $provedor) {
             if ($this->chave($provedor) === '' || ($anexo && $provedor === 'groq')) {
                 continue;
             }
@@ -363,8 +380,12 @@ class ClienteIaEmissorVirtual
                 break;
             }
             $resposta = $this->chamar($escopo, $modalidade, $provedor, fn () => match ($provedor) {
-                'claude' => in_array($modalidade, ['decisao', 'cliente'], true)
-                    ? $this->claudeDecisao($prompt, $anexo, $modalidade === 'cliente' ? self::esquemaCliente() : self::esquemaDecisao($anexo !== null)) : $this->claude($prompt, $anexo),
+                'claude' => match ($modalidade) {
+                    'decisao' => $this->claudeDecisao($prompt, $anexo, self::esquemaDecisao($anexo !== null)),
+                    'cliente' => $this->claudeDecisao($prompt, $anexo, self::esquemaCliente()),
+                    'lista' => $this->claudeDecisao($prompt, $anexo, LeitorListaNfse::esquema(), LeitorListaNfse::MAXIMO_SAIDA_IA),
+                    default => $this->claude($prompt, $anexo),
+                },
                 'gemini' => $this->gemini($prompt, $anexo),
                 'groq' => $this->groq($prompt),
             });
@@ -462,7 +483,7 @@ class ClienteIaEmissorVirtual
         if ($provedor === 'groq' && $modalidade === 'audio') {
             return (string) config('emissor_virtual.ia.groq_modelo_transcricao');
         }
-        if ($provedor === 'claude' && in_array($modalidade, ['decisao', 'cliente'], true)) {
+        if ($provedor === 'claude' && in_array($modalidade, ['decisao', 'cliente', 'lista'], true)) {
             return (string) config('emissor_virtual.ia.claude_modelo_decisao');
         }
 
@@ -496,7 +517,7 @@ class ClienteIaEmissorVirtual
      *
      * @return array{0: ?string, 1: ?int, 2: ?int, 3: ?string, 4: ?int, 5: ?int}
      */
-    private function claudeDecisao(string $prompt, ?array $anexo, array $esquema): array
+    private function claudeDecisao(string $prompt, ?array $anexo, array $esquema, int $maximoSaida = 2048): array
     {
         $conteudo = $anexo === null ? $prompt : [
             $anexo['mime'] === 'application/pdf'
@@ -508,7 +529,7 @@ class ClienteIaEmissorVirtual
         $requisicao = $servico->requisicao($this->chave('claude'), (int) $this->timeout);
         $corpo = [
             'model' => $this->modelo('claude', 'decisao'),
-            'max_tokens' => 2048,
+            'max_tokens' => $maximoSaida,
             'system' => [['type' => 'text', 'text' => $this->sistema, 'cache_control' => ['type' => 'ephemeral']]],
             'output_config' => ['effort' => 'low', 'format' => ['type' => 'json_schema', 'schema' => $esquema]],
             'messages' => [['role' => 'user', 'content' => $conteudo]],

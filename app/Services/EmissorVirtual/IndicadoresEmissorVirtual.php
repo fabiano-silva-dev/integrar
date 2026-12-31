@@ -27,7 +27,8 @@ class IndicadoresEmissorVirtual
      */
     public function calcular(Builder $coorte, Carbon $desde, ?int $empresaId = null): array
     {
-        $linhas = (clone $coorte)->reorder()->limit(self::LIMITE_COORTE)
+        // A lista confirmada não é um pedido de nota: contam as solicitações de cada linha dela.
+        $linhas = (clone $coorte)->whereNotIn('estado', ListaEmissorVirtual::ESTADOS)->reorder()->limit(self::LIMITE_COORTE)
             ->get(['id', 'estado', 'perguntas', 'entrega', 'created_at']);
         $porEstado = $linhas->countBy('estado');
         $total = $linhas->count();

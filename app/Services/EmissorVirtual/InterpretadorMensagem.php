@@ -109,8 +109,8 @@ class InterpretadorMensagem
         if (preg_match(self::DESPEDIDA, $n) && preg_match(self::FECHO, $n)) {
             return 'despedida';
         }
-        if (! preg_match('/\d/', $n) && preg_match('/\b(saiu|ja saiu|cade|status|situacao|andamento|ja (?:foi )?emitid\w*|foi emitid\w*|ja emitiu|emitiu|deu certo)\b/', $n)
-            && (preg_match('/\b(nota|pedido|nfs-?e|ela|isso)\b/', $n) || preg_match('/^(e ai[, ]+)?(ja )?(saiu|deu certo|foi emitid\w*|emitiu)\b/', $n))) {
+        if (! preg_match('/\d/', $n) && preg_match('/\b(saiu|sairam|ja saiu|cade|status|situacao|andamento|ja (?:foi )?emitid\w*|foi emitid\w*|ja emitiu|emitiu|deu certo)\b/', $n)
+            && (preg_match('/\b(notas?|lista|pedido|nfs-?e|ela|isso)\b/', $n) || preg_match('/^(e ai[, ]+)?(ja )?(saiu|sairam|deu certo|foi emitid\w*|emitiu)\b/', $n))) {
             return 'situacao';
         }
         if (preg_match('/^(ajuda|menu|opcoes|comandos|help|duvida|socorro|instrucoes)$|\bcomo (funciona|faco|faz|uso|usar|eu (faco|peco|emito|consigo))\b|\bo que (voce|vc|voces|da pra|eu posso|posso)\b|\b(me ajuda|preciso de ajuda|tenho uma duvida|quais as opcoes)\b/', $n)) {

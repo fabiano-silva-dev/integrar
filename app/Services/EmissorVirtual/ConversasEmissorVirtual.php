@@ -141,7 +141,7 @@ class ConversasEmissorVirtual
     /** Conteúdo para exibição, com CPFs mascarados. */
     public static function texto(Mensagem $mensagem): string
     {
-        $tipo = ['audio' => 'Áudio', 'imagem' => 'Imagem', 'pdf' => 'PDF', 'outro' => 'Mensagem de tipo não atendido'][$mensagem->tipo] ?? null;
+        $tipo = ['audio' => 'Áudio', 'imagem' => 'Imagem', 'pdf' => 'PDF', 'planilha' => 'Planilha', 'outro' => 'Mensagem de tipo não atendido'][$mensagem->tipo] ?? null;
         $texto = trim(ConversaEmissorVirtual::mascararCpfsNoTexto($mensagem->texto));
         if ($texto === '') {
             return $tipo ?? 'Texto removido pela política de retenção.';

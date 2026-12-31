@@ -10,6 +10,9 @@ use Illuminate\Support\Str;
 /** Envia respostas pelo número do escritório e registra cada saída, inclusive as que falharam. */
 class MensageiroEmissorVirtual
 {
+    /** Acima disso a mensagem fica ruim de ler no celular e não cabe inteira no registro da conversa. */
+    public const MAXIMO_CARACTERES = 3500;
+
     public function __construct(private readonly TransporteWhatsapp $transporte) {}
 
     public function texto(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $texto): bool
@@ -17,11 +20,38 @@ class MensageiroEmissorVirtual
         return $this->textoRegistrado($canal, $numero, $solicitacao, $texto)->status === 'enviada';
     }
 
-    /** Devolve o registro da saída: a ordem dos ids mostra o que o solicitante já tinha recebido. */
+    /**
+     * Devolve o registro da saída: a ordem dos ids mostra o que o solicitante já tinha recebido.
+     * Texto longo sai em várias mensagens; o registro devolvido é o da última ou o da que falhou, e então as seguintes não saem.
+     */
     public function textoRegistrado(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $texto): Mensagem
     {
-        return $this->registrar($canal, $numero, $solicitacao, 'texto', $texto, null,
-            fn () => $this->transporte->enviarTexto($canal, $numero, $texto));
+        foreach (self::partes($texto) as $parte) {
+            $mensagem = $this->registrar($canal, $numero, $solicitacao, 'texto', $parte, null,
+                fn () => $this->transporte->enviarTexto($canal, $numero, $parte));
+            if ($mensagem->status !== 'enviada') {
+                break;
+            }
+        }
+
+        return $mensagem;
+    }
+
+    /** @return non-empty-list<string> partes cortadas entre linhas, nunca no meio de uma */
+    public static function partes(string $texto): array
+    {
+        $partes = [''];
+        foreach (explode("\n", $texto) as $i => $linha) {
+            $atual = $partes[array_key_last($partes)];
+            if ($i > 0 && $atual !== '' && mb_strlen($atual) + 1 + mb_strlen($linha) > self::MAXIMO_CARACTERES) {
+                $partes[array_key_last($partes)] = rtrim($atual);
+                $partes[] = $linha;
+            } else {
+                $partes[array_key_last($partes)] = $i === 0 ? $linha : $atual."\n".$linha;
+            }
+        }
+
+        return $partes;
     }
 
     public function documento(Canal $canal, string $numero, ?Solicitacao $solicitacao, string $binario, string $nomeArquivo, string $legenda, ?int $empresaId = null): bool

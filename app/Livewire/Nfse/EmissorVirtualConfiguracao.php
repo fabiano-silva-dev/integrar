@@ -432,7 +432,7 @@ class EmissorVirtualConfiguracao extends Component
         $padrao = $nomes[(string) ($this->form['servico_padrao_id'] ?? '')]->nome ?? null;
         $apelidos = collect($this->form['aliases_servicos'] ?? [])->filter(fn ($a) => trim((string) $a['alias']) !== '' && isset($nomes[(string) $a['servico_id']]))
             ->map(fn ($a) => '"'.trim($a['alias']).'" → '.$nomes[(string) $a['servico_id']]->nome);
-        $midias = collect(['aceita_audio' => 'áudio', 'aceita_imagem' => 'foto de documento', 'aceita_pdf' => 'PDF'])->filter(fn ($r, $c) => ! empty($this->form[$c]));
+        $midias = collect(['aceita_audio' => 'áudio', 'aceita_imagem' => 'foto de documento', 'aceita_pdf' => 'PDF e planilha'])->filter(fn ($r, $c) => ! empty($this->form[$c]));
 
         return array_values(array_filter([
             $permitidos->isNotEmpty() ? 'Serviços aceitos: '.$permitidos->implode(', ').'.' : 'Nenhum serviço permitido ainda.',

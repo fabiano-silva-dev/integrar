@@ -15,7 +15,7 @@ class Solicitacao extends RegistroNfse
         'aguardando_confirmacao' => 'Aguardando confirmação', 'confirmada' => 'Confirmada', 'emitindo' => 'Emitindo',
         'rascunho_criado' => 'Rascunho na Central', 'emitida' => 'Emitida', 'rejeitada' => 'Rejeitada',
         'incerta' => 'Situação fiscal a conferir', 'pendente' => 'Pendente no escritório', 'cancelada' => 'Cancelada',
-        'expirada' => 'Expirada', 'falha' => 'Falha',
+        'expirada' => 'Expirada', 'falha' => 'Falha', 'lista_emitindo' => 'Emitindo a lista', 'lista_concluida' => 'Lista concluída',
     ];
 
     protected $table = 'emissor_virtual_solicitacoes';

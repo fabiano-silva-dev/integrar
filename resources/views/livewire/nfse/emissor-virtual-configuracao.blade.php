@@ -147,7 +147,7 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
                         <label class="flex items-center gap-2"><input type="checkbox" wire:model="form.aceita_audio" class="rounded border-gray-300">Aceitar áudio</label>
                         <label class="flex items-center gap-2"><input type="checkbox" wire:model="form.aceita_imagem" class="rounded border-gray-300">Aceitar foto de documento</label>
-                        <label class="flex items-center gap-2"><input type="checkbox" wire:model="form.aceita_pdf" class="rounded border-gray-300">Aceitar PDF com dados do tomador</label>
+                        <label class="flex items-center gap-2"><input type="checkbox" wire:model="form.aceita_pdf" class="rounded border-gray-300">Aceitar PDF e planilha (dados do tomador ou lista de notas)</label>
                         <label class="flex items-center gap-2"><input type="checkbox" wire:model="form.permite_cadastro_tomador" class="rounded border-gray-300">Permitir cadastrar tomador novo pela conversa</label>
                         <label class="flex items-center gap-2"><input type="checkbox" wire:model="form.enviar_pdf_whatsapp" class="rounded border-gray-300">Enviar o PDF da nota pelo WhatsApp</label>
                         <label class="flex items-center gap-2"><input type="checkbox" wire:model="form.enviar_email_tomador" class="rounded border-gray-300">Enviar a nota para o e-mail do tomador</label>

@@ -224,9 +224,13 @@
                 <div><dt class="text-gray-600">Empresa</dt><dd>{{ $detalhe->empresa?->razao_social ?: $detalhe->empresa?->nome }}</dd></div>
                 <div><dt class="text-gray-600">Recebida em</dt><dd>{{ $detalhe->created_at->format('d/m/Y H:i') }}</dd></div>
                 @if($detalhe->resumo)
-                    <div><dt class="text-gray-600">Tomador</dt><dd>{{ $detalhe->resumo['tomador'] }} ({{ \App\Services\EmissorVirtual\ConversaEmissorVirtual::mascararDocumento($detalhe->resumo['documento'] ?? '') }})</dd></div>
+                    <div><dt class="text-gray-600">Tomador</dt><dd>{{ $detalhe->resumo['tomador'] }}@if(!empty($detalhe->resumo['documento'])) ({{ \App\Services\EmissorVirtual\ConversaEmissorVirtual::mascararDocumento($detalhe->resumo['documento']) }})@endif</dd></div>
                     <div><dt class="text-gray-600">Valor</dt><dd>R$ {{ number_format((float) $detalhe->resumo['valor'], 2, ',', '.') }}</dd></div>
                     <div class="sm:col-span-2"><dt class="text-gray-600">Serviço e descrição</dt><dd>{{ $detalhe->resumo['servico'] }} — {{ $detalhe->resumo['descricao'] }}</dd></div>
+                    @if(!empty($detalhe->resumo['itens']))
+                        <div class="sm:col-span-2"><dt class="text-gray-600">Notas da lista (cada uma tem a própria solicitação depois da confirmação)</dt>
+                            <dd><ul>@foreach($detalhe->resumo['itens'] as $item)<li wire:key="ev-item-{{ $item['numero'] }}">{{ $item['numero'] }} - {{ $item['resumo']['tomador'] }} · R$ {{ number_format((float) $item['resumo']['valor'], 2, ',', '.') }}</li>@endforeach</ul></dd></div>
+                    @endif
                 @elseif($detalhe->dados)
                     <div><dt class="text-gray-600">Tomador</dt><dd>{{ $detalhe->dados['tomador_nome'] ?? ($detalhe->dados['nome'] ?? ($detalhe->dados['nome_busca'] ?? 'Não identificado')) }}@isset($detalhe->dados['documento']) ({{ \App\Services\EmissorVirtual\ConversaEmissorVirtual::mascararDocumento($detalhe->dados['documento']) }})@endisset</dd></div>
                     <div><dt class="text-gray-600">Valor</dt><dd>{{ isset($detalhe->dados['valor']) ? 'R$ '.number_format((float) $detalhe->dados['valor'], 2, ',', '.') : 'Não informado' }}</dd></div>
