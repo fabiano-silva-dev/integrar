@@ -128,7 +128,9 @@ class EmissorVirtualListaTenantTest extends TestCase
     private function ia(array ...$respostas): void
     {
         Http::swap(new \Illuminate\Http\Client\Factory);
-        Http::fake(['api.anthropic.com/*' => function (Request $r) use (&$respostas) {
+        Http::fake(['viacep.com.br/*' => fn (Request $r) => Http::response(str_contains($r->url(), '97010000')
+            ? ['cep' => '97010-000', 'logradouro' => '', 'bairro' => '', 'localidade' => 'Santa Maria', 'uf' => 'RS', 'ibge' => '4316907'] : ['erro' => true]),
+            'brasilapi.com.br/*' => Http::response([], 404), 'opencep.com/*' => Http::response([], 404), 'api.anthropic.com/*' => function (Request $r) use (&$respostas) {
             return Http::response(['content' => [['type' => 'text', 'text' => json_encode(array_shift($respostas))]], 'stop_reason' => 'end_turn', 'usage' => ['input_tokens' => 10, 'output_tokens' => 10]]);
         }]);
     }
@@ -243,10 +245,10 @@ class EmissorVirtualListaTenantTest extends TestCase
         $this->assertStringContainsString('repete a linha 2', $r);
         $this->assertStringContainsString('5 - Davi Rocha - R$ 10,00: o CPF/CNPJ não é válido', $r);
         $this->assertStringContainsString('cliente não cadastrado', $r);
-        $this->assertStringContainsString('no cadastro com outro nome: Carla Dias Melo', $r);
+        $this->assertStringContainsString('7 - Carla Dias Melo (•••.456.789-••) - R$ 30,00 · no arquivo: Paulo Outro Nome', $r, 'Como na plataforma, vale o cadastro do CPF.');
         $this->assertStringContainsString('8 - Carla Dias Melo (•••.456.789-••) - R$ 40,00', $r, 'Sem CPF, vale o nome idêntico ao de um único cliente.');
         $this->assertStringContainsString('informa total de R$ 9.999,00', $r);
-        $this->assertStringContainsString('3 notas · Total: R$ 1.095,00', $r);
+        $this->assertStringContainsString('4 notas · Total: R$ 1.125,00', $r);
     }
 
     public function test_valor_trocado_pela_ia_entre_linhas_nao_e_aceito(): void
@@ -266,7 +268,7 @@ class EmissorVirtualListaTenantTest extends TestCase
         $this->enviarLista([$this->item('ANA SOUZA LIMA', '529.982.247-25', 'R$ 100,00'), $this->item('EMPRESA NOVA LTDA', '11.222.333/0001-81', 'R$ 200,00', '', $endereco),
             $this->item('Outra Empresa Ltda', '11.444.777/0001-61', 'R$ 300,00', 'Pagador Diferente')]);
         $this->assertStringContainsString('· cadastro novo', $this->ultima());
-        $this->assertStringContainsString('pagador diferente', $this->ultima());
+        $this->assertStringContainsString('3 - Outra Empresa Ltda - R$ 300,00: falta o endereço completo do cliente', $this->ultima());
         $this->assertSame(3, Tomador::daEmpresa($this->empresa)->count());
         $this->enviar('sim');
         $this->assertSame('Rua Nova', Tomador::daEmpresa($this->empresa)->where('documento', '11222333000181')->value('logradouro'));
@@ -479,6 +481,122 @@ class EmissorVirtualListaTenantTest extends TestCase
         $this->enviarPlanilha($this->planilhaDe(201));
         $this->assertStringContainsString('até 200 linhas', $this->ultima());
         $this->assertCount(0, $this->linhasDaOperadora());
+    }
+
+    public function test_linhas_pendentes_sao_corrigidas_pela_conversa_ate_o_sim(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->emissaoReal();
+        $this->enviarPlanilha("Nome;CPF;Valor;Situação\nAna Souza Lima;529.982.247-00;10,00;Cliente já consta no emissor\nDiego Alves Prado;987.654.321-00;20,00;Primeira nota\nCarla Dias Melo;123.456.789-09;;Cliente já consta\n");
+        $this->assertStringContainsString('nenhuma nota está pronta', $this->ultima());
+        $this->assertStringContainsString('Prestador: Escritório Exemplo', $this->ultima());
+        $this->assertStringContainsString('2 - Diego Alves Prado - R$ 20,00: falta o endereço completo do cliente', $this->ultima());
+        $this->assertStringContainsString('*2 Rua das Flores, 120', $this->ultima());
+        $this->assertSame('coletando', $this->lista()->estado, 'A lista continua aberta para correção.');
+
+        $this->enviar('e agora?');
+        $this->assertStringContainsString('falta corrigir as linhas 1, 2, 3', $this->ultima());
+        $this->enviar('sim');
+        $this->assertCount(0, $this->linhas());
+        $this->enviar('1 cpf 111.111.111-11');
+        $this->assertStringContainsString('não é válido', $this->ultima());
+        $this->enviar("1 cpf 529.982.247-25\n3 valor 805,00");
+        $this->assertStringContainsString('2 notas · Total: R$ 815,00', $this->ultima());
+        // Só a linha 2 falta: o número pode ser omitido.
+        $this->enviar('Rua Exemplo, 10, Centro, Santa Maria - RS, 97010-000');
+        $this->assertStringContainsString('2 - Diego Alves Prado (•••.654.321-••) - R$ 20,00 · cadastro novo', $this->ultima());
+        $this->enviar('o valor da linha 2 é 25 reais');
+        $this->assertStringContainsString('3 notas · Total: R$ 840,00', $this->ultima());
+        $this->enviar('1 Rua Outra, 9, Centro, Santa Maria - RS, 97010-000');
+        $this->assertStringContainsString('já tem endereço completo no cadastro', $this->ultima());
+        $this->assertSame('aguardando_confirmacao', $this->lista()->estado, 'Correção recusada não invalida o resumo.');
+        $this->enviar('sim');
+        $this->assertSame(['emitida', 'emitida', 'emitida'], $this->linhas()->pluck('estado')->all());
+        $this->assertSame(['10.00', '25.00', '805.00'], Nota::daEmpresa($this->empresa)->orderBy('id')->get()->map(fn ($n) => (string) $n->valor)->all());
+        $this->assertSame(['Rua Exemplo', '10', 'Centro'], array_values(Tomador::daEmpresa($this->empresa)->where('documento', '98765432100')->sole()->only(['logradouro', 'numero', 'bairro'])));
+    }
+
+    public function test_endereco_em_partes_e_cadastro_inativo_ou_incompleto(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        Tomador::daEmpresa($this->empresa)->where('documento', '52998224725')->update(['ativo' => false]);
+        Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->update(['numero' => null]);
+        $this->enviarPlanilha("Nome;CPF;Valor\nAna Souza Lima;529.982.247-25;10,00\nBruno Costa Reis;111.444.777-35;20,00\n");
+        $this->assertStringContainsString('1 - Ana Souza Lima - R$ 10,00: tomador cadastrado está inativo', $this->ultima());
+        $this->assertStringContainsString('falta no endereço: número', $this->ultima());
+        $this->enviar('2 número 45');
+        $this->assertStringContainsString('1 nota · Total: R$ 20,00', $this->ultima());
+        $this->enviar('sim');
+        $bruno = Tomador::daEmpresa($this->empresa)->where('documento', '11144477735')->sole();
+        $this->assertSame(['45', 'Rua Exemplo'], [$bruno->numero, $bruno->logradouro]);
+    }
+
+    public function test_correcao_so_reconhece_dado_de_uma_linha(): void
+    {
+        $listas = app(ListaEmissorVirtual::class);
+        $this->assertSame([['numero' => 2, 'campo' => 'valor', 'valor' => '1500.00']], $listas->correcoes('2 valor 1.500'));
+        $this->assertSame([['numero' => 2, 'campo' => 'valor', 'valor' => '350.00']], $listas->correcoes('na linha 2 coloca 350 reais'));
+        $this->assertSame([['numero' => 12, 'campo' => 'documento', 'valor' => '52998224725']], $listas->correcoes('12 - 529.982.247-25'));
+        $this->assertSame([['numero' => 4, 'campo' => 'nome', 'valor' => 'Maria da Silva']], $listas->correcoes('4 nome: Maria da Silva'));
+        $this->assertSame([['numero' => 1, 'campo' => 'endereco', 'valor' => ['cep' => '97010000']]], $listas->correcoes('1 97010-000'));
+        $this->assertSame([['numero' => 1, 'campo' => 'endereco', 'valor' => ['texto' => 'Rua A, 120, Centro, Santa Maria - RS, 97010-000']]],
+            $listas->correcoes("1 Rua A\n120, Centro\nSanta Maria - RS\n97010-000"));
+        foreach (['sim', '3', '2 notas?', '1 nota para a Ana de 90 reais', 'minhas notas de hoje', 'emite uma nota para a Ana de 90 reais', '2 500', 'tirar 3', '10 de janeiro'] as $texto) {
+            $this->assertNull($listas->correcoes($texto), $texto);
+        }
+    }
+
+    public function test_lista_de_outra_empresa_mostra_o_prestador_e_avisa(): void
+    {
+        Tomador::daEmpresa($this->empresa)->delete();
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->enviarLista($this->tres());
+        $this->assertStringContainsString('Prestador: Escritório Exemplo', $this->ultima());
+        $this->assertStringContainsString('nenhum destes clientes está no cadastro de Escritório Exemplo', $this->ultima());
+        $this->assertStringContainsString('autorizar este número nela', $this->ultima());
+    }
+
+    private function segundaEmpresa(): Empresa
+    {
+        $outra = Empresa::factory()->create(['empresa_operadora_id' => $this->operadora->id, 'ativo' => true, 'nome' => 'Segunda Empresa', 'razao_social' => 'Segunda Empresa Ltda']);
+        $preparo = app(PreparacaoNfse::class);
+        $preparo->salvarConfiguracao($outra->id, ['habilitado_preparo' => true]);
+        $servico = $preparo->salvarServico($outra->id, null, ['codigo' => 'S1', 'nome' => 'Consultoria', 'descricao' => 'Consultoria mensal', 'codigo_tributacao_nacional' => '171401', 'ativo' => true]);
+        $config = app(ConfiguracaoEmissorVirtual::class);
+        $config->salvar($outra->id, ['servicos_permitidos' => [$servico->id], 'servico_padrao_id' => $servico->id, 'complemento_descricao' => 'opcional', 'responsavel_id' => $this->admin->id], null);
+        Configuracao::daEmpresa($outra)->update(['ativo' => true, 'aceita_pdf' => true, 'permite_cadastro_tomador' => true]);
+        $config->adicionarRemetente($outra->id, self::NUMERO, 'Recepção', $this->admin->id);
+
+        return $outra;
+    }
+
+    public function test_numero_com_varias_empresas_usa_a_que_tem_os_clientes_e_permite_trocar(): void
+    {
+        $outra = $this->segundaEmpresa();
+        $this->enviarLista($this->tres());
+        $this->assertStringContainsString('Prestador: Escritório Exemplo', $this->ultima());
+        $this->assertStringContainsString('3 notas · Total: R$ 2.555,00', $this->ultima());
+        $this->assertSame($this->empresa->id, (int) $this->lista()->empresa_id);
+        $this->enviar('trocar empresa');
+        $this->assertStringContainsString('Segunda Empresa Ltda', $this->ultima());
+        $this->enviar('sim');
+        $this->assertCount(0, $this->linhas(), 'O resumo da outra empresa não vale mais.');
+        $this->enviar('Segunda Empresa Ltda');
+        $this->assertStringContainsString('Prestador: Segunda Empresa Ltda', $this->ultima());
+        $this->assertStringContainsString('nenhum destes clientes está no cadastro de Segunda Empresa Ltda', $this->ultima());
+        $this->assertSame($outra->id, (int) $this->lista()->empresa_id);
+    }
+
+    public function test_numero_com_varias_empresas_pergunta_quando_nao_ha_clientes_em_nenhuma(): void
+    {
+        $this->segundaEmpresa();
+        Tomador::daEmpresa($this->empresa)->delete();
+        $this->enviarPlanilha("Nome;CPF;Valor\nAna Souza Lima;529.982.247-25;10,00\nBruno Costa Reis;111.444.777-35;20,00\n");
+        $this->assertStringContainsString('Para qual empresa é a nota?', $this->ultima());
+        $this->enviar('2');
+        $this->assertStringContainsString('Li a lista', $this->ultima());
+        $this->assertStringContainsString('Prestador:', $this->ultima());
+        $this->assertCount(2, $this->lista()->dados['lista']['itens']);
     }
 
     private function linhasDaOperadora(): \Illuminate\Support\Collection

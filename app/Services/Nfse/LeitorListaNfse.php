@@ -27,6 +27,8 @@ class LeitorListaNfse
 
     public const NAO_CONFERIDA = 'não consegui conferir o CPF/CNPJ e o valor no arquivo';
 
+    public const DOCUMENTO_INVALIDO = 'o CPF/CNPJ não é válido';
+
     private const CAMPOS_ENDERECO = ['cep' => 'CEP', 'logradouro' => 'Logradouro', 'numero' => 'Número', 'complemento' => 'Complemento', 'bairro' => 'Bairro', 'cidade' => 'Cidade', 'uf' => 'UF'];
 
     private const NUMERO_BR = '(?:\d{1,3}(?:\.\d{3})+|\d+)';
@@ -152,7 +154,7 @@ class LeitorListaNfse
             $itens[] = [
                 'numero' => count($itens) + 1, 'nome' => mb_substr($ler('coluna_nome'), 0, 255), 'outro_nome' => $outro !== $ler('coluna_nome') ? mb_substr($outro, 0, 255) : '',
                 'documento' => $documento, 'valor' => $valor, 'problema' => self::problema($documento, $valor),
-                'endereco' => array_filter(array_intersect_key($endereco, array_flip(EnderecoImportacaoNfse::CAMPOS)) + ['cidade' => $endereco['municipio'] ?? '']),
+                'endereco' => array_filter(array_intersect_key($endereco, array_flip(EnderecoImportacaoNfse::CAMPOS)) + ['cidade' => $endereco['municipio'] ?? '', 'texto' => mb_substr($integral, 0, 600)]),
             ];
         }
         $avisos = [];
@@ -247,10 +249,10 @@ class LeitorListaNfse
     }
 
     /** Sem CPF/CNPJ não é problema aqui: quem usa a lista pode achar o cliente pelo nome. */
-    private static function problema(string $documento, ?string $valor): ?string
+    public static function problema(string $documento, ?string $valor): ?string
     {
         return match (true) {
-            $documento !== '' && ! self::documentoValido($documento) => 'o CPF/CNPJ não é válido',
+            $documento !== '' && ! self::documentoValido($documento) => self::DOCUMENTO_INVALIDO,
             $valor === null => 'não consegui ler o valor',
             default => null,
         };

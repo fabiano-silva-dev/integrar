@@ -7,9 +7,15 @@ use App\Models\Empresa;
 use App\Models\EmissorVirtual\Configuracao;
 use App\Models\EmissorVirtual\Solicitacao;
 use App\Models\Nfse\Nota;
+use App\Models\Nfse\Servico;
 use App\Models\Nfse\Tomador;
+use App\Models\User;
 use App\Services\Nfse\ConsultaCepNfse;
+use App\Services\Nfse\EnderecoImportacaoNfse;
 use App\Services\Nfse\ExigenciaEnderecoTomadorNfse;
+use App\Services\Nfse\ImportacaoPlanilha;
+use App\Services\Nfse\LeitorListaNfse;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -27,26 +33,38 @@ class ListaEmissorVirtual
         private readonly NotaIgualEmissorVirtual $iguais,
         private readonly EventosEmissorVirtual $eventos,
         private readonly MensageiroEmissorVirtual $mensageiro,
+        private readonly AutorizacaoEmissorVirtual $autorizacao,
     ) {}
 
     /**
      * Situação de cada linha: pronta (entra no SIM), igual (já existe nota igual; só entra se pedirem), tirada ou falta.
+     * Cliente, cadastro e valor passam pela mesma conferência da importação da plataforma (ImportacaoPlanilha::previa).
+     * "corrigir" diz qual dado o solicitante pode mandar pela conversa; null quando a linha não depende dele.
      *
      * @param  array{prestador: string, servico: string, servico_id: int, descricao: string, competencia: string}  $comum
-     * @return list<array{numero: int, situacao: string, motivo: ?string, nome: string, valor: ?string, resumo: ?array}>
+     * @return list<array{numero: int, situacao: string, motivo: ?string, corrigir: ?string, observacao: ?string, cadastrado: bool, nome: string, valor: ?string, resumo: ?array}>
      */
     public function montar(Empresa $empresa, Configuracao $config, array $lista, array $comum): array
     {
-        $documentos = array_values(array_filter(array_column($lista['itens'], 'documento')));
-        $cadastro = Tomador::daEmpresa($empresa)->where('ativo', true)->whereIn('documento', $documentos)->get()->keyBy('documento');
-        $exige = ExigenciaEnderecoTomadorNfse::exige(app(ExigenciaEnderecoTomadorNfse::class)->doServico($empresa, $comum['servico_id'], $comum['competencia']));
+        $itens = array_map(function (array $item) use ($empresa) {
+            $item['documento'] = $item['documento'] !== '' ? $item['documento'] : (string) $this->peloNome($empresa, $item['nome'])?->documento;
+
+            return $item;
+        }, $lista['itens']);
+        $cadastro = $this->cadastrados($empresa, $itens);
+        $conferidas = $this->conferencia($empresa, $config, $itens, $comum);
+        $exige = $this->exigeEndereco($empresa, $comum);
         $vistos = [];
         $linhas = [];
-        foreach ($lista['itens'] as $item) {
-            $linha = ['numero' => $item['numero'], 'situacao' => 'falta', 'motivo' => $item['problema'], 'nome' => $item['nome'] ?: 'Sem nome', 'valor' => $item['valor'], 'resumo' => null];
-            if ($linha['motivo'] === null) {
-                $tomador = $item['documento'] !== '' ? $cadastro->get($item['documento']) : $this->peloNome($empresa, $item['nome']);
-                [$novo, $linha['motivo']] = $this->tomador($config, $item, $tomador, $exige);
+        foreach ($itens as $i => $item) {
+            $tomador = $cadastro->get($item['documento']);
+            $linha = ['numero' => $item['numero'], 'situacao' => 'falta', 'motivo' => $item['problema'], 'corrigir' => null, 'observacao' => null,
+                'cadastrado' => $tomador !== null, 'nome' => $item['nome'] ?: 'Sem nome', 'valor' => $item['valor'], 'resumo' => null];
+            $novo = null;
+            if ($linha['motivo'] !== null) {
+                $linha['corrigir'] = $item['problema'] === LeitorListaNfse::DOCUMENTO_INVALIDO ? 'documento' : 'valor';
+            } else {
+                [$novo, $linha['motivo'], $linha['corrigir'], $linha['observacao']] = $this->tomador($config, $item, $tomador, $exige, $conferidas[$i] ?? null);
             }
             if ($linha['motivo'] === null && $config->teto_valor !== null && (float) $item['valor'] > (float) $config->teto_valor) {
                 $linha['motivo'] = 'o valor passa do limite para emissão pelo WhatsApp';
@@ -75,6 +93,8 @@ class ListaEmissorVirtual
                     }
                 }
                 $linha['resumo'] = $resumo;
+            } elseif (in_array($item['numero'], (array) ($lista['tiradas'] ?? []), true)) {
+                $linha['situacao'] = 'tirada';
             }
             $linhas[] = $linha;
         }
@@ -82,31 +102,89 @@ class ListaEmissorVirtual
         return $linhas;
     }
 
-    /** @return array{0: ?array, 1: ?string} cliente a cadastrar ou completar, e o motivo quando a linha não pode ser emitida */
-    private function tomador(Configuracao $config, array $item, ?Tomador $tomador, bool $exige): array
+    /** @return Collection<string, Tomador> pelo documento, inclusive inativos: a conferência diz o que fazer com eles */
+    private function cadastrados(Empresa $empresa, array $itens): Collection
     {
-        $nomes = array_filter([$item['nome'], $item['outro_nome']]);
+        return Tomador::daEmpresa($empresa)->whereIn('documento', array_values(array_filter(array_column($itens, 'documento'))))->get()->keyBy('documento');
+    }
+
+    private function exigeEndereco(Empresa $empresa, array $comum): bool
+    {
+        return ExigenciaEnderecoTomadorNfse::exige(app(ExigenciaEnderecoTomadorNfse::class)->doServico($empresa, $comum['servico_id'], $comum['competencia']));
+    }
+
+    /**
+     * A lista conferida pelo motor da importação da plataforma, sem gravar nada.
+     *
+     * @return array<int, array> linha da conferência pela posição do item
+     */
+    private function conferencia(Empresa $empresa, Configuracao $config, array $itens, array $comum): array
+    {
+        $enderecos = [];
+        foreach ($itens as $i => $item) {
+            $e = $this->enderecoDoArquivo($item);
+            if ($e !== []) {
+                $enderecos[$i + 2] = array_map('strval', $e) + ['aviso' => (string) ($item['endereco']['aviso'] ?? ''), 'origem' => 'planilha'];
+            }
+        }
+        $csv = app(LeitorListaNfse::class)->csv(['itens' => array_map(fn ($i) => ['outro_nome' => '', 'endereco' => []] + $i, $itens)]);
+        $tmp = tempnam(sys_get_temp_dir(), 'evlista');
+        try {
+            file_put_contents($tmp, $csv);
+            $previa = $this->autorizacao->comoResponsavel(User::query()->findOrFail((int) $config->responsavel_id), (int) $empresa->empresa_operadora_id, (int) $empresa->id,
+                fn () => app(ImportacaoPlanilha::class)->previa((int) $empresa->id, new UploadedFile($tmp, 'lista.csv', null, null, true), $comum['competencia'], null, [
+                    'cabecalho' => 1, 'aba' => 0, 'delimitador' => 'ponto_virgula', 'identificacao' => 'documento', 'formato_valor' => 'br',
+                    'coluna_nome' => 0, 'coluna_tomador' => 1, 'coluna_valor' => 2,
+                    'servico_fixo' => (string) Servico::daEmpresa($empresa)->whereKey($comum['servico_id'])->value('codigo'),
+                ], [], $enderecos));
+        } finally {
+            @unlink($tmp);
+        }
+        $linhas = [];
+        foreach ($previa['linhas'] as $l) {
+            $linhas[(int) $l['linha'] - 2] = $l;
+        }
+
+        return $linhas;
+    }
+
+    /** @return array{0: ?array, 1: ?string, 2: ?string, 3: ?string} cliente a cadastrar ou completar, motivo, dado a corrigir e observação */
+    private function tomador(Configuracao $config, array $item, ?Tomador $tomador, bool $exige, ?array $conferida): array
+    {
+        if ($item['documento'] === '') {
+            return [null, 'falta o CPF/CNPJ', 'documento', null];
+        }
+        if (! $tomador && ! InterpretadorMensagem::nomeCompleto($item['nome'])) {
+            return [null, 'cliente novo: falta o nome completo', 'nome', null];
+        }
+        if ($conferida === null || ($conferida['erro_tomador'] ?? null) !== null) {
+            $divergente = ($item['endereco']['aviso'] ?? '') !== '';
+
+            return [null, $divergente ? 'o CEP não é da cidade informada no endereço' : Str::lcfirst(rtrim((string) ($conferida['erro_tomador'] ?? 'não consegui conferir esta linha'), '.')),
+                $divergente ? 'endereco' : null, null];
+        }
+        $observacao = null;
         if ($tomador) {
+            // Como na plataforma, vale o cadastro do CPF/CNPJ; o nome diferente aparece para quem confere.
+            $nomes = array_filter([$item['nome'], $item['outro_nome']]);
             $parecido = fn (string $n) => InterpretadorMensagem::nomeParecido($n, (string) $tomador->nome) || InterpretadorMensagem::nomeParecido((string) $tomador->nome, $n);
             if ($nomes !== [] && array_filter($nomes, $parecido) === []) {
-                return [null, 'esse CPF/CNPJ está no cadastro com outro nome: '.$tomador->nome];
+                $observacao = 'no arquivo: '.$item['nome'];
             }
             if (! $exige || ! $tomador->enderecoIncompleto()) {
-                return [null, null];
+                return [null, null, null, $observacao];
             }
-        } elseif ($item['documento'] === '') {
-            return [null, 'falta o CPF/CNPJ'];
         } elseif ($item['outro_nome'] !== '' && InterpretadorMensagem::normalizar($item['outro_nome']) !== InterpretadorMensagem::normalizar($item['nome'])) {
-            return [null, 'cliente novo com pagador diferente: preciso saber em nome de quem sai a nota'];
-        } elseif (! InterpretadorMensagem::nomeCompleto($item['nome'])) {
-            return [null, 'cliente novo: falta o nome completo'];
+            $observacao = 'pagador no arquivo: '.$item['outro_nome'];
         }
         if (! $config->permite_cadastro_tomador) {
-            return [null, $tomador ? 'o cadastro está sem endereço completo; o escritório precisa completar' : 'cliente não cadastrado; o escritório precisa cadastrar'];
+            return [null, $tomador ? 'o cadastro está sem endereço completo; o escritório precisa completar' : 'cliente não cadastrado; o escritório precisa cadastrar', null, null];
         }
-        $endereco = array_filter(array_intersect_key($item['endereco'], ['codigo_municipio_ibge' => true])) + ConversaEmissorVirtual::endereco($item['endereco']);
+        $endereco = $this->enderecoDoArquivo($item);
         if ($tomador) {
-            $endereco = array_merge(array_filter($tomador->only(['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'codigo_municipio_ibge', 'uf'])), $endereco);
+            $atual = array_filter($tomador->only(['cep', 'logradouro', 'numero', 'complemento', 'bairro', 'codigo_municipio_ibge', 'uf']));
+            // O arquivo só completa o cadastro; quem corrige pela conversa decide o que vale.
+            $endereco = empty($item['endereco_corrigido']) ? $atual + $endereco : array_merge($atual, $endereco);
         }
         if (! empty($endereco['cep']) && ExigenciaEnderecoTomadorNfse::faltantes($endereco) !== [] && ($cep = app(ConsultaCepNfse::class)->consultar((string) $endereco['cep']))) {
             $endereco += array_filter(['logradouro' => $cep['logradouro'] ?? null, 'bairro' => $cep['bairro'] ?? null,
@@ -114,11 +192,180 @@ class ListaEmissorVirtual
         }
         $faltantes = ExigenciaEnderecoTomadorNfse::faltantes($endereco);
         if ($exige && $faltantes !== []) {
-            return [null, 'falta o endereço completo do cliente'];
+            return [null, count($faltantes) >= 5 ? 'falta o endereço completo do cliente' : 'falta no endereço: '.implode(', ', $faltantes), 'endereco', null];
         }
 
         return [['nome' => $tomador?->nome ?? InterpretadorMensagem::nomeParaCadastro($item['nome']), 'documento' => $tomador?->documento ?? $item['documento'],
-            'email' => $tomador?->email, 'endereco' => $faltantes === [] ? $endereco : [], 'atualizar_id' => $tomador?->id], null];
+            'email' => $tomador?->email, 'endereco' => $faltantes === [] ? $endereco : [], 'atualizar_id' => $tomador?->id], null, null, $observacao];
+    }
+
+    /** @return array<string, string> */
+    private function enderecoDoArquivo(array $item): array
+    {
+        return array_filter(array_intersect_key($item['endereco'], ['codigo_municipio_ibge' => true])) + ConversaEmissorVirtual::endereco($item['endereco']);
+    }
+
+    /**
+     * Endereços do arquivo completados uma vez pelo motor da importação (CEP e, no texto que ele não separa, IA).
+     * Só para quem precisa: cliente novo ou com cadastro incompleto, em serviço que exige endereço.
+     */
+    public function completarEnderecos(Empresa $empresa, Configuracao $config, array $lista, array $comum): array
+    {
+        if (! empty($lista['enderecos_lidos']) || ! $config->permite_cadastro_tomador || ! $this->exigeEndereco($empresa, $comum)) {
+            return $lista;
+        }
+        $cadastro = $this->cadastrados($empresa, $lista['itens']);
+        $ler = [];
+        foreach ($lista['itens'] as $i => $item) {
+            $tomador = $cadastro->get($item['documento']);
+            if ((! $tomador || $tomador->enderecoIncompleto()) && array_filter($item['endereco'], 'filled') !== []) {
+                $ler[] = $i;
+            }
+        }
+        $limite = microtime(true) + 45; // O que não couber no tempo aparece no resumo para o solicitante completar.
+        foreach (array_chunk($ler, EnderecoImportacaoNfse::LOTE) as $lote) {
+            if (microtime(true) > $limite) {
+                break;
+            }
+            foreach ($this->lerEnderecos($empresa, array_map(fn ($i) => $lista['itens'][$i], array_combine($lote, $lote))) as $i => $endereco) {
+                $lista['itens'][$i]['endereco'] = $endereco;
+            }
+        }
+
+        return ['enderecos_lidos' => true] + $lista;
+    }
+
+    /** @param array<int, array> $itens no máximo EnderecoImportacaoNfse::LOTE */
+    private function lerEnderecos(Empresa $empresa, array $itens): array
+    {
+        $motor = app(EnderecoImportacaoNfse::class);
+        $linhas = array_map(function (array $item) use ($motor) {
+            $texto = (string) ($item['endereco']['texto'] ?? '');
+
+            return ['texto' => $texto, 'documento' => $item['documento'], 'campos' => $motor->local($texto,
+                array_intersect_key($item['endereco'], array_flip(EnderecoImportacaoNfse::CAMPOS)) + ['municipio' => (string) ($item['endereco']['cidade'] ?? '')])];
+        }, $itens);
+
+        return array_map(fn (array $e) => array_filter(array_intersect_key($e, array_flip(EnderecoImportacaoNfse::CAMPOS)) + ['cidade' => $e['municipio'],
+            // Consulta de CEP fora do ar não reprova a linha; CEP de outra cidade, sim.
+            'aviso' => str_starts_with($e['aviso'], 'CEP diverge') ? $e['aviso'] : ''], 'filled'), $motor->completar((int) $empresa->empresa_operadora_id, $linhas));
+    }
+
+    /**
+     * Aplica uma correção enviada pela conversa.
+     *
+     * @param  array{numero: int, campo: string, valor: mixed}  $c
+     * @return ?string motivo quando a correção não foi aceita
+     */
+    public function corrigir(Empresa $empresa, array &$lista, array $c): ?string
+    {
+        $i = array_search($c['numero'], array_column($lista['itens'], 'numero'), true);
+        if ($i === false) {
+            return 'A lista não tem a linha '.$c['numero'].'.';
+        }
+        $item = $lista['itens'][$i];
+        if ($c['campo'] === 'documento') {
+            if (! LeitorListaNfse::documentoValido($c['valor'])) {
+                return 'O CPF/CNPJ enviado para a linha '.$c['numero'].' não é válido. Confira os números.';
+            }
+            $item['documento'] = $c['valor'];
+            $item['problema'] = $item['problema'] === LeitorListaNfse::NAO_CONFERIDA ? $item['problema'] : LeitorListaNfse::problema($item['documento'], $item['valor']);
+        } elseif ($c['campo'] === 'valor') {
+            $item['valor'] = $c['valor'];
+            $item['problema'] = LeitorListaNfse::problema($item['documento'], $item['valor']);
+        } elseif ($c['campo'] === 'nome') {
+            [$item['nome'], $item['outro_nome']] = [$c['valor'], ''];
+        } else {
+            $tomador = $item['documento'] !== '' ? $this->cadastrados($empresa, [$item])->get($item['documento']) : null;
+            if ($tomador && ! $tomador->enderecoIncompleto()) {
+                return $tomador->nome.' já tem endereço completo no cadastro, e a nota usa esse endereço. Para mudar o cadastro, fale com o escritório.';
+            }
+            $novo = $this->lerEnderecos($empresa, [['documento' => $item['documento'], 'endereco' => $c['valor']]])[0];
+            if (array_diff(array_keys($novo), ['aviso']) === []) {
+                return 'Não consegui entender o endereço da linha '.$c['numero'].'. Envie rua, número, bairro, cidade, UF e CEP.';
+            }
+            // Um endereço inteiro substitui o do arquivo; um dado solto só completa ou troca aquele campo.
+            $anterior = isset($c['valor']['texto']) ? [] : array_diff_key($item['endereco'], ['texto' => 1, 'aviso' => 1]);
+            $item['endereco'] = array_merge($anterior, $novo);
+            $item['endereco_corrigido'] = true;
+        }
+        $lista['itens'][$i] = $item;
+
+        return null;
+    }
+
+    /**
+     * "2 valor 350", "3 CPF 529...", "1 Rua das Flores, 120, Centro, Santa Maria - RS, 97010-000", uma ou várias por mensagem.
+     *
+     * @return list<array{numero: int, campo: string, valor: mixed}>|null null quando a mensagem é outra coisa
+     */
+    public function correcoes(string $texto): ?array
+    {
+        $partes = [];
+        foreach (preg_split('/\R+/u', trim($texto)) ?: [] as $linha) {
+            $linha = trim(preg_replace('/\s+/u', ' ', $linha) ?? $linha);
+            // "o valor da 2 é 350" vira "2 valor 350".
+            $linha = preg_replace('/^(?:o |a )?(valor|cpf|cnpj|nome|endere[cç]o|cep|bairro|n[uú]mero|cidade) d[ao] (?:linha |nota )?(\d{1,3})(?:\s*[:=]|\s+(?:é|eh|para))?\s+/iu', '$2 $1 ', $linha) ?? $linha;
+            if (preg_match('/^(?:(?:corrig\w*|n?a|o) )*(?:(?:linha|nota) )?(\d{1,3})(?:\s*[-–:)]\s*|\s+)(\S.*)$/iu', $linha, $m)) {
+                $partes[] = [(int) $m[1], $m[2]];
+            } elseif ($partes !== [] && $linha !== '') {
+                $partes[count($partes) - 1][1] .= ', '.$linha; // Endereço enviado em mais de uma linha.
+            } else {
+                return null;
+            }
+        }
+        $correcoes = [];
+        foreach ($partes as [$numero, $dado]) {
+            $lido = $this->dadoCorrigido($dado);
+            if ($lido === null) {
+                return null;
+            }
+            $correcoes[] = ['numero' => $numero] + $lido;
+        }
+
+        return $correcoes === [] ? null : $correcoes;
+    }
+
+    /** @return array{campo: string, valor: mixed}|null */
+    private function dadoCorrigido(string $dado): ?array
+    {
+        $dado = trim((string) preg_replace('/^(?:(?:é|eh|coloc\w*|mud\w*|troc\w*|alter\w*|corrig\w*|para|o|a)\s+)+/iu', '', $dado), " .,;");
+        $endereco = fn (array $campos) => ['campo' => 'endereco', 'valor' => $campos];
+        $de = '\s*(?::|=|é\s|eh\s|para\s|de\s)?\s*';
+        if (preg_match('/^(valor'.$de.')?(r\$\s*)?(\d[\d.,]*)(\s*reais)?$/iu', $dado, $m)
+            && (($m[1] ?? '') !== '' || ($m[2] ?? '') !== '' || ($m[4] ?? '') !== '' || preg_match('/,\d{2}$/D', $m[3]))) {
+            $valor = ImportacaoPlanilha::normalizarValor($m[3], 'br') ?? ImportacaoPlanilha::normalizarValor($m[3], 'auto');
+
+            return $valor === null ? null : ['campo' => 'valor', 'valor' => $valor];
+        }
+        if (preg_match('/^(?:(?:cpf\/cnpj|cpf|cnpj|documento)'.$de.')?([\d.\/\s-]+)$/iu', $dado, $m)) {
+            $digitos = (string) preg_replace('/\D/', '', $m[1]);
+            if (in_array(strlen($digitos), [11, 14], true)) {
+                return ['campo' => 'documento', 'valor' => $digitos];
+            }
+        }
+        if (preg_match('/^nome(?: completo)?'.$de.'(\pL[^\d?]{2,149})$/iu', $dado, $m)) {
+            return ['campo' => 'nome', 'valor' => trim($m[1])];
+        }
+        if (preg_match('/^(?:cep'.$de.')?(\d{2}\.?\d{3}-?\d{3})$/iu', $dado, $m)) {
+            return $endereco(['cep' => (string) preg_replace('/\D/', '', $m[1])]);
+        }
+        if (preg_match('/^(?:n[uú]mero|n[º°o.])'.$de.'(\d{1,6}\s?[a-z]?|s\/?n)$/iu', $dado, $m)) {
+            return $endereco(['numero' => mb_strtoupper($m[1])]);
+        }
+        if (preg_match('/^bairro'.$de.'(\pL[^,?]{1,59})$/iu', $dado, $m)) {
+            return $endereco(['bairro' => trim($m[1])]);
+        }
+        if (preg_match('/^cidade'.$de.'(\pL[^,?\/]*?)\s*[,\/-]\s*([a-z]{2})$/iu', $dado, $m)) {
+            return $endereco(['municipio' => trim($m[1]), 'uf' => mb_strtoupper($m[2])]);
+        }
+        $texto = trim((string) preg_replace('/^endere[cç]o'.$de.'/iu', '', $dado));
+        if (! str_contains($texto, '?') && mb_strlen($texto) <= 400 && preg_match('/\pL{3}/u', $texto)
+            && ($texto !== $dado || app(InterpretadorMensagem::class)->comecaComLogradouro($texto) || preg_match('/\d{5}-?\d{3}\s*$/', $texto))) {
+            return $endereco(['texto' => $texto]);
+        }
+
+        return null;
     }
 
     /** Linha sem CPF/CNPJ: só vale o nome idêntico ao de um único cliente. */
@@ -136,8 +383,10 @@ class ListaEmissorVirtual
     /** @param list<array> $linhas */
     public function textoResumo(array $comum, array $linhas, array $avisos, string $validade): string
     {
-        $de = fn (string $s) => array_values(array_filter($linhas, fn ($l) => $l['situacao'] === $s));
-        [$prontas, $iguais, $tiradas, $faltas] = [$de('pronta'), $de('igual'), $de('tirada'), $de('falta')];
+        $de = fn (callable $filtro) => array_values(array_filter($linhas, $filtro));
+        [$prontas, $iguais, $tiradas] = array_map(fn ($s) => $de(fn ($l) => $l['situacao'] === $s), ['pronta', 'igual', 'tirada']);
+        $corrigir = $de(fn ($l) => $l['situacao'] === 'falta' && $l['corrigir'] !== null);
+        $fora = $de(fn ($l) => $l['situacao'] === 'falta' && $l['corrigir'] === null);
         $valor = fn (array $l) => $l['valor'] !== null ? ' - R$ '.ConversaEmissorVirtual::moeda($l['valor']) : '';
         $t = [];
         if ($prontas !== []) {
@@ -146,14 +395,22 @@ class ListaEmissorVirtual
                 'Data: '.\Illuminate\Support\Carbon::parse($comum['competencia'])->format('d/m/Y'), '');
             foreach ($prontas as $l) {
                 $t[] = $l['numero'].' - '.$l['nome'].' ('.ConversaEmissorVirtual::mascararDocumento($l['resumo']['documento']).')'.$valor($l)
-                    .($l['resumo']['tomador_id'] ? '' : ' · cadastro novo').(empty($l['resumo']['nota_igual']) ? '' : ' · repete nota já existente');
+                    .($l['resumo']['tomador_id'] ? '' : ' · cadastro novo').(empty($l['resumo']['nota_igual']) ? '' : ' · repete nota já existente')
+                    .($l['observacao'] !== null ? ' · '.$l['observacao'] : '');
             }
             array_push($t, '', '*'.self::notas(count($prontas)).' · Total: R$ '.ConversaEmissorVirtual::moeda(self::soma($prontas)).'*');
         } else {
-            $t[] = 'Li a lista, mas nenhuma nota está pronta para emitir.';
+            array_push($t, 'Li a lista, mas nenhuma nota está pronta para emitir.', 'Prestador: '.$comum['prestador']);
         }
         foreach ($avisos as $aviso) {
             array_push($t, '', '*Atenção:* '.$aviso);
+        }
+        if ($corrigir !== []) {
+            array_push($t, '', '*Precisam de correção:*');
+            foreach ($corrigir as $l) {
+                $t[] = $l['numero'].' - '.$l['nome'].$valor($l).': '.$l['motivo'];
+            }
+            array_push($t, 'Envie o número da linha e o dado. Exemplo:', ...self::exemplos($corrigir));
         }
         if ($iguais !== []) {
             array_push($t, '', '*Já têm nota igual neste mês e não entram:*');
@@ -163,24 +420,32 @@ class ListaEmissorVirtual
             }
             $t[] = 'Para emitir mesmo assim, responda *INCLUIR* e o número da linha.';
         }
-        if ($faltas !== []) {
-            array_push($t, '', '*Não entram agora:*');
-            foreach ($faltas as $l) {
+        if ($fora !== []) {
+            array_push($t, '', '*Não entram:*');
+            foreach ($fora as $l) {
                 $t[] = $l['numero'].' - '.$l['nome'].$valor($l).': '.$l['motivo'];
             }
-            $t[] = 'Essas você pode pedir depois, uma por vez.';
         }
         if ($tiradas !== []) {
             array_push($t, '', 'Tiradas por você: '.implode(', ', array_column($tiradas, 'numero')).'.');
         }
         if ($prontas !== []) {
             array_push($t, '', 'Responda *SIM* para emitir '.(count($prontas) === 1 ? 'esta nota' : 'estas '.count($prontas).' notas')
-                .', *TIRAR* e o número da linha para deixar alguma de fora, ou *CANCELAR*. Este resumo vale até '.$validade.'.');
-        } elseif ($iguais !== [] || $tiradas !== []) {
+                .', *TIRAR* e o número da linha para deixar alguma de fora, ou *CANCELAR*.'
+                .($corrigir === [] ? ' Para mudar um valor, envie, por exemplo, *'.$prontas[0]['numero'].' valor 350,00*.' : '').' Este resumo vale até '.$validade.'.');
+        } elseif ($corrigir !== [] || $iguais !== [] || $tiradas !== []) {
             array_push($t, '', 'Para desistir, responda *CANCELAR*.');
         }
 
         return implode("\n", $t);
+    }
+
+    /** Um exemplo para cada tipo de correção que a lista pede. @return list<string> */
+    private static function exemplos(array $corrigir): array
+    {
+        $modelos = ['endereco' => 'Rua das Flores, 120, Centro, Santa Maria - RS, 97010-000', 'documento' => 'CPF 000.000.000-00', 'valor' => 'valor 350,00', 'nome' => 'nome Maria da Silva Souza'];
+
+        return array_values(array_map(fn ($l) => '*'.$l['numero'].' '.$modelos[$l['corrigir']].'*', collect($corrigir)->unique('corrigir')->all()));
     }
 
     /** "tirar 3 e 5", "incluir a 2": devolve a ação e os números das linhas. */

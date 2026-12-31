@@ -83,7 +83,7 @@ class ConversaEmissorVirtual
     private const ROTULOS_PEDIU_DADOS = ['[cumprimentou e pediu os dados da nota]', '[pediu os dados da nota]', '[não entendeu a mensagem]', '[mostrou o que o atendimento faz]'];
 
     /** Dados do pedido que não dependem da empresa e continuam quando o solicitante troca de empresa. */
-    private const DADOS_SEM_EMPRESA = ['documento', 'nome', 'nome_busca', 'nome_ia', 'valor', 'email', 'complemento', 'referencia', 'endereco'];
+    private const DADOS_SEM_EMPRESA = ['documento', 'nome', 'nome_busca', 'nome_ia', 'valor', 'email', 'complemento', 'referencia', 'endereco', 'lista'];
 
     public function __construct(
         private readonly AutorizacaoEmissorVirtual $autorizacao,
@@ -301,7 +301,7 @@ class ConversaEmissorVirtual
             $solicitacao = null;
         }
         $empresaId = $solicitacao?->empresa_id ?? ($vinculos->count() === 1 ? $vinculos->first()['empresa_id'] : null);
-        $conteudo = $this->conteudo($ctx, $solicitacao, $empresaId ? (int) $empresaId : null);
+        $conteudo = $this->conteudo($ctx, $solicitacao, $empresaId ? (int) $empresaId : null, $vinculos);
         $tipo = $ctx->simulacao ? 'texto' : (string) $ctx->mensagem?->tipo;
         if ($conteudo === null) {
             $this->intencaoAtual = 'mensagem_nao_lida';
@@ -349,6 +349,9 @@ class ConversaEmissorVirtual
         if ($emLista && ($ajuste = app(ListaEmissorVirtual::class)->ajuste($texto)) !== null) {
             return $this->ajustarLista($ctx, $solicitacao, $ajuste);
         }
+        if ($emLista && ($correcoes = $this->correcoesDaLista($solicitacao, $texto)) !== null) {
+            return $this->corrigirLista($ctx, $solicitacao, $correcoes);
+        }
         $intencao = $anexo === null && $extras === [] ? $this->interpretador->intencao($texto) : null;
         $this->diagnostico['intencao_regra'] = $intencao;
         $this->intencaoAtual = $intencao ?? 'emissao';
@@ -385,7 +388,7 @@ class ConversaEmissorVirtual
         if (! $cancelamento && $anexo === null && $extras === [] && $solicitacao && $this->enderecoInformado($ctx, $solicitacao, $texto, $intencao)) {
             return $solicitacao;
         }
-        if ($emLista && ! $cancelamento && ! in_array($intencao, ['despedida', 'ajuda', 'humano', 'situacao', 'consulta_periodo', 'consulta_notas', 'pdf', 'reenviar', 'cancelar_nota'], true)) {
+        if ($emLista && ! $cancelamento && ! in_array($intencao, ['despedida', 'ajuda', 'humano', 'situacao', 'consulta_periodo', 'consulta_notas', 'pdf', 'reenviar', 'cancelar_nota', 'trocar_empresa'], true)) {
             return $this->responderLista($ctx, $solicitacao, $texto, $intencao);
         }
         $pedidoIa = null;
@@ -599,14 +602,30 @@ class ConversaEmissorVirtual
             $texto = ! empty($solicitacao->dados['sugestao']) && ($solicitacao->dados['aguardando'] ?? null) === 'tomador'
                 && count((array) ($solicitacao->dados['opcoes'] ?? [])) === 1 ? '1' : '';
         }
+        if (! empty($solicitacao->dados['lista'])) {
+            // Empresa escolhida para uma lista já lida.
+            $this->intencaoAtual = 'lista';
+            $this->avaliarLista($ctx, $solicitacao);
+
+            return $solicitacao;
+        }
         $this->incorporar($ctx, $solicitacao, $texto, $extras);
         $this->avaliar($ctx, $solicitacao);
 
         return $solicitacao;
     }
 
+    /** Vínculos das empresas que aceitam arquivo pelo WhatsApp. */
+    private function comArquivoLiberado(int $operadoraId, Collection $vinculos): Collection
+    {
+        $empresas = Configuracao::withoutGlobalScopes()->where('empresa_operadora_id', $operadoraId)
+            ->whereIn('empresa_id', $vinculos->pluck('empresa_id'))->where('aceita_pdf', true)->pluck('empresa_id')->map(fn ($id) => (int) $id)->all();
+
+        return $vinculos->whereIn('empresa_id', $empresas)->values();
+    }
+
     /** @return array{0: string, 1: array<string, mixed>, 2?: array{base64: string, mime: string}}|null */
-    private function conteudo(ContextoConversa $ctx, ?Solicitacao $solicitacao, ?int $empresaId): ?array
+    private function conteudo(ContextoConversa $ctx, ?Solicitacao $solicitacao, ?int $empresaId, Collection $vinculos): ?array
     {
         if ($ctx->simulacao) {
             return [(string) $ctx->textoSimulado, []];
@@ -619,6 +638,10 @@ class ConversaEmissorVirtual
         $permitido = match ($mensagem->tipo) {
             'audio' => (bool) $config?->aceita_audio, 'imagem' => (bool) $config?->aceita_imagem, 'pdf', 'planilha' => (bool) $config?->aceita_pdf, default => false,
         };
+        if ($empresaId === null && in_array($mensagem->tipo, ['pdf', 'planilha'], true)) {
+            // Várias empresas: a lista é lida antes e mostra de qual delas são os clientes.
+            $permitido = $this->comArquivoLiberado($ctx->operadoraId, $vinculos)->isNotEmpty();
+        }
         if (! $permitido) {
             $this->responder($ctx, $solicitacao, 'Por aqui eu leio apenas mensagens de texto. Envie o CPF/CNPJ ou o nome do cliente e o valor da nota.');
 
@@ -649,6 +672,11 @@ class ConversaEmissorVirtual
             }
             if ($mensagem->tipo === 'pdf' && ($lista = $this->lerLista($ctx, $escopo, $solicitacao, $arquivo, $legenda)) !== null) {
                 return [$legenda, ['lista' => $lista]];
+            }
+            if ($empresaId === null && $mensagem->tipo === 'pdf') {
+                $this->responder($ctx, $solicitacao, 'Este número atende mais de uma empresa. Antes do arquivo, envie por texto o nome do cliente e o valor, e eu pergunto para qual empresa é a nota.');
+
+                return null;
             }
             if ($this->modoIa === 'ligada') {
                 return [$legenda, [], $arquivo];
@@ -1890,7 +1918,8 @@ class ConversaEmissorVirtual
         $this->intencaoAtual = 'lista';
         $this->recebido = '[lista com '.count($lista['itens']).' notas]';
         $atuais = (array) ($solicitacao?->dados ?? []);
-        if ($solicitacao && empty($atuais['lista']) && $this->relevantes($atuais) !== []) {
+        if ($solicitacao && empty($atuais['lista']) && empty($atuais['herdados']['lista'])
+            && ($solicitacao->estado === 'selecionando_empresa' || $this->relevantes($atuais) !== [])) {
             $this->responder($ctx, $solicitacao, 'Li a lista, mas você já tem um pedido aberto. '.$this->lembrete($solicitacao)."\n\nDepois, envie a lista de novo.");
 
             return $solicitacao;
@@ -1905,8 +1934,75 @@ class ConversaEmissorVirtual
             return $solicitacao;
         }
         $solicitacao ??= $this->criar($ctx, $vinculos);
+        if ($solicitacao->estado === 'selecionando_empresa') {
+            $vinculo = $this->empresaDaLista($ctx->operadoraId, $vinculos, $lista);
+            if ($vinculo === null) {
+                $solicitacao->forceFill(['dados' => ['pendente' => ['texto' => '', 'extras' => []], 'herdados' => ['lista' => $lista]]])->save();
+                $this->abertura = 'Li a lista.';
+                $this->perguntarEmpresa($ctx, $solicitacao, $this->comArquivoLiberado($ctx->operadoraId, $vinculos));
+
+                return $solicitacao;
+            }
+            $solicitacao->forceFill($vinculo)->save();
+            $this->abertura = 'Os clientes desta lista estão no cadastro da empresa abaixo. Se for outra, envie *trocar empresa*.';
+        }
         // Uma lista nova substitui a anterior ainda não confirmada.
         $solicitacao->forceFill(['dados' => ['lista' => $lista], 'versao' => (int) $solicitacao->versao + 1, 'resumo' => null, 'resumo_hash' => null, 'estado' => 'coletando'])->save();
+        $this->avaliarLista($ctx, $solicitacao);
+
+        return $solicitacao;
+    }
+
+    /** A única empresa do número que tem ao menos metade dos clientes da lista no cadastro; sem ela, pergunta. */
+    private function empresaDaLista(int $operadoraId, Collection $vinculos, array $lista): ?array
+    {
+        $documentos = array_values(array_unique(array_filter(array_column($lista['itens'], 'documento'))));
+        $liberados = $this->comArquivoLiberado($operadoraId, $vinculos);
+        $contagem = Tomador::withoutGlobalScopes()->where('empresa_operadora_id', $operadoraId)->whereIn('empresa_id', $liberados->pluck('empresa_id'))
+            ->whereIn('documento', $documentos)->selectRaw('empresa_id, count(*) as total')->groupBy('empresa_id')->orderByDesc('total')->pluck('total', 'empresa_id');
+        $melhor = (int) $contagem->first();
+        if ($melhor === 0 || $melhor * 2 < count($documentos) || $contagem->filter(fn ($n) => (int) $n === $melhor)->count() > 1) {
+            return null;
+        }
+
+        return $liberados->firstWhere('empresa_id', (int) $contagem->keys()->first());
+    }
+
+    /** "2 valor 350"; sem o número da linha, só quando uma única linha espera correção. */
+    private function correcoesDaLista(Solicitacao $solicitacao, string $texto): ?array
+    {
+        $dados = (array) $solicitacao->dados;
+        if (! empty($dados['aguardando'])) {
+            return null; // Está escolhendo o serviço, o mês ou informando o complemento.
+        }
+        $listas = app(ListaEmissorVirtual::class);
+        $pendentes = (array) ($dados['lista']['corrigir'] ?? []);
+
+        return $listas->correcoes($texto) ?? (count($pendentes) === 1 ? $listas->correcoes($pendentes[0].' '.$texto) : null);
+    }
+
+    /** @param list<array{numero: int, campo: string, valor: mixed}> $correcoes */
+    private function corrigirLista(ContextoConversa $ctx, Solicitacao $solicitacao, array $correcoes): Solicitacao
+    {
+        $this->intencaoAtual = 'lista';
+        $this->recebido = '[correção de '.count($correcoes).(count($correcoes) === 1 ? ' linha' : ' linhas').' da lista]';
+        $empresa = $this->autorizacao->empresa($ctx->operadoraId, (int) $solicitacao->empresa_id);
+        $dados = (array) $solicitacao->dados;
+        $recusas = [];
+        foreach ($empresa ? $correcoes : [] as $c) {
+            $recusas[] = app(ListaEmissorVirtual::class)->corrigir($empresa, $dados['lista'], $c);
+        }
+        $recusas = array_values(array_filter($recusas));
+        if ($empresa && count($recusas) === count($correcoes)) {
+            // Nada mudou: o resumo anterior, se houver, continua valendo.
+            $this->rotulo = '[explicou por que não aceitou a correção da lista]';
+            $this->responder($ctx, $solicitacao, implode("\n", $recusas));
+
+            return $solicitacao;
+        }
+        $this->abertura = $recusas !== [] ? implode("\n", $recusas) : null;
+        $solicitacao->forceFill(['dados' => $dados, 'estado' => 'coletando', 'versao' => (int) $solicitacao->versao + 1, 'resumo_hash' => null,
+            'expira_em' => now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'))])->save();
         $this->avaliarLista($ctx, $solicitacao);
 
         return $solicitacao;
@@ -1946,6 +2042,11 @@ class ConversaEmissorVirtual
             $dados[$campo === 'servico' ? 'servico_id' : $campo] = $valor;
             unset($dados['aguardando'], $dados['opcoes']);
             $solicitacao->forceFill(['dados' => $dados, 'versao' => (int) $solicitacao->versao + 1])->save();
+        } elseif ($intencao !== 'continuar' && $campo === null && ! empty($dados['lista']['corrigir'])) {
+            $this->rotulo = '[explicou como corrigir as linhas da lista]';
+            $this->responder($ctx, $solicitacao, $this->lembrete($solicitacao));
+
+            return $solicitacao;
         }
         $this->avaliarLista($ctx, $solicitacao);
 
@@ -2000,13 +2101,27 @@ class ConversaEmissorVirtual
         $listas = app(ListaEmissorVirtual::class);
         $comum = ['prestador' => $empresa->razao_social ?: $empresa->nome, 'servico' => $servico->nome, 'servico_id' => (int) $servico->id,
             'descricao' => $descricao, 'competencia' => now()->toDateString()];
-        $linhas = $listas->montar($empresa, $config, $dados['lista'], $comum);
+        try {
+            $dados['lista'] = $listas->completarEnderecos($empresa, $config, $dados['lista'], $comum);
+            $linhas = $listas->montar($empresa, $config, $dados['lista'], $comum);
+        } catch (\Illuminate\Validation\ValidationException) {
+            $this->pendente($ctx, $solicitacao, 'preparo_nfse', 'O escritório precisa revisar a configuração de NFS-e desta empresa antes da emissão.', $dados);
+
+            return;
+        }
+        $dados['lista']['corrigir'] = array_column(array_filter($linhas, fn ($l) => $l['situacao'] === 'falta' && $l['corrigir'] !== null), 'numero');
+        $avisos = (array) $dados['lista']['avisos'];
+        if (count($linhas) > 1 && array_filter($linhas, fn ($l) => $l['cadastrado']) === []) {
+            // Sinal de lista enviada para a empresa errada.
+            $avisos[] = 'nenhum destes clientes está no cadastro de '.$comum['prestador'].'. Se a lista é de outra empresa, '
+                .($this->autorizacao->vinculos($ctx->operadoraId, $ctx->numero)->count() > 1 ? 'envie *trocar empresa*.' : 'o escritório precisa autorizar este número nela.');
+        }
         $expira = now()->addMinutes((int) config('emissor_virtual.validade_resumo_lista_minutos', 30));
-        $texto = $listas->textoResumo($comum, $linhas, (array) $dados['lista']['avisos'], $expira->format('H:i'));
+        $texto = $listas->textoResumo($comum, $linhas, $avisos, $expira->format('H:i'));
         $prontas = array_values(array_filter($linhas, fn ($l) => $l['situacao'] === 'pronta'));
         unset($dados['aguardando'], $dados['opcoes']);
         if ($prontas === []) {
-            $ajustavel = array_filter($linhas, fn ($l) => in_array($l['situacao'], ['igual', 'tirada'], true)) !== [];
+            $ajustavel = $dados['lista']['corrigir'] !== [] || array_filter($linhas, fn ($l) => in_array($l['situacao'], ['igual', 'tirada'], true)) !== [];
             $solicitacao->forceFill(['dados' => $dados, 'estado' => 'coletando', 'resumo' => null, 'resumo_hash' => null])->save();
             if (! $ajustavel) {
                 $this->encerrar($solicitacao, 'cancelada', 'lista_sem_notas');
@@ -2379,7 +2494,9 @@ class ConversaEmissorVirtual
             return $solicitacao->estado === 'aguardando_confirmacao'
                 ? 'A lista com '.ListaEmissorVirtual::notas(count((array) ($solicitacao->resumo['itens'] ?? []))).', total de R$ '.self::moeda($solicitacao->resumo['valor'] ?? 0)
                     .', continua aguardando: responda *SIM* para emitir, *TIRAR* e o número da linha para deixar alguma de fora, ou *CANCELAR* para desistir.'
-                : 'Sua lista de notas continua aberta'.(($falta = self::falta($solicitacao->dados['aguardando'] ?? null)) ? ': falta '.$falta : '').'. Para desistir, responda *CANCELAR*.';
+                : 'Sua lista de notas continua aberta'.(($falta = self::falta($solicitacao->dados['aguardando'] ?? null)) ? ': falta '.$falta : '')
+                    .(($n = (array) ($solicitacao->dados['lista']['corrigir'] ?? [])) !== [] && ! $falta ? ': '.(count($n) === 1 ? 'falta corrigir a linha ' : 'falta corrigir as linhas ').implode(', ', $n)
+                        .'. Envie o número da linha e o dado, por exemplo *'.$n[0].' valor 350,00* ou *'.$n[0].'* e o endereço com CEP' : '').'. Para desistir, responda *CANCELAR*.';
         }
         if ($solicitacao->estado === 'aguardando_confirmacao') {
             return 'O resumo da nota'.(isset($solicitacao->resumo['tomador']) ? ' de '.$solicitacao->resumo['tomador'] : '')
