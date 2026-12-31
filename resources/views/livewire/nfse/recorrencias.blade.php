@@ -77,6 +77,12 @@
                 <option value="todos">Todos os contratos do mês</option>
             </select>
             <input type="search" wire:model.live.debounce.300ms="buscaFaturamento" placeholder="Pesquisar tomador, CPF/CNPJ, serviço ou referência" aria-label="Pesquisar no faturamento" class="w-full rounded-md border-gray-300 text-sm sm:flex-1">
+            @if($aptasFiltro > 0)
+                <button type="button" wire:click="alternarTodas" class="ie-list-action inline-flex h-[38px] shrink-0 items-center justify-center gap-2">
+                    <svg aria-hidden="true" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">@if($aptasSemMarca > 0)<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8 12 3 3 5-6"/>@else<rect x="3" y="3" width="18" height="18" rx="3"/>@endif</svg>
+                    {{ $aptasSemMarca > 0 ? 'Marcar todas ('.$aptasFiltro.')' : 'Desmarcar todas' }}
+                </button>
+            @endif
         </div>
 
         @if($faturamentoBlocos && $acompanhamento === [])
@@ -110,7 +116,17 @@
             <table class="min-w-full divide-y divide-gray-200 text-sm">
                 <thead class="bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
                     <tr>
-                        <th class="w-10 p-3"><span class="sr-only">Selecionar</span></th>
+                        <th class="w-10 p-3">
+                            @if($aptasFiltro > 0)
+                                @php $estadoTodas = $aptasSemMarca === 0 ? 'todas' : ($aptasSemMarca < $aptasFiltro ? 'algumas' : 'nenhuma'); @endphp
+                                <input type="checkbox" wire:key="marcar-todas-{{ $estadoTodas }}" wire:click="alternarTodas" @checked($estadoTodas === 'todas')
+                                       @if($estadoTodas === 'algumas') x-init="$el.indeterminate = true" @endif
+                                       aria-label="{{ $estadoTodas === 'todas' ? 'Desmarcar todas as notas para emitir' : 'Marcar todas as notas para emitir ('.$aptasFiltro.')' }}"
+                                       title="{{ $estadoTodas === 'todas' ? 'Desmarcar todas' : 'Marcar todas' }}" class="h-4 w-4 rounded border-gray-300 text-blue-600">
+                            @else
+                                <span class="sr-only">Selecionar</span>
+                            @endif
+                        </th>
                         <th class="p-3">Tomador</th>
                         <th class="hidden p-3 xl:table-cell">Serviço</th>
                         <th class="hidden whitespace-nowrap p-3 xl:table-cell">Previsto</th>

@@ -175,6 +175,24 @@ class NfseRecorrenciasTenantTest extends TestCase
             ->assertSee('Reativar tomador')->assertDontSeeHtml('onclick="return confirm');
     }
 
+    public function test_marca_e_desmarca_todas_pelo_cabecalho_respeitando_o_filtro(): void
+    {
+        $a = $this->contrato('Alfa', '100.00');
+        $b = $this->contrato('Beta', '150.00');
+        $c = $this->contrato('Gama', '175.50');
+        $tela = $this->tela()->assertSee('Desmarcar todas as notas para emitir')->assertSee('Desmarcar todas');
+        $this->assertCount(3, $tela->get('selecionados'));
+
+        $tela->call('alternarTodas')->assertSet('selecionados', [])
+            ->assertSee('Marcar todas as notas para emitir (3)')->assertSee('Marcar todas (3)');
+        $tela->call('alternarSelecao', $a->id, $this->tela()->get('selecionados')[$a->id])
+            ->assertSeeHtml('$el.indeterminate = true')->call('alternarTodas');
+        $this->assertCount(3, $tela->get('selecionados'), 'Com parte marcada, o cabeçalho marca as que faltam.');
+
+        $tela->set('buscaFaturamento', 'Beta')->call('alternarTodas');
+        $this->assertEqualsCanonicalizing([$a->id, $c->id], array_keys($tela->get('selecionados')), 'Desmarca só as que aparecem no filtro.');
+    }
+
     public function test_emite_somente_os_selecionados_com_uma_confirmacao(): void
     {
         $a = $this->contrato('A', '100.00');

@@ -179,6 +179,19 @@ class Recorrencias extends Component
         $this->selecionados = [];
     }
 
+    public function alternarTodas(): void
+    {
+        $aptas = array_filter($this->filtrar($this->linhas()), fn ($l) => $l['grupo'] === 'emitir');
+        $todasMarcadas = $aptas !== [] && collect($aptas)->every(fn ($l) => ($this->selecionados[$l['id']] ?? null) === $l['hash']);
+        foreach ($aptas as $linha) {
+            if ($todasMarcadas) {
+                unset($this->selecionados[$linha['id']]);
+            } else {
+                $this->selecionados[$linha['id']] = $linha['hash'];
+            }
+        }
+    }
+
     private function filtrar(array $linhas): array
     {
         $grupos = match ($this->grupo) {
