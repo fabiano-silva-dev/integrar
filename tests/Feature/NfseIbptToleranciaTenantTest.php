@@ -62,7 +62,7 @@ class NfseIbptToleranciaTenantTest extends TestCase
         return app(TabelaIbptNfse::class)->paraServico($this->empresa, '113022100', '171901');
     }
 
-    public function test_tabela_vencida_vale_por_trinta_dias_com_aviso_e_a_nova_assume_sozinha(): void
+    public function test_tabela_vencida_vale_com_aviso_ate_sair_a_nova_que_assume_sozinha(): void
     {
         $this->assertNull(TabelaIbptNfse::aviso($this->percentuais()), 'Vigente não avisa.');
 
@@ -71,14 +71,11 @@ class NfseIbptToleranciaTenantTest extends TestCase
         $this->assertSame(['13.45', '2026-12-31'], [$r['pTotTribFed'], $r['vencida_em']]);
         $this->assertStringContainsString(self::AVISO, TabelaIbptNfse::aviso($r));
 
-        $this->travelTo('2027-01-30 23:00');
-        $this->assertSame('13.45', $this->percentuais()['pTotTribFed'], 'Último dia da tolerância.');
-        $this->travelTo('2027-01-31 00:30');
-        $this->assertNull($this->percentuais());
-        $this->assertStringContainsString('venceu em 31/12/2026', app(TabelaIbptNfse::class)->motivoIndisponivel($this->empresa, '113022100', '171901'));
+        $this->travelTo('2027-06-15 08:00');
+        $this->assertSame(['13.45', '2026-12-31'], [$this->percentuais()['pTotTribFed'], $this->percentuais()['vencida_em']], 'Sem prazo máximo.');
 
-        $this->resposta = $this->tabela('01/01/2027', '28/02/2027', 14.10);
-        $this->travelTo('2027-01-31 01:31');
+        $this->resposta = $this->tabela('01/06/2027', '31/07/2027', 14.10);
+        $this->travelTo('2027-06-15 08:31');
         $r = $this->percentuais();
         $this->assertSame('14.10', $r['pTotTribFed']);
         $this->assertArrayNotHasKey('vencida_em', $r);
@@ -90,19 +87,28 @@ class NfseIbptToleranciaTenantTest extends TestCase
         $this->resposta = 500;
         $this->travelTo('2027-01-02 08:00');
         $this->assertSame('13.45', $this->percentuais()['pTotTribFed']);
+        Cache::flush(); // Publicação no servidor limpa o cache.
+        $this->assertSame(['13.45', '0.00', '4.61'], array_values(array_slice($this->percentuais(), 0, 3)));
+        $this->assertStringContainsString(self::AVISO, TabelaIbptNfse::aviso($this->percentuais()));
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('nfse_ibpt_ultimas')->where('uf', 'RS')->where('codigo', '113022100')->count());
+
+        // Resposta mais antiga não substitui a guardada.
+        $this->resposta = $this->tabela('01/09/2026', '31/10/2026', 9.99);
+        Cache::flush();
+        $this->assertSame('13.45', $this->percentuais()['pTotTribFed']);
     }
 
-    public function test_tabela_importada_vencida_tambem_tem_tolerancia(): void
+    public function test_tabela_importada_vencida_tambem_vale_ate_sair_a_nova(): void
     {
         $this->resposta = 500;
         app(TabelaIbptNfse::class)->importar(implode(';', TabelaIbptNfse::CABECALHO)."\n113022100;;1;Contabilidade;12.00;15.45;0.00;4.00;01/12/2026;31/12/2026;X;26.2.A;IBPT\n");
         $this->travelTo('2027-01-10 08:00');
         $this->assertSame(['12.00', '2026-12-31'], [$this->percentuais()['pTotTribFed'], $this->percentuais()['vencida_em']]);
         $this->travelTo('2027-02-10 08:00');
-        $this->assertNull($this->percentuais());
+        $this->assertSame('12.00', $this->percentuais()['pTotTribFed']);
     }
 
-    public function test_telas_avisam_sem_pendencia_na_tolerancia_e_explicam_o_motivo_depois(): void
+    public function test_telas_avisam_sem_pendencia_e_explicam_o_motivo_sem_nenhuma_tabela(): void
     {
         $this->travelTo('2027-01-01 08:00');
         $servicos = app(InicioNfse::class)->dados($this->empresa->id, '2027-01')['etapas'][3];
@@ -113,11 +119,13 @@ class NfseIbptToleranciaTenantTest extends TestCase
         Livewire::test(CentralEmissao::class)->call('novaNota')->set('nota.servico_id', (string) $this->servico->id)
             ->assertSet('nota.tributacao.percentual_federal', '13.45')->assertSee(self::AVISO);
 
-        $this->travelTo('2027-02-15 08:00');
-        $pendencia = implode(' ', app(InicioNfse::class)->dados($this->empresa->id, '2027-02')['etapas'][3][3]);
-        $this->assertStringContainsString('a tabela do IBPT venceu em 31/12/2026', $pendencia);
+        $this->resposta = 500;
+        Cache::flush();
+        \Illuminate\Support\Facades\DB::table('nfse_ibpt_ultimas')->delete();
+        $pendencia = implode(' ', app(InicioNfse::class)->dados($this->empresa->id, '2027-01')['etapas'][3][3]);
+        $this->assertStringContainsString('não foi possível obter os percentuais aproximados no IBPT', $pendencia);
         $this->assertStringNotContainsString('Informe percentual aproximado', $pendencia);
         Livewire::test(PerfisTributarios::class, ['servicoFixoId' => $this->servico->id, 'empresaEsperadaId' => $this->empresa->id])
-            ->assertSee('A tabela do IBPT venceu em 31/12/2026');
+            ->assertSee('Não foi possível obter os percentuais aproximados no IBPT');
     }
 }

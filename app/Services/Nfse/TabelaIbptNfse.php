@@ -15,9 +15,6 @@ use InvalidArgumentException;
  */
 class TabelaIbptNfse
 {
-    /** O IBPT pode publicar a tabela nova depois do fim da anterior: até lá vale a última, com aviso. */
-    public const DIAS_TOLERANCIA = 30;
-
     public const CABECALHO = ['codigo', 'ex', 'tipo', 'descricao', 'nacionalfederal', 'importadosfederal', 'estadual', 'municipal',
         'vigenciainicio', 'vigenciafim', 'chave', 'versao', 'fonte'];
 
@@ -119,7 +116,7 @@ class TabelaIbptNfse
     /**
      * Percentuais para uma nota do serviço, na data de hoje (vigência da tabela na emissão, não a competência).
      * UF da empresa, ou derivada do município IBGE em cadastros antigos.
-     * Sem tabela vigente usa a última conhecida, por até DIAS_TOLERANCIA após o vencimento; 'vencida_em' (Y-m-d) avisa.
+     * O IBPT pode publicar a tabela nova depois do fim da anterior: até lá vale a última conhecida, e 'vencida_em' (Y-m-d) avisa.
      */
     public function paraServico(\App\Models\Empresa $empresa, ?string $nbs, ?string $codigoTribNacional): ?array
     {
@@ -140,14 +137,8 @@ class TabelaIbptNfse
     /** Por que paraServico() não devolveu percentuais. */
     public function motivoIndisponivel(\App\Models\Empresa $empresa, ?string $nbs, ?string $codigoTribNacional): string
     {
-        $uf = $this->ufEmpresa($empresa);
-        if (blank($uf)) {
-            return 'informe a UF da empresa para consultar os percentuais aproximados no IBPT';
-        }
-        $fim = $this->ultimaConhecida($nbs, $codigoTribNacional, $uf, null)['vencida_em'] ?? null;
-
-        return $fim
-            ? 'a tabela do IBPT venceu em '.CarbonImmutable::parse($fim)->format('d/m/Y').' e a nova ainda não está disponível; informe os percentuais aproximados em cada nota'
+        return blank($this->ufEmpresa($empresa))
+            ? 'informe a UF da empresa para consultar os percentuais aproximados no IBPT'
             : 'não foi possível obter os percentuais aproximados no IBPT; confira o código do serviço ou informe-os em cada nota';
     }
 
@@ -156,27 +147,40 @@ class TabelaIbptNfse
         return filled($empresa->uf) ? strtoupper(trim($empresa->uf)) : self::ufPorIbge($empresa->codigo_municipio_ibge);
     }
 
-    /** Última tabela conhecida (importada ou da API), a de fim mais recente. Tolerância null: qualquer vencimento. */
-    private function ultimaConhecida(?string $nbs, ?string $codigoTribNacional, ?string $uf, ?int $tolerancia = self::DIAS_TOLERANCIA): ?array
+    /** Última tabela conhecida (importada ou da API), a de fim mais recente. */
+    private function ultimaConhecida(?string $nbs, ?string $codigoTribNacional, ?string $uf): ?array
     {
         $hoje = now()->toDateString();
-        $limite = $tolerancia === null ? '0001-01-01' : now()->subDays($tolerancia)->toDateString();
         $achadas = [];
-        $fim = DB::table('nfse_ibpt_versoes')->where('vigencia_fim', '<', $hoje)->where('vigencia_fim', '>=', $limite)->max('vigencia_fim');
+        $fim = DB::table('nfse_ibpt_versoes')->where('vigencia_fim', '<', $hoje)->max('vigencia_fim');
         if ($fim && $r = $this->percentuais($nbs, $codigoTribNacional, substr($fim, 0, 10))) {
             $achadas[] = $r + ['vencida_em' => substr($fim, 0, 10)];
         }
-        foreach ($this->codigosApi($nbs, $codigoTribNacional) as $codigo) {
-            $r = Cache::get('ibpt:api:ultima:'.$uf.':'.$codigo);
-            $fim = $r ? $this->data((string) $r['VigenciaFim']) : null;
-            if ($fim && $fim < $hoje && $fim >= $limite) {
-                $achadas[] = $this->formatarApi($r, $codigo, (string) $uf) + ['vencida_em' => $fim];
+        foreach ($uf ? $this->codigosApi($nbs, $codigoTribNacional) : [] as $codigo) {
+            $u = DB::table('nfse_ibpt_ultimas')->where('uf', $uf)->where('codigo', $codigo)->where('vigencia_fim', '<', $hoje)->first();
+            if ($u) {
+                $achadas[] = $this->formatarApi(['Nacional' => $u->federal, 'Estadual' => $u->estadual, 'Municipal' => $u->municipal, 'Versao' => $u->versao], $codigo, $uf)
+                    + ['vencida_em' => substr((string) $u->vigencia_fim, 0, 10)];
                 break;
             }
         }
         usort($achadas, fn ($a, $b) => $b['vencida_em'] <=> $a['vencida_em']);
 
         return $achadas[0] ?? null;
+    }
+
+    /** Guarda a resposta da API no banco, onde a limpeza do cache não alcança. Nunca troca uma tabela por outra mais antiga. */
+    private function guardarUltima(array $r, string $codigo, string $uf, string $fim): void
+    {
+        $p = $this->formatarApi($r, $codigo, $uf);
+        $dados = ['versao' => mb_substr((string) ($r['Versao'] ?? ''), 0, 40) ?: null, 'vigencia_fim' => $fim,
+            'federal' => $p['pTotTribFed'], 'estadual' => $p['pTotTribEst'], 'municipal' => $p['pTotTribMun']];
+        $atual = DB::table('nfse_ibpt_ultimas')->where('uf', $uf)->where('codigo', $codigo)->first(array_keys($dados));
+        if ($atual && (substr((string) $atual->vigencia_fim, 0, 10) > $fim || (array) $atual == $dados)) {
+            return;
+        }
+        DB::table('nfse_ibpt_ultimas')->upsert([['uf' => $uf, 'codigo' => $codigo, 'created_at' => now(), 'updated_at' => now()] + $dados],
+            ['uf', 'codigo'], [...array_keys($dados), 'updated_at']);
     }
 
     /** NBS e, na falta dela, item da LC 116. */
@@ -248,8 +252,7 @@ class TabelaIbptNfse
             } catch (InvalidArgumentException) {
                 continue;
             }
-            // Guardada à parte: continua disponível na tolerância mesmo se a API cair depois do vencimento.
-            Cache::put('ibpt:api:ultima:'.$uf.':'.$codigo, $r, now()->addDays(120));
+            $this->guardarUltima($r, $codigo, $uf, $fim);
             if ($data < $ini || $data > $fim) {
                 continue;
             }
