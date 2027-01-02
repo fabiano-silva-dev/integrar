@@ -227,9 +227,10 @@
                                     <div class="rounded-md bg-gray-50 border border-gray-200 px-3 py-2"><dt class="text-gray-600">{{ $label }}</dt><dd class="text-lg font-semibold">{{ number_format((float) $ibpt[$campo], 2, ',', '.') }}%</dd></div>
                                 @endforeach
                             </dl>
-                            <p class="text-sm text-gray-600">Informativo: calculado automaticamente a cada nota, pela tabela vigente no dia da emissão ({{ $ibpt['origem'] }}). Não é gravado no perfil nem é alíquota de retenção.</p>
+                            <p class="text-sm text-gray-600">Informativo: calculado automaticamente a cada nota, pela tabela disponível no dia da emissão ({{ $ibpt['origem'] }}). Não é gravado no perfil nem é alíquota de retenção.</p>
+                            @if($avisoIbpt)<p class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3">{{ $avisoIbpt }}</p>@endif
                         @else
-                            <p class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3">Não foi possível obter o IBPT agora para este serviço (verifique NBS, UF da empresa e a conexão com o IBPT). Cada nota tentará novamente na geração.</p>
+                            <p class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3">{{ \Illuminate\Support\Str::ucfirst($motivoIbpt) }}. Cada nota tentará novamente na geração.</p>
                         @endif
                     </div>
                 @endif

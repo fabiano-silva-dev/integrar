@@ -89,6 +89,9 @@
                                 @if(count($pendencias) > 5)
                                     <p class="text-sm text-gray-600 mt-2">Mais {{ count($pendencias) - 5 }} pendências. Acesse a etapa para revisar.</p>
                                 @endif
+                                @if($dispensa['aviso'] ?? null)
+                                    <p class="text-sm text-amber-900 mt-2">{{ $dispensa['aviso'] }}</p>
+                                @endif
                                 @if(! $concluida && ($dispensa['dispensavel'] ?? false) && app(\App\Services\Nfse\PreparacaoNfse::class)->podeConfigurarEmpresa())
                                     <form method="post" action="{{ route('nfse.inicio.servicos.revisar-depois') }}" class="mt-3 flex flex-wrap items-center gap-3">
                                         @csrf

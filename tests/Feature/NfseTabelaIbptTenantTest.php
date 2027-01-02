@@ -63,6 +63,7 @@ class NfseTabelaIbptTenantTest extends TestCase
 
     public function test_api_ibpt_so_vale_na_vigencia_e_nao_guarda_falhas(): void
     {
+        $this->travelTo('2026-12-20 10:00');
         config(['services.ibpt' => ['url' => 'https://ibpt.teste', 'token' => 'tk', 'cnpj' => '14557191000100']]);
         Cache::flush();
         Http::fake(['ibpt.teste/*' => Http::sequence()
@@ -79,6 +80,24 @@ class NfseTabelaIbptTenantTest extends TestCase
         Cache::flush();
         $this->assertNull($svc->calcular('999999999', null, 'RS', '2026-12'), 'Erro HTTP não presume valor.');
         $this->assertNull($svc->calcular('101011000', null, null, '2026-12'), 'Sem UF não consulta.');
+    }
+
+    public function test_tabela_guardada_que_venceu_e_consultada_de_novo(): void
+    {
+        config(['services.ibpt' => ['url' => 'https://ibpt.teste', 'token' => 'tk', 'cnpj' => '14557191000100']]);
+        Cache::flush();
+        $tabela = fn (string $ini, string $fim, float $federal) => ['Nacional' => $federal, 'Estadual' => 0.0, 'Municipal' => 3.84, 'VigenciaInicio' => $ini, 'VigenciaFim' => $fim, 'Versao' => 'X'];
+        Http::fake(['ibpt.teste/*' => Http::sequence()->push($tabela('17/11/2026', '31/12/2026', 13.45))
+            ->push($tabela('17/11/2026', '31/12/2026', 13.45))->push($tabela('01/01/2027', '28/02/2027', 14.10))]);
+        $svc = app(TabelaIbptNfse::class);
+        $this->travelTo('2026-12-31 20:00');
+        $this->assertSame('13.45', $svc->calcular('101011000', null, 'RS', '2026-12-31')['pTotTribFed']);
+        $this->travelTo('2027-01-01 01:00');
+        $this->assertNull($svc->calcular('101011000', null, 'RS', '2027-01-01'), 'O IBPT ainda devolve a vencida.');
+        $this->assertNull($svc->calcular('101011000', null, 'RS', '2027-01-01'));
+        Http::assertSentCount(2);
+        $this->travelTo('2027-01-01 01:31');
+        $this->assertSame('14.10', $svc->calcular('101011000', null, 'RS', '2027-01-01')['pTotTribFed']);
     }
 
     public function test_uf_e_derivada_do_codigo_ibge_do_municipio(): void

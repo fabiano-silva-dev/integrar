@@ -15,6 +15,9 @@ use InvalidArgumentException;
  */
 class TabelaIbptNfse
 {
+    /** O IBPT pode publicar a tabela nova depois do fim da anterior: até lá vale a última, com aviso. */
+    public const DIAS_TOLERANCIA = 30;
+
     public const CABECALHO = ['codigo', 'ex', 'tipo', 'descricao', 'nacionalfederal', 'importadosfederal', 'estadual', 'municipal',
         'vigenciainicio', 'vigenciafim', 'chave', 'versao', 'fonte'];
 
@@ -116,12 +119,80 @@ class TabelaIbptNfse
     /**
      * Percentuais para uma nota do serviço, na data de hoje (vigência da tabela na emissão, não a competência).
      * UF da empresa, ou derivada do município IBGE em cadastros antigos.
+     * Sem tabela vigente usa a última conhecida, por até DIAS_TOLERANCIA após o vencimento; 'vencida_em' (Y-m-d) avisa.
      */
     public function paraServico(\App\Models\Empresa $empresa, ?string $nbs, ?string $codigoTribNacional): ?array
     {
-        $uf = filled($empresa->uf) ? $empresa->uf : self::ufPorIbge($empresa->codigo_municipio_ibge);
+        $uf = $this->ufEmpresa($empresa);
 
-        return $this->calcular($nbs, $codigoTribNacional, $uf, now()->toDateString());
+        return $this->calcular($nbs, $codigoTribNacional, $uf, now()->toDateString())
+            ?? $this->ultimaConhecida($nbs, $codigoTribNacional, $uf);
+    }
+
+    /** Aviso ao usuário quando os percentuais vêm de tabela vencida. */
+    public static function aviso(?array $percentuais): ?string
+    {
+        return isset($percentuais['vencida_em'])
+            ? 'Percentuais aproximados pela última tabela do IBPT ('.$percentuais['origem'].'), vencida em '.CarbonImmutable::parse($percentuais['vencida_em'])->format('d/m/Y').'. A nova ainda não está disponível e será usada assim que for publicada.'
+            : null;
+    }
+
+    /** Por que paraServico() não devolveu percentuais. */
+    public function motivoIndisponivel(\App\Models\Empresa $empresa, ?string $nbs, ?string $codigoTribNacional): string
+    {
+        $uf = $this->ufEmpresa($empresa);
+        if (blank($uf)) {
+            return 'informe a UF da empresa para consultar os percentuais aproximados no IBPT';
+        }
+        $fim = $this->ultimaConhecida($nbs, $codigoTribNacional, $uf, null)['vencida_em'] ?? null;
+
+        return $fim
+            ? 'a tabela do IBPT venceu em '.CarbonImmutable::parse($fim)->format('d/m/Y').' e a nova ainda não está disponível; informe os percentuais aproximados em cada nota'
+            : 'não foi possível obter os percentuais aproximados no IBPT; confira o código do serviço ou informe-os em cada nota';
+    }
+
+    private function ufEmpresa(\App\Models\Empresa $empresa): ?string
+    {
+        return filled($empresa->uf) ? strtoupper(trim($empresa->uf)) : self::ufPorIbge($empresa->codigo_municipio_ibge);
+    }
+
+    /** Última tabela conhecida (importada ou da API), a de fim mais recente. Tolerância null: qualquer vencimento. */
+    private function ultimaConhecida(?string $nbs, ?string $codigoTribNacional, ?string $uf, ?int $tolerancia = self::DIAS_TOLERANCIA): ?array
+    {
+        $hoje = now()->toDateString();
+        $limite = $tolerancia === null ? '0001-01-01' : now()->subDays($tolerancia)->toDateString();
+        $achadas = [];
+        $fim = DB::table('nfse_ibpt_versoes')->where('vigencia_fim', '<', $hoje)->where('vigencia_fim', '>=', $limite)->max('vigencia_fim');
+        if ($fim && $r = $this->percentuais($nbs, $codigoTribNacional, substr($fim, 0, 10))) {
+            $achadas[] = $r + ['vencida_em' => substr($fim, 0, 10)];
+        }
+        foreach ($this->codigosApi($nbs, $codigoTribNacional) as $codigo) {
+            $r = Cache::get('ibpt:api:ultima:'.$uf.':'.$codigo);
+            $fim = $r ? $this->data((string) $r['VigenciaFim']) : null;
+            if ($fim && $fim < $hoje && $fim >= $limite) {
+                $achadas[] = $this->formatarApi($r, $codigo, (string) $uf) + ['vencida_em' => $fim];
+                break;
+            }
+        }
+        usort($achadas, fn ($a, $b) => $b['vencida_em'] <=> $a['vencida_em']);
+
+        return $achadas[0] ?? null;
+    }
+
+    /** NBS e, na falta dela, item da LC 116. */
+    private function codigosApi(?string $nbs, ?string $codigoTribNacional): array
+    {
+        $nbs = preg_replace('/\D/', '', (string) $nbs);
+        $item = substr(preg_replace('/\D/', '', (string) $codigoTribNacional), 0, 4);
+
+        return array_values(array_filter([strlen($nbs) === 9 ? $nbs : null, strlen($item) === 4 ? $item : null]));
+    }
+
+    private function formatarApi(array $r, string $codigo, string $uf): array
+    {
+        return ['pTotTribFed' => $this->percentual((string) $r['Nacional']), 'pTotTribEst' => $this->percentual((string) $r['Estadual']),
+            'pTotTribMun' => $this->percentual((string) $r['Municipal']),
+            'origem' => 'IBPT API '.($r['Versao'] ?? '').' ('.(strlen($codigo) === 9 ? 'NBS' : 'LC 116').' '.$codigo.', '.$uf.')'];
     }
 
     /** Tabela importada primeiro; sem ela, API De Olho no Imposto (token/CNPJ do .env). */
@@ -144,14 +215,13 @@ class TabelaIbptNfse
             return null;
         }
         $data = CarbonImmutable::parse(strlen($competencia) === 7 ? $competencia.'-01' : $competencia)->toDateString();
-        $nbs = preg_replace('/\D/', '', (string) $nbs);
-        $item = substr(preg_replace('/\D/', '', (string) $codigoTribNacional), 0, 4);
-        foreach ([[$nbs, 9], [$item, 4]] as [$codigo, $tam]) {
-            if (strlen($codigo) !== $tam) {
-                continue;
-            }
+        foreach ($this->codigosApi($nbs, $codigoTribNacional) as $codigo) {
             if (Cache::has('ibpt:api:falha:'.$uf.':'.$codigo)) {
                 continue; // API indisponível há instantes: não travar cada tela/nota com novo timeout
+            }
+            $fimGuardado = \DateTimeImmutable::createFromFormat('!d/m/Y', (string) (Cache::get('ibpt:api:'.$uf.':'.$codigo)['VigenciaFim'] ?? ''));
+            if ($fimGuardado && $fimGuardado->format('Y-m-d') < now()->toDateString() && Cache::add('ibpt:api:vencida:'.$uf.':'.$codigo, 1, now()->addMinutes(30))) {
+                Cache::forget('ibpt:api:'.$uf.':'.$codigo); // Tabela guardada venceu: procura a nova a cada 30 minutos.
             }
             $r = Cache::remember('ibpt:api:'.$uf.':'.$codigo, now()->addHours(12), function () use ($cfg, $uf, $codigo) {
                 try {
@@ -178,13 +248,13 @@ class TabelaIbptNfse
             } catch (InvalidArgumentException) {
                 continue;
             }
+            // Guardada à parte: continua disponível na tolerância mesmo se a API cair depois do vencimento.
+            Cache::put('ibpt:api:ultima:'.$uf.':'.$codigo, $r, now()->addDays(120));
             if ($data < $ini || $data > $fim) {
                 continue;
             }
 
-            return ['pTotTribFed' => $this->percentual((string) $r['Nacional']), 'pTotTribEst' => $this->percentual((string) $r['Estadual']),
-                'pTotTribMun' => $this->percentual((string) $r['Municipal']),
-                'origem' => 'IBPT API '.($r['Versao'] ?? '').' ('.($tam === 9 ? 'NBS' : 'LC 116').' '.$codigo.', '.$uf.')'];
+            return $this->formatarApi($r, $codigo, $uf);
         }
 
         return null;

@@ -52,6 +52,11 @@
         <label class="text-sm">Retenção de PIS/COFINS/CSLL<select wire:model="nota.tributacao.pis_cofins_retencao" class="block w-full rounded-md border-gray-300 @error('nota.tributacao.pis_cofins_retencao') border-red-300 @enderror" @error('nota.tributacao.pis_cofins_retencao') aria-invalid="true" @enderror><option value="">Selecione</option><option value="0">0 — Sem retenção</option><option value="3">3 — PIS, COFINS e CSLL retidos</option><option value="4">4 — PIS e COFINS retidos</option><option value="5">5 — Somente PIS retido</option><option value="6">6 — Somente COFINS retido</option><option value="7">7 — COFINS e CSLL retidos</option><option value="8">8 — Somente CSLL retida</option><option value="9">9 — PIS e CSLL retidos</option></select></label>
     </div>
     <h4 class="font-semibold text-gray-800">Percentuais aproximados de tributos</h4>
+    @php
+        $servicoIbpt = $servicos->firstWhere('id', (int) ($nota['servico_id'] ?? 0));
+        $avisoIbpt = $servicoIbpt && $empresa ? \App\Services\Nfse\TabelaIbptNfse::aviso(app(\App\Services\Nfse\TabelaIbptNfse::class)->paraServico($empresa, $servicoIbpt->nbs, $servicoIbpt->codigo_tributacao_nacional)) : null;
+    @endphp
+    @if($avisoIbpt)<p class="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-md p-3">{{ $avisoIbpt }}</p>@endif
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         @foreach(['percentual_federal' => 'Federal (%)', 'percentual_estadual' => 'Estadual (%)', 'percentual_municipal' => 'Municipal (%)'] as $campo => $rotulo)
             <label class="text-sm">{{ $rotulo }}<x-nfse.input-moeda wire:model="nota.tributacao.{{ $campo }}" class="block w-full rounded-md border-gray-300 @error('nota.tributacao.'.$campo) border-red-300 @enderror" /></label>

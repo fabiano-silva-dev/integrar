@@ -368,7 +368,7 @@ class NfseEmissaoApiTenantTest extends TestCase
         $this->actingAs($admin);
 
         // Pela Central: botão na listagem, modal com motivo e justificativa, envio e confirmação.
-        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'notas')
+        \Livewire\Livewire::test(\App\Livewire\Nfse\CentralEmissao::class)->call('mudarAba', 'notas')->set('dataInicialNota', '2026-12-01')
             ->assertSee('Cancelar NFS-e')->call('abrirCancelamentoNfse', $nota->id)
             ->assertSee('não pode ser desfeito')->assertSet('cancelamentoNotaId', $nota->id)
             ->set('cancelamentoMotivo', '9')->set('cancelamentoJustificativa', '  Nota de teste   de integração ')

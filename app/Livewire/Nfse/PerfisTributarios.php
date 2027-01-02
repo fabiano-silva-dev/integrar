@@ -718,9 +718,12 @@ class PerfisTributarios extends Component
         $servicoIbpt = $this->servicoId !== '' && $empresa ? $servicos->firstWhere('id', (int) $this->servicoId) : null;
         $ibpt = $servicoIbpt ? $this->ibptInformativo(Servico::query()->find($servicoIbpt->id)) : null;
         $ibptConsultado = $servicoIbpt !== null;
+        $avisoIbpt = TabelaIbptNfse::aviso($ibpt);
+        $motivoIbpt = $ibptConsultado && ! $ibpt ? app(TabelaIbptNfse::class)->motivoIndisponivel($empresa,
+            filled($this->nbsPendente) ? $this->nbsPendente : $servicoIbpt->nbs, $servicoIbpt->codigo_tributacao_nacional) : null;
 
         return view('livewire.nfse.perfis-tributarios', compact(
-            'ibpt', 'ibptConsultado',
+            'ibpt', 'ibptConsultado', 'avisoIbpt', 'motivoIbpt',
             'empresa', 'servicos', 'servicoFixo', 'perfis', 'cfg', 'tipos', 'opcoesClasse',
             'classificacaoEscolhida', 'indicadores', 'indicadorEscolhido',
             'referencias', 'referenciasIndop', 'servicoNbs', 'opcoesNbs', 'descricaoNbs', 'descricaoNbsPendente', 'erroCatalogoNbs', 'perfilGeral', 'perfilServicoVigente'

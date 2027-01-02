@@ -45,6 +45,9 @@ class ChecklistPreparacaoNfse
         if ($etapaServicos[4]['dispensada']) {
             $etapaServicos[1] = true;
         }
+        $ibpt = app(TabelaIbptNfse::class);
+        $etapaServicos[4]['aviso'] = Servico::daEmpresa($empresa)->where('ativo', true)->orderBy('id')->get(['id', 'nbs', 'codigo_tributacao_nacional'])
+            ->map(fn ($s) => TabelaIbptNfse::aviso($ibpt->paraServico($empresa, $s->nbs, $s->codigo_tributacao_nacional)))->filter()->first();
 
         $ficha = $cfg?->habilitado_preparo
             ? route('nfse.empresas', ['empresa' => $empresa->id])
@@ -177,7 +180,13 @@ class ChecklistPreparacaoNfse
                 try {
                     app(NotaPortalNfse::class)->validarTributacao($tributacao, true);
                 } catch (ValidationException $e) {
-                    $erros = array_merge($erros, $e->validator->errors()->all());
+                    $mensagens = $e->errors();
+                    $percentuais = ['percentual_federal', 'percentual_estadual', 'percentual_municipal'];
+                    if (array_filter($percentuais, fn ($campo) => blank($tributacao[$campo] ?? null))) {
+                        $mensagens = array_diff_key($mensagens, array_flip($percentuais));
+                        $mensagens[] = [app(TabelaIbptNfse::class)->motivoIndisponivel($empresa, $servico->nbs, $codigo)];
+                    }
+                    $erros = array_merge($erros, array_merge([], ...array_values($mensagens)));
                 }
                 try {
                     $perfis->validarContextoPortal($empresa, $servico->id, $competencia, $tributacao);
