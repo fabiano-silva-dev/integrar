@@ -657,6 +657,7 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
 
     public function test_consulta_com_periodo_lido_pela_ia(): void
     {
+        $this->travelTo('2026-12-24 15:00');
         $this->ia($this->decisao('consultar_notas', ['periodo' => ['inicio' => '2025-12-24', 'fim' => '2026-01-01']]));
         $this->enviar('me diz o que foi que eu emiti entre o natal e o ano novo do ano passado');
         $this->assertSame('Nenhuma nota emitida de 24/12/2025 a 01/01/2026.', $this->ultimaResposta());

@@ -1071,7 +1071,16 @@ class ConversaEmissorVirtual
             $dados['complemento'] = mb_substr(trim($texto), 0, 300);
             $this->origem($dados, 'complemento', 'mensagem');
         } elseif ($aguardando === 'nome' && $e['documentos'] === [] && trim($texto) !== '') {
-            $dados['nome'] = mb_substr(trim($texto), 0, 255);
+            // "Eu já passei o nome" não é o nome do cliente: a IA procura um nome na frase; sem ele, pergunta de novo.
+            $nome = $this->interpretador->nomeRespondido($texto) ?? $this->nomeNaFrase($ctx, $solicitacao, $config, $texto);
+            if ($nome !== null) {
+                $dados['nome'] = $nome;
+                $this->origem($dados, 'nome', 'mensagem');
+            } else {
+                $dados['alertas'][] = 'nome';
+            }
+        } elseif ($aguardando === null && ! empty($dados['nome']) && empty($dados['tomador_id']) && ($nome = $this->interpretador->correcaoNome($texto)) !== null) {
+            $dados['nome'] = $nome;
             $this->origem($dados, 'nome', 'mensagem');
         } elseif ($aguardando === 'numero_endereco' && trim($texto) !== '' && mb_strlen(trim($texto)) <= 30
             && $e['cep'] === null && ! preg_match('/r\$|\b(?:valor|reais|cep)\b/i', $texto)) {
@@ -1190,6 +1199,36 @@ class ConversaEmissorVirtual
         $solicitacao->dados = $dados;
         $solicitacao->expira_em = now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'));
         $solicitacao->save();
+    }
+
+    private function nomeNaFrase(ContextoConversa $ctx, Solicitacao $solicitacao, Configuracao $config, string $texto): ?string
+    {
+        // Com a IA decidindo o caminho, ela já leu esta mensagem.
+        if ($this->caminhoIa !== null || ! $this->ia->disponivel()) {
+            return null;
+        }
+        try {
+            $r = $this->ia->interpretar(new Escopo($ctx->operadoraId, (int) $solicitacao->empresa_id, $solicitacao->id, $ctx->mensagem?->id),
+                $texto, (string) $config->contexto, []);
+        } catch (LimiteIaAtingido) {
+            return null;
+        }
+        $nome = is_string($r['nome_tomador'] ?? null) ? mb_substr(trim($r['nome_tomador']), 0, 255) : '';
+
+        return InterpretadorMensagem::nomeCompleto($nome) && $this->interpretador->nomeRespondido($nome) !== null
+            && str_contains(InterpretadorMensagem::normalizar($texto), InterpretadorMensagem::normalizar($nome)) ? $nome : null;
+    }
+
+    /**
+     * Nome completo já dito no pedido ("nota para o Luiz Augusto Ferro"), para cadastrar sem perguntar de novo.
+     * Sai o serviço citado junto; se sobrar palavra de conversa, null e o nome é perguntado.
+     */
+    private function nomeDoPedido(Solicitacao $solicitacao, Configuracao $config, array $dados): ?string
+    {
+        $nome = $this->interpretador->nomeSolto((string) ($dados['nome_busca'] ?? ''), [...$this->servicosPermitidos($solicitacao, $config)->pluck('nome')->all(),
+            ...array_column((array) $config->aliases_servicos, 'alias')]);
+
+        return $nome !== null && InterpretadorMensagem::nomeCompleto($nome) ? $nome : null;
     }
 
     /** Nome escrito pelo solicitante: serve para a busca e, se completo, para o cadastro de um cliente novo. */
@@ -1750,8 +1789,17 @@ class ConversaEmissorVirtual
 
                 return;
             }
+            if (empty($dados['nome']) && ($nome = $this->nomeDoPedido($solicitacao, $config, $dados)) !== null) {
+                $dados['nome'] = $nome;
+                $this->origem($dados, 'nome', 'mensagem');
+            }
             if (empty($dados['nome'])) {
-                $this->perguntar($ctx, $solicitacao, 'nome', 'Cliente novo. Qual é o nome completo ou a razão social?', null, $dados);
+                $busca = (string) ($dados['nome_busca'] ?? '');
+                $this->perguntar($ctx, $solicitacao, 'nome', match (true) {
+                    ! in_array('nome', $alertas, true) => 'Cliente novo. Qual é o nome completo ou a razão social?',
+                    $busca !== '' && ! InterpretadorMensagem::nomeCompleto($busca) => "Até agora recebi só \"{$busca}\". Envie o nome completo ou a razão social do cliente.",
+                    default => 'Não identifiquei o nome nessa mensagem. Envie só o nome completo ou a razão social do cliente.',
+                }, null, $dados);
 
                 return;
             }
@@ -1777,6 +1825,12 @@ class ConversaEmissorVirtual
 
         $servico = $this->servicoDoPedido($ctx, $solicitacao, $config, $dados);
         if (! $servico) {
+            return;
+        }
+
+        if (! $this->percentuaisDisponiveis($ctx, $solicitacao, $empresa, (int) $servico->id)) {
+            $this->semPercentuais($ctx, $solicitacao, $dados);
+
             return;
         }
 
@@ -1828,7 +1882,32 @@ class ConversaEmissorVirtual
         $solicitacao->forceFill(['dados' => [...(array) $solicitacao->dados, 'resumo_mensagem_id' => $saida->status === 'enviada' ? (int) $saida->id : null]])->save();
     }
 
-    /** @return array<string, mixed>|null|false false quando ainda falta dado de endereço */
+    /** Sem os percentuais do IBPT vigentes a nota é recusada na transmissão: melhor saber antes de pedir o resto e o SIM. */
+    private function percentuaisDisponiveis(ContextoConversa $ctx, Solicitacao $solicitacao, Empresa $empresa, int $servicoId): bool
+    {
+        $responsavel = LiberacaoEmissorVirtual::emissaoReal($ctx->operadoraId) ? \App\Models\User::query()->find((int) $solicitacao->responsavel_id) : null;
+        if (! $responsavel) {
+            return true;
+        }
+        try {
+            $padroes = $this->autorizacao->comoResponsavel($responsavel, $ctx->operadoraId, (int) $empresa->id,
+                fn () => app(\App\Services\Nfse\PerfisTributariosNfse::class)->dadosParaNota($empresa, $servicoId, now()->toDateString()));
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Emissor Virtual: falha ao conferir os percentuais do IBPT.', ['tipo' => $e::class]);
+
+            return true; // A emissão confere de novo.
+        }
+
+        // Sem perfil tributário completo, a pendência é outra e a emissão a aponta.
+        return ! isset($padroes['ibscbs']) || isset($padroes['percentual_federal']);
+    }
+
+    private function semPercentuais(ContextoConversa $ctx, Solicitacao $solicitacao, array $dados): void
+    {
+        $this->pendente($ctx, $solicitacao, 'Sem tabela do IBPT vigente para os percentuais aproximados de tributos.',
+            'Não consigo emitir a nota agora: falta a tabela atual do IBPT, com os percentuais de impostos que a nota precisa informar. Nenhuma nota foi emitida. Quando a tabela for atualizada, envie o pedido de novo.', $dados);
+    }
+
     /**
      * Dados do cliente a cadastrar ou completar após o SIM; null quando o cadastro atual basta; false quando a conversa
      * parou para pedir dado ou foi para o escritório. Obrigatório ou indeterminado (E-2): exige endereço completo.
@@ -2172,6 +2251,11 @@ class ConversaEmissorVirtual
         }
         $config = $this->config($solicitacao);
         $servico = $this->servicoDoPedido($ctx, $solicitacao, $config, $dados);
+        if ($servico && ! $this->percentuaisDisponiveis($ctx, $solicitacao, $empresa, (int) $servico->id)) {
+            $this->semPercentuais($ctx, $solicitacao, $dados);
+
+            return;
+        }
         $descricao = $servico ? $this->descricaoDoPedido($ctx, $solicitacao, $config, $servico, $dados) : null;
         if ($descricao === null) {
             return;

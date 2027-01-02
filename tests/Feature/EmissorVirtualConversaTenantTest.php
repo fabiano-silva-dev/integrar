@@ -1647,6 +1647,70 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->assertSame(0, \App\Models\EmissorVirtual\Evento::query()->where('tipo', 'endereco_exigencia_indeterminada')->count());
     }
 
+    public function test_nome_ja_dito_no_pedido_nao_e_pedido_de_novo_e_pode_ser_corrigido_no_resumo(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->perfilTributario($this->empresa, $this->servico->id, ['iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $this->enviar('E emite uma nota para o Luiz Augusto Ferro de 10 reais.');
+        $this->assertStringContainsString('Não encontrei "Luiz Augusto Ferro" no cadastro. Qual é o CPF ou CNPJ', $this->ultimaResposta());
+        $this->enviar('11144477735');
+        $s = $this->solicitacao();
+        $this->assertSame(['aguardando_confirmacao', 'Luiz Augusto Ferro', '10.00'], [$s->estado, $s->resumo['tomador'] ?? null, $s->resumo['valor'] ?? null]);
+        $hash = $s->resumo_hash;
+        $this->enviar('o nome é Luís Augusto Ferro');
+        $s->refresh();
+        $this->assertSame(['aguardando_confirmacao', 'Luís Augusto Ferro'], [$s->estado, $s->resumo['tomador']]);
+        $this->assertNotSame($hash, $s->resumo_hash);
+        $this->enviar('cancelar');
+
+        // O serviço citado junto não entra no nome.
+        $this->enviar('nota para Pedro Paulo Lima consulta 20 reais');
+        $this->enviar('11144477735');
+        $this->assertSame('Pedro Paulo Lima', $this->solicitacao()->resumo['tomador'] ?? null);
+    }
+
+    public function test_frase_nao_vira_nome_do_cliente(): void
+    {
+        Configuracao::daEmpresa($this->empresa)->update(['permite_cadastro_tomador' => true]);
+        $this->perfilTributario($this->empresa, $this->servico->id, ['iss_retido' => 'nao', 'ibscbs' => 'dispensado']);
+        $this->enviar('CPF 111.444.777-35, 10 reais');
+        $this->assertStringContainsString('Cliente novo. Qual é o nome completo', $this->ultimaResposta());
+        $this->enviar('Eu já passei o nome do cliente completo.');
+        $this->assertStringContainsString('Não identifiquei o nome nessa mensagem', $this->ultimaResposta());
+        $this->assertArrayNotHasKey('nome', $this->solicitacao()->dados);
+        $this->enviar('o nome é Luiz Augusto Ferro');
+        $this->assertSame('Luiz Augusto Ferro', $this->solicitacao()->resumo['tomador'] ?? null);
+
+        $i = app(\App\Services\EmissorVirtual\InterpretadorMensagem::class);
+        foreach (['Padaria Já Vai Ltda' => 'Padaria Já Vai Ltda', 'é a Maria Souza' => 'Maria Souza', 'Razão social: 3M do Brasil' => '3M do Brasil', 'Mais Saúde Clínica' => 'Mais Saúde Clínica',
+            'Nomeia Consultoria' => 'Nomeia Consultoria', 'João' => 'João'] as $texto => $nome) {
+            $this->assertSame($nome, $i->nomeRespondido($texto), $texto);
+        }
+        foreach (['já falei', 'o mesmo que te passei', 'não sei', 'qual nome?', 'o nome que mandei antes', '123'] as $texto) {
+            $this->assertNull($i->nomeRespondido($texto), $texto);
+        }
+        foreach (['valor 350', 'na verdade é 380', 'o nome está errado', 'Luiz Ferro'] as $texto) {
+            $this->assertNull($i->correcaoNome($texto), $texto);
+        }
+        $this->assertSame('Ana Souza', $i->correcaoNome('corrige o nome para Ana Souza'));
+    }
+
+    public function test_sem_tabela_do_ibpt_avisa_antes_de_pedir_o_sim(): void
+    {
+        \App\Services\EmissorVirtual\LiberacaoEmissorVirtual::definir($this->operadora->id, 'emissao_real', null, null);
+        config(['services.ibpt.token' => null]);
+        $fiscal = ['iss_retido' => 'nao', 'ibscbs' => 'dispensado'];
+        $this->perfilTributario($this->empresa, $this->servico->id, $fiscal);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertStringContainsString('falta a tabela atual do IBPT', $this->ultimaResposta());
+        $this->assertSame('pendente', $this->solicitacao()->estado);
+
+        $perfil = \App\Models\Nfse\PerfilTributario::query()->where('servico_id', $this->servico->id)->sole();
+        $perfil->update(['dados' => $perfil->dados + ['percentuais_tributos' => ['pTotTribFed' => '13.45', 'pTotTribEst' => '0.00', 'pTotTribMun' => '3.84']]]);
+        $this->enviar('CPF 529.982.247-25, 350');
+        $this->assertSame('aguardando_confirmacao', $this->solicitacao()->estado);
+    }
+
     public function test_endereco_obrigatorio_pede_so_o_que_falta_ou_vai_para_o_escritorio(): void
     {
         $this->catalogoIndOp();

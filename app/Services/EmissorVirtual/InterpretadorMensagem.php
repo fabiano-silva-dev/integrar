@@ -763,6 +763,34 @@ class InterpretadorMensagem
         return implode(' ', $palavras);
     }
 
+    /** Frases de quem reclama, pergunta ou se refere ao que já disse. Curta de propósito: razão social pode ter quase qualquer palavra. */
+    private const FRASE_NAO_NOME = '/\?|\b(?:eu|voce|vc|voces|vcs|isso|ja|nao|passei|falei|disse|informei|mandei|enviei|escrevi|coloquei|respondi|qual|quem|porque|quero|queria|preciso|tenho|sei|acima|anterior|antes|cadastro|nome)\b|^(?:e )?o mesmo\b/';
+
+    /** Resposta a "qual é o nome completo?": só o nome, sem "o nome é"; null quando a mensagem é uma frase, e não um nome. */
+    public function nomeRespondido(string $texto): ?string
+    {
+        $t = trim(preg_replace('/\s+/u', ' ', $texto) ?? $texto, " \t.,;!");
+        $t = trim(preg_replace('/^(?:(?:o|a)\s+)?(?:nome|raz[aã]o social)(?!\pL)(?:\s+(?:completo|completa|correto|certo|dele|dela|d[oa] cliente|da empresa))*\s*(?::|-|é\s|eh\s)?\s*|^(?:é|eh)\s+(?:(?:o|a)\s+)?/iu', '', $t) ?? $t);
+        if (mb_strlen($t) < 2 || ! preg_match('/\pL{2}/u', $t)) {
+            return null;
+        }
+        $n = self::normalizar($t);
+        $empresa = (bool) preg_match('/\b(?:ltda|eireli|epp|mei|s\/a|s\.a\.?|sa)$/', $n);
+
+        return ! $empresa && preg_match(self::FRASE_NAO_NOME, $n) ? null : mb_substr($t, 0, 255);
+    }
+
+    /** "O nome é Luiz Augusto Ferro", "corrige o nome para X": correção do nome do cliente novo no resumo. */
+    public function correcaoNome(string $texto): ?string
+    {
+        if (! preg_match('/^(?:(?:não|nao|na verdade|corrig\w*|corrij\w*|troc\w*|mud\w*|alter\w*|está errado|ta errado)[\s,.:]+)*(?:o\s+)?nome(?:\s+(?:completo|correto|certo|dele|dela|d[oa] cliente|do tomador|está errado|esta errado))*[\s,.]*(?::|é\s|eh\s|para\s|pra\s)\s*(.+)$/iu', trim($texto), $m)) {
+            return null;
+        }
+        $nome = $this->nomeRespondido($m[1]);
+
+        return $nome !== null && self::nomeCompleto($nome) ? $nome : null;
+    }
+
     /** Nome e sobrenome, ou razão social: ao menos duas palavras além de "da", "de", "dos". */
     public static function nomeCompleto(string $nome): bool
     {
