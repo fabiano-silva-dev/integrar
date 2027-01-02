@@ -557,7 +557,7 @@ class InterpretadorMensagem
         return [
             'documentos' => array_values(array_unique($documentos)),
             'documentos_invalidos' => array_values(array_unique($invalidos)),
-            'valores' => $this->valores(ReferenciaDescricao::semReferencias($resto)),
+            'valores' => $this->valores(ReferenciaDescricao::semReferencias($this->semTempo($resto))),
             'email' => $email,
             'cep' => $cep,
             'nome' => $this->nome($texto),
@@ -609,9 +609,13 @@ class InterpretadorMensagem
         return number_format((float) $valor, 2, '.', '');
     }
 
+    /** "Pra hoje", "pra mim", "pra ela": o que vem depois de "para" não é o cliente. */
+    private const NAO_E_CLIENTE = '(?:(?:o|a|os|as)\s+)?(?:(?:mim|n[oó]s|ela|ele|elas|eles|voc[eê]s?|vcs?|isso|isto|gente|ter|ser|estar|dar|ficar|pegar|sair|l[aá]|c[aá]|que|emitir|fazer|cancelar|corrigir|mandar|enviar|ver|saber|conferir)(?!\pL)'
+        .'|(?:hoje|amanh[aã]|ontem|agora|j[aá]|depois|(?:segunda|ter[cç]a|quarta|quinta|sexta)(?:-|\s)feira)(?=\s*(?:$|[,.;!?\n]|(?:de|cedo|ainda|mesmo|sem falta|por|para|pra|uma?|[aà]s?)\s)))';
+
     public function nome(string $texto): ?string
     {
-        if (! preg_match('/\b(?:para|pra|p\/)\s+(?:(?:o|a|os|as)\s+)?(?:(?:sr|sra|dr|dra)\.?\s+)?(.+)/iu', $texto, $m)) {
+        if (! preg_match('/\b(?:para|pra|p\/)\s+(?!'.self::NAO_E_CLIENTE.')(?:(?:o|a|os|as)\s+)?(?:(?:sr|sra|dr|dra)\.?\s+)?(.+)/iu', $texto, $m)) {
             return null;
         }
         $extenso = 'um|uma|dois|duas|tres|três|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil';
@@ -661,7 +665,8 @@ class InterpretadorMensagem
             }
             $n = self::normalizar($parte);
             $valido = mb_strlen($parte) >= 3 && mb_strlen($parte) <= 80 && preg_match("/^\pL[\pL\s.&'-]*$/u", $parte)
-                && count(explode(' ', $n)) <= 8 && ! preg_match('/^(?:d[aeo]s?|e|para|pra|cliente|tomador|nome)\b/', $n) && ! preg_match(self::FORA_DE_NOME, $n);
+                && count(explode(' ', $n)) <= 8 && ! preg_match('/^(?:d[aeo]s?|e|para|pra|cliente|tomador|nome)\b|^(?:antig[oa]|nov[oa]|velh[oa]|cadastrad[oa])$/', $n) && ! preg_match(self::FORA_DE_NOME, $n)
+                && $this->pareceNomeOuLugar($parte);
 
             return $valido ? $parte : null;
         }
@@ -691,6 +696,7 @@ class InterpretadorMensagem
         $texto = trim(preg_replace('/\s+/u', ' ', $texto) ?? $texto, " .,;");
         $e = $this->extrair($texto);
         if (mb_strlen($texto) > 200 || ! preg_match('/\pL{2}/u', $texto) || str_contains($texto, '?') || $e['cep'] || $e['documentos'] || $e['documentos_invalidos'] || $e['email']
+            || (! $this->comecaComLogradouro($texto) && ! preg_match('/^(?:(?:é|e|fica)\s+)?(?:(?:o|no)\s+)?bairro\b/iu', $texto) && ! $this->pareceNomeOuLugar($texto))
             || preg_match('/^(?:nao|sim|ok|oi|ajuda|errei|corrig\w*|troc\w*|na verdade|quero|queria|preciso)\b|r\$|\b(?:valor|cep|cpf|cnpj|reais|nota)\b/', self::normalizar($texto))) {
             return null;
         }
@@ -774,10 +780,13 @@ class InterpretadorMensagem
         if (mb_strlen($t) < 2 || ! preg_match('/\pL{2}/u', $t)) {
             return null;
         }
+        if (preg_match('/^\s*(?:nome|raz[aã]o social)\s*:/iu', $texto)) {
+            return mb_substr($t, 0, 255); // "Nome: Já Vou Lanches": dito expressamente, não se discute.
+        }
         $n = self::normalizar($t);
         $empresa = (bool) preg_match('/\b(?:ltda|eireli|epp|mei|s\/a|s\.a\.?|sa)$/', $n);
 
-        return ! $empresa && preg_match(self::FRASE_NAO_NOME, $n) ? null : mb_substr($t, 0, 255);
+        return ! $empresa && (preg_match(self::FRASE_NAO_NOME, $n) || str_contains($texto, '?') || ! $this->pareceNomeOuLugar($texto) || ! $this->pareceNomeOuLugar($t)) ? null : mb_substr($t, 0, 255);
     }
 
     /** "O nome é Luiz Augusto Ferro", "corrige o nome para X": correção do nome do cliente novo no resumo. */
@@ -827,6 +836,15 @@ class InterpretadorMensagem
         return true;
     }
 
+    /** Pedido expresso de emissão ("emite uma nota para João", "nova nota", "nota para Ana, 200"). */
+    public function pedidoDeEmissao(string $texto): bool
+    {
+        $n = self::normalizar($texto);
+
+        return (bool) preg_match('/\b(?:emit[ae]|emitir|faz|faca|fazer|gera|gerar|tira|tirar|preciso de|quero|nova|outra)\b.{0,20}\b(?:nota|nf|nfs-?e)\b(?!\s+(?:errad|incorret|duplicad|repetid|cert|corret))|^(?:uma\s+)?nota (?:para|pra)\b/', $n)
+            && ! preg_match('/\b(?:vou|vamos|porque|pois|cancel\w*|substitu\w*|no lugar)\b/', $n);
+    }
+
     public function complemento(string $texto): ?string
     {
         if (! preg_match('/\b(?:referente|ref\.?)\s+(?:(?:a|ao|aos|as|à|às)\s+)?(.+)$/iu', $texto, $m)) {
@@ -834,7 +852,149 @@ class InterpretadorMensagem
         }
         $c = trim(preg_split('/\n/', $m[1])[0] ?? '', " \t.");
 
-        return $c !== '' ? mb_substr($c, 0, 300) : null;
+        return $c !== '' && $this->conversa($c) === null ? mb_substr($c, 0, 300) : null;
+    }
+
+    /**
+     * Número da casa: "45", "nº 120, apto 302", "km 12", "S/N", "não tem número". Null quando a resposta não é um número de endereço.
+     */
+    public function numeroEndereco(string $texto): ?string
+    {
+        $t = trim(preg_replace('/\s+/u', ' ', $this->semTempo($texto)) ?? $texto, " .,;!");
+        $n = self::normalizar($t);
+        if (preg_match('/^(?:(?:e|eh|esta|ta|fica|casa|endereco|o|la)\s+)*(?:s\/?n|s\. ?n|sem (?:o )?numero|nao (?:tem|ha|possui|existe)(?: (?:o )?numero)?(?: (?:la|nao|na casa|no endereco))?)$/', $n)) {
+            return 'S/N';
+        }
+        if (! preg_match('/^(?:(?:é|eh|o|a|na|no|casa|número|numero|n[º°o]?\.?)\s*:?\s*)*((?:km\s*)?\d{1,6}(?:[.,]\d{1,3})?(?:\s?[a-z](?!\pL))?)((?:\s*[,-]?\s*(?:apto|apartamento|ap|sala|bloco|bl|casa|fundos|frente|loja|andar|conjunto|cj|térreo|terreo|lote|quadra|box|torre)\b\.?\s*[\pL\d]{0,6}){0,3})$/iu', $t, $m)) {
+            return null;
+        }
+
+        return mb_substr(trim($m[1].$m[2]), 0, 30);
+    }
+
+    /** Tira prazos, horas e contagens ("em 10 minutos", "às 15h", "3 vezes"): não são valor da nota. */
+    private function semTempo(string $texto): string
+    {
+        return preg_replace([
+            '/(?<![\d.,$])(?<!\$\s)\d{1,3}\s*(?:min|minuti?n?h?os?|h|hs|hrs?|horas?|h\s?\d{2}|dias?|semanas?|m[eê]s|meses|anos?|vez|vezes|segundos?|vias?)(?!\pL)|(?<![\d.,$])\d{1,3}\s*%/iu',
+            '/(?<!\pL)(?:às|ás|dias?)\s+\d{1,2}(?::\d{2})?(?![\d.,]*\d)/iu',
+            '/(?<![\d.,:])\d{1,2}:\d{2}(?![\d:])/',
+        ], ' ', $texto) ?? $texto;
+    }
+
+    /** Frases que respondem, reclamam ou adiam, sem trazer o dado pedido. Testadas sobre o texto normalizado, na ordem. */
+    private const CONVERSA = [
+        'pergunta' => '/^(?:como assim|por ?que|(?:pra|para) que|qual|quais|quem|quando|onde|o que)\b/',
+        'espera' => '/^(?:(?:so|por favor|ok|calma|ta|ei|opa|entao|mas|e)\s+)*(?:(?:espera|pera|perai|aguarda|aguarde|calma)(?:\s+(?:ai|um|so|que|por|uns)\b.*)?|(?:um|uns)\s+(?:minut|moment|instant|segund|pouc)\w*\b.*|(?:depois|mais tarde|amanha|daqui|ja ja|ja (?:volto|vejo|retorno|respondo))\b.*)$'
+            .'|\b(?:vou|vamos|deixa eu|deixe eu|deixa me|tenho que|preciso)\s+(?:ver|verificar|perguntar|conferir|confirmar|procurar|pegar|buscar|consultar|olhar|pedir|achar|ligar|falar com)\b'
+            .'|\b(?:te|lhe|ja)\s+(?:mando|passo|envio|aviso|falo|digo|respondo|retorno|confirmo)\b|\bvai (?:te|lhe) \w+r\b|\b(?:mando|envio|passo) (?:depois|daqui|ja|em|mais tarde)\b/',
+        'irritacao' => '/^(?:poxa|putz|eita|credo|afe|aff+|caramba|oxe|ixi|vixe)\b|^(?:nossa|puxa|ah+|hein|ops|meu deus|pelo amor de deus)$|\b(?:esperando|aguardando)\b.*\b(?:faz|ha|desde)\b|\b(?:faz|ha)\b.*\b(?:esperando|aguardando|tentando)\b|\b(?:ta|esta|so pode ser) (?:de )?(?:brincadeira|brincando)\b'
+            .'|^(?:(?:nossa|ai|mas)\s+)*que (?:demora|dificil|saco|absurdo|chato|ruim|horror)\b|\b(?:e|sou|com) (?:um |uma )?(?:robo|maquina)\b|\b(?:voce|vc|vcs|voces|sistema|robo)\s+(?:\w+\s+)?nao\s+(?:\w+\s+)?(?:entend\w*|funciona\w*|ouviu|leu|le|esta|ta|e)\b'
+            .'|^(?:bom|bem|entao|olha|sem condicoes|repete\b.*)$|^nao (?:e|era|foi) (?:isso|esse|essa|este|esta|assim|nada disso)\b/',
+        'nao_sei' => '/\bnao (?:(?:\w+ )?(?:sei|lembro)|faco (?:a )?(?:\w+ )?ideia|entendi|entendo)\b|^(?:(?:eu|ainda|agora) )*nao (?:tenho|achei|encontrei|consegui|consigo)\b|^(?:sei la|nem ideia|sem ideia)\b/',
+        'ja_informado' => '/\b(?:ja|te|lhe|eu)\s+(?:(?:te|lhe|eu|ja|tinha|havia)\s+)*(?:passei|falei|disse|informei|mandei|enviei|escrevi|respondi|coloquei|digitei|expliquei|dei|passado|falado|informado|mandado|enviado|falo isso|digo isso)\b'
+            .'|\bacabei de \w+r\b|^(?:(?:ta|esta|e|olha|ve|veja|le|leia|vide|o|a|os|as|na|no|da|do|ao|que|conforme)\s+)*(?:mensagem|audio|foto|conversa|print|imagem|texto|documento|arquivo|nota|vez|pedido)s?\s+(?:ai\s+|la\s+)?(?:acima|anterior(?:es)?|de cima|passad[oa])$'
+            .'|^(?:ali |ai |la )?(?:acima|em cima)$|^(?:(?:e|seria|pode ser|usa|usar|coloca)\s+)*(?:(?:o|a|os|as)\s+)?mesm[oa]s?(?:$|\s+(?:de|da|do|que|coisa|cliente|valor|nome|endereco|dado)\b)|^(?:e |foi )?igual\b|\bde sempre$'
+            .'|\b(?:ta|esta|tem|consta|ja e)\s+(?:ai\s+)?(?:(?:no|na|em)\s+(?:seu\s+|meu\s+)?(?:cadastro|sistema|audio|mensagem|conversa|foto|pdf|planilha|documento|arquivo)|cadastr\w*)\b|^cliente (?:antig[oa]|velh[oa]|cadastrad[oa])$|^(?:usa|use|usar|pega|pegue|puxa|puxe|copia|copie)\s+(?:o|a|os|as|d[aoe]s?|ali|ai)\b|^(?:(?:o|a) )?(?:de sempre|outra vez|de novo)\b/',
+        'reclamacao' => '/^(?:(?:isso|isto|esta|ta|tudo|ainda|ai|o|a|valor|nome|endereco|servico|cliente|resumo|dado)\s+)*(?:errad[oa]s?|incorret[oa]s?|errei)$|\bme confundi\b/',
+        'sem_dado' => '/^(?:nenhum[a]?|nada|isso ai|tanto faz|qualquer(?: (?:um|uma|coisa|dado))?|pode deixar|(?:pode )?deixar? (?:assim|como esta|em branco|vazi[oa]|sem|isso)\b.*|nao (?:precisa|quero|tem|ha|existe|possui)\b.*|sem (?:complemento|descricao|nada|isso|observac\w*)|conforme (?:o )?combinado|como (?:sempre|combinado)|vazi[oa]|em branco|padrao|normal|nao se aplica)$/',
+        'conversa' => '/^(?:k{2,}|(?:ha|he|rs|hua){2,}\w*|h+m+|aff+|ue|tudo (?:certo|bem|ok)|certinho|entendi|legal|(?:eu )?(?:quero|queria|preciso|precisava|gostaria|consegue|pode|poderia|da pra)\b.*)$/',
+        // Quem conversa fala de si ou com o atendente; nome, endereço e descrição não trazem estas palavras.
+        'frase' => '/\b(?:eu|voce|voces|vc|vcs|te|lhe|estou|to|tou|vou|vamos|sei|acho|quero|queria|preciso|mandei|falei|passei|informei|disse|enviei|escrevi|coloquei|respondi|entendeu|entendi|viu)\b/',
+    ];
+
+    /**
+     * Tipo de conversa quando a mensagem não responde ao que foi perguntado ("já passei isso", "não sei", "te mando em 10
+     * minutos"); null quando pode ser um dado. Nenhum campo da nota aceita um texto destes.
+     */
+    public function conversa(string $texto): ?string
+    {
+        $n = trim(preg_replace('/[.,;:!]+(?=\s|$)/', '', self::normalizar($texto)) ?? '');
+        if ($n === '' || ! preg_match('/[a-z0-9]/', $n)) {
+            return 'pergunta'; // "?", "...", figurinhas em texto.
+        }
+        if (str_contains($texto, '?')) {
+            return 'pergunta';
+        }
+        foreach (self::CONVERSA as $tipo => $padrao) {
+            if (preg_match($padrao, $n)) {
+                return $tipo;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Separa conversa de dado: "já te falei, é 350" fica "é 350". Devolve o texto aproveitável (vazio se tudo for conversa)
+     * e o tipo da conversa encontrada. Trecho com documento, CEP, e-mail, número, cliente ou mês nunca é descartado.
+     *
+     * @return array{texto: string, tipo: ?string}
+     */
+    public function semConversa(string $texto, bool $soInicio = false): array
+    {
+        $partes = array_values(array_filter(preg_split('/(?<=\?)\s+|[,.;!]+(?=\s|$)|\n+/u', trim($texto)) ?: [], fn ($p) => trim($p) !== ''));
+        $tipo = null;
+        $uteis = [];
+        foreach ($partes ?: [$texto] as $parte) {
+            $t = $soInicio && $uteis !== [] ? null : $this->conversa($parte);
+            if ($t !== null && ! $this->trazDado($parte)) {
+                $tipo ??= $t;
+            } else {
+                $uteis[] = trim($parte);
+            }
+        }
+
+        return ['texto' => $tipo === null ? $texto : implode(', ', $uteis), 'tipo' => $tipo];
+    }
+
+    /** Não há nome de cliente, rua ou bairro com estas palavras: com uma delas, a resposta é conversa. */
+    private const NAO_E_NOME_NEM_LUGAR = '/\b(?:isso|isto|aquilo|aquel[ea]s?|ess[ea]s?|est[ea]s?|nao|que|quem|qual|quando|onde|como|porque|ja|el[ea]s?|gente|mim|tem|tenho|temos|ter|foi|era|ta|ai|deu|ver|ve|vem|hoje|ontem|amanha|agora|ainda|aqui|tambem|'
+        .'nada|algum\w*|ninguem|alguem|pega|pegar|usa|usar|manda|mandar|ligar?|olha|olhar|procura|procurar|erro|errad[oa]|anterior|ultim[oa]|dados|sera|seria|fica|ficou|podia|acabou|falta|faltou|demora\w*|complicado|dificil|consegui\w*|chama|chamar|inventa\w*|perdi|perdeu|estava\w*|sabe|sabem|pergunta|perguntar|repete|repetir|volto|volta|chego|favor|qualquer|mesm[oa]|outra vez|saiu|sumiu|esqueci|esqueceu|pediu|disse|falou)\b/';
+
+    /** Começo típico de conversa, e não da descrição de um serviço. */
+    private const NAO_E_DESCRICAO = '/^(?:el[ea]s?|isso|isto|aquilo|aquel[ea]s?|ess[ea]s?|ja|nao|tem|ta|esta|estava|deu|inventa|perdi|esqueci|pergunta|repete|volto|chego|outra vez|sem condicoes|ve|ver|usa|usar|pega|pegar|liga|ligar|chama|manda|olha|procura|acho|so|ninguem|alguem|fica|falta|foi|era|seria|sera)\b|\b(?:isso|disso|nisso|aqui|ai|aquilo|a gente|comigo|contigo|sabe|sabem|nao informou)\b/';
+
+    public function pareceNomeOuLugar(string $texto): bool
+    {
+        return $this->conversa($texto) === null && ! preg_match(self::NAO_E_NOME_NEM_LUGAR, self::normalizar($texto));
+    }
+
+    public function pareceDescricao(string $texto): bool
+    {
+        return $this->conversa($texto) === null && ! preg_match(self::NAO_E_DESCRICAO, self::normalizar($texto));
+    }
+
+    /** O motivo fala do cliente e da nota ("ele não quis pagar", "errei o valor"): só recusa o que claramente não explica nada. */
+    public function pareceMotivo(string $texto): bool
+    {
+        $n = self::normalizar($texto);
+        if (preg_match('/^(?:isso ai|aquel[ea]s?|usa|pega|ve|ver|tem que|liga|chama|olha|procura|falta|ja volto|volto|repete|pergunta|inventa|sei nao|voce|voces|vc|outra vez|a de sempre|o de sempre|nao (?:vou|faco))\b/', $n)) {
+            return false;
+        }
+        $tipo = $this->conversa($texto);
+        if ($tipo !== 'pergunta' && preg_match('/\b(?:errei|errad[oa]s?|incorret[oa]s?|duplicad[oa]|engano|enganei)\b/', $n)) {
+            return true; // "Eu digitei o CPF errado" explica o cancelamento.
+        }
+
+        return in_array($tipo, [null, 'reclamacao', 'frase'], true) || preg_match('/^nao (?:precis|quer|tem|ha|exist)/', $n);
+    }
+
+    /** Nenhum documento, CEP, número, cliente ou mês no texto. */
+    public function semDado(string $texto): bool
+    {
+        return ! $this->trazDado($texto);
+    }
+
+    private function trazDado(string $texto): bool
+    {
+        if (preg_match('/^\s*(?:nome|raz[aã]o social|bairro|rua|descri[cç][aã]o|motivo)\b[^:]{0,20}:/iu', $texto)) {
+            return true;
+        }
+        $e = $this->extrair($texto);
+
+        return $e['documentos'] || $e['documentos_invalidos'] || $e['cep'] || $e['email'] || $e['nome'] || ReferenciaDescricao::mencoes($texto) !== []
+            || preg_match('/\d/', $this->semTempo($texto));
     }
 
     public function escolhaNumerica(string $texto): ?int

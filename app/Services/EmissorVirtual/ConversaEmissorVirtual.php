@@ -358,6 +358,10 @@ class ConversaEmissorVirtual
         $intencao = $anexo === null && $extras === [] ? $this->interpretador->intencao($texto) : null;
         $this->diagnostico['intencao_regra'] = $intencao;
         $this->intencaoAtual = $intencao ?? 'emissao';
+        if ($anexo === null && $extras === [] && $solicitacao?->estado === 'coletando' && ($solicitacao->dados['aguardando'] ?? null) === 'conferencia'
+            && $this->responderConferencia($ctx, $solicitacao, $texto, $intencao)) {
+            return $solicitacao;
+        }
         if ($intencao === 'cancelar_ambiguo') {
             $this->diagnostico['ia_decisao'] = 'atalho';
             $this->responder($ctx, null, $this->textoCancelamentoAmbiguo($ctx, $vinculos, $solicitacao, $texto));
@@ -372,6 +376,11 @@ class ConversaEmissorVirtual
             $cancelamento = null;
         }
         $motivoExplicito = preg_match('/^\s*motivo\s*:\s*(.+)$/isu', $texto, $trechos) ? $trechos[1] : null;
+        if ($cancelamento && $intencao === null && $motivoExplicito === null && $this->modoIa !== 'ligada'
+            && ($this->interpretador->pedidoDeEmissao($texto) || ($solicitacao && $solicitacao->updated_at?->greaterThan($cancelamento->updated_at)))) {
+            // Novo pedido de nota, ou resposta à última pergunta dele: não é o motivo do cancelamento que ficou em aberto.
+            $cancelamento = null;
+        }
         if ($cancelamento && ($intencao === 'cancelar' || $motivoExplicito !== null || $this->modoIa !== 'ligada')) {
             $this->motivoCancelamento($ctx, $cancelamento, $motivoExplicito ?? $texto, $intencao);
 
@@ -388,7 +397,17 @@ class ConversaEmissorVirtual
 
             return $solicitacao;
         }
-        if (! $cancelamento && $anexo === null && $extras === [] && $solicitacao && $this->enderecoInformado($ctx, $solicitacao, $texto, $intencao)) {
+        $conversa = ! $cancelamento && $anexo === null && $extras === [] && $solicitacao && $intencao === null && $this->modoIa !== 'ligada'
+            ? $this->separarConversa($ctx, $solicitacao, $texto) : null;
+        if (! $cancelamento && $anexo === null && $extras === [] && $solicitacao && in_array($conversa, [null, 'nao_sei'], true) && $this->enderecoInformado($ctx, $solicitacao, $texto, $intencao)) {
+            return $solicitacao;
+        }
+        if ($conversa !== null) {
+            if ($this->modoIa === 'sombra' && ! $emLista) {
+                $this->prepararSombra($ctx, $vinculos, $solicitacao, $texto, $extras, $intencao);
+            }
+            $this->responderSemDado($ctx, $solicitacao, $conversa, $texto);
+
             return $solicitacao;
         }
         if ($emLista && ! $cancelamento && ! in_array($intencao, ['despedida', 'ajuda', 'humano', 'situacao', 'consulta_periodo', 'consulta_notas', 'pdf', 'reenviar', 'cancelar_nota', 'trocar_empresa'], true)) {
@@ -1000,7 +1019,9 @@ class ConversaEmissorVirtual
     {
         $dados = (array) ($solicitacao->dados ?? []);
         $campo = $solicitacao->estado === 'coletando' ? ($dados['aguardando'] ?? null) : null;
-        if (in_array($campo, ['logradouro', 'bairro'], true)) {
+        if (in_array($campo, ['logradouro', 'bairro'], true) && ($correcao = $this->interpretador->correcaoEndereco($texto)) !== null) {
+            $endereco = $correcao; // "O bairro é Camobi" em resposta à rua corrige o bairro.
+        } elseif (in_array($campo, ['logradouro', 'bairro'], true)) {
             $rua = $campo === 'logradouro' && $this->interpretador->comecaComLogradouro($texto);
             if (! $rua && preg_match('/^(?:(?:eu|ainda) )*nao (?:sei|tenho|lembro)\b/', InterpretadorMensagem::normalizar($texto))) {
                 $this->diagnostico['ia_decisao'] = 'atalho';
@@ -1036,6 +1057,113 @@ class ConversaEmissorVirtual
         return true;
     }
 
+    /**
+     * Conversa no meio do pedido ("já passei isso", "não sei", "te mando em 10 minutos") nunca vira dado da nota. Tira do texto
+     * os trechos de conversa; se não sobrar nada, devolve o tipo dela para responder sem alterar o pedido.
+     */
+    private function separarConversa(ContextoConversa $ctx, Solicitacao $solicitacao, string &$texto): ?string
+    {
+        $dados = (array) ($solicitacao->dados ?? []);
+        $campo = $solicitacao->estado === 'coletando' ? ($dados['aguardando'] ?? null) : null;
+        if ($solicitacao->estado === 'selecionando_empresa'
+            || ($campo === 'numero_endereco' && $this->interpretador->numeroEndereco($texto) !== null)
+            || (in_array($campo, ['tomador', 'servico'], true) && $this->interpretador->escolhaOpcao($texto, $this->rotulosOpcoes($solicitacao, $campo, (array) ($dados['opcoes'] ?? []))) !== null)) {
+            return null;
+        }
+        $config = $this->config($solicitacao);
+        $citaServico = ! in_array($campo, ['complemento', 'nome'], true) && $this->interpretador->servicosCitados($texto,
+            $this->servicosPermitidos($solicitacao, $config)->pluck('nome', 'id')->all(), (array) $config->aliases_servicos) !== [];
+        $lido = $this->interpretador->semConversa($texto, soInicio: $campo === 'complemento');
+        if ($citaServico && in_array('', [$lido['texto'], (string) $lido['tipo']], true)) {
+            return null; // "Consulta", "pode ser consulta": troca o serviço, em qualquer ponto do pedido.
+        }
+        if ($lido['tipo'] === null) {
+            return match (true) {
+                $campo === 'complemento' => $this->complementoRespondido($texto) === null,
+                in_array($campo, ['logradouro', 'bairro'], true) => $this->interpretador->enderecoDigitado($texto, $campo) === null && $this->interpretador->semDado($texto),
+                $campo === 'numero_endereco' => $this->interpretador->semDado($texto),
+                default => false,
+            } || $this->conversaPelaIa($ctx, $solicitacao, $campo, $texto) ? 'frase' : null;
+        }
+        if ($lido['texto'] !== '') {
+            $texto = $lido['texto'];
+
+            return $this->conversaPelaIa($ctx, $solicitacao, $campo, $texto) ? 'frase' : null;
+        }
+
+        // Para o nome, a IA ainda procura um nome dentro da frase.
+        return $campo === 'nome' && $this->ia->disponivel() ? null : $lido['tipo'];
+    }
+
+    /**
+     * Nome, rua, bairro e descrição são texto livre, e nenhuma lista de frases cobre tudo: o que passou pelas regras sem um sinal
+     * claro do dado é conferido pela IA. Sem ela, vale a leitura das regras, e o resumo mostra tudo antes do SIM.
+     */
+    private function conversaPelaIa(ContextoConversa $ctx, Solicitacao $solicitacao, ?string $campo, string $texto): bool
+    {
+        $i = $this->interpretador;
+        $e = $i->extrair($texto);
+        if ($e['documentos'] || $e['cep'] || $e['email'] || preg_match('/^\s*(?:nome|raz[aã]o social|bairro|rua|descri[cç][aã]o)\b[^:]{0,20}:/iu', $texto)) {
+            return false;
+        }
+        if (in_array($campo, ['documento', 'tomador'], true)) {
+            $nome = $i->nomeSolto($texto);
+            $empresa = $nome !== null ? $this->autorizacao->empresa($ctx->operadoraId, (int) $solicitacao->empresa_id) : null;
+            if (! $empresa || $this->buscarPorNome($empresa, $nome)->isNotEmpty()) {
+                return false;
+            }
+        }
+        $pedido = match ($campo) {
+            'documento', 'tomador', 'nome' => $campo === 'nome' && $i->nomeRespondido($texto) === null ? null : 'nome completo ou razão social do cliente',
+            'logradouro' => $i->comecaComLogradouro($texto) || $i->enderecoDigitado($texto, $campo) === null ? null : 'rua ou logradouro do endereço do cliente',
+            'bairro' => $i->enderecoDigitado($texto, $campo) === null ? null : 'bairro ou localidade do endereço do cliente',
+            'complemento' => 'descrição complementar do serviço, que sai impressa na nota',
+            default => null,
+        };
+
+        return $pedido !== null && $this->ia->ehConversa(new Escopo($ctx->operadoraId, (int) $solicitacao->empresa_id, $solicitacao->id, $ctx->mensagem?->id), $pedido, $texto) === true;
+    }
+
+    /** Descrição complementar respondida; "Descrição: ..." vale sempre, e conversa não vale. */
+    private function complementoRespondido(string $texto): ?string
+    {
+        $expresso = preg_match('/^\s*descri[cç][aã]o(?:\s+complementar)?\s*:\s*(.+)$/isu', $texto, $m);
+        $texto = trim($expresso ? $m[1] : $texto);
+
+        return $texto !== '' && ($expresso || $this->interpretador->pareceDescricao($texto)) ? mb_substr($texto, 0, 300) : null;
+    }
+
+    /** Responde à conversa e repete o que falta, sem mexer nos dados nem no resumo que aguarda o SIM. */
+    private function responderSemDado(ContextoConversa $ctx, Solicitacao $solicitacao, string $tipo, string $texto): void
+    {
+        $this->diagnostico['ia_decisao'] = 'atalho';
+        $this->rotulo = '[respondeu à conversa e repetiu o que falta no pedido]';
+        $dados = (array) $solicitacao->dados;
+        $campo = $solicitacao->estado === 'coletando' ? ($dados['aguardando'] ?? null) : null;
+        $solicitacao->update(['expira_em' => now()->addMinutes((int) config('emissor_virtual.expiracao_solicitacao_minutos'))]);
+        $porque = $tipo === 'pergunta' && preg_match('/^(?:por ?que|(?:pra|para) que)\b|\bprecisa\b/', InterpretadorMensagem::normalizar($texto));
+        $escritorio = ' Se preferir, escreva *falar com alguém*.';
+        $abertura = match (true) {
+            $tipo === 'espera' => 'Sem problema, eu aguardo.',
+            $campo === 'complemento' && ($porque || $tipo === 'sem_dado') => 'O escritório exige essa descrição em todas as notas.',
+            in_array($campo, ['cep', 'logradouro', 'bairro', 'numero_endereco'], true) && ($porque || $tipo === 'sem_dado') => 'Para este serviço, a nota exige o endereço completo do cliente.',
+            in_array($campo, ['documento', 'nome'], true) && $porque => 'A nota precisa identificar o cliente.',
+            $solicitacao->estado === 'aguardando_confirmacao' => in_array($tipo, ['reclamacao', 'irritacao', 'nao_sei', 'ja_informado', 'frase'], true)
+                ? 'Não mudei nada na nota. Se algo estiver errado, envie o dado certo, por exemplo: *valor 350,00*.'.$escritorio : 'Não mudei nada na nota.',
+            $tipo === 'ja_informado' => 'Desculpe, não consegui identificar essa informação no que você já enviou.'.$escritorio,
+            in_array($tipo, ['nao_sei', 'reclamacao', 'irritacao'], true) => 'Tudo bem, não registrei nada dessa mensagem.'.$escritorio,
+            $campo === 'complemento' => 'Não registrei essa mensagem como descrição. Se for ela mesma, escreva *Descrição:* antes do texto.',
+            default => 'Não encontrei a resposta nessa mensagem.',
+        };
+        if ($campo === null || ! empty($dados['lista'])) {
+            $this->responder($ctx, $solicitacao, $abertura."\n\n".$this->lembrete($solicitacao));
+
+            return;
+        }
+        $this->abertura = $abertura;
+        $this->avaliar($ctx, $solicitacao);
+    }
+
     private function incorporar(ContextoConversa $ctx, Solicitacao $solicitacao, string $texto, array $extras): void
     {
         $dados = (array) ($solicitacao->dados ?? []);
@@ -1067,8 +1195,8 @@ class ConversaEmissorVirtual
         } elseif (in_array($aguardando, ['tomador', 'servico'], true) && $escolha !== null) {
             // Opção inexistente ("5" com duas opções): não é valor da nota; a lista é apresentada de novo.
             $e['valores'] = [];
-        } elseif ($aguardando === 'complemento' && trim($texto) !== '') {
-            $dados['complemento'] = mb_substr(trim($texto), 0, 300);
+        } elseif ($aguardando === 'complemento' && ($complemento = $this->complementoRespondido($texto)) !== null) {
+            $dados['complemento'] = $complemento;
             $this->origem($dados, 'complemento', 'mensagem');
         } elseif ($aguardando === 'nome' && $e['documentos'] === [] && trim($texto) !== '') {
             // "Eu já passei o nome" não é o nome do cliente: a IA procura um nome na frase; sem ele, pergunta de novo.
@@ -1082,9 +1210,8 @@ class ConversaEmissorVirtual
         } elseif ($aguardando === null && ! empty($dados['nome']) && empty($dados['tomador_id']) && ($nome = $this->interpretador->correcaoNome($texto)) !== null) {
             $dados['nome'] = $nome;
             $this->origem($dados, 'nome', 'mensagem');
-        } elseif ($aguardando === 'numero_endereco' && trim($texto) !== '' && mb_strlen(trim($texto)) <= 30
-            && $e['cep'] === null && ! preg_match('/r\$|\b(?:valor|reais|cep)\b/i', $texto)) {
-            $dados['endereco']['numero'] = trim($texto);
+        } elseif ($aguardando === 'numero_endereco' && $e['cep'] === null && ($numero = $this->interpretador->numeroEndereco($texto)) !== null) {
+            $dados['endereco']['numero'] = $numero;
             $e['valores'] = []; // O número da casa não substitui o valor da nota.
             $this->origem($dados, 'endereco', 'mensagem');
         } elseif ($aguardando === 'cep' && $e['cep'] === null && preg_match('/^\D*(\d{5})-?(\d{3})\D*$/', trim($texto), $m)) {
@@ -1594,10 +1721,14 @@ class ConversaEmissorVirtual
             'valor' => ['valor', 'valores_encontrados'],
             'servico' => ['servico_id'],
             'complemento' => ['complemento'],
+            'rua', 'numero', 'bairro' => [],
             default => ['referencia'],
         };
         foreach ($remover as $chave) {
             unset($dados[$chave], $dados['origens'][$chave]);
+        }
+        if (in_array($campo, ['rua', 'numero', 'bairro'], true)) {
+            unset($dados['endereco'][$campo === 'rua' ? 'logradouro' : $campo]);
         }
         if ($campo === 'referencia') {
             $dados['referencia'] = null;
@@ -1798,7 +1929,7 @@ class ConversaEmissorVirtual
                 $this->perguntar($ctx, $solicitacao, 'nome', match (true) {
                     ! in_array('nome', $alertas, true) => 'Cliente novo. Qual é o nome completo ou a razão social?',
                     $busca !== '' && ! InterpretadorMensagem::nomeCompleto($busca) => "Até agora recebi só \"{$busca}\". Envie o nome completo ou a razão social do cliente.",
-                    default => 'Não identifiquei o nome nessa mensagem. Envie só o nome completo ou a razão social do cliente.',
+                    default => 'Não identifiquei o nome nessa mensagem. Envie só o nome completo ou a razão social do cliente, por exemplo: *Nome: Maria de Souza*.',
                 }, null, $dados);
 
                 return;
@@ -1862,6 +1993,9 @@ class ConversaEmissorVirtual
             'email' => $config->enviar_email_tomador ? ($tomador?->email ?: ($dados['email'] ?? null)) : null,
             'versao_config' => (int) $config->versao,
         ];
+        if ($this->pontoAConferir($ctx, $solicitacao, $config, $resumo, $dados)) {
+            return;
+        }
         if ($igual = app(NotaIgualEmissorVirtual::class)->procurar($empresa, $resumo)) {
             $resumo['nota_igual'] = $igual; // Entra no hash: o SIM vale como decisão sobre estas notas.
         }
@@ -1880,6 +2014,141 @@ class ConversaEmissorVirtual
         // O SIM só vale para o resumo efetivamente entregue e respondido depois dele.
         $saida = $this->mensageiro->textoRegistrado($ctx->canal, $ctx->numero, $solicitacao, $this->comAbertura($this->textoResumo($resumo, $solicitacao->resumo_expira_em)));
         $solicitacao->forceFill(['dados' => [...(array) $solicitacao->dados, 'resumo_mensagem_id' => $saida->status === 'enviada' ? (int) $saida->id : null]])->save();
+    }
+
+    /**
+     * Última conferência antes do SIM: a IA compara o resumo com a conversa. Se algo destoar, pergunta só aquele ponto e
+     * devolve true. Ela não muda dado nem confirma nada; sem IA, o resumo segue, e é ele que o solicitante confere.
+     */
+    private function pontoAConferir(ContextoConversa $ctx, Solicitacao $solicitacao, Configuracao $config, array $resumo, array &$dados): bool
+    {
+        $pontos = $this->pontosDoResumo($solicitacao, $config, $resumo, $dados);
+        $assinatura = hash('sha256', json_encode($pontos));
+        if (($dados['conferencia']['assinatura'] ?? null) !== $assinatura) {
+            $problemas = $this->ia->conferirResumo(new Escopo($ctx->operadoraId, (int) $solicitacao->empresa_id, $solicitacao->id, $ctx->mensagem?->id),
+                $this->conversaDoPedido($ctx, $solicitacao), $pontos);
+            if ($problemas === null) {
+                unset($dados['conferencia']);
+
+                return false;
+            }
+            $dados['conferencia'] = ['assinatura' => $assinatura, 'problemas' => $problemas];
+        }
+        foreach ($dados['conferencia']['problemas'] as $campo) {
+            if (($dados['conferidos'][$campo] ?? null) === $pontos[$campo]) {
+                continue; // O solicitante já disse que está certo.
+            }
+            $dados['conferir'] = ['campo' => $campo, 'valor' => $pontos[$campo]];
+            $this->rotulo = '[pediu para confirmar um dado antes do resumo]';
+            $this->perguntar($ctx, $solicitacao, 'conferencia', 'Antes de mostrar o resumo, confira um ponto. Registrei '.match ($campo) {
+                'cliente' => 'o cliente como',
+                'valor' => 'o valor como',
+                'servico' => 'o serviço como',
+                'descricao' => 'a descrição complementar como',
+                'referencia' => 'o mês de referência como',
+                'rua' => 'a rua do cliente como',
+                'numero' => 'o número do endereço como',
+                'bairro' => 'o bairro do cliente como',
+            }." *{$pontos[$campo]}*. Está certo?\n\nResponda *SIM* ou envie o dado correto.", null, $dados);
+
+            return true;
+        }
+        unset($dados['conferir']);
+
+        return false;
+    }
+
+    /** @return array<string, string> só os dados que o solicitante pode ter informado */
+    private function pontosDoResumo(Solicitacao $solicitacao, Configuracao $config, array $resumo, array $dados): array
+    {
+        $endereco = (array) ($resumo['novo_tomador']['endereco'] ?? []);
+
+        return array_filter([
+            'cliente' => (string) $resumo['tomador'],
+            'valor' => 'R$ '.self::moeda($resumo['valor']),
+            // Com um só serviço liberado não há o que trocar.
+            'servico' => $this->servicosPermitidos($solicitacao, $config)->count() > 1 ? (string) $resumo['servico'] : '',
+            'descricao' => $config->complemento_descricao !== 'nao' ? (string) ($dados['complemento'] ?? '') : '',
+            'referencia' => ! empty($dados['referencia']) ? ReferenciaDescricao::rotulo($dados['referencia']) : '',
+            'rua' => (string) ($endereco['logradouro'] ?? ''),
+            'numero' => (string) ($endereco['numero'] ?? ''),
+            'bairro' => (string) ($endereco['bairro'] ?? ''),
+        ], fn ($v) => trim($v) !== '');
+    }
+
+    /** Mensagens deste pedido, com CPF/CNPJ mascarados. Conversas e pedidos anteriores ficam de fora. */
+    private function conversaDoPedido(ContextoConversa $ctx, Solicitacao $solicitacao): string
+    {
+        $linhas = [];
+        if ($ctx->simulacao) {
+            foreach ((array) ($this->atendimento?->historico ?? []) as $troca) {
+                array_push($linhas, 'Solicitante: '.$troca['solicitante'], 'Atendimento: '.$troca['atendimento']);
+            }
+        } else {
+            $mensagens = Mensagem::withoutGlobalScopes()->where('empresa_operadora_id', $ctx->operadoraId)->where('solicitacao_id', $solicitacao->id)
+                ->where('id', '<', (int) $ctx->mensagem?->id)->whereNotNull('texto')->latest('id')->limit(20)->get(['id', 'direcao', 'texto'])->reverse();
+            foreach ($mensagens as $m) {
+                $linhas[] = ($m->direcao === 'entrada' ? 'Solicitante: ' : 'Atendimento: ').HistoricoAtendimento::textoSolicitante((string) $m->texto);
+            }
+        }
+        $linhas[] = 'Solicitante: '.HistoricoAtendimento::textoSolicitante((string) $this->recebido);
+
+        return implode("\n", $linhas);
+    }
+
+    /**
+     * Resposta à pergunta da conferência. SIM vale só para aquele dado, nunca como confirmação da nota; "não" apaga o dado e
+     * pergunta de novo; um texto é lido como resposta ao campo. Devolve true quando a mensagem já foi tratada.
+     */
+    private function responderConferencia(ContextoConversa $ctx, Solicitacao $solicitacao, string $texto, ?string $intencao): bool
+    {
+        $dados = (array) $solicitacao->dados;
+        ['campo' => $campo, 'valor' => $valor] = $dados['conferir'];
+        if (in_array($intencao, ['confirmar', 'confirmacao_informal'], true)) {
+            $dados['conferidos'][$campo] = $valor;
+            unset($dados['aguardando'], $dados['conferir']);
+            $solicitacao->forceFill(['dados' => $dados])->save();
+            $this->intencaoAtual = 'emissao';
+            $this->avaliar($ctx, $solicitacao);
+
+            return true;
+        }
+        if (in_array(InterpretadorMensagem::normalizar($texto), ['nao', 'n', 'errado', 'ta errado', 'esta errado', 'nao esta', 'nao ta', 'nao esta certo', 'nao ta certo'], true)) {
+            unset($dados['conferir']);
+            $solicitacao->dados = $dados;
+            $this->intencaoAtual = 'emissao';
+            if ($campo === 'servico') {
+                // O serviço padrão voltaria sozinho: mostra as opções.
+                $opcoes = $this->servicosPermitidos($solicitacao, $this->config($solicitacao))->values();
+                $this->perguntar($ctx, $solicitacao, 'servico', "Qual serviço?\n".$opcoes->map(fn ($o, $i) => ($i + 1).' - '.$o->nome)->implode("\n"), $opcoes->pluck('id')->all(), $dados);
+
+                return true;
+            }
+            $this->voltarEtapa($ctx, $solicitacao, $campo === 'descricao' ? 'complemento' : $campo);
+
+            return true;
+        }
+        if ($intencao !== null) {
+            return false; // Cancelar, ajuda, consulta: seguem o caminho normal.
+        }
+        $dados['aguardando'] = match ($campo) {
+            'cliente' => empty($dados['tomador_id']) ? 'nome' : 'documento',
+            'descricao' => 'complemento',
+            'rua' => 'logradouro',
+            'numero' => 'numero_endereco',
+            default => $campo,
+        };
+        if ($campo === 'servico') {
+            $dados['opcoes'] = $this->servicosPermitidos($solicitacao, $this->config($solicitacao))->pluck('id')->values()->all();
+        } elseif ($campo === 'referencia') {
+            $dados['opcoes'] = ReferenciaDescricao::opcoes(now());
+        } elseif ($campo === 'cliente' && ! empty($dados['tomador_id']) && ($this->interpretador->nomeSolto($texto) !== null || $this->interpretador->extrair($texto)['nome'] !== null)) {
+            // Outro cliente: nada do anterior serve.
+            unset($dados['tomador_id'], $dados['documento'], $dados['nome'], $dados['nome_busca'], $dados['nome_ia'], $dados['clientes_ia'], $dados['sugestao'], $dados['sugestao_recusada']);
+        }
+        $solicitacao->dados = $dados;
+
+        return false;
     }
 
     /** Sem os percentuais do IBPT vigentes a nota é recusada na transmissão: melhor saber antes de pedir o resto e o SIM. */
@@ -2191,7 +2460,7 @@ class ConversaEmissorVirtual
             $valor = match ($campo) {
                 'servico' => ($e = $this->interpretador->escolhaOpcao($texto, $this->rotulosOpcoes($solicitacao, 'servico', $opcoes))) ? (int) ($opcoes[$e['indice'] - 1] ?? 0) ?: null : null,
                 'referencia' => ReferenciaDescricao::escolher($texto, $opcoes, $this->interpretador->escolhaNumerica($texto)),
-                'complemento' => trim($texto) !== '' ? mb_substr(trim($texto), 0, 300) : null,
+                'complemento' => $this->complementoRespondido($texto),
                 default => null,
             };
         }
@@ -2686,6 +2955,7 @@ class ConversaEmissorVirtual
             'numero_endereco' => 'o número do endereço do cliente',
             'logradouro' => 'a rua do endereço do cliente',
             'bairro' => 'o bairro do endereço do cliente',
+            'conferencia' => 'confirmar um dado da nota',
             default => null,
         };
     }
@@ -3002,6 +3272,13 @@ class ConversaEmissorVirtual
         }
         if (mb_strlen(trim($texto)) < 4) {
             $this->responder($ctx, null, 'Me diga o motivo do cancelamento em poucas palavras. Exemplo: valor errado. Para desistir, responda *NÃO*.');
+
+            return;
+        }
+        if (! preg_match('/^\s*motivo\s*:/iu', $this->recebido) && (! $this->interpretador->pareceMotivo($texto)
+            || ($this->modoIa !== 'ligada' && $this->ia->ehConversa(new Escopo($ctx->operadoraId, (int) $pedido->empresa_id, null, $ctx->mensagem?->id), 'motivo do cancelamento da nota fiscal', $texto) === true))) {
+            $this->responder($ctx, null, ($this->interpretador->conversa($texto) === 'espera' ? 'Sem problema, eu aguardo. ' : '').'O cancelamento da '.$descricao
+                .' ainda precisa do motivo, e nada foi cancelado. Envie, por exemplo: *Motivo: valor errado*. Para desistir, responda *NÃO*.');
 
             return;
         }

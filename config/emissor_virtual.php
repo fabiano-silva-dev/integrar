@@ -47,6 +47,8 @@ return [
         'tamanho_mensagem_decisao' => 1500,
         // Nomes de clientes comparados pela IA em cada identificação; acima disso vão os de escrita mais próxima.
         'clientes_identificacao' => 1500,
+        // Antes do SIM, a IA compara o resumo da nota avulsa com a conversa; só aponta o que destoar.
+        'conferir_resumo' => true,
     ],
 
     // D-22: modelos de linguagem por segmento, sem parâmetros fiscais.

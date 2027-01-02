@@ -48,6 +48,7 @@ class EmissorVirtualDecisaoIaTenantTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['emissor_virtual.ia.conferir_resumo' => false]); // Aqui se mede só a decisão; a conferência tem testes próprios.
         ConfiguracaoPlataforma::query()->create(['chave' => CredenciaisPlataforma::WEBHOOK, 'valor' => 'segredo-teste']);
         $this->whatsapp = new class implements TransporteWhatsapp {
             public array $enviadas = [];

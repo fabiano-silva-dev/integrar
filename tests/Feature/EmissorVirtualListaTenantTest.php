@@ -623,4 +623,18 @@ class EmissorVirtualListaTenantTest extends TestCase
     {
         return Solicitacao::query()->where('empresa_operadora_id', $this->operadora->id)->where('estado', 'aguardando_confirmacao')->get();
     }
+
+    public function test_conversa_nao_altera_a_lista_nem_invalida_o_resumo(): void
+    {
+        $this->enviarLista($this->tres(), 'R$ 2.555,00');
+        $s = $this->lista();
+        [$dados, $hash] = [$s->dados['lista'], $s->resumo_hash];
+        $this->assertSame('aguardando_confirmacao', $s->estado);
+        foreach (['te mando em 10 minutos', 'já passei essa informação', 'por que precisa disso?', 'não é isso'] as $frase) {
+            $this->enviar($frase);
+            $s->refresh();
+            $this->assertEquals([$dados, $hash, 'aguardando_confirmacao'], [$s->dados['lista'], $s->resumo_hash, $s->estado], $frase);
+            $this->assertStringContainsString('SIM', $this->ultima());
+        }
+    }
 }

@@ -1676,7 +1676,8 @@ class EmissorVirtualConversaTenantTest extends TestCase
         $this->enviar('CPF 111.444.777-35, 10 reais');
         $this->assertStringContainsString('Cliente novo. Qual é o nome completo', $this->ultimaResposta());
         $this->enviar('Eu já passei o nome do cliente completo.');
-        $this->assertStringContainsString('Não identifiquei o nome nessa mensagem', $this->ultimaResposta());
+        $this->assertStringContainsString('não consegui identificar essa informação', $this->ultimaResposta());
+        $this->assertStringContainsString('Qual é o nome completo', $this->ultimaResposta());
         $this->assertArrayNotHasKey('nome', $this->solicitacao()->dados);
         $this->enviar('o nome é Luiz Augusto Ferro');
         $this->assertSame('Luiz Augusto Ferro', $this->solicitacao()->resumo['tomador'] ?? null);
